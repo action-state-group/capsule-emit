@@ -84,15 +84,18 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check out the Python reference at the pinned release
+      - name: Check out the agent-action-capsule corpus at main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A CI test checkout follows main; a red run means the corpus moved
+          # and this module must follow it.
           repository: action-state-group/agent-action-capsule
-          # The conformance corpus at the same commit as the Go module go.mod
-          # pins (agent-action-capsule go/v0.21.0), not main: a corpus that moves
-          # ahead of the pinned module turns CI red for no change here.
-          ref: c508280b393b7b663317744c5d83f467cfb333df
           path: agent-action-capsule
+      - name: Print the resolved agent-action-capsule SHA
+        run: |
+          sha=$(git -C "$AAC_REPO" rev-parse HEAD)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "agent-action-capsule did not resolve to a commit" >&2; exit 1; }
+          echo "action-state-group/agent-action-capsule resolved to $sha" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -140,15 +143,18 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check out the Python reference at the pinned release
+      - name: Check out the agent-action-capsule corpus at main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A CI test checkout follows main; a red run means the corpus moved
+          # and this module must follow it.
           repository: action-state-group/agent-action-capsule
-          # The conformance corpus at the same commit as the Go module go.mod
-          # pins (agent-action-capsule go/v0.21.0), not main: a corpus that moves
-          # ahead of the pinned module turns CI red for no change here.
-          ref: c508280b393b7b663317744c5d83f467cfb333df
           path: agent-action-capsule
+      - name: Print the resolved agent-action-capsule SHA
+        run: |
+          sha=$(git -C "$AAC_REPO" rev-parse HEAD)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "agent-action-capsule did not resolve to a commit" >&2; exit 1; }
+          echo "action-state-group/agent-action-capsule resolved to $sha" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:

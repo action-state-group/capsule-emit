@@ -56,14 +56,13 @@ tmp=$(mktemp -d)
 mkdir -p "$cache"
 
 # Pins the workflows use; scripts/check.sh reads them so the two cannot drift.
-aac_go_pin=$(sed -n 's/^ *ref: \([0-9a-f]\{40\}\).*/\1/p' "$repo/.github/workflows/go.yml" | head -n 1)
 aac_ts_pin=$(sed -n 's/^export const AAC_COMMIT = "\([0-9a-f]\{40\}\)";$/\1/p' "$repo/ts/test/aac-pin.ts")
 rust_toolchain=$(sed -n 's/^ *RUST_TOOLCHAIN: "\(.*\)"/\1/p' "$repo/.github/workflows/rust.yml")
 # rust.yml checks out these two at "ref:" on the line after "repository:".
 ext_pin() { sed -n "/repository: action-state-group\/$1\$/{n;s/^ *ref: \([0-9a-f]\{40\}\)\$/\1/p;}" "$repo/.github/workflows/rust.yml"; }
 scitt_cose_pin=$(ext_pin scitt-cose)
 anchor_pin=$(ext_pin capsule-anchor)
-for v in aac_go_pin aac_ts_pin rust_toolchain scitt_cose_pin anchor_pin; do
+for v in aac_ts_pin rust_toolchain scitt_cose_pin anchor_pin; do
   [[ -n "${!v}" ]] || { echo "check.sh: could not read $v from the workflows" >&2; exit 2; }
 done
 
@@ -254,7 +253,6 @@ lane_tree() {
 echo "==> setup: databases, pinned and main checkouts, Node 22 and 24"
 start_mysql
 start_postgres
-aac_go=$(checkout agent-action-capsule https://github.com/action-state-group/agent-action-capsule.git "$aac_go_pin")
 aac_ts=$(checkout agent-action-capsule https://github.com/action-state-group/agent-action-capsule.git "$aac_ts_pin")
 aac_main=$(checkout_head agent-action-capsule https://github.com/action-state-group/agent-action-capsule.git)
 cll=$(checkout_head checkpointed-local-log https://github.com/action-state-group/checkpointed-local-log.git)
@@ -276,7 +274,7 @@ go_env() {
   cd "$repo/go"
   export CAPSULE_STORAGE_TEST_DSN="root@tcp(127.0.0.1:$mysql_port)/capsule_storage_test?parseTime=true"
   export CAPSULE_STORAGE_TEST_POSTGRES_DSN="postgres://postgres@127.0.0.1:$pg_port/capsule_storage_test?sslmode=disable"
-  export AAC_REPO=$aac_go
+  export AAC_REPO=$aac_main
 }
 
 # go.yml quality. CI diffs go.mod and go.sum against the commit after
