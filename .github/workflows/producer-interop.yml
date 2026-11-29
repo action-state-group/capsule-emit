@@ -35,18 +35,23 @@ jobs:
       CLL_TS_ROOT: ${{ github.workspace }}/checkpointed-local-log/ts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check out the AAC corpus matching the Go dependency
+      # Internal runs float: each sibling is taken at its default branch head
+      # (no ref), and the resolved SHA is printed below.
+      - name: Check out the AAC corpus at its default branch head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: action-state-group/agent-action-capsule
-          ref: c508280b393b7b663317744c5d83f467cfb333df
           path: agent-action-capsule
-      - name: Check out consolidated CLL
+      - name: Check out CLL at its default branch head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: action-state-group/checkpointed-local-log
-          ref: 32ce9f3f901ea85c80a4b42b6fd3ee007fdda2c0 # python/v0.7.0
           path: checkpointed-local-log
+      - name: Print the resolved sibling SHAs
+        run: |
+          for d in agent-action-capsule checkpointed-local-log; do
+            echo "$d resolved to $(git -C "$d" rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go/go.mod
