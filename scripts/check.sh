@@ -163,7 +163,7 @@ start_db() {
   shift 2
   while (($#)) && [[ "$1" != -- ]]; do opts+=("$1"); shift; done
   if (($#)); then shift; fi
-  docker run -d --rm --name "$name" "${opts[@]}" "$image" ${@+"$@"} > /dev/null
+  docker run -d --rm --name "$name" ${opts[@]+"${opts[@]}"} "$image" ${@+"$@"} > /dev/null
 }
 db_port() {
   local port
@@ -628,17 +628,6 @@ step() {
   fi
 }
 
-# with_lock FILE FUNCTION ARGS...: runs FUNCTION (in this shell) while holding
-# an exclusive lock on FILE; perl holds the lock on an inherited descriptor and
-# the kernel drops it when the step's process exits, however it exits.
-with_lock() {
-  local file=$1
-  shift
-  exec 9>> "$file"
-  perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or die "lock: $!"; flock($f, LOCK_EX) or die "lock: $!"'
-  "$@"
-}
-
 lane_lints() {
   # dco and the hostname lint read git; the messaging guard scans every *.md
   # file, so it runs on a copy that has no build output, as CI's checkout.
@@ -691,9 +680,9 @@ lane_interlock() {
   # cached directory, where cargo rebuilds only what changed. The interlock
   # runs the example binary from there after building it, so a second
   # check.sh (from another checkout) waits for the lock instead of replacing the
-  # binary mid-run; the lock is released when the step's process exits.
+  # binary mid-run; the lock is released when the command exits.
   mkdir -p "$cache/interlock-rust-target" && ln -s "$cache/interlock-rust-target" "$repo/rust/target" || return 1
-  step "artifact store interlock" with_lock "$cache/interlock-rust-target.lock" artifact_interlock
+  step "artifact store interlock" exclusive "$cache/interlock-rust-target.lock" artifact_interlock
 }
 lane_example() {
   # Each installs the package editable, which writes build metadata into its tree.
