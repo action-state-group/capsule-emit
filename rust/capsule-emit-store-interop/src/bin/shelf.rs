@@ -42,7 +42,7 @@ fn main() -> ExitCode {
 
 fn run(args: &[String]) -> Result<(), shelf::Error> {
     let [verb, dir, rest @ ..] = args else {
-        return Err("usage: shelf write|continue|migrate|recover|dump|handover|verify-handover|record-time|hold|try DIR [ARG]".into());
+        return Err("usage: shelf write|continue|migrate|recover|dump|handover|verify-handover|record-time|subject|hold|try DIR [ARG]".into());
     };
     let dir = Path::new(dir);
     let n = || -> Result<u64, shelf::Error> {
@@ -64,6 +64,7 @@ fn run(args: &[String]) -> Result<(), shelf::Error> {
             Ok(())
         }
         "record-time" => shelf::record_time(dir),
+        "subject" => shelf::subject(dir),
         "verify-handover" => {
             let raw = std::fs::read(dir)?;
             std::io::stdout().write_all(shelf::verify_handover(&raw)?.as_bytes())?;

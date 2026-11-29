@@ -669,3 +669,26 @@ fn a_derivation_needs_its_registry_and_its_headers() {
         assert_eq!(keys, ["digest", "leaf_index"]);
     }
 }
+
+/// A subject bundle definition is never registered, so no request is ever
+/// answered with one: its projection must carry no anchor, which an
+/// evidence request answer always does (evidencebook#116; Go's responder
+/// leaves such a definition out, `subject_test.go`).
+#[test]
+fn a_subject_bundle_definition_is_not_registered() {
+    let mut derivations = Derivations::new();
+    for form in ["projection", "full"] {
+        let document = format!(
+            r#"{{"derivation":"subject_bundle/0","fields":["record_type"],"form":"{form}","recipients":["peer"]}}"#
+        );
+        let got = derivations.register(DerivationDefinition {
+            document: document.into_bytes(),
+            recipient: None,
+            recipients: vec!["peer".into()],
+            forms: vec![SubjectKind::Correlation],
+            fields: vec!["record_type".into()],
+            proofs: false,
+        });
+        assert_eq!(got, Err(DerivationError::SubjectBundle), "{form}");
+    }
+}

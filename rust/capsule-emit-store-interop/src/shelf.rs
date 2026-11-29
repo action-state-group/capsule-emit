@@ -964,3 +964,106 @@ fn derive(e: &Env) -> Result<(Value, Value, Value, Value), Error> {
         Value::Object(chains.into_iter().collect()),
     ))
 }
+
+/// The subject phase's vector (evidencebook#116, #1012), Go's
+/// `internal/shelfscript.SubjectJSON`.
+pub const SUBJECT: &str = include_str!("../../../testdata/shelf/subject.json");
+
+/// Run the subject phase on `dir/shelf.db` (after the continue phase): every
+/// step's outcome must be the vector's, and the dump afterwards is
+/// `after-subject.json`.
+pub fn subject(dir: &Path) -> Result<(), Error> {
+    use evidencebook::record::{Link, LinkType};
+    use evidencebook::subject::SubjectRootStatement;
+    let vector: Value = serde_json::from_str(SUBJECT)?;
+    let path = file(dir);
+    let mut env: Option<Env> = None;
+    let mut roots: BTreeMap<String, String> = BTreeMap::new();
+    let steps = vector["steps"].as_array().ok_or("subject.json steps")?;
+    for (i, step) in steps.iter().enumerate() {
+        let op = step["op"].as_str().unwrap_or_default();
+        let str_of = |k: &str| step.get(k).and_then(Value::as_str).unwrap_or_default();
+        let at = step.get("at").and_then(Value::as_u64).unwrap_or(0);
+        let result = (|| -> Result<(), Error> {
+            if env.is_none() != (op == "open") {
+                return Err(format!(
+                    "{op} with the shelf {}",
+                    if env.is_none() { "released" } else { "open" }
+                )
+                .into());
+            }
+            if op == "open" {
+                env = Some(open(
+                    &path,
+                    str_of("stream"),
+                    start().plus(Duration::from_secs(at)),
+                    None,
+                )?);
+                return Ok(());
+            }
+            if op == "release" {
+                env.take().unwrap().release()?;
+                return Ok(());
+            }
+            let book = env.as_ref().unwrap().shelf.open(str_of("book"))?;
+            let root = || roots.get(str_of("subject_id")).cloned().unwrap_or_default();
+            let got = match op {
+                "append" => book
+                    .append(&observation(str_of("subject"), Some(str_of("payload"))))
+                    .map(drop),
+                "subject_root" => {
+                    let statement = SubjectRootStatement {
+                        subject_kind: str_of("subject_kind").into(),
+                        subject_id: str_of("subject_id").into(),
+                        membership: str_of("membership").into(),
+                    };
+                    book.seal_subject_root(
+                        &statement,
+                        &BookEntry::new("", EpistemicType::ProducerClaim),
+                    )
+                    .map(|r| {
+                        roots.insert(str_of("subject_id").to_string(), r.record_id);
+                    })
+                }
+                "member" => {
+                    let mut entry = observation("", Some(str_of("payload")));
+                    entry.subject_ref = None;
+                    entry.correlation.insert(
+                        CORRELATION_MEMBERS[0].to_string(),
+                        str_of("exchange").to_string(),
+                    );
+                    entry.links = vec![Link {
+                        link_type: LinkType::Cites,
+                        target: root(),
+                    }];
+                    book.append(&entry).map(drop)
+                }
+                "close" => book.close_subject(&root()).map(drop),
+                "checkpoint" => book.checkpoint().map(drop),
+                other => return Err(format!("unknown step {other:?}").into()),
+            };
+            let outcome = match got {
+                Ok(()) => "ok",
+                Err(ShelfError::Invalid(_)) => "invalid",
+                Err(e) => return Err(e.into()),
+            };
+            if outcome != str_of("expect") {
+                return Err(
+                    format!("the step gives {outcome}, the vector {}", str_of("expect")).into(),
+                );
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            if let Some(e) = env.take() {
+                let _ = e.release();
+            }
+            return Err(format!("subject step {} ({op}): {e}", i + 1).into());
+        }
+    }
+    if let Some(e) = env {
+        e.release()?;
+        return Err("the phase left the shelf open".into());
+    }
+    Ok(())
+}

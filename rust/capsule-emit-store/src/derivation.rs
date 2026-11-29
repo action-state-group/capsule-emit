@@ -144,6 +144,13 @@ pub enum DerivationError {
         "derivation {0} is registered with a different recipient, forms, fields or proofs setting"
     )]
     Redeclared(String),
+    /// A subject bundle definition (`subject_bundle/0`, evidencebook#116):
+    /// this crate verifies subject bundles but does not build them, and an
+    /// evidence request answer carries an anchor a subject bundle's
+    /// projection must not, so it is never answered as a derivation (Go's
+    /// responder leaves such a definition out, `interop_respond.go`).
+    #[error("a subject_bundle/0 definition is not registered here: this crate verifies subject bundles and does not build them")]
+    SubjectBundle,
 }
 
 /// One registered derivation.
@@ -232,6 +239,11 @@ impl Derivations {
         let document = decode_strict(&definition.document)?;
         if !document.is_object() {
             return Err(DerivationError::NotAnObject);
+        }
+        if document.get("derivation").and_then(Value::as_str)
+            == Some(crate::subject_bundle::DERIVATION_SUBJECT_BUNDLE)
+        {
+            return Err(DerivationError::SubjectBundle);
         }
         let canonical = crate::canonical::jcs(&document)
             .map_err(|e| DerivationError::Canonical(e.to_string()))?;

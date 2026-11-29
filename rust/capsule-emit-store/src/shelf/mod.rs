@@ -70,6 +70,8 @@ mod sent;
 mod stamp;
 mod stamp_proof;
 mod store;
+#[cfg(test)]
+mod subject_tests;
 mod time;
 mod tree;
 

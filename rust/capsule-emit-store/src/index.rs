@@ -123,7 +123,7 @@ pub trait OperationalIndex {
 
 /// A committed authenticated-index root: which index, over how many keys,
 /// and its root digest.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IndexRoot {
     pub index: String,
     pub size: u64,
@@ -261,5 +261,338 @@ mod tests {
         assert_eq!(c.suggestions().collect::<Vec<_>>(), ["a", "b"]);
         assert_eq!(c.len(), 2);
         assert!(Candidates::default().is_empty());
+    }
+}
+
+/// The leaf hash of Go's sorted Merkle index (`SortedMerkleIndex`, RFC 9162
+/// shape): `SHA-256(0x00 ‖ u32be(len key) ‖ key ‖ u32be(len id) ‖ id)`.
+pub(crate) fn sorted_leaf_hash(key: &str, record_id: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update([0u8]);
+    h.update((key.len() as u32).to_be_bytes());
+    h.update(key.as_bytes());
+    h.update((record_id.len() as u32).to_be_bytes());
+    h.update(record_id.as_bytes());
+    h.finalize().into()
+}
+
+fn interior(left: &[u8], right: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update([1u8]);
+    h.update(left);
+    h.update(right);
+    h.finalize().into()
+}
+
+/// The RFC 9162 Merkle tree hash over already-hashed leaves; the empty tree
+/// is `SHA-256("")`.
+pub(crate) fn sorted_merkle_root(leaves: &[[u8; 32]]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    match leaves.len() {
+        0 => Sha256::digest(b"").into(),
+        1 => leaves[0],
+        n => {
+            let mut k = 1;
+            while k << 1 < n {
+                k <<= 1;
+            }
+            interior(
+                &sorted_merkle_root(&leaves[..k]),
+                &sorted_merkle_root(&leaves[k..]),
+            )
+        }
+    }
+}
+
+/// RFC 9162 §2.1.3.2 inclusion verification.
+fn verify_audit_path(
+    index: u64,
+    size: u64,
+    leaf: [u8; 32],
+    path: &[[u8; 32]],
+    root: &[u8],
+) -> bool {
+    if index >= size {
+        return false;
+    }
+    let (mut f, mut s) = (index, size - 1);
+    let mut r = leaf;
+    for p in path {
+        if s == 0 {
+            return false;
+        }
+        if f & 1 == 1 || f == s {
+            r = interior(p, &r);
+            while f & 1 == 0 && f != 0 {
+                f >>= 1;
+                s >>= 1;
+            }
+        } else {
+            r = interior(&r, p);
+        }
+        f >>= 1;
+        s >>= 1;
+    }
+    s == 0 && r.as_slice() == root
+}
+
+/// One `(key, record id)` leaf of a sorted Merkle index at `index`, with its
+/// audit path in hex (Go `LeafProof`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeafProof {
+    pub key: String,
+    pub record_id: String,
+    pub index: u64,
+    pub path: Vec<String>,
+}
+
+/// The complete set of leaves of a sorted Merkle index whose key lies in
+/// `[lo, hi]`, contiguous from `first`, with the neighbours on either side
+/// (Go `KeyRangeProof`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyRangeProof {
+    pub lo: String,
+    pub hi: String,
+    pub first: u64,
+    pub matches: Vec<LeafProof>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<LeafProof>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right: Option<LeafProof>,
+}
+
+/// A key range proof that does not verify (Go `ErrInvalid`).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid: {0}")]
+pub struct KeyRangeError(pub String);
+
+/// Checks one leaf proof against a committed root of a sorted Merkle index
+/// (Go `VerifyLeaf`).
+pub fn verify_leaf(root: &IndexRoot, proof: &LeafProof) -> Result<(), KeyRangeError> {
+    let expected =
+        hex::decode(&root.root).map_err(|_| KeyRangeError("index root is not hex".into()))?;
+    let mut path = Vec::with_capacity(proof.path.len());
+    for (i, node) in proof.path.iter().enumerate() {
+        let node: [u8; 32] = hex::decode(node)
+            .ok()
+            .and_then(|n| n.try_into().ok())
+            .ok_or_else(|| KeyRangeError(format!("audit path node {i}")))?;
+        path.push(node);
+    }
+    let leaf = sorted_leaf_hash(&proof.key, &proof.record_id);
+    if !verify_audit_path(proof.index, root.size, leaf, &path, &expected) {
+        return Err(KeyRangeError(format!(
+            "leaf {} does not verify under index root",
+            proof.index
+        )));
+    }
+    Ok(())
+}
+
+/// Checks a key range proof of a sorted Merkle index against a committed
+/// root and returns the record ids it proves are exactly the leaves with
+/// keys in `[lo, hi]` (Go `VerifyKeyRange`); an empty list is a proof of
+/// non-membership.
+pub fn verify_key_range(
+    root: &IndexRoot,
+    lo: &str,
+    hi: &str,
+    proof: &KeyRangeProof,
+) -> Result<Vec<String>, KeyRangeError> {
+    let bad = |m: &str| Err(KeyRangeError(m.into()));
+    if lo > hi || proof.lo != lo || proof.hi != hi {
+        return bad("proof is for a different range");
+    }
+    let mut ids = Vec::with_capacity(proof.matches.len());
+    for (i, m) in proof.matches.iter().enumerate() {
+        if Some(m.index) != proof.first.checked_add(i as u64)
+            || m.key.as_str() < lo
+            || m.key.as_str() > hi
+        {
+            return Err(KeyRangeError(format!(
+                "match {i} is out of place or out of range"
+            )));
+        }
+        if i > 0 {
+            let prev = &proof.matches[i - 1];
+            if (prev.key.as_str(), prev.record_id.as_str())
+                >= (m.key.as_str(), m.record_id.as_str())
+            {
+                return bad("matches are not strictly ordered");
+            }
+        }
+        verify_leaf(root, m)?;
+        ids.push(m.record_id.clone());
+    }
+    if proof.first == 0 {
+        if proof.left.is_some() {
+            return bad("left neighbour at tree edge");
+        }
+    } else {
+        match &proof.left {
+            Some(l) if l.index == proof.first - 1 && l.key.as_str() < lo => verify_leaf(root, l)?,
+            _ => return bad("left neighbour missing or inside range"),
+        }
+    }
+    let end = proof.first.wrapping_add(proof.matches.len() as u64);
+    if end > root.size {
+        return bad("range runs past the tree");
+    }
+    if end == root.size {
+        if proof.right.is_some() {
+            return bad("right neighbour at tree edge");
+        }
+    } else {
+        match &proof.right {
+            Some(r) if r.index == end && r.key.as_str() > hi => verify_leaf(root, r)?,
+            _ => return bad("right neighbour missing or inside range"),
+        }
+    }
+    Ok(ids)
+}
+
+#[cfg(test)]
+mod key_range_tests {
+    use super::*;
+
+    /// A sorted Merkle index over `leaves` and a proof of `[lo, hi]`, as Go's
+    /// `ProveRange` builds it.
+    fn prove(leaves: &[(&str, &str)], lo: &str, hi: &str) -> (IndexRoot, KeyRangeProof) {
+        let mut sorted: Vec<(String, String)> = leaves
+            .iter()
+            .map(|(k, r)| (k.to_string(), r.to_string()))
+            .collect();
+        sorted.sort();
+        let hashes: Vec<[u8; 32]> = sorted.iter().map(|(k, r)| sorted_leaf_hash(k, r)).collect();
+        let path = |m: usize| -> Vec<String> {
+            fn audit(m: usize, leaves: &[[u8; 32]]) -> Vec<[u8; 32]> {
+                if leaves.len() <= 1 {
+                    return Vec::new();
+                }
+                let mut k = 1;
+                while k << 1 < leaves.len() {
+                    k <<= 1;
+                }
+                if m < k {
+                    let mut p = audit(m, &leaves[..k]);
+                    p.push(sorted_merkle_root(&leaves[k..]));
+                    p
+                } else {
+                    let mut p = audit(m - k, &leaves[k..]);
+                    p.push(sorted_merkle_root(&leaves[..k]));
+                    p
+                }
+            }
+            audit(m, &hashes).iter().map(hex::encode).collect()
+        };
+        let leaf = |i: usize| LeafProof {
+            key: sorted[i].0.clone(),
+            record_id: sorted[i].1.clone(),
+            index: i as u64,
+            path: path(i),
+        };
+        let first = sorted
+            .iter()
+            .position(|(k, _)| k.as_str() >= lo)
+            .unwrap_or(sorted.len());
+        let end = sorted
+            .iter()
+            .position(|(k, _)| k.as_str() > hi)
+            .unwrap_or(sorted.len());
+        let root = IndexRoot {
+            index: "subject_id".into(),
+            size: sorted.len() as u64,
+            root: hex::encode(sorted_merkle_root(&hashes)),
+        };
+        (
+            root,
+            KeyRangeProof {
+                lo: lo.into(),
+                hi: hi.into(),
+                first: first as u64,
+                matches: (first..end).map(leaf).collect(),
+                left: (first > 0).then(|| leaf(first - 1)),
+                right: (end < sorted.len()).then(|| leaf(end)),
+            },
+        )
+    }
+
+    #[test]
+    fn proves_members_and_non_members() {
+        let leaves = [("a", "1"), ("b", "2"), ("b", "3"), ("c", "4"), ("e", "5")];
+        let (root, proof) = prove(&leaves, "b", "b");
+        assert_eq!(
+            verify_key_range(&root, "b", "b", &proof).unwrap(),
+            vec!["2", "3"]
+        );
+        let (root, proof) = prove(&leaves, "d", "d");
+        assert!(
+            verify_key_range(&root, "d", "d", &proof)
+                .unwrap()
+                .is_empty(),
+            "a non-member between leaves"
+        );
+        let (root, proof) = prove(&leaves, "0", "0");
+        assert!(
+            verify_key_range(&root, "0", "0", &proof)
+                .unwrap()
+                .is_empty(),
+            "before the first leaf"
+        );
+        let (root, proof) = prove(&leaves, "z", "z");
+        assert!(
+            verify_key_range(&root, "z", "z", &proof)
+                .unwrap()
+                .is_empty(),
+            "after the last leaf"
+        );
+        let (root, proof) = prove(&[], "a", "a");
+        assert!(
+            verify_key_range(&root, "a", "a", &proof)
+                .unwrap()
+                .is_empty(),
+            "an empty index"
+        );
+    }
+
+    #[test]
+    fn refuses_a_hidden_or_moved_leaf() {
+        let leaves = [("a", "1"), ("b", "2"), ("b", "3"), ("c", "4")];
+        let (root, proof) = prove(&leaves, "b", "b");
+        let mut dropped = proof.clone();
+        dropped.matches.pop();
+        assert!(
+            verify_key_range(&root, "b", "b", &dropped).is_err(),
+            "a match left out"
+        );
+        let mut no_left = proof.clone();
+        no_left.left = None;
+        assert!(verify_key_range(&root, "b", "b", &no_left).is_err());
+        let mut no_right = proof.clone();
+        no_right.right = None;
+        assert!(verify_key_range(&root, "b", "b", &no_right).is_err());
+        assert!(
+            verify_key_range(&root, "a", "b", &proof).is_err(),
+            "another range"
+        );
+        let mut swapped = proof.clone();
+        swapped.matches.swap(0, 1);
+        assert!(verify_key_range(&root, "b", "b", &swapped).is_err());
+        let mut forged = proof;
+        forged.matches[0].record_id = "9".into();
+        assert!(verify_key_range(&root, "b", "b", &forged).is_err());
+        assert!(verify_key_range(
+            &root,
+            "c",
+            "b",
+            &KeyRangeProof {
+                lo: "c".into(),
+                hi: "b".into(),
+                ..Default::default()
+            }
+        )
+        .is_err());
     }
 }

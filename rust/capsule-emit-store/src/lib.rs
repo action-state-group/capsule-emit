@@ -43,6 +43,7 @@
 //! | Answering a Request: the artifact response | [`answer`]; the requests a book was asked, [`received`]; definition-digest derivations, [`derivation`]; the served-summary derivation, [`served_summary`] |
 //! | Answering a Request: the responder (gate, decision, the record of having answered) and the requester (the record of having asked, recorded absence) | [`respond`], [`ask`] |
 //! | Reconcile and Close | [`reconcile`] |
+//! | (the subject convention v0, evidencebook#116: `subject_root`, `subject_close`, membership, the subject bundle's verifier) | [`subject`] |
 //! | Privacy Considerations: What a Checkpoint Reveals | [`padding`] |
 //! | (record identity: JCS and JSON-DIGEST) | [`canonical`] |
 //!
@@ -61,6 +62,7 @@
 
 pub mod answer;
 pub mod ask;
+pub mod bundle;
 pub mod canonical;
 pub mod card_registration;
 #[cfg(feature = "deal")]
@@ -69,6 +71,8 @@ pub mod derivation;
 pub mod derived;
 pub mod disclosure;
 mod ed25519;
+mod gojson;
+mod gojson_fold;
 pub mod index;
 pub mod padding;
 pub mod received;
@@ -86,4 +90,6 @@ pub mod shelf_facts;
 pub mod standard_history;
 pub mod staple;
 pub mod store;
+pub mod subject;
+pub mod subject_bundle;
 pub mod substrate;

@@ -20,6 +20,10 @@ use crate::record::{record_types, EpistemicType, Link, LinkType};
 use crate::retention::RetentionState;
 use crate::seal::{self, Producer, DEFAULT_DEVELOPER};
 use crate::store::{CheckpointedLog, ConsistencyParts, Record, RecordSource};
+use crate::subject::{
+    SubjectCloseStatement, SubjectRootStatement, Subjects, RECORD_TYPE_SUBJECT_CLOSE,
+    RECORD_TYPE_SUBJECT_ROOT, SUBJECT_ID_INDEX_NAME,
+};
 use crate::substrate::{Checkpoint as LogCheckpoint, StatedCheckpoint, SubstrateError};
 use capsule_emit_artifact::{Artifact, Record as ArtifactRecord, RetentionState as Held};
 use serde_json::{json, Map, Value};
@@ -32,9 +36,13 @@ use std::time::Duration;
 /// `ShelfConfig.AuthenticatedIndexes`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Indexes {
-    /// The defaults: every record under its record id, and under its
-    /// `subject_ref`. Each checkpoint first commits any changed root as an
-    /// `index_root` record.
+    /// The defaults (Go `NewRecordIDIndex`, `NewSubjectIndex`,
+    /// `NewSubjectIDIndex`): every record under its record id, under its
+    /// `subject_ref`, and a subject's root, members and close under the
+    /// subject's id ([`crate::subject`]). Each checkpoint first commits any
+    /// changed root as an `index_root` record; the `subject_id` index's root
+    /// only once it holds a leaf, so a book with no subject commits what it
+    /// did before that index existed.
     Defaults,
     /// None: the book's checkpoints commit no `index_root` records, so its
     /// log holds its own records only.
@@ -131,7 +139,10 @@ pub(crate) fn links_to(header: &Map<String, Value>, link_type: LinkType) -> Vec<
 /// 9162 Merkle tree over sorted `(key, record id)` leaves.
 struct SortedMerkleIndex {
     name: &'static str,
-    key_of: fn(&BookRecord) -> Option<String>,
+    key_of: fn(&BookRecord, &Subjects) -> Option<String>,
+    /// A checkpoint commits a lazy index's root only once it holds a leaf,
+    /// or once it has committed it before (Go `lazyIndex`).
+    lazy: bool,
     leaves: Vec<(String, String)>,
 }
 
@@ -140,19 +151,27 @@ impl SortedMerkleIndex {
         vec![
             SortedMerkleIndex {
                 name: "record_id",
-                key_of: |r| Some(r.record_id.clone()),
+                key_of: |r, _| Some(r.record_id.clone()),
+                lazy: false,
                 leaves: Vec::new(),
             },
             SortedMerkleIndex {
                 name: "subject_ref",
-                key_of: |r| r.subject_ref().map(str::to_string),
+                key_of: |r, _| r.subject_ref().map(str::to_string),
+                lazy: false,
+                leaves: Vec::new(),
+            },
+            SortedMerkleIndex {
+                name: SUBJECT_ID_INDEX_NAME,
+                key_of: |r, subjects| subjects.key_of(&r.record_id, &r.header),
+                lazy: true,
                 leaves: Vec::new(),
             },
         ]
     }
 
-    fn add(&mut self, record: &BookRecord) {
-        let Some(key) = (self.key_of)(record) else {
+    fn add(&mut self, record: &BookRecord, subjects: &Subjects) {
+        let Some(key) = (self.key_of)(record, subjects) else {
             return;
         };
         let leaf = (key, record.record_id.clone());
@@ -167,35 +186,9 @@ impl SortedMerkleIndex {
         let hashes: Vec<[u8; 32]> = self
             .leaves
             .iter()
-            .map(|(k, r)| {
-                let mut h = Sha256::new();
-                h.update([0u8]);
-                h.update((k.len() as u32).to_be_bytes());
-                h.update(k.as_bytes());
-                h.update((r.len() as u32).to_be_bytes());
-                h.update(r.as_bytes());
-                h.finalize().into()
-            })
+            .map(|(k, r)| crate::index::sorted_leaf_hash(k, r))
             .collect();
-        json!({"index": self.name, "root": hex::encode(merkle_root(&hashes)), "size": self.leaves.len()})
-    }
-}
-
-fn merkle_root(leaves: &[[u8; 32]]) -> [u8; 32] {
-    match leaves.len() {
-        0 => Sha256::digest(b"").into(),
-        1 => leaves[0],
-        n => {
-            let mut k = 1;
-            while k << 1 < n {
-                k <<= 1;
-            }
-            let mut h = Sha256::new();
-            h.update([1u8]);
-            h.update(merkle_root(&leaves[..k]));
-            h.update(merkle_root(&leaves[k..]));
-            h.finalize().into()
-        }
+        json!({"index": self.name, "root": hex::encode(crate::index::sorted_merkle_root(&hashes)), "size": self.leaves.len()})
     }
 }
 
@@ -205,6 +198,14 @@ pub(crate) struct BookState {
     indexes: Vec<SortedMerkleIndex>,
     /// The newest committed root of each index, as `{index, root, size}`.
     roots: HashMap<String, Value>,
+    /// The subjects the book holds, kept with its records (Go
+    /// `Book.subjects`).
+    subjects: Subjects,
+    /// Turns the subject convention's admission checks off, so a test can
+    /// write the book an older writer or a dishonest one leaves (Go
+    /// `forgeSubjects`).
+    #[cfg(test)]
+    pub(crate) forge_subjects: bool,
     /// A record already stored whose log append failed: it holds the next
     /// position until the append succeeds.
     pub(super) pending: Option<BookRecord>,
@@ -253,6 +254,9 @@ impl ShelfBook {
                     Indexes::None => Vec::new(),
                 },
                 roots: HashMap::new(),
+                subjects: Subjects::new(),
+                #[cfg(test)]
+                forge_subjects: false,
                 pending: None,
                 released: false,
             }),
@@ -263,6 +267,7 @@ impl ShelfBook {
             for index in &mut state.indexes {
                 index.leaves.clear();
             }
+            state.subjects = Subjects::new();
             let records = state.records.clone();
             for record in &records {
                 core.index(&mut state, record);
@@ -307,6 +312,60 @@ impl ShelfBook {
             )));
         }
         self.0.append_locked(&mut state, entry)
+    }
+
+    /// Seal a `subject_root` record declaring a subject (Go
+    /// `SealSubjectRoot`), with the further header members `entry` gives;
+    /// its record type, epistemic type and statement are the book's. It is
+    /// refused when the statement is malformed, when the book already holds
+    /// a root for the subject id or is another subject's per-subject book,
+    /// and a log root anywhere but the book's first record.
+    pub fn seal_subject_root(
+        &self,
+        statement: &SubjectRootStatement,
+        entry: &BookEntry,
+    ) -> Result<BookRecord, ShelfError> {
+        statement.validate().map_err(|e| ShelfError::Invalid(e.0))?;
+        let mut entry = entry.clone();
+        entry.record_type = RECORD_TYPE_SUBJECT_ROOT.to_string();
+        entry.epistemic_type = EpistemicType::ProducerClaim;
+        entry.statement = statement.to_value();
+        self.append(&entry)
+    }
+
+    /// Seal the `subject_close` of the subject rooted at `root` (Go
+    /// `CloseSubject`): it counts the subject's members and names the last.
+    /// A member sealed after it is refused, and a subject closes once. A
+    /// record left pending joins the log first, so the count is the one the
+    /// close's admission computes.
+    pub fn close_subject(&self, root: &str) -> Result<BookRecord, ShelfError> {
+        let mut state = self.0.lock();
+        if state.released {
+            return Err(ShelfError::Released);
+        }
+        self.0.flush_pending(&mut state)?;
+        let Some(subject) = state.subjects.by_root(root) else {
+            return Err(ShelfError::NotFound(format!("subject_root {root}")));
+        };
+        let statement: SubjectCloseStatement = Subjects::close_statement(
+            subject,
+            state
+                .records
+                .iter()
+                .map(|r| (r.record_id.as_str(), &r.header)),
+        );
+        let mut entry = BookEntry::new(RECORD_TYPE_SUBJECT_CLOSE, EpistemicType::ProducerClaim);
+        entry.links = vec![Link {
+            link_type: LinkType::Closes,
+            target: root.to_string(),
+        }];
+        entry.statement = statement.to_value();
+        self.0.append_locked(&mut state, &entry)
+    }
+
+    /// The subjects the book holds, in the order of their roots.
+    pub fn subjects(&self) -> Subjects {
+        self.0.lock().subjects.clone()
     }
 
     /// Commit any changed index roots as records, then checkpoint the log
@@ -538,14 +597,26 @@ impl BookCore {
         state.records.push(record);
     }
 
+    /// Keeps the book's subjects and indexes as `record` joins the log, in
+    /// log order (Go `admitLocked`: `trackSubjectLocked`, then
+    /// `addAuthenticated`).
     fn index(&self, state: &mut BookState, record: &BookRecord) {
+        state.subjects.track(&record.record_id, &record.header);
         // A root record is proven by the log, not by the index it commits;
-        // indexing it would make every root commit the next one stale.
-        if record.record_type() == record_types::INDEX_ROOT {
+        // indexing it would make every root commit the next one stale. A
+        // window's open and close, and a book's close, are found by position
+        // and commit no new index root (Go `addAuthenticated`).
+        if matches!(
+            record.record_type(),
+            record_types::INDEX_ROOT | "window_open" | "window_close" | "book_close"
+        ) {
             return;
         }
-        for index in &mut state.indexes {
-            index.add(record);
+        let BookState {
+            indexes, subjects, ..
+        } = state;
+        for index in indexes.iter_mut() {
+            index.add(record, subjects);
         }
     }
 
@@ -597,6 +668,36 @@ impl BookCore {
             .collect();
         if !header.payload_commitments.is_empty() {
             header.retention_state = Some(RetentionState::Available);
+        }
+        // The subject convention's admission (Go `checkSubjectEntryLocked`),
+        // on the header as the book is about to commit it.
+        // The header is checked in its canonical form, the one the book
+        // stores and tracks its subjects from (on admit and on reopen), so a
+        // statement is read one way only, whatever order its caller gave its
+        // members in.
+        let header_value: Value = serde_json::to_value(&header)
+            .ok()
+            .and_then(|v| canonical::jcs(&v).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .ok_or_else(|| ShelfError::Invalid("header has no canonical form".into()))?;
+        #[cfg(test)]
+        let forge = state.forge_subjects;
+        #[cfg(not(test))]
+        let forge = false;
+        if !forge {
+            if let Value::Object(h) = &header_value {
+                state
+                    .subjects
+                    .check(
+                        &self.id,
+                        h,
+                        state
+                            .records
+                            .iter()
+                            .map(|r| (r.record_id.as_str(), &r.header)),
+                    )
+                    .map_err(|e| ShelfError::Invalid(e.0))?;
+            }
         }
         let developer = if self.shared.developer.is_empty() {
             DEFAULT_DEVELOPER
@@ -686,6 +787,14 @@ impl BookCore {
             let root = state.indexes[i].root();
             let name = root["index"].as_str().unwrap_or_default().to_string();
             if state.roots.get(&name) == Some(&root) {
+                continue;
+            }
+            // A lazy index's empty root is committed only once the book has
+            // committed that index before (Go `checkpointAtLocked`).
+            if state.indexes[i].lazy
+                && state.indexes[i].leaves.is_empty()
+                && !state.roots.contains_key(&name)
+            {
                 continue;
             }
             let mut statement = root.clone();
@@ -836,16 +945,19 @@ impl RecordSource for ShelfBook {
             .correlation_members
             .first()
             .map(String::as_str);
-        self.0
-            .lock()
+        // A record citing a subject_root is held under that subject's id
+        // first (the subject convention v0; Go `bookView.correlationOf`).
+        let state = self.0.lock();
+        state
             .records
             .iter()
             .filter(|r| {
-                let held = key
-                    .and_then(|k| r.header.get("correlation")?.get(k))
-                    .and_then(Value::as_str)
-                    .filter(|e| !e.is_empty())
-                    .or_else(|| r.subject_ref());
+                let held = state.subjects.cited_subject_id(&r.header).or_else(|| {
+                    key.and_then(|k| r.header.get("correlation")?.get(k))
+                        .and_then(Value::as_str)
+                        .filter(|e| !e.is_empty())
+                        .or_else(|| r.subject_ref())
+                });
                 held == Some(id)
             })
             .map(|r| r.seq - 1)
