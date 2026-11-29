@@ -20,8 +20,9 @@
 # It cannot run the leak lint and neutrality scan (their vocabulary is a
 # repository secret) or the Rust tests on Linux; CI runs those.
 #
-# Needs: a running Docker daemon (MySQL 8.4 and Postgres 17 containers, and the
-# TypeScript MySQL tests' own container), Go, rustup, uv (Python 3.9 and 3.12),
+# Needs: a running Docker daemon (a MySQL 8.4 and a Postgres 17 container, an
+# interlock MySQL started with its lane, and the TypeScript MySQL tests' own
+# container, one at a time), Go, rustup, uv (Python 3.9 and 3.12),
 # git, curl and network access. It fetches Node 22 and 24, the
 # agent-action-capsule commits the other workflows pin, and the default branch
 # heads of agent-action-capsule and checkpointed-local-log that
@@ -35,8 +36,9 @@
 # It runs the steps in parallel lanes (see "run" below), prints each step's
 # result and time and the full output of any lane that failed, and exits
 # non-zero if any step failed. It leaves the working tree as it found it, except
-# for git-ignored build output (rust/target, python/build). Docker needs room for
-# six database containers and the TypeScript tests' two (about 4 GB).
+# for git-ignored build output (rust/target, python/build). The database
+# containers are small (the shared servers run with a few MB of buffers) and the
+# steps that share one take turns, so the default 2 GiB Colima VM is enough.
 set -euo pipefail
 
 usage() { echo "usage: scripts/check.sh [--full]" >&2; }
@@ -153,12 +155,15 @@ venv() {
 # Every container is named capsule-emit-check-<pid>-<name>; the EXIT trap
 # removes them all, including those a lane started.
 db() { echo "capsule-emit-check-$$-$1"; }
-# start_db NAME IMAGE ARGS...: starts a disposable container.
+# start_db NAME IMAGE DOCKER_ARGS... [-- SERVER_ARGS...]: starts a disposable
+# container; the arguments after "--" go to the image's server, after the image.
 start_db() {
-  local name image=$2
+  local name image=$2 opts=()
   name=$(db "$1")
   shift 2
-  docker run -d --rm --name "$name" "$@" "$image" > /dev/null
+  while (($#)) && [[ "$1" != -- ]]; do opts+=("$1"); shift; done
+  if (($#)); then shift; fi
+  docker run -d --rm --name "$name" "${opts[@]}" "$image" ${@+"$@"} > /dev/null
 }
 db_port() {
   local port
@@ -180,29 +185,51 @@ wait_db() {
   docker logs "$name" >&2 || true
   return 1
 }
-# Lanes that use databases each have their own server, so their tests never
-# share a database: $db_lane names the lane's MySQL (and Postgres for go).
+# The lanes that use a database share one MySQL and one Postgres, each tuned to a
+# few MB of buffers and capped in memory: the tests hard-code the database name
+# capsule_storage_test, so lanes cannot each get a database on one server, and
+# a server per lane (six at once) is OOM-killed on a 2 GiB Docker VM. Steps that
+# use these databases run their reset and test command under db_exclusive, so
+# two lanes never use capsule_storage_test at once.
+MYSQL_SMALL=(--performance-schema=OFF --innodb-buffer-pool-size=32M
+  --innodb-log-buffer-size=4M --max-connections=50)
 start_mysql() {
-  start_db "$1-mysql" mysql:8.4 -p 127.0.0.1::3306 \
-    -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=capsule_storage_test
+  start_db mysql mysql:8.4 -p 127.0.0.1::3306 --memory=400m \
+    -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=capsule_storage_test \
+    -- "${MYSQL_SMALL[@]}"
 }
-use_dbs() {
-  db_lane=$1
-  mysql_port=$(db_port "$1-mysql" 3306) || return 1
-  wait_db "$1-mysql" "$mysql_port" mysql -h127.0.0.1 -uroot -e "SELECT 1" || return 1
-  if [[ "$1" == go ]]; then
-    pg_port=$(db_port go-postgres 5432) || return 1
-    wait_db go-postgres "$pg_port" pg_isready -h 127.0.0.1 -U postgres || return 1
-  fi
+# The interlock's server is not on UTC, as in artifact-interlock.yml; it is
+# started when the interlock lane starts, not at setup.
+start_interlock_mysql() {
+  start_db interlock mysql:8.4 -p 127.0.0.1::3306 --memory=400m \
+    -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e TZ=Etc/GMT-5 -- "${MYSQL_SMALL[@]}"
+}
+start_postgres() {
+  start_db go-postgres postgres:17 -p 127.0.0.1::5432 --memory=200m \
+    -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=capsule_storage_test \
+    -- -c shared_buffers=16MB -c max_connections=50
 }
 reset_dbs() {
-  docker exec "$(db "$db_lane-mysql")" mysql -h127.0.0.1 -uroot \
+  docker exec "$(db mysql)" mysql -h127.0.0.1 -uroot \
     -e "DROP DATABASE IF EXISTS capsule_storage_test; CREATE DATABASE capsule_storage_test"
-  if [[ "$db_lane" == go ]]; then
+  if [[ "${1:-}" == postgres ]]; then
     docker exec "$(db go-postgres)" psql -q -U postgres \
       -c "DROP DATABASE IF EXISTS capsule_storage_test" -c "CREATE DATABASE capsule_storage_test"
   fi
 }
+# exclusive FILE COMMAND...: runs the command while holding an exclusive lock
+# on FILE; perl takes the lock on a descriptor of the subshell, so it is
+# released when the subshell exits, however it exits.
+exclusive() {
+  local file=$1
+  shift
+  (
+    exec 9>> "$file"
+    perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or die "lock: $!"; flock($f, LOCK_EX) or die "lock: $!"'
+    "$@"
+  )
+}
+db_exclusive() { exclusive "$tmp/db.lock" "$@"; }
 
 # snapshot: a copy of the working tree (tracked and untracked files git does
 # not ignore, uncommitted edits included), taken before any lane starts, so no
@@ -225,20 +252,18 @@ lane_tree() {
 }
 
 echo "==> setup: databases, pinned and main checkouts, Node 22 and 24"
-for lane in go py3.9 py3.12 rust; do start_mysql "$lane"; done
-start_db go-postgres postgres:17 -p 127.0.0.1::5432 \
-  -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=capsule_storage_test
-# The interlock's server is not on UTC, as in artifact-interlock.yml.
-start_db interlock mysql:8.4 -p 127.0.0.1::3306 \
-  -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e TZ=Etc/GMT-5
+start_mysql
+start_postgres
 aac_go=$(checkout agent-action-capsule https://github.com/action-state-group/agent-action-capsule.git "$aac_go_pin")
 aac_ts=$(checkout agent-action-capsule https://github.com/action-state-group/agent-action-capsule.git "$aac_ts_pin")
 aac_main=$(checkout_head agent-action-capsule https://github.com/action-state-group/agent-action-capsule.git)
 cll=$(checkout_head checkpointed-local-log https://github.com/action-state-group/checkpointed-local-log.git)
 node_home 22 > /dev/null
 node_home 24 > /dev/null
-interlock_port=$(db_port interlock 3306)
-wait_db interlock "$interlock_port" mysql -h127.0.0.1 -uroot -e "SELECT 1"
+mysql_port=$(db_port mysql 3306)
+wait_db mysql "$mysql_port" mysql -h127.0.0.1 -uroot -e "SELECT 1"
+pg_port=$(db_port go-postgres 5432)
+wait_db go-postgres "$pg_port" pg_isready -h 127.0.0.1 -U postgres
 
 export GOTOOLCHAIN=${GOTOOLCHAIN:-auto}
 export RUSTUP_TOOLCHAIN=$rust_toolchain
@@ -269,15 +294,16 @@ go_quality() {
   go vet ./...
   (cd ../test-vectors/artifact-store && shasum -a 256 -c SHA256SUMS)
 }
-go_test() { reset_dbs; go_env; scripts/check-coverage.sh 90.0; }
-go_race() { reset_dbs; go_env; go test -race ./...; }
+go_test() { go_env; db_exclusive go_test_run; }
+go_test_run() { reset_dbs postgres; scripts/check-coverage.sh 90.0; }
+go_race() { go_env; db_exclusive go_race_run; }
+go_race_run() { reset_dbs postgres; go test -race ./...; }
 
 # python.yml test, for one Python version.
 python_test() {
   local v=$1 py
   py=$(venv "py$v" "$v")
   export PATH="$py/bin:$PATH" # the tests run the package's console scripts
-  reset_dbs
   export CAPSULE_STORAGE_TEST_MYSQL="127.0.0.1:$mysql_port"
   cd "$repo/python"
   if [[ "$v" == 3.12 ]]; then
@@ -288,9 +314,14 @@ python_test() {
 assert a.DEFAULT_SPEC_VERSION == 'draft-mih-scitt-agent-action-capsule-05', a.DEFAULT_SPEC_VERSION;
 print(a.__file__, a.DEFAULT_SPEC_VERSION)"
   (cd "$repo" && "$py/bin/python" -m ruff check --config python/pyproject.toml python .github examples commitment-conformance-vectors test-vectors docs skills rust)
-  "$py/bin/python" -m pytest -q
+  db_exclusive python_pytest "$py"
   "$py/bin/python" -m pytest -q ../.github/test_leak_lint.py
   "$py/bin/python" -m pytest -q ../.github/test_release.py
+}
+
+python_pytest() {
+  reset_dbs
+  "$1/bin/python" -m pytest -q
 }
 
 # python.yml inspect-ai.
@@ -331,7 +362,9 @@ ts_test() {
   # VM on a Mac and takes about 14 s there, over vitest's 5 s default (it
   # passes under it on CI's Linux runners). Same tests and assertions;
   # https://github.com/action-state-group/capsule-emit/issues/485
-  npm test -- --testTimeout=60000
+  # Its MySQL tests start a default-sized MySQL container of their own, so the
+  # two Node versions take turns.
+  exclusive "$tmp/ts-mysql.lock" npm test -- --testTimeout=60000
   npm run build
   node scripts/check-packed-consumer.mjs
 }
@@ -348,10 +381,13 @@ rust_test() {
 
 # rust.yml artifact-store.
 rust_artifact_store() {
-  reset_dbs
   export CAPSULE_STORAGE_TEST_MYSQL="127.0.0.1:$mysql_port"
   cd "$repo/rust"
   cargo clippy --locked -p capsule-emit-artifact --all-targets --all-features -- -D warnings
+  db_exclusive rust_artifact_tests
+}
+rust_artifact_tests() {
+  reset_dbs
   cargo test --locked -p capsule-emit-artifact --all-features
 }
 
@@ -614,13 +650,11 @@ lane_lints() {
 }
 lane_go() {
   step "go quality" go_quality
-  use_dbs go || return 1
   step "go test (coverage)" go_test
   step "go race" go_race
 }
 lane_python() {
   repo=$(lane_tree "py$1") || return 1
-  use_dbs "py$1" || return 1
   step "python $1" python_test "$1"
 }
 lane_extras() {
@@ -635,7 +669,6 @@ lane_inspect_ai() {
   step "python inspect-ai" python_inspect_ai
 }
 lane_rust() {
-  use_dbs rust || return 1
   step "rust test" rust_test
   step "rust artifact store" rust_artifact_store
   step "rust conformance" rust_conformance
@@ -651,6 +684,9 @@ lane_clean_room() {
 }
 lane_interlock() {
   repo=$(lane_tree interlock) || return 1
+  start_interlock_mysql || return 1
+  interlock_port=$(db_port interlock 3306) || return 1
+  wait_db interlock "$interlock_port" mysql -h127.0.0.1 -uroot -e "SELECT 1" || return 1
   # A fresh tree would rebuild every Rust dependency: its rust/target is a
   # cached directory, where cargo rebuilds only what changed. The interlock
   # runs the example binary from there after building it, so a second
