@@ -20,14 +20,15 @@ def load(name, path):
 
 
 class ConsolidationTests(unittest.TestCase):
-    def test_python_readme_matches_root_with_relative_links(self):
+    def test_python_readme_matches_root_with_absolute_links(self):
+        # python/README.md is the PyPI page, where relative links do not
+        # resolve: it is the root README with every repository-relative link
+        # made absolute.
         root = (ROOT / "README.md").read_text()
-        root = root[:root.index("Language projects:")] + root[root.index("[![CI]"):]
         root = re.sub(
-            r"\]\((docs/|rust/|TRANSLATION.md|ADOPT.md|LICENSE|NOTICE|examples/|test-vectors/|witnesses.json)",
-            r"](../\1", root,
+            r"\]\((?!https?://|#|mailto:)",
+            "](https://github.com/action-state-group/capsule-emit/blob/main/", root,
         )
-        root = root.replace("](python/capsule_emit/", "](capsule_emit/")
         self.assertEqual(root, (ROOT / "python/README.md").read_text())
 
     def test_all_language_pitch_roots_and_source_exclusion(self):

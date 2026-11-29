@@ -43,6 +43,11 @@ No CLA is required — the DCO is the whole agreement.
 
 ## Dev setup
 
+This repository holds four language projects: [Python](python/), [Go](go/),
+[TypeScript](ts/) and [Rust](rust/); see
+[consolidation and release boundaries](docs/consolidation.md). For Python, work
+from a local checkout with an editable install and run the tests from `python/`:
+
 ```bash
 pip install -e "./python[dev]"            # editable install + dev tools
 pip install agent-action-capsule  # the reference verifier (separate package)
