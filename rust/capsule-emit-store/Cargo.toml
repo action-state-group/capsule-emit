@@ -67,7 +67,9 @@ default = []
 # The x-deal-v0 deal record profile (module `deal`), an opt-in reference
 # profile.
 # Its record checks read numbers as written, as Go's json.Number does
-# (agent-action-capsule's `strict` already turns this on).
+# (agent-action-capsule 0.15.0 already enables `arbitrary_precision` on its own
+# serde_json dependency, whatever its features; `deal` names it so it holds
+# without that).
 deal = ["agent-action-capsule/settlement", "dep:boon", "dep:hmac", "dep:icu_casemap", "dep:icu_normalizer", "dep:icu_properties", "dep:idna", "dep:regex", "serde_json/arbitrary_precision"]
 
 # The shelf (evidencebook#254 §2, module `shelf`): one subject key's books in
