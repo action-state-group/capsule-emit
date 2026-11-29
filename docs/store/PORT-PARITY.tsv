@@ -535,6 +535,7 @@ dealprofile/xdealv1	func	RowInputs	x-deal-v1	ported	ported
 dealprofile/xdealv1	func	RowsDigest	x-deal-v1	ported	ported
 dealprofile/xdealv1	func	RulesUnevaluated	x-deal-v1	ported	ported
 dealprofile/xdealv1	func	SealRuling	x-deal-v1	frozen #774	ported
+dealprofile/xdealv1	func	SellerMatches	x-deal-v1	ported	ported
 dealprofile/xdealv1	func	SharedOperator	x-deal-v1	frozen #782	frozen #782
 dealprofile/xdealv1	func	Some	x-deal-v1	ported	frozen #653
 dealprofile/xdealv1	func	StampTime	x-deal-v1	ported	frozen #653
@@ -587,6 +588,8 @@ dealprofile/xdealv1	type	IntentBody	x-deal-v1	ported	not needed
 dealprofile/xdealv1	type	Named	x-deal-v1	ported	ported
 dealprofile/xdealv1	type	Null	x-deal-v1	ported	not needed
 dealprofile/xdealv1	type	OfferContext	x-deal-v1	ported	ported
+dealprofile/xdealv1	type	Opened	x-deal-v1	ported	not needed
+dealprofile/xdealv1	type	OpeningTexts	x-deal-v1	ported	not needed
 dealprofile/xdealv1	type	PaymentInput	x-deal-v1	ported	ported
 dealprofile/xdealv1	type	PaymentResult	x-deal-v1	ported	ported
 dealprofile/xdealv1	type	PerformBody	x-deal-v1	ported	not needed
@@ -610,6 +613,7 @@ dealprofile/xdealv1	type	ReportLate	x-deal-v1	ported	not needed
 dealprofile/xdealv1	type	ReportLateDispute	x-deal-v1	ported	not needed
 dealprofile/xdealv1	type	ReportLateStatement	x-deal-v1	ported	not needed
 dealprofile/xdealv1	type	ReportLog	x-deal-v1	ported	not needed
+dealprofile/xdealv1	type	ReportOpening	x-deal-v1	ported	not needed
 dealprofile/xdealv1	type	ReportRead	x-deal-v1	ported	ported
 dealprofile/xdealv1	type	ReportReceived	x-deal-v1	frozen #875	not needed
 dealprofile/xdealv1	type	ReportRestsOn	x-deal-v1	ported	not needed
