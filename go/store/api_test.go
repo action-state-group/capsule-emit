@@ -11,18 +11,35 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 )
 
 const cllModule = "github.com/action-state-group/checkpointed-local-log/go"
 
-// checkedPackage type-checks this package's non-test sources.
+var (
+	checkedOnce sync.Once
+	checkedPkg  *types.Package
+	checkedErr  error
+)
+
+// checkedPackage type-checks this package's non-test sources, once for all
+// the tests that read the result (it is read-only to them; type-checking
+// from source costs about 20 s under -race, evidencebook#1079).
 func checkedPackage(t *testing.T) *types.Package {
 	t.Helper()
+	checkedOnce.Do(func() { checkedPkg, checkedErr = typeCheckPackage() })
+	if checkedErr != nil {
+		t.Fatal(checkedErr)
+	}
+	return checkedPkg
+}
+
+func typeCheckPackage() (*types.Package, error) {
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(".")
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	var files []*ast.File
 	for _, entry := range entries {
@@ -32,16 +49,16 @@ func checkedPackage(t *testing.T) *types.Package {
 		}
 		file, err := parser.ParseFile(fset, name, nil, 0)
 		if err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
 		files = append(files, file)
 	}
 	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
 	pkg, err := conf.Check("github.com/action-state-group/evidencebook", fset, files, nil)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
-	return pkg
+	return pkg, nil
 }
 
 // apiSurface visits every type reachable from the exported API: exported
