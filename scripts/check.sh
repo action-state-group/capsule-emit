@@ -22,8 +22,10 @@
 #
 # Needs: a running Docker daemon (MySQL 8.4 and Postgres 17 containers, and the
 # TypeScript MySQL tests' own container), Go, rustup, uv (Python 3.9 and 3.12),
-# git, curl and network access. It fetches Node 22 and 24, and the pinned
-# agent-action-capsule and checkpointed-local-log commits the workflows name,
+# git, curl and network access. It fetches Node 22 and 24, the
+# agent-action-capsule commits the other workflows pin, and the default branch
+# heads of agent-action-capsule and checkpointed-local-log that
+# producer-interop.yml takes,
 # into $CAPSULE_EMIT_CHECK_CACHE (default ~/.cache/capsule-emit-check); Node comes
 # from $CHECK_NODE_DIST (default https://nodejs.org/dist). With Colima, point
 # DOCKER_HOST at its socket and set
@@ -54,13 +56,12 @@ mkdir -p "$cache"
 # Pins the workflows use; scripts/check.sh reads them so the two cannot drift.
 aac_go_pin=$(sed -n 's/^ *ref: \([0-9a-f]\{40\}\).*/\1/p' "$repo/.github/workflows/go.yml" | head -n 1)
 aac_ts_pin=$(sed -n 's/^export const AAC_COMMIT = "\([0-9a-f]\{40\}\)";$/\1/p' "$repo/ts/test/aac-pin.ts")
-cll_pin=$(sed -n 's/^ *ref: \([0-9a-f]\{40\}\).*python\/v.*/\1/p' "$repo/.github/workflows/producer-interop.yml")
 rust_toolchain=$(sed -n 's/^ *RUST_TOOLCHAIN: "\(.*\)"/\1/p' "$repo/.github/workflows/rust.yml")
 # rust.yml checks out these two at "ref:" on the line after "repository:".
 ext_pin() { sed -n "/repository: action-state-group\/$1\$/{n;s/^ *ref: \([0-9a-f]\{40\}\)\$/\1/p;}" "$repo/.github/workflows/rust.yml"; }
 scitt_cose_pin=$(ext_pin scitt-cose)
 anchor_pin=$(ext_pin capsule-anchor)
-for v in aac_go_pin aac_ts_pin cll_pin rust_toolchain scitt_cose_pin anchor_pin; do
+for v in aac_go_pin aac_ts_pin rust_toolchain scitt_cose_pin anchor_pin; do
   [[ -n "${!v}" ]] || { echo "check.sh: could not read $v from the workflows" >&2; exit 2; }
 done
 
@@ -102,6 +103,18 @@ checkout() {
     touch "$dir/.done" || return 1
   fi
   echo "$dir"
+}
+
+# checkout_head NAME URL: the default branch head right now, as producer-interop.yml
+# checks the siblings out (no pin). The resolved SHA is printed to stderr and the
+# commit is cached by SHA like a pinned one. A failed lookup fails the step: there
+# is no fallback to an older commit.
+checkout_head() {
+  local sha
+  sha=$(git ls-remote "$2" HEAD | cut -f1)
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "check.sh: cannot resolve HEAD of $2" >&2; return 1; }
+  echo "$1 resolved to $sha" >&2
+  checkout "$1" "$2" "$sha"
 }
 
 # node_home MAJOR: the latest Node MAJOR.x, as actions/setup-node resolves it,
@@ -211,7 +224,7 @@ lane_tree() {
   echo "$tmp/tree-$1"
 }
 
-echo "==> setup: databases, pinned checkouts, Node 22 and 24"
+echo "==> setup: databases, pinned and main checkouts, Node 22 and 24"
 for lane in go py3.9 py3.12 rust; do start_mysql "$lane"; done
 start_db go-postgres postgres:17 -p 127.0.0.1::5432 \
   -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=capsule_storage_test
@@ -220,7 +233,8 @@ start_db interlock mysql:8.4 -p 127.0.0.1::3306 \
   -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e TZ=Etc/GMT-5
 aac_go=$(checkout agent-action-capsule https://github.com/action-state-group/agent-action-capsule.git "$aac_go_pin")
 aac_ts=$(checkout agent-action-capsule https://github.com/action-state-group/agent-action-capsule.git "$aac_ts_pin")
-cll=$(checkout checkpointed-local-log https://github.com/action-state-group/checkpointed-local-log.git "$cll_pin")
+aac_main=$(checkout_head agent-action-capsule https://github.com/action-state-group/agent-action-capsule.git)
+cll=$(checkout_head checkpointed-local-log https://github.com/action-state-group/checkpointed-local-log.git)
 node_home 22 > /dev/null
 node_home 24 > /dev/null
 interlock_port=$(db_port interlock 3306)
@@ -383,9 +397,9 @@ producer_interop() {
   node24_home=$(node_home 24)
   cd "$repo"
   export PATH="$py/bin:$node24_home/bin:$PATH"
-  export AAC_REPO=$aac_go CAPSULE_EMIT_TS_ROOT="$repo/ts" CAPSULE_EMIT_GO_ROOT="$repo/go"
+  export AAC_REPO=$aac_main CAPSULE_EMIT_TS_ROOT="$repo/ts" CAPSULE_EMIT_GO_ROOT="$repo/go"
   export CLL_GO_ROOT="$cll/go" CLL_TS_ROOT="$cll/ts"
-  python -m pip install -q -e "$aac_go/python"
+  python -m pip install -q -e "$aac_main/python"
   python -m pip install -q -e ./python
   python -m pip install -q -e "$cll/python"
   python go/testdata/capsule-emit/format4-interop/scripts/generate_vectors.py
