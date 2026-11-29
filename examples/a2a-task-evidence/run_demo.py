@@ -5,7 +5,7 @@ positive vector to ``vectors/positive_vector.json``.
 
 Independent proposal; not an official A2A extension. Run:
 
-    pip install "capsule-emit[examples]" a2a-sdk fastapi uvicorn
+    pip install -r examples/a2a-task-evidence/requirements.txt -e ./python
     python examples/a2a-task-evidence/run_demo.py
 
 Everything here is offline and deterministic: the "Transparency Service" is

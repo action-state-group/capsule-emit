@@ -1,21 +1,14 @@
 # capsule-emit
 
-Language projects: [Python](python/) · [Go](go/) · [TypeScript](ts/) · [Rust](rust/).
-See [consolidation and release boundaries](docs/consolidation.md).
-For a local Python checkout, install with `pip install -e './python[dev]'`;
-run Python tests from `python/`.
-
 [![CI](https://github.com/action-state-group/capsule-emit/actions/workflows/python.yml/badge.svg)](https://github.com/action-state-group/capsule-emit/actions/workflows/python.yml)
 
-> **New here? → [docs/start-here.md](docs/start-here.md)** — the one-page front door.
->
-> **Vocabulary:** [TRANSLATION.md](TRANSLATION.md) — the dev / auditor / spec decoder.
+**Know what your AI agent did — and let anyone check it.**
 
-**Know what your AI agent did — and let anyone verify it.**
+capsule-emit records each consequential action your AI agent takes as a **capsule**: a signed, content-addressed record that anyone can check offline, *without trusting you*. `seal()` is the one call you make.
 
-**capsule-emit records your agent's actions as verifiable capsules; `seal()` is the one call you make.**
-
-One `seal()` call at each consequential action builds a **witnessed, verifiable ledger** of what your agent did — each entry sealed (content-addressed by hash) and checkable by anyone, *without trusting you*.
+```bash
+pip install capsule-emit
+```
 
 ```python
 from capsule_emit import seal
@@ -35,11 +28,27 @@ capsule = seal(
 print(capsule.capsule_id, capsule.signature)   # sealed and signed; witnessed once you name a witness (CAPSULE_WITNESS_URL); anchor is a legacy opt-in
 ```
 
+Each `seal()` appends the capsule to the local ledger directory `./capsule-ledger/`. Look at it, then check it with the independent verifier:
+
 ```bash
-pip install capsule-emit
+capsule-emit ledger view ./capsule-ledger
+agent-action-capsule verify --store ./capsule-ledger
 ```
 
+Nothing leaves your machine until you name a witness. Python 3.9 or later; the verifier, `agent-action-capsule`, is installed with it.
+Other languages: [Go](go/) · [TypeScript](ts/) · [Rust](rust/capsule-emit/), each with its own README.
+
+> **New here? → [docs/start-here.md](docs/start-here.md)** — the one-page front door.
+>
+> **Vocabulary:** [TRANSLATION.md](TRANSLATION.md) — the dev / auditor / spec decoder.
+
 `capsule-emit` is the producer layer for the **Agent Action Capsule** — a [SCITT](https://datatracker.ietf.org/doc/draft-mih-scitt-agent-action-capsule/) statement profile. You add one line at the moment your agent does something consequential; you get back a digest-committed, content-addressed capsule — witnessed by the log(s) you choose — that a third party who trusts neither you nor your agent can independently verify.
+
+## Who it's for
+
+- **Agent developers** who need a record of what their agent did that someone outside their organization can check.
+- **Identity, runtime and gateway vendors.** Identity says *who* the agent is; a capsule records *what it did*: the action, digests of its input and output, the verdict and the effect. The two compose; neither has to vouch for the other.
+- **Auditors and GRC tools.** The independent `agent-action-capsule` verifier rechecks a capsule, or a whole ledger, from the bytes: no keys, no access to the producer's systems.
 
 ## Why you need this
 
@@ -47,20 +56,20 @@ Agents now move money, change records, and act across organizational boundaries.
 
 Your **logs** are your own word. They're mutable, they live in your database, and they mean nothing to an auditor, a counterparty, or a regulator who has no reason to trust your systems. There's no way for an outside party to confirm a log wasn't edited after the fact.
 
-A **capsule** is different: its content is committed to a hash the moment the action happens, and that hash is recorded in a public append-only log.\* Anyone can verify it offline, from the bytes alone — *without trusting you*.
+A **capsule** is different: its content is committed to a hash the moment the action happens, and, once you name a witness, a checkpoint over your ledger is registered with a public append-only log.\* Anyone can verify it offline, from the bytes alone — *without trusting you*.
 
 > **\* "Public log" ≠ public data.** Only a one-way fingerprint (a SHA-256 digest) and a timestamp are logged — your prompts, payloads, vendors, and amounts never leave your machine. [What's on the log, and what isn't →](docs/the-public-log-explained.md)
 
 ## Why your existing stack can't do this
 
-These layers answer **different questions** — a capsule fills the gap of what an agent provably did:
+These layers answer **different questions** — a capsule fills the gap: a record of what the agent did that a third party can check:
 
 | Layer | Examples | Answers | Doesn't answer |
 |---|---|---|---|
 | **Identity** | DIDs, SPIFFE, Agent Cards | *Who* is the agent? | What it did |
-| **Authorization** | OPA, policy, permits | What is it *may* to do? | What it actually _did_, or the outcome |
+| **Authorization** | OPA, policy, permits | What *may* it do? | What it actually _did_, or the outcome |
 | **Observability** | Datadog, audit logs, your DB | What *you say* happened | Nothing to a party who doesn't trust you — mutable, self-attested |
-| **Agent Action Capsule** | `capsule-emit` | **What it *did*, provably** | (composes with layers above) |
+| **Agent Action Capsule** | `capsule-emit` | **What it *did*, checkable by a third party** | (composes with layers above) |
 
 A capsule records the action **and its outcome**, with a *confirmed-effect binding* so a **dispatched attempt can't be passed off as a completed effect** (the *may/did* distinction: approved ≠ executed ≠ confirmed). It records on **every verdict, including refusals** — a `blocked` capsule is auditor-grade evidence that a gate worked.
 
@@ -119,7 +128,7 @@ for the honest ladder.
 
 *Why bother:* a self-hosted log you control isn't proof to an outsider; a shared, append-only transparency log is checkable by someone who trusts neither you nor the log's contents (though not, without a witness, someone unwilling to trust the log's operator at all — that step is self-attested vs. witnessed, not shared vs. unshared).
 
-## Checkpoint — your log now proves itself
+## Checkpoint — a witness confirms your log was not rewritten
 
 Until 0.5.0, your capsule log was like a git repo you never pushed: internally consistent — every capsule content-addressed, every entry chained to the one before it — but nothing *outside* your machine vouches for it. An unpushed commit can be quietly rewritten; a pushed one can't.
 
@@ -268,7 +277,7 @@ New here? Written to be read top-to-bottom, no standards background needed:
 | `commitment-conformance-vectors/` | the interoperable encoding of a checkpoint's MMR accumulator, with a reference verifier, so a second implementation can produce byte-identical commitments |
 | `witnesses.json` | the public witness directory `witness_directory.py` reads |
 | `docs/` | the guides linked above, the adapter pages, schemas, extensions and A2A notes |
-| `ADOPT.md`, `TRANSLATION.md` | the 30-minute adopter path, and the vocabulary decoder |
+| `TRANSLATION.md` | the vocabulary decoder |
 
 ## How it fits
 
@@ -280,11 +289,13 @@ capsule-emit  →  agent-action-capsule (spec + reference verifier)
 
 `capsule-emit` produces; [`agent-action-capsule`](https://github.com/action-state-group/agent-action-capsule) is the specification + verifier; [`scitt-cose`](https://github.com/action-state-group/scitt-cose) verifies the transparency-log substrate. Separate on purpose.
 
+The specification's site is [agentactioncapsule.org](https://agentactioncapsule.org); the draft itself is on the [IETF Datatracker](https://datatracker.ietf.org/doc/draft-mih-scitt-agent-action-capsule/).
+
 ## Status
 
 Alpha — API stable, not yet 1.0. The underlying specification is an **individual IETF Internet-Draft**, not an RFC; no RFC number is claimed.
 
-**Conformance & spec tracking.** Every capsule stamps its `spec_version` + `format_version`, and `capsule-emit` produces capsules conforming to the current draft (`draft-mih-scitt-agent-action-capsule`) — proven by the *independent* [`agent-action-capsule`](https://github.com/action-state-group/agent-action-capsule) verifier and its frozen conformance vectors, not by self-assertion. Only format `4` is produced and verified:
+**Conformance & spec tracking.** Every capsule stamps its `spec_version` + `format_version`, and `capsule-emit` produces capsules conforming to the current draft (`draft-mih-scitt-agent-action-capsule`) — checked by the *independent* [`agent-action-capsule`](https://github.com/action-state-group/agent-action-capsule) verifier and its frozen conformance vectors, not by self-assertion. Only format `4` is produced and verified:
 
 - **`seal()` / `received()`** (and the `who()`/`can()`/`did()`/`audit()` slot verbs nested in `seal()`) — the developer surface above — produce **format `4`**, canonicalized per RFC 8785 JCS (`canonicalization_id="jcs"`).
 - **`holds/` (reserve/release/expire/reconcile lifecycle capsules)** — also produce **format `4`** (`canonicalization_id="jcs"`). The older `jcs-n` profile (format `2`) is withdrawn: capsule-emit neither produces nor verifies it.
@@ -296,6 +307,10 @@ When the spec revises, the version bumps and older format-4 capsules keep verify
 ## Provenance, neutrality & governance
 
 Developed by **Action State Group, Inc.** and published as **open-source software (Apache-2.0)**, with a clean transfer path to a **neutral home** (foundation donation or community project) as the ecosystem matures. The content is product-free — the emission layer, adapters, ledger utilities, and a manifest parser; nothing tenant- or product-specific. No primacy is claimed; the value is an interoperable, independently-verifiable record format. Discussion venue: the IETF **SCITT** Working Group (`scitt@ietf.org`).
+
+## Contributing
+
+Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) (a local checkout, the tests, DCO sign-off). How decisions are made: [GOVERNANCE.md](GOVERNANCE.md); who maintains the repository: [MAINTAINERS.md](MAINTAINERS.md); reporting a vulnerability: [SECURITY.md](SECURITY.md); conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ## License
 
