@@ -388,3 +388,77 @@ func TestLoweredUnsignedLimitKeepsTheCount(t *testing.T) {
 		t.Error("the week did not roll")
 	}
 }
+
+// A book that adopted the default before the rename (evidencebook#1163) holds
+// a sealed policy under the old name: it still reads and verifies with the same
+// digest, takes a change, and carries the old name forward unchanged.
+func TestPolicyUnderTheLegacyDefaultNameStillReads(t *testing.T) {
+	ctx := context.Background()
+	if DefaultPolicyName != "evidencebook default v1" || LegacyDefaultPolicyName != "Action State default v1" {
+		t.Fatalf("names = %q, %q", DefaultPolicyName, LegacyDefaultPolicyName)
+	}
+	fresh := policyBook(t)
+	if p, err := fresh.DisclosurePolicy(); err != nil || p.Name != DefaultPolicyName {
+		t.Fatalf("a new adoption seals %q (%v), want %q", p.Name, err, DefaultPolicyName)
+	}
+
+	var book *Book
+	inputs := func(ctx context.Context, anchor Checkpoint, records []Record) (standardhistory.Policy, []standardhistory.Deal, error) {
+		held, err := book.DisclosurePolicy()
+		if err != nil {
+			return standardhistory.Policy{}, nil, err
+		}
+		policy, err := held.StandardPolicy()
+		if err != nil {
+			return policy, nil, err
+		}
+		_, deals, err := dealsOf(nil)(ctx, anchor, records)
+		return policy, deals, err
+	}
+	book = standardHistoryBook(t, &StandardHistorySource{HolderKind: "person", Inputs: inputs}, nil)
+	legacy := mustPolicy(t, HolderPerson)
+	legacy.Name = LegacyDefaultPolicyName
+	sealedDigest, err := legacy.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	book.mu.Lock()
+	record, err := book.appendPolicyLocked(ctx, policyStatement{Kind: "adopted", Policy: legacy, Digest: sealedDigest})
+	book.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchorPin(t, book)
+
+	// The sealed record verifies: it names the policy it carries.
+	var st policyStatement
+	if err := json.Unmarshal(record.Header.Statement, &st); err != nil {
+		t.Fatal(err)
+	}
+	if digest, err := st.Policy.Digest(); err != nil || digest != st.Digest || st.Policy.Validate() != nil || st.Policy.Name != LegacyDefaultPolicyName {
+		t.Fatalf("sealed legacy record: digest %s (%v), stated %s, name %q", digest, err, st.Digest, st.Policy.Name)
+	}
+	// The book reads it as sealed, with the same digest.
+	held, err := book.DisclosurePolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if digest, err := held.Digest(); err != nil || digest != sealedDigest || held.Name != LegacyDefaultPolicyName {
+		t.Fatalf("held = %q digest %s (%v), want the sealed %s", held.Name, digest, err, sealedDigest)
+	}
+	// A second adoption is still refused, naming the held policy.
+	if _, _, err := book.AdoptPolicy(ctx, HolderPerson); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), LegacyDefaultPolicyName) {
+		t.Fatalf("a second adoption: %v", err)
+	}
+	// A change composes against the sealed digest and carries the name on.
+	now, records, err := book.ApplyPolicyChange(ctx, changeOf(t, held, map[string]any{FieldWindow: "12"}))
+	if err != nil || len(records) != 1 {
+		t.Fatalf("change: %d records, %v", len(records), err)
+	}
+	if now.Name != LegacyDefaultPolicyName || now.Window != "12" {
+		t.Errorf("policy after = %+v", now)
+	}
+	if again, err := book.DisclosurePolicy(); err != nil || again.Name != LegacyDefaultPolicyName {
+		t.Errorf("policy in force = %q (%v)", again.Name, err)
+	}
+}

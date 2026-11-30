@@ -28,7 +28,14 @@ const (
 	// fields to change and the steps to run afterwards.
 	PolicyChangeProfile = "policy-change/v1"
 	// DefaultPolicyName is the shipped policy's name.
-	DefaultPolicyName = "Action State default v1"
+	DefaultPolicyName = "evidencebook default v1"
+	// LegacyDefaultPolicyName is the name the shipped policy had before
+	// DefaultPolicyName (evidencebook#1163). It is read-side only: a book
+	// that adopted the default under it keeps that sealed name, which is
+	// part of the policy's digest, and every later record that carries the
+	// policy forward (a change, a window rollover) repeats it unchanged.
+	// Nothing writes it into a new adoption.
+	LegacyDefaultPolicyName = "Action State default v1"
 	// RecordTypePolicy is the record type of a policy record: the policy
 	// adopted, or one field's change. It is the holder's own rules and is
 	// never served to anyone.
@@ -114,7 +121,7 @@ type DisclosurePolicy struct {
 	Never                 []string `json:"never"`
 }
 
-// DefaultDisclosurePolicy is "Action State default v1" for a holder kind:
+// DefaultDisclosurePolicy is "evidencebook default v1" for a holder kind:
 // Muse's person defaults, or Mesh's node defaults.
 func DefaultDisclosurePolicy(holder string) (DisclosurePolicy, error) {
 	p := DisclosurePolicy{Name: DefaultPolicyName, Holder: holder, StandardHistory: "on", Window: "3", Staple: "off", MoreThanStandard: "ask_me",
