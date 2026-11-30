@@ -543,6 +543,7 @@ dealprofile/xdealv1	func	Start	x-deal-v1	ported	ported
 dealprofile/xdealv1	func	StartFromBooks	x-deal-v1	ported	ported
 dealprofile/xdealv1	func	TermsLeg	x-deal-v1	ported	ported
 dealprofile/xdealv1	func	TrimBookEvidence	x-deal-v1	frozen #875	frozen #876
+dealprofile/xdealv1	func	ValidRail	x-deal-v1	not needed	not needed
 dealprofile/xdealv1	func	VerifyBook	x-deal-v1	ported	ported
 dealprofile/xdealv1	func	VerifyCounterpartyHalf	x-deal-v1	frozen #882	frozen #883
 dealprofile/xdealv1	func	VerifyFullCopy	x-deal-v1	frozen #875	frozen #876
