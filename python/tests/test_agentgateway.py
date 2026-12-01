@@ -10,7 +10,6 @@ leaves its planned capsule as the record.
 from __future__ import annotations
 
 import json
-import socket
 
 import grpc
 import pytest
@@ -25,12 +24,6 @@ from capsule_emit.adapters.agentgateway import (
     _make_server,
 )
 from capsule_emit.verification import verify_capsule
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 def _grpc_stubs(port: int):
@@ -88,12 +81,11 @@ def _tool(record: dict) -> str:
 
 def _start_server(tmp_path, **servicer_kw):
     ledger = tmp_path / "capsules.jsonl"
-    port = _free_port()
     servicer = CapsuleEmitServicer(
         operator="test-org", developer="test-agent@v1", ledger=str(ledger), anchor=False,
         **servicer_kw,
     )
-    srv = _make_server(servicer, port, workers=2)
+    srv, port = _make_server(servicer, 0, workers=2)
     srv.start()
     channel, req, resp = _grpc_stubs(port)
     return ledger, srv, channel, req, resp
@@ -376,15 +368,51 @@ def test_read_only_methods_seal_no_capsule(server_and_stubs, method):
     assert len(read_ledger(ledger)) == 0, f"method={method!r} must produce 0 capsules"
 
 
+def test_make_server_on_port_zero_returns_the_port_it_bound(tmp_path):
+    """Port 0 binds a kernel-chosen port at bind time; the caller gets that port (#510)."""
+    servicer = CapsuleEmitServicer(
+        operator="org", developer="dev@v1", ledger=str(tmp_path / "l.jsonl"), anchor=False,
+    )
+    srv, port = _make_server(servicer, 0, workers=2)
+    srv.start()
+    channel, req, _resp = _grpc_stubs(port)
+    try:
+        assert port > 0
+        r = req(ext_mcp_pb2.McpRequest(
+            method="tools/list", service_names=["b"], mcp_request=b"{}",
+        ))
+        assert r.HasField("pass")
+    finally:
+        channel.close()
+        srv.stop(grace=0)
+
+
+def test_make_server_raises_when_the_bind_reports_port_zero(tmp_path, monkeypatch):
+    """Older grpcio reports a failed bind as port 0; that must not pass as a server."""
+
+    class _Unbindable:
+        def add_generic_rpc_handlers(self, _handlers):
+            pass
+
+        def add_insecure_port(self, _address):
+            return 0
+
+    monkeypatch.setattr(grpc, "server", lambda *_a, **_kw: _Unbindable())
+    servicer = CapsuleEmitServicer(
+        operator="org", developer="dev@v1", ledger=str(tmp_path / "l.jsonl"), anchor=False,
+    )
+    with pytest.raises(RuntimeError, match=r"failed to bind the ExtMcp server to \[::\]:7"):
+        _make_server(servicer, 7, workers=1)
+
+
 def test_invalid_ledger_path_does_not_crash_server(tmp_path):
     """emit failure (bad ledger path) → server stays alive, returns Pass on both hooks."""
-    port = _free_port()
     servicer = CapsuleEmitServicer(
         operator="org", developer="dev@v1",
         ledger="/nonexistent/path/capsules.jsonl",
         anchor=False,
     )
-    srv = _make_server(servicer, port, workers=2)
+    srv, port = _make_server(servicer, 0, workers=2)
     srv.start()
     channel, req, resp = _grpc_stubs(port)
     try:

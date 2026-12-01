@@ -29,7 +29,6 @@ Run:
 from __future__ import annotations
 
 import json
-import socket
 import tempfile
 from pathlib import Path
 
@@ -48,12 +47,6 @@ def _tristate(result) -> str:
     if any(f.code == "producer_signature_unclaimed" for f in result.findings):
         return "UNSIGNED(warning)"
     return "VALID"
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 def _grpc_client(port: int):
@@ -112,8 +105,6 @@ def main():
 
     with tempfile.TemporaryDirectory() as tmp:
         ledger = Path(tmp) / "agentgateway-capsules"
-        port = _free_port()
-
         # ── Start in-process gRPC server ──────────────────────────────────────
         servicer = CapsuleEmitServicer(
             operator="acme-co",
@@ -121,7 +112,8 @@ def main():
             ledger=str(ledger),
             anchor=False,
         )
-        server = _make_server(servicer, port, workers=2)
+        # Port 0: the kernel picks a free port at bind time; connect to the one returned.
+        server, port = _make_server(servicer, 0, workers=2)
         server.start()
 
         channel, check_request, check_response = _grpc_client(port)

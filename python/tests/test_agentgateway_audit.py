@@ -21,7 +21,6 @@ a2f9b89 (2026-09-01):
 from __future__ import annotations
 
 import json
-import socket
 
 import grpc
 import pytest
@@ -342,20 +341,13 @@ def test_empty_env_uses_defaults():
 # ---------------------------------------------------------------------------
 
 
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 @pytest.fixture()
 def audit_server(tmp_path):
     ledger = tmp_path / "capsules.jsonl"
-    port = _free_port()
     servicer = CapsuleEmitServicer(
         operator="test-org", developer="test-agent@v1", ledger=str(ledger), anchor=False
     )
-    srv = _make_server(servicer, port, workers=2)
+    srv, port = _make_server(servicer, 0, workers=2)
     srv.start()
     ch = grpc.insecure_channel(f"localhost:{port}")
     req = ch.unary_unary(
@@ -487,12 +479,11 @@ def test_headers_on_the_wire_are_never_read_into_the_capsule(audit_server):
 def test_servicer_honours_a_custom_key_map_over_grpc(tmp_path):
     """Remapping to whatever names #3042 lands on is a constructor argument."""
     ledger = tmp_path / "l.jsonl"
-    port = _free_port()
     servicer = CapsuleEmitServicer(
         operator="o", developer="d@v1", ledger=str(ledger), anchor=False,
         audit_keys={"idjag_jti": "xaa.grant_id"},
     )
-    srv = _make_server(servicer, port, workers=2)
+    srv, port = _make_server(servicer, 0, workers=2)
     srv.start()
     ch = grpc.insecure_channel(f"localhost:{port}")
     try:

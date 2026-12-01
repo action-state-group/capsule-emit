@@ -144,9 +144,13 @@ node_home() {
 }
 
 # venv NAME VERSION: a fresh virtual environment, as each CI job starts with.
+# --managed-python makes uv use (or download) its own CPython build, like CI's
+# setup-python, never a system one: Apple's Command Line Tools Python 3.9 ships
+# an SQLite that keeps -wal and -shm files after the last connection closes,
+# which fails the ledger store tests on a tree CI passes (#508).
 venv() {
   local dir="$tmp/venv-$1"
-  uv venv -q --seed --python "$2" "$dir" >&2 || return 1
+  uv venv -q --seed --managed-python --python "$2" "$dir" >&2 || return 1
   "$dir/bin/python" -m pip install -q --upgrade pip >&2 || return 1
   echo "$dir"
 }
@@ -454,7 +458,7 @@ clean_room() {
   cd "$repo/python"
   "$py/bin/pip" install -q build && "$py/bin/python" -m build --outdir "$tmp/dist"
   "$py/bin/python" ../.github/scripts/check_python_package.py
-  uv venv -q --seed --python 3.12 "$room" > /dev/null
+  uv venv -q --seed --managed-python --python 3.12 "$room" > /dev/null
   "$room/bin/pip" install -q --upgrade pip
   "$room/bin/pip" install -q "$tmp"/dist/*.whl
   "$py/bin/python" - << 'PY' > "$tmp/extras.txt"
