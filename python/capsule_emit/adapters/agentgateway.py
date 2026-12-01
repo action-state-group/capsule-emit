@@ -441,7 +441,15 @@ class CapsuleEmitServicer:
         return _pass_response()
 
 
-def _make_server(servicer: CapsuleEmitServicer, port: int, workers: int) -> grpc.Server:
+def _make_server(
+    servicer: CapsuleEmitServicer, port: int, workers: int
+) -> tuple[grpc.Server, int]:
+    """Build the ExtMcp server bound to ``port`` and return it with the bound port.
+
+    Port 0 lets the kernel choose a free port at bind time; callers that need a
+    free port (tests, the demo) pass 0 and connect to the returned port, which
+    leaves no window between picking a port and binding it (#510).
+    """
     rpc_handlers = {
         "CheckRequest": grpc.unary_unary_rpc_method_handler(
             servicer.CheckRequest,
@@ -457,8 +465,10 @@ def _make_server(servicer: CapsuleEmitServicer, port: int, workers: int) -> grpc
     generic_handler = grpc.method_handlers_generic_handler(_SERVICE_NAME, rpc_handlers)
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=workers))
     server.add_generic_rpc_handlers((generic_handler,))
-    server.add_insecure_port(f"[::]:{port}")
-    return server
+    bound = server.add_insecure_port(f"[::]:{port}")
+    if not bound:  # older grpcio reports a failed bind as port 0 instead of raising
+        raise RuntimeError(f"failed to bind the ExtMcp server to [::]:{port}")
+    return server, bound
 
 
 def serve(
@@ -480,9 +490,9 @@ def serve(
         audit_keys=audit_keys,
         pending_ttl=pending_ttl,
     )
-    server = _make_server(servicer, port, workers)
+    server, bound = _make_server(servicer, port, workers)
     server.start()
-    _log.info("capsule-emit agentgateway ExtMcp server listening on port %d", port)
+    _log.info("capsule-emit agentgateway ExtMcp server listening on port %d", bound)
     return server
 
 

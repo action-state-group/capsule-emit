@@ -34,6 +34,7 @@ Covered:
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import warnings
 
@@ -142,7 +143,29 @@ ARGS = {"symbol": "ACME", "qty": "2"}
 
 
 def _run(coro):
-    return asyncio.get_event_loop_policy().new_event_loop().run_until_complete(coro)
+    # Close the loop: an unclosed one warns ResourceWarning whenever the garbage
+    # collector reaches it, which may be inside a later test's warning window.
+    loop = asyncio.get_event_loop_policy().new_event_loop()
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
+
+
+SEAL_FAILURE = "capsule-emit: OpenAI Agents listener failed to seal a capsule"
+
+
+def _seal_failures(caught) -> list:
+    """The listener's own seal-failure warnings among everything recorded.
+
+    ``catch_warnings(record=True)`` records every warning the process raises in
+    the window, including ResourceWarnings from objects other tests left behind
+    that the garbage collector happens to reach then (#509); count only ours.
+    """
+    return [
+        w for w in caught
+        if issubclass(w.category, RuntimeWarning) and str(w.message).startswith(SEAL_FAILURE)
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -441,8 +464,7 @@ def test_seal_failure_warns_and_never_raises(tmp_path, monkeypatch):
         warnings.simplefilter("always")
         assert core.open_call("t", {}, key="k1") is None
         assert core.close_call("t", output="x", key="k1") is None
-    assert len(caught) == 2
-    assert all(issubclass(w.category, RuntimeWarning) for w in caught)
+    assert len(_seal_failures(caught)) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -593,7 +615,7 @@ def test_processor_never_raises_on_a_broken_ledger(tmp_path, monkeypatch):
         warnings.simplefilter("always")
         p.on_span_start(span)
         p.on_span_end(span)
-    assert len(caught) == 2
+    assert len(_seal_failures(caught)) == 2
 
 
 def test_processor_writes_nothing_back_to_the_span(tmp_path):
@@ -713,11 +735,18 @@ def test_hooks_never_raise_on_a_broken_ledger(tmp_path, monkeypatch):
 
     monkeypatch.setattr(h.core, "emit_capsule", boom)
     ctx = FakeToolContext()
+    # A stray warning from elsewhere in the process, as in #509: an unclosed
+    # event loop that a garbage-collector pass reaches inside the window. The
+    # reference is held until the window is open so no earlier pass reaches it.
+    stray = asyncio.new_event_loop()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         _run(h.on_tool_start(ctx, None, FakeTool()))
+        del stray
+        gc.collect()
         _run(h.on_tool_end(ctx, None, FakeTool(), "x"))
-    assert len(caught) == 2
+    assert any(issubclass(w.category, ResourceWarning) for w in caught)
+    assert len(_seal_failures(caught)) == 2
 
 
 def test_hooks_write_nothing_back_to_the_context(tmp_path):
