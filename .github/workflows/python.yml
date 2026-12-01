@@ -96,6 +96,9 @@ jobs:
       - name: leak-lint tests
         run: python -m pytest -q ../.github/test_leak_lint.py
 
+      - name: hostname-lint tests
+        run: python -m pytest -q ../.github/test_hostname_lint.py
+
       - name: release helper tests
         run: python -m pytest -q ../.github/test_release.py
 

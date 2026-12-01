@@ -314,6 +314,7 @@ print(a.__file__, a.DEFAULT_SPEC_VERSION)"
   (cd "$repo" && "$py/bin/python" -m ruff check --config python/pyproject.toml python .github examples commitment-conformance-vectors test-vectors docs skills rust)
   db_exclusive python_pytest "$py"
   "$py/bin/python" -m pytest -q ../.github/test_leak_lint.py
+  "$py/bin/python" -m pytest -q ../.github/test_hostname_lint.py
   "$py/bin/python" -m pytest -q ../.github/test_release.py
 }
 
