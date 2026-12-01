@@ -23,6 +23,7 @@ Exit 0 = clean; 1 = stale reference(s) found (prints file:line).
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -35,10 +36,10 @@ SCAN_SUFFIXES = (
 
 
 def _tracked_files(root: Path) -> list[Path]:
-    out = subprocess.run(
-        ["git", "ls-files"], cwd=root, capture_output=True, text=True, check=True
-    )
-    return [root / p for p in out.stdout.splitlines() if p]
+    # -z: without it git quotes and escapes a name holding a non-ASCII character, a newline or a
+    # double quote (core.quotePath), and the quoted string names no file, so the file was skipped.
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True)
+    return [root / os.fsdecode(p) for p in out.stdout.split(b"\0") if p]
 
 
 def _load_allowlist(root: Path) -> set[str]:
