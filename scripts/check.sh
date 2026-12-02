@@ -425,12 +425,7 @@ rust_package() {
   cargo package --list -p capsule-emit
   cargo package --list -p capsule-emit-artifact
   cargo publish --locked --dry-run -p capsule-emit-artifact
-  # rust.yml DEPS_ON_CRATES_IO: the index cannot resolve a patched git dependency.
-  if grep -q '^\[patch\.crates-io\]' Cargo.toml; then
-    echo "skipping the capsule-emit publish dry run: rust/Cargo.toml patches a dependency to a git rev"
-  else
-    cargo publish --dry-run -p capsule-emit
-  fi
+  cargo publish --dry-run -p capsule-emit
 }
 
 # producer-interop.yml (main and nightly in CI). The vector generator rewrites

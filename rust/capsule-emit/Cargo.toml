@@ -1,6 +1,6 @@
 [package]
 name = "capsule-emit"
-version = "0.0.15"
+version = "0.0.16"
 edition = "2021"
 license = "Apache-2.0"
 description = "Seal, sign, chain and checkpoint Agent Action Capsule records: JCS capsule ids, COSE_Sign1 signed statements, a durable local ledger, and signed log checkpoints."
@@ -24,7 +24,7 @@ path = "src/bin/verify_capsule.rs"
 # `src/jcs.rs`). `cll` is the
 # checkpoint substrate.
 agent-action-capsule = "0.11.0"
-cll = { package = "checkpointed-local-log", version = "0.6.0" }
+cll = { package = "checkpointed-local-log", version = "0.6.2" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 coset = "0.4"
@@ -45,7 +45,7 @@ capsule-emit-artifact = { version = "0.0.4", path = "../capsule-emit-artifact" }
 
 [dev-dependencies]
 tempfile = "3"
-cll = { package = "checkpointed-local-log", version = "0.6.0", features = ["sqlite"] }
+cll = { package = "checkpointed-local-log", version = "0.6.2", features = ["sqlite"] }
 capsule-emit-artifact = { version = "0.0.4", path = "../capsule-emit-artifact", features = ["sqlite"] }
 # The Evidence Bundle producer, to check that a store-backed log is a CLL
 # backend it reads.

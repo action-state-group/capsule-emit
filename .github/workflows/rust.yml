@@ -35,11 +35,10 @@ defaults:
 env:
   RUST_TOOLCHAIN: "1.97.1"
   CARGO_TERM_COLOR: always
-  # capsule-emit-artifact 0.0.4 is on crates.io, so capsule-emit's publish
-  # dry run resolves it from the index. "false" while rust/Cargo.toml patches
-  # checkpointed-local-log to an unreleased git rev (its ScrapiClient): the
-  # index has no such version. Set it back to "true" when the patch goes.
-  DEPS_ON_CRATES_IO: "false"
+  # Every workspace dependency is published (capsule-emit-artifact 0.0.4 and
+  # checkpointed-local-log 0.6.2 are on crates.io), so capsule-emit's publish
+  # dry run resolves them from the index.
+  DEPS_ON_CRATES_IO: "true"
 
 jobs:
   test:

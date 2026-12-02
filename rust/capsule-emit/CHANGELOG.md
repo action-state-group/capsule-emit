@@ -7,9 +7,16 @@ this crate uses [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## Unreleased
 
+## 0.0.16
+
 ### Added
 
+- A witness-list entry `scrapi+https://host` or `scrapi+http://host` registers a checkpoint with a SCRAPI Transparency Service (`POST /entries`); every other entry still goes to a `/checkpoints` witness unchanged. The receipt binds to its checkpoint by SHA-256 of the checkpoint's COSE statement, not by the digest a `/checkpoints` receipt carries, so a SCRAPI receipt is kept in `witness-backfill.jsonl` and read back after a restart; `effective_witnesses_with_cose` is the form that takes the COSE. A store-backed log keys a SCRAPI entry's witness rows `scrapi:https://host`. Tested against a local SCRAPI stub only (capsule-emit#513, #514).
 - `substrate::CheckpointWitness` converts to and from `cll::checkpoint::WitnessRecord` (`From` both ways, member for member), for a store that builds the log's checkpoint record from `checkpoint::witness_from_row`; `CheckpointRecord`'s own conversions to and from the log record use it. No output changes (capsule-emit#487, Mesh-LLM/capsules-plugin#368 row B12).
+
+### Changed
+
+- Requires `checkpointed-local-log` 0.6.2 (was 0.6.0), which carries the `ScrapiClient`; the git pin the previous commits used is gone.
 
 ## 0.0.15
 
