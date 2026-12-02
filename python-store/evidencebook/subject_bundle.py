@@ -32,7 +32,7 @@ from . import _gostruct as _go
 from ._gofold import fold_key
 from ._cll import read_checkpoint
 from ._index import verify_key_range
-from ._limits import MAX_REPLY_BYTES, MAX_REPLY_DEPTH, MAX_REPLY_ITEMS, MAX_REPLY_RECEIPTS, json_depth_over
+from ._limits import MAX_BUNDLE_BYTES, MAX_BUNDLE_VALUES, MAX_REPLY_DEPTH, MAX_REPLY_ITEMS, MAX_REPLY_RECEIPTS, json_depth_over, json_values_over
 from .errors import InvalidError
 from .record import ADJUDICATION, EPISTEMIC_TYPES, FIELD_NAME, LINK_TYPES, RECORD_TYPE_INDEX_ROOT, Header, Record
 from .subject import (
@@ -285,10 +285,12 @@ def read_bundle(data: bytes) -> VerifiedBundle:
     verifier and read the evidence-layer content out of what verified (Go
     ``VerifyBundle``). It never trusts the producer's own verification
     member. Raises :class:`InvalidError` on a refusal."""
-    if len(data) > MAX_REPLY_BYTES:
-        raise InvalidError(f"limit: bundle bytes: {len(data)} over {MAX_REPLY_BYTES}")
+    if len(data) > MAX_BUNDLE_BYTES:
+        raise InvalidError(f"limit: bundle bytes: {len(data)} over {MAX_BUNDLE_BYTES}")
     if json_depth_over(data, MAX_REPLY_DEPTH):
         raise InvalidError(f"limit: bundle depth: over {MAX_REPLY_DEPTH}")
+    if json_values_over(data, MAX_BUNDLE_VALUES):
+        raise InvalidError(f"limit: bundle values: over {MAX_BUNDLE_VALUES}")
     try:
         tree = _decode_json(data)
     except ValueError as exc:

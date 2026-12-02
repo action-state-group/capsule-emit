@@ -52,6 +52,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from . import _decide
 from ._limits import (
+    MAX_BUNDLE_BYTES,
+    MAX_BUNDLE_VALUES,
     MAX_REPLY_BYTES,
     MAX_REPLY_DEPTH,
     MAX_REPLY_ITEMS,
@@ -134,6 +136,8 @@ __all__ = [
     "DEFAULT_MAX_REQUEST_BYTES",
     "DEFAULT_MAX_ANSWER_ITEMS",
     "MINIMUM_ABSENCE_WINDOW",
+    "MAX_BUNDLE_BYTES",
+    "MAX_BUNDLE_VALUES",
     "MAX_REPLY_BYTES",
     "MAX_REPLY_DEPTH",
     "MAX_REPLY_ITEMS",

@@ -303,3 +303,21 @@ def test_a_signed_utf16_artifact_nested_deep_fails_without_a_recursion_error(clo
     envelope["artifact_digest"] = hashlib.sha256(data).hexdigest()
     record = q.record_response(sent.record_id, eb.Message(resign(envelope, key("responder signer"))), keys_of(r))
     assert record.header.statement["outcome"] == eb.OUTCOME_ARTIFACT_FAILED
+
+
+def test_a_bundle_has_its_own_larger_limit():
+    """evidencebook#1224: a bundle is held to MAX_BUNDLE_BYTES, not a reply's MAX_REPLY_BYTES."""
+    from evidencebook.errors import InvalidError
+    from evidencebook.subject_bundle import read_bundle
+
+    assert eb.MAX_REPLY_BYTES == 8 << 20 and eb.MAX_BUNDLE_BYTES == 64 << 20
+    with pytest.raises(InvalidError, match="limit: bundle bytes"):
+        read_bundle(b" " * (eb.MAX_BUNDLE_BYTES + 1))
+    # between the two it passes the size check and fails on what it is
+    with pytest.raises(InvalidError) as err:
+        read_bundle(b" " * (eb.MAX_REPLY_BYTES + 1))
+    assert "limit: bundle bytes" not in str(err.value)
+    with pytest.raises(InvalidError, match="limit: bundle values"):
+        read_bundle(b"[" + b"0," * eb.MAX_BUNDLE_VALUES + b"0]")
+    with pytest.raises(InvalidError, match="limit: bundle values"):
+        read_bundle(b"[" + b"{}," * (eb.MAX_BUNDLE_VALUES // 2) + b"{}]")

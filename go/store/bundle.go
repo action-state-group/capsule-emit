@@ -789,14 +789,17 @@ func VerifyBundleAnswer(data []byte, keys ResponderKeys) (VerifiedBundle, error)
 // case-variant key is simply absent, exactly as the verifier sees it.
 //
 // The requester's limits apply before the bundle verifier runs: at most
-// MaxReplyBytes, MaxReplyDepth deep, MaxReplyItems records and
+// MaxBundleBytes, MaxBundleValues values, MaxReplyDepth deep, MaxReplyItems records and
 // MaxReplyReceipts witness receipts. Over one is an error naming it.
 func VerifyBundle(data []byte) (VerifiedBundle, error) {
-	if len(data) > MaxReplyBytes {
-		return VerifiedBundle{}, fmt.Errorf("%w: limit: bundle bytes: %d over %d", ErrInvalid, len(data), MaxReplyBytes)
+	if len(data) > MaxBundleBytes {
+		return VerifiedBundle{}, fmt.Errorf("%w: limit: bundle bytes: %d over %d", ErrInvalid, len(data), MaxBundleBytes)
 	}
 	if jsonDepthOver(data, MaxReplyDepth) {
 		return VerifiedBundle{}, fmt.Errorf("%w: limit: bundle depth: over %d", ErrInvalid, MaxReplyDepth)
+	}
+	if jsonValuesOver(data, MaxBundleValues) {
+		return VerifiedBundle{}, fmt.Errorf("%w: limit: bundle values: over %d", ErrInvalid, MaxBundleValues)
 	}
 	decoded, err := decodeJSON(data)
 	if err != nil {

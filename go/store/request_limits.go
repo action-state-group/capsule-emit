@@ -27,10 +27,26 @@ import (
 // received and failed, naming the limit, before any checkpoint signature,
 // proof or receipt is checked.
 const (
-	// MaxReplyBytes bounds a reply's octets, and an Evidence Bundle's. It
-	// is the most a record's originals may hold (capsule-emit's artifact
-	// record limit), so a larger reply could never be recorded anyway.
+	// MaxReplyBytes bounds a reply's octets. It is the most a record's
+	// originals may hold (capsule-emit's artifact record limit), so a larger
+	// reply could never be recorded anyway. An Evidence Bundle read from a
+	// file or a page has its own, larger MaxBundleBytes.
 	MaxReplyBytes = 8 << 20
+	// MaxBundleBytes bounds an Evidence Bundle's octets for VerifyBundle, the
+	// reader every bundle goes through (a report page, `report check`,
+	// `capsulectl-book disclose`). A bundle is not held to a record's 8 MiB:
+	// a report bundle is written into an offline page, not stored as one
+	// record, and the paths that do store a whole bundle in one record (a
+	// held_bundle, a case_bundle) keep MaxReplyBytes themselves.
+	MaxBundleBytes = 64 << 20
+	// MaxBundleValues bounds the values a bundle holds in all, counted as its
+	// arrays, objects and commas outside strings, checked by a scan before the
+	// bundle is decoded. A real bundle holds about 6,000 per MiB (200 EU cases,
+	// 37 MiB: 218,000); a hostile one of empty objects or of scalars holds
+	// 700,000 or more per MiB, which the decoder expands 30 to 90 times. The
+	// bound keeps a larger bundle's decoded tree no bigger than the 8 MiB
+	// limit allowed before MaxBundleBytes (under 1 GB).
+	MaxBundleValues = 5_000_000
 	// MaxReplyDepth bounds how deeply a JSON reply, its artifact or a bundle
 	// nests arrays and objects; the outermost value is depth 1. It is no
 	// looser than the agent-action-capsule decoder's own bound.
@@ -89,6 +105,34 @@ func jsonDepthOver(data []byte, limit int) bool {
 // read, so a test bounds the work a limit check does rather than its time
 // (evidencebook#1077). Nil in production, where it changes nothing.
 var depthScanned func(read int)
+
+// jsonValuesOver reports whether JSON text holds more values than limit,
+// counted as its arrays, objects and commas outside strings (each value after
+// the first of a container follows a comma), scanning the octets without
+// decoding them.
+func jsonValuesOver(data []byte, limit int) bool {
+	values, inString, escaped := 0, false, false
+	for _, c := range data {
+		switch {
+		case inString:
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+			}
+		case c == '"':
+			inString = true
+		case c == '[' || c == '{' || c == ',':
+			if values++; values > limit {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // jsonDepthScan is jsonDepthOver, also returning the octets it read.
 func jsonDepthScan(data []byte, limit int) (read int, over bool) {

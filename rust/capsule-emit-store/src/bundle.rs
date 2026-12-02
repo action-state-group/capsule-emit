@@ -33,8 +33,12 @@ const DISCLOSURE_MATCH: &str = "disclosure_match";
 /// The only field commitment algorithm (Go `CommitAlgNonce256`).
 const COMMIT_ALG_NONCE256: &str = "sha256-jcs-nonce256";
 
-/// The most bytes a bundle may hold (Go `MaxReplyBytes`).
-pub const MAX_BUNDLE_BYTES: usize = 8 << 20;
+/// The most bytes a bundle may hold (Go `MaxBundleBytes`).
+pub const MAX_BUNDLE_BYTES: usize = 64 << 20;
+/// The most values a bundle may hold in all, counted as its arrays, objects
+/// and commas outside strings (Go `MaxBundleValues`), checked before it is
+/// decoded.
+pub const MAX_BUNDLE_VALUES: usize = 5_000_000;
 /// The deepest a bundle may nest arrays and objects (Go `MaxReplyDepth`).
 pub const MAX_BUNDLE_DEPTH: usize = 32;
 /// The most witness receipts a bundle's checkpoint may carry (Go
@@ -159,6 +163,31 @@ fn depth_over(data: &[u8], limit: usize) -> bool {
             }
         } else if c == b']' || c == b'}' {
             depth = depth.saturating_sub(1);
+        }
+    }
+    false
+}
+
+/// Whether JSON text holds more values than `limit`, counted as arrays,
+/// objects and commas outside strings (Go `jsonValuesOver`).
+fn values_over(data: &[u8], limit: usize) -> bool {
+    let (mut values, mut in_string, mut escaped) = (0usize, false, false);
+    for &c in data {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if c == b'\\' {
+                escaped = true;
+            } else if c == b'"' {
+                in_string = false;
+            }
+        } else if c == b'"' {
+            in_string = true;
+        } else if c == b'[' || c == b'{' || c == b',' {
+            values += 1;
+            if values > limit {
+                return true;
+            }
         }
     }
     false
@@ -321,6 +350,9 @@ pub fn verify_bundle(data: &[u8]) -> Result<VerifiedBundle, BundleError> {
     }
     if depth_over(data, MAX_BUNDLE_DEPTH) {
         return invalid(format!("limit: bundle depth: over {MAX_BUNDLE_DEPTH}"));
+    }
+    if values_over(data, MAX_BUNDLE_VALUES) {
+        return invalid(format!("limit: bundle values: over {MAX_BUNDLE_VALUES}"));
     }
     // Go's decodeJSON (encoding/json v1) replaces invalid UTF-8 and lone
     // surrogates rather than refusing them.
@@ -794,6 +826,42 @@ fn validate_header(h: &Map<String, Value>) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// evidencebook#1224: a bundle has its own limit, larger than a reply's 8 MiB.
+    #[test]
+    fn a_bundle_is_held_to_its_own_limit() {
+        assert_eq!(MAX_BUNDLE_BYTES, 64 << 20);
+        let over = vec![b' '; MAX_BUNDLE_BYTES + 1];
+        assert!(verify_bundle(&over)
+            .unwrap_err()
+            .0
+            .contains("limit: bundle bytes"));
+        let between = vec![b' '; (8 << 20) + 1];
+        assert!(!verify_bundle(&between)
+            .unwrap_err()
+            .0
+            .contains("limit: bundle bytes"));
+    }
+
+    /// evidencebook#1224: a bundle of many scalars or empty objects is refused before it is decoded.
+    #[test]
+    fn a_wide_bundle_is_refused_before_it_is_decoded() {
+        let scalars = format!("[{}0]", "0,".repeat(MAX_BUNDLE_VALUES));
+        assert!(verify_bundle(scalars.as_bytes())
+            .unwrap_err()
+            .0
+            .contains("limit: bundle values"));
+        let objects = format!("[{}{{}}]", "{},".repeat(MAX_BUNDLE_VALUES / 2));
+        assert!(verify_bundle(objects.as_bytes())
+            .unwrap_err()
+            .0
+            .contains("limit: bundle values"));
+        // Brackets and commas inside a string, an escaped quote included, are not values.
+        assert!(!values_over(br#"["[,{,],,,,,,,,,,,"]"#, 3));
+        assert!(!values_over(br#"["a\",,,,,,,,,,b"]"#, 3));
+        assert!(!values_over(b"[0,0,0]", 3));
+        assert!(values_over(b"[0,0,0,0]", 3));
+    }
 
     #[test]
     fn strict_headers_as_go_reads_them() {

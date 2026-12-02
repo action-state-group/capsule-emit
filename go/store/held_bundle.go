@@ -44,6 +44,12 @@ func heldPeerBundle(peer VerifiedBundle) (VerifiedBundle, error) {
 	if len(peer.Bytes) == 0 {
 		return VerifiedBundle{}, fmt.Errorf("%w: a Close citing a peer Close holds the peer bundle in full, so the peer bundle needs its bytes (VerifyBundle keeps them)", ErrInvalid)
 	}
+	// The bundle is held as one record's payload, which the artifact store
+	// bounds at 8 MiB, so the larger bundle a reader verifies (MaxBundleBytes)
+	// cannot be held (evidencebook#1224).
+	if len(peer.Bytes) > MaxReplyBytes {
+		return VerifiedBundle{}, fmt.Errorf("%w: limit: held bundle bytes: %d over %d; a peer bundle is held whole in one record, so a larger one cannot be relied on", ErrInvalid, len(peer.Bytes), MaxReplyBytes)
+	}
 	derived, err := VerifyBundle(peer.Bytes)
 	if err != nil {
 		return VerifiedBundle{}, fmt.Errorf("%w: the peer bundle's bytes: %v", ErrInvalid, err)

@@ -21,9 +21,15 @@ from typing import Any
 
 from .errors import InvalidError
 
-#: A reply's octets, and an Evidence Bundle's: the most a record's originals
-#: may hold, so a larger reply could never be recorded anyway.
+#: A reply's octets: the most a record's originals may hold, so a larger
+#: reply could never be recorded anyway.
 MAX_REPLY_BYTES = 8 << 20
+#: An Evidence Bundle's octets for ``read_bundle`` (Go ``MaxBundleBytes``): a
+#: report bundle is written into an offline page, not stored as one record.
+MAX_BUNDLE_BYTES = 64 << 20
+#: The values a bundle may hold in all, counted as its arrays, objects and
+#: commas outside strings (Go ``MaxBundleValues``), checked before it is decoded.
+MAX_BUNDLE_VALUES = 5_000_000
 #: How deeply a JSON reply or its artifact nests arrays and objects; the
 #: outermost value is depth 1.
 MAX_REPLY_DEPTH = 32
@@ -60,6 +66,27 @@ def json_depth_over(data: bytes, limit: int) -> bool:
                 return True
         elif c in (0x5D, 0x7D):
             depth -= 1
+    return False
+
+
+def json_values_over(data: bytes, limit: int) -> bool:
+    """Whether JSON text holds more values than ``limit``, counted as arrays,
+    objects and commas outside strings, scanned without decoding it."""
+    values, in_string, escaped = 0, False, False
+    for c in data:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif c == 0x5C:
+                escaped = True
+            elif c == 0x22:
+                in_string = False
+        elif c == 0x22:
+            in_string = True
+        elif c in (0x5B, 0x7B, 0x2C):
+            values += 1
+            if values > limit:
+                return True
     return False
 
 

@@ -675,8 +675,10 @@ func TestBundleLimits(t *testing.T) {
 		data []byte
 		want string
 	}{
-		"bytes": {encode(func(m map[string]any) { m["x"] = strings.Repeat("a", MaxReplyBytes) }), "limit: bundle bytes"},
-		"depth": {append(bytes.Clone(prefix), []byte(strings.Repeat("[", MaxReplyDepth)+strings.Repeat("]", MaxReplyDepth)+`}`)...), "limit: bundle depth"},
+		"bytes":   {encode(func(m map[string]any) { m["x"] = strings.Repeat("a", MaxBundleBytes) }), "limit: bundle bytes"},
+		"values":  {append(append(bytes.Clone(prefix), []byte("["+strings.Repeat("0,", MaxBundleValues))...), []byte("0]}")...), "limit: bundle values"},
+		"objects": {append(append(bytes.Clone(prefix), []byte("["+strings.Repeat("{},", MaxBundleValues/2))...), []byte("{}]}")...), "limit: bundle values"},
+		"depth":   {append(bytes.Clone(prefix), []byte(strings.Repeat("[", MaxReplyDepth)+strings.Repeat("]", MaxReplyDepth)+`}`)...), "limit: bundle depth"},
 		"records": {encode(func(m map[string]any) {
 			many := make([]any, MaxReplyItems+1)
 			for i := range many {
@@ -748,5 +750,54 @@ func TestASubstitutedArtifactFailsOnItsDigestNotOnALimit(t *testing.T) {
 	}
 	if st := statementOf(t, recorded); st.Outcome != OutcomeArtifactFailed || !strings.Contains(st.Failure, "artifact_digest") || strings.Contains(st.Failure, "limit") {
 		t.Fatalf("recorded %+v", st)
+	}
+}
+
+// A bundle is held to MaxBundleBytes, not to a reply's MaxReplyBytes
+// (evidencebook#1224): one between the two verifies, and a reply of that
+// size is still refused.
+func TestABundleBetweenTheReplyLimitAndTheBundleLimitVerifies(t *testing.T) {
+	book := newFixture(t, "book-big", 1).open(t)
+	// A record's originals are held to 8 MiB by the artifact store, so the
+	// bundle grows by carrying many records, each under it.
+	var links []Link
+	for i := range 10 {
+		seen := mustAppend(t, book, observation(fmt.Sprintf("order-%d", i), fmt.Sprintf(`{"n":%d,"text":"%s"}`, i, strings.Repeat("a", 1<<20))))
+		links = append(links, Link{Type: Cites, Target: seen.RecordID})
+	}
+	root := mustAppend(t, book, Entry{RecordType: "claim", EpistemicType: ProducerClaim, SubjectRef: "order-big", Links: links})
+	bundle, err := book.Bundle(context.Background(), BundleRequest{Root: root.RecordID, Payloads: PayloadsAll})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bundle.JSON) <= MaxReplyBytes || len(bundle.JSON) > MaxBundleBytes {
+		t.Fatalf("the bundle is %d octets, want between %d and %d", len(bundle.JSON), MaxReplyBytes, MaxBundleBytes)
+	}
+	if _, err := VerifyBundle(bundle.JSON); err != nil {
+		t.Fatalf("a bundle of %d octets: %v", len(bundle.JSON), err)
+	}
+	if err := checkReplyOctets(Message{Octets: bundle.JSON, MediaType: MediaTypeJSON}); err == nil || !strings.Contains(err.Error(), "limit: reply bytes") {
+		t.Fatalf("a reply of the same size: got %v, want its bytes refused", err)
+	}
+}
+
+// jsonValuesOver counts arrays, objects and commas outside strings, so a
+// bundle of many scalars or empty objects is refused before it is decoded,
+// and a string full of brackets and commas is not counted (evidencebook#1224).
+func TestJSONValuesOverCountsSeparatorsOutsideStrings(t *testing.T) {
+	for name, tc := range map[string]struct {
+		data string
+		over bool
+	}{
+		"at the limit":     {"[0,0,0]", false},  // 1 array + 2 commas
+		"one over":         {"[0,0,0,0]", true}, // 1 array + 3 commas
+		"scalars":          {"[" + strings.Repeat("0,", 10) + "0]", true},
+		"objects":          {"[" + strings.Repeat("{},", 5) + "{}]", true},
+		"inside a string":  {`["[,{,],,,,,,,,,,,"]`, false},
+		"an escaped quote": {`["a\",,,,,,,,,,b"]`, false},
+	} {
+		if got := jsonValuesOver([]byte(tc.data), 3); got != tc.over {
+			t.Errorf("%s: over = %v, want %v", name, got, tc.over)
+		}
 	}
 }
