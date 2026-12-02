@@ -6,6 +6,11 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Added (rust): a `scrapi+http(s)://` witness entry registers checkpoints with a SCRAPI Transparency Service
+
+`capsule-emit` (Rust) now sends a checkpoint to a SCRAPI service (`POST /entries`) when a witness-list entry is `scrapi+https://host` or `scrapi+http://host`, the same selector the Python package takes; every other entry still goes to a `/checkpoints` witness unchanged. The receipt binds to its checkpoint by SHA-256 of the checkpoint's COSE statement (the leaf a SCRAPI service registers), not by the digest a `/checkpoints` receipt carries, so a SCRAPI receipt is kept in `witness-backfill.jsonl` and read back after a restart; `effective_witnesses_with_cose` is the form that takes the COSE. A store-backed log keys a SCRAPI entry's witness rows `scrapi:https://host`, because `+` is not a CLL identifier character. The crate builds against `checkpointed-local-log`'s `ScrapiClient` pinned by git SHA until that crate's next release. Tested against a local SCRAPI stub only; no real service is contacted.
+([#513](https://github.com/action-state-group/capsule-emit/issues/513))
+
 ### Fixed (examples): the listener demos render evidence again, and a workflow runs every example
 
 The agno, strands, llamaindex, litellm, openai-agents, adk and langchain (and LangGraph) demos called `capsule-emit evidence` with neither `--base-url` nor `--no-viewer-link`, which the command refuses, so each ended in `DEMO FAILED`; they now pass `--no-viewer-link`. `examples/nanda-tax-audit` seals its auditor's fines as decimal strings, since a JSON float in a digest-bearing field is refused. The new Examples workflow (on main, nightly and on dispatch) runs every demo and example test suite listed in `.github/scripts/examples.sh` in its own fresh install, and `scripts/check.sh` runs the same list.
