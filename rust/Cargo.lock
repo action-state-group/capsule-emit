@@ -138,7 +138,7 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
 name = "capsule-emit"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "agent-action-capsule",
  "anyhow",
@@ -196,8 +196,9 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "checkpointed-local-log"
-version = "0.6.1"
-source = "git+https://github.com/action-state-group/checkpointed-local-log?rev=48f64d9e1bb51cdca40d80d8c582fb81b1be16d8#48f64d9e1bb51cdca40d80d8c582fb81b1be16d8"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34accac69319e12a4362b63451244f13ccd7f196c765da60dc1716bd2e5741a2"
 dependencies = [
  "base64 0.22.1",
  "coset",
