@@ -38,6 +38,7 @@ pub use crate::substrate::{
     CheckpointWitness, InclusionProof, OpenReport, SubstrateError,
 };
 use cll::log::{Timestamp, WitnessReceiptState, WitnessState, MAX_REASON_BYTES, MAX_SCAN_LIMIT};
+use cll::scrapi::ScrapiClient;
 use cll::witness_delivery::{HttpWitnessClient, Receipt, SubmitError, Submitter};
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
@@ -120,22 +121,47 @@ fn read_witness_backfills_noting(checkpoints_path: &Path) -> (Vec<WitnessBackfil
     (backfills, ignored)
 }
 
-/// The `entry_hash` a receipt for `cp` carries: `sha256(bytes.fromhex(digest))`.
+/// The `entry_hash` a `/checkpoints` receipt for `cp` carries:
+/// `sha256(bytes.fromhex(digest))`.
 fn bound_entry_hash(cp: &CheckpointRecord) -> Option<String> {
     use sha2::{Digest, Sha256};
     let digest = hex::decode(cp.digest()).ok()?;
     Some(hex::encode(Sha256::digest(digest)))
 }
 
+/// The `entry_hash` a SCRAPI receipt carries: `sha256` of the checkpoint's
+/// COSE octets, which is the leaf entry the service registers.
+fn bound_scrapi_entry_hash(cose: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(cose))
+}
+
 /// `cp`'s own witnesses merged with the backfills bound to it (see
 /// [`WITNESS_BACKFILL_FILE`] for what "bound" checks and what it does not),
 /// one entry per witness URL: a backfill replaces an entry for the same URL,
 /// and a new URL is appended, in file order.
+///
+/// A receipt from a `scrapi+` entry (see [`scrapi_base`]) is bound by the
+/// COSE octets, which this form does not have: it is ignored here. Use
+/// [`effective_witnesses_with_cose`] where the checkpoint's COSE is held.
 pub fn effective_witnesses(
     cp: &CheckpointRecord,
     backfills: &[WitnessBackfill],
 ) -> Vec<CheckpointWitness> {
-    let (witnesses, ignored) = effective_witnesses_noting(cp, backfills);
+    effective_witnesses_with_cose(cp, None, backfills)
+}
+
+/// [`effective_witnesses`] for a checkpoint whose COSE-wire form `cose` is
+/// known: a receipt from a `scrapi+` entry binds when its `entry_hash` is
+/// `sha256(cose)`, every other receipt as in [`effective_witnesses`]. The
+/// entry's prefix, not the receipt, says which rule applies, since a stored
+/// receipt does not name its scheme.
+pub fn effective_witnesses_with_cose(
+    cp: &CheckpointRecord,
+    cose: Option<&[u8]>,
+    backfills: &[WitnessBackfill],
+) -> Vec<CheckpointWitness> {
+    let (witnesses, ignored) = effective_witnesses_noting_cose(cp, cose, backfills);
     for why in ignored {
         eprintln!("[checkpoint] {why}");
     }
@@ -144,8 +170,19 @@ pub fn effective_witnesses(
 
 /// [`effective_witnesses`], with one message per receipt recorded for `cp`
 /// but not bound to it.
+#[cfg(test)]
 fn effective_witnesses_noting(
     cp: &CheckpointRecord,
+    backfills: &[WitnessBackfill],
+) -> (Vec<CheckpointWitness>, Vec<String>) {
+    effective_witnesses_noting_cose(cp, None, backfills)
+}
+
+/// [`effective_witnesses_with_cose`], with one message per receipt recorded
+/// for `cp` but not bound to it.
+fn effective_witnesses_noting_cose(
+    cp: &CheckpointRecord,
+    cose: Option<&[u8]>,
     backfills: &[WitnessBackfill],
 ) -> (Vec<CheckpointWitness>, Vec<String>) {
     let mut witnesses = cp.witnesses.clone();
@@ -157,7 +194,12 @@ fn effective_witnesses_noting(
         .iter()
         .filter(|b| b.mmr_size == cp.mmr_size && b.root == cp.root)
     {
-        if b.witness.entry_hash != bound {
+        let expected = if scrapi_base(&b.witness.ts_url).is_some() {
+            cose.map(bound_scrapi_entry_hash)
+        } else {
+            Some(bound.clone())
+        };
+        if expected.as_deref() != Some(b.witness.entry_hash.as_str()) {
             ignored.push(format!(
                 "ignoring the receipt from {} recorded for checkpoint {}: its entry_hash is not \
                  bound to this checkpoint",
@@ -611,7 +653,11 @@ impl CheckpointState {
         // Receipts recorded after this checkpoint was written, merged only when
         // bound to it (see `WITNESS_BACKFILL_FILE`).
         if let Some(cp) = substrate.last_checkpoint().cloned() {
-            let merged = effective_witnesses(&cp, &read_witness_backfills(&checkpoints_path));
+            let merged = effective_witnesses_with_cose(
+                &cp,
+                substrate.last_checkpoint_cose(),
+                &read_witness_backfills(&checkpoints_path),
+            );
             if let Some(witnesses) = substrate.last_checkpoint_witnesses_mut() {
                 *witnesses = merged;
             }
@@ -664,7 +710,9 @@ impl CheckpointState {
     /// loading fails.
     ///
     /// **Witnesses.** Each URL in `cfg.witness_urls` is a CLL `witness_id`,
-    /// verbatim, so it must be a valid CLL identifier (`[A-Za-z0-9._:/-]`, at
+    /// verbatim (a `scrapi+http(s)://` entry, which names a SCRAPI service,
+    /// is keyed `scrapi:http(s)://` because `+` is not an identifier
+    /// character, and its receipts are filed under that key), so it must be a valid CLL identifier (`[A-Za-z0-9._:/-]`, at
     /// most 191 bytes); one that is not is refused, naming it. Every cut gets
     /// a witness row per URL in the commit that persists it, and the clock
     /// legs deliver the rows to each witness in chain order (see
@@ -673,9 +721,15 @@ impl CheckpointState {
     pub fn load_log(
         backend: Arc<dyn CheckpointLog>,
         log_id: impl Into<String>,
-        cfg: CheckpointCadenceConfig,
+        mut cfg: CheckpointCadenceConfig,
         signers: &[&dyn CheckpointSigner],
     ) -> Result<(Self, LoadReport), CheckpointStateError> {
+        // A `scrapi+` entry's rows are keyed `scrapi:`: `+` cannot key a row.
+        for url in &mut cfg.witness_urls {
+            if let Some(rest) = url.strip_prefix(SCRAPI_PREFIX) {
+                *url = format!("{SCRAPI_ROW_PREFIX}{rest}");
+            }
+        }
         for (i, url) in cfg.witness_urls.iter().enumerate() {
             // Two rows with one key would make every cut's commit fail.
             if cfg.witness_urls[..i].contains(url) {
@@ -1422,10 +1476,14 @@ fn receipt_for(row: &WitnessState, receipt: &Receipt) -> WitnessReceiptState {
     use sha2::{Digest, Sha256};
     let hash = &receipt.entry_hash;
     let size = row.checkpoint_size;
-    let bound = row_checkpoint(row).and_then(|cp| {
-        let digest = hex::decode(cp.to_checkpoint_record().digest()).ok()?;
-        Some(hex::encode(Sha256::digest(digest)))
-    });
+    let bound = if scrapi_base(&row.witness_id).is_some() {
+        Some(bound_scrapi_entry_hash(&row.checkpoint))
+    } else {
+        row_checkpoint(row).and_then(|cp| {
+            let digest = hex::decode(cp.to_checkpoint_record().digest()).ok()?;
+            Some(hex::encode(Sha256::digest(digest)))
+        })
+    };
     if bound.as_deref() != Some(hash.as_str()) {
         eprintln!(
             "[checkpoint] the receipt from {} for size {size} has an entry_hash not bound to \
@@ -1436,7 +1494,9 @@ fn receipt_for(row: &WitnessState, receipt: &Receipt) -> WitnessReceiptState {
     WitnessReceiptState {
         bytes: receipt.bytes.clone(),
         entry_hash: Some(hash.clone()),
-        entry_hash_scheme: Some(receipt.entry_hash_scheme.clone()),
+        // A SCRAPI receipt has no scheme (empty): a row holds none for it, not
+        // an empty one, which the store refuses.
+        entry_hash_scheme: Some(receipt.entry_hash_scheme.clone()).filter(|s| !s.is_empty()),
         leaf_index: Some(receipt.leaf_index),
         tree_size: Some(receipt.tree_size),
     }
@@ -1533,7 +1593,7 @@ impl Drop for WitnessDelivery {
 struct RowDelivery<'a> {
     backend: &'a dyn CheckpointLog,
     witness_id: &'a str,
-    client: HttpWitnessClient,
+    client: WitnessClient,
     cadence_seconds: u64,
     /// The latest checkpoint, which a 409 may name.
     latest: Option<&'a CheckpointRecord>,
@@ -1854,10 +1914,66 @@ impl CheckpointState {
     }
 }
 
+/// The witness-list prefix that names a SCRAPI Transparency Service rather
+/// than a `/checkpoints` witness: `scrapi+https://ts.example` registers
+/// checkpoints through SCRAPI `POST /entries` at `https://ts.example`.
+const SCRAPI_PREFIX: &str = "scrapi+";
+
+/// [`SCRAPI_PREFIX`] as a CLL witness row key: `+` is not a CLL identifier
+/// character, so the store path files a `scrapi+` entry's rows under this form.
+const SCRAPI_ROW_PREFIX: &str = "scrapi:";
+
+/// The base URL of the SCRAPI service `ts_url` names, or `None` for a
+/// `/checkpoints` witness. Only `scrapi+http://` and `scrapi+https://` select
+/// SCRAPI; any other entry, including one with a different `scrapi+` scheme,
+/// stays a `/checkpoints` witness and fails there as it always did.
+fn scrapi_base(ts_url: &str) -> Option<&str> {
+    let rest = ts_url
+        .strip_prefix(SCRAPI_PREFIX)
+        .or_else(|| ts_url.strip_prefix(SCRAPI_ROW_PREFIX))?;
+    (rest.starts_with("http://") || rest.starts_with("https://")).then_some(rest)
+}
+
 /// The client registering with the witness at `ts_url`: that URL, verbatim
-/// (no alias, no rewriting).
-fn client_for(ts_url: &str) -> Result<HttpWitnessClient, String> {
-    HttpWitnessClient::new(ts_url).map_err(|e| e.to_string())
+/// (no alias, no rewriting). A `scrapi+http(s)://` entry goes to the SCRAPI
+/// client with the prefix removed; its rows, receipts and backfills are still
+/// keyed by the entry as configured.
+fn client_for(ts_url: &str) -> Result<WitnessClient, String> {
+    match scrapi_base(ts_url) {
+        Some(base) => ScrapiClient::new(base)
+            .map(WitnessClient::Scrapi)
+            .map_err(|e| e.to_string()),
+        None => HttpWitnessClient::new(ts_url)
+            .map(WitnessClient::Http)
+            .map_err(|e| e.to_string()),
+    }
+}
+
+/// The client for one witness-list entry: a `/checkpoints` witness or a
+/// SCRAPI Transparency Service. Both are [`Submitter`]s.
+enum WitnessClient {
+    Http(HttpWitnessClient),
+    Scrapi(ScrapiClient),
+}
+
+impl WitnessClient {
+    /// The URL submissions are posted to.
+    #[cfg(test)]
+    fn endpoint(&self) -> &str {
+        match self {
+            Self::Http(c) => c.endpoint(),
+            Self::Scrapi(c) => c.endpoint(),
+        }
+    }
+}
+
+impl Submitter for WitnessClient {
+    fn submit(&self, checkpoint: &[u8]) -> Result<Receipt, SubmitError> {
+        match self {
+            Self::Http(c) => c.submit(checkpoint),
+            Self::Scrapi(c) => c.submit(checkpoint),
+        }
+    }
 }
 
 /// Attempt registration with each of `ts_urls`, appending any success onto
@@ -1995,7 +2111,7 @@ fn log_holds_checkpoint(checkpoints_path: &Path, size: u64, root: &str) -> bool 
 /// `(accepted_size, accepted_root)` and before `up_to_size`, in order,
 /// stopping at the first failure. Returns how many were sent.
 fn catch_up_witness(
-    client: &HttpWitnessClient,
+    client: &dyn Submitter,
     ts_url: &str,
     checkpoints_path: &Path,
     up_to_size: u64,
@@ -4760,5 +4876,392 @@ mod tests {
         let log: cll::checkpoint::WitnessRecord = stub.clone().into();
         assert!(log.is_stub);
         assert_eq!(crate::substrate::CheckpointWitness::from(log), stub);
+    }
+    // --- SCRAPI Transparency Service entries (`scrapi+http(s)://`) --------
+
+    /// RFC 9162 MTH of `entries`.
+    fn scrapi_tree_hash(entries: &[[u8; 32]]) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let node = |prefix: u8, parts: &[&[u8]]| -> [u8; 32] {
+            let mut h = Sha256::new();
+            h.update([prefix]);
+            parts.iter().for_each(|p| h.update(p));
+            h.finalize().into()
+        };
+        if entries.len() == 1 {
+            return node(0, &[&entries[0]]);
+        }
+        let k = 1usize << (usize::BITS - 1 - (entries.len() - 1).leading_zeros());
+        node(
+            1,
+            &[
+                &scrapi_tree_hash(&entries[..k]),
+                &scrapi_tree_hash(&entries[k..]),
+            ],
+        )
+    }
+
+    /// A SCRAPI receipt for `entry`, at index 2 of a three-entry tree,
+    /// signed with EdDSA under `key`.
+    fn scrapi_receipt(key: &ed25519_dalek::SigningKey, entry: [u8; 32]) -> Vec<u8> {
+        use coset::cbor::value::Value as Cbor;
+        let cbor = |v: Cbor| {
+            let mut out = Vec::new();
+            coset::cbor::ser::into_writer(&v, &mut out).unwrap();
+            out
+        };
+        // {1: -8 (EdDSA), 395: 1 (RFC9162_SHA256)}
+        let protected = [0xa2u8, 0x01, 0x27, 0x19, 0x01, 0x8b, 0x01];
+        let entries = [[0xa0u8; 32], [0xa1; 32], entry];
+        let proof = cbor(Cbor::Array(vec![
+            Cbor::Integer(3.into()),
+            Cbor::Integer(2.into()),
+            Cbor::Array(vec![Cbor::Bytes(scrapi_tree_hash(&entries[..2]).to_vec())]),
+        ]));
+        let sig_structure = cbor(Cbor::Array(vec![
+            Cbor::Text("Signature1".into()),
+            Cbor::Bytes(protected.to_vec()),
+            Cbor::Bytes(Vec::new()),
+            Cbor::Bytes(scrapi_tree_hash(&entries).to_vec()),
+        ]));
+        cbor(Cbor::Tag(
+            18,
+            Box::new(Cbor::Array(vec![
+                Cbor::Bytes(protected.to_vec()),
+                Cbor::Map(vec![(
+                    Cbor::Integer(396.into()),
+                    Cbor::Map(vec![(
+                        Cbor::Integer((-1).into()),
+                        Cbor::Array(vec![Cbor::Bytes(proof)]),
+                    )]),
+                )]),
+                Cbor::Null,
+                Cbor::Bytes(
+                    ed25519_dalek::Signer::sign(key, &sig_structure)
+                        .to_bytes()
+                        .to_vec(),
+                ),
+            ])),
+        ))
+    }
+
+    /// A local SCRAPI Transparency Service: `POST /entries` registers the
+    /// statement and answers 201 with a COSE receipt over SHA-256 of the
+    /// statement octets. No other host is ever contacted.
+    struct ScrapiStub {
+        /// `http://127.0.0.1:port`, the base URL.
+        url: String,
+        /// Every statement posted, in order.
+        statements: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+    }
+
+    impl ScrapiStub {
+        /// The witness-list entry that selects this service.
+        fn entry(&self) -> String {
+            format!("scrapi+{}", self.url)
+        }
+    }
+
+    fn scrapi_stub() -> ScrapiStub {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let statements = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = statements.clone();
+        let key = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let (head_end, len) = loop {
+                    let n = stream.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        break (0, 0);
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(at) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..at]).to_lowercase();
+                        let len: usize = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .map_or(0, |v| v.trim().parse().unwrap());
+                        if buf.len() >= at + 4 + len {
+                            break (at + 4, len);
+                        }
+                    }
+                };
+                if head_end == 0 {
+                    continue;
+                }
+                let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+                if !head.starts_with("POST /entries ") {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    continue;
+                }
+                let statement = buf[head_end..head_end + len].to_vec();
+                let entry: [u8; 32] = {
+                    use sha2::{Digest, Sha256};
+                    Sha256::digest(&statement).into()
+                };
+                seen.lock().unwrap().push(statement);
+                let receipt = scrapi_receipt(&key, entry);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 201 Created\r\nContent-Type: application/cose\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    receipt.len()
+                );
+                let _ = stream.write_all(&receipt);
+            }
+        });
+        ScrapiStub { url, statements }
+    }
+
+    fn sha256_hex(bytes: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        hex::encode(Sha256::digest(bytes))
+    }
+
+    #[test]
+    fn scrapi_entry_selects_the_scrapi_client_and_other_entries_do_not() {
+        let scrapi = client_for("scrapi+https://ts.example/base").unwrap();
+        assert!(matches!(scrapi, WitnessClient::Scrapi(_)));
+        assert_eq!(scrapi.endpoint(), "https://ts.example/base/entries");
+        let http = client_for("https://w.example").unwrap();
+        assert!(matches!(http, WitnessClient::Http(_)));
+        // Only scrapi+http(s) selects SCRAPI: another scheme behind the
+        // prefix is not stripped, and fails as a /checkpoints entry does.
+        assert!(client_for("scrapi+ftp://ts.example").is_err());
+        assert!(client_for("scrapi+").is_err());
+        assert!(client_for("SCRAPI+https://ts.example").is_err());
+        // A SCRAPI base URL the client refuses (a query) is an error too.
+        assert!(client_for("scrapi+https://ts.example/?q=1").is_err());
+    }
+
+    #[test]
+    fn a_scrapi_witness_registers_the_checkpoint_and_its_receipt_binds_to_the_cose() {
+        let stub = scrapi_stub();
+        let entry = stub.entry();
+        let dir = tempfile::tempdir().unwrap();
+        let (mut state, _) =
+            CheckpointState::load(dir.path(), "test-log", witnessed_cfg(&entry)).unwrap();
+        write_capsule(dir.path(), "one");
+        state.sync().unwrap();
+        let cp = state
+            .checkpoint_now(&signer(), &AnchorClient::new("http://127.0.0.1:1"), true)
+            .unwrap();
+
+        assert!(state.pending_witness_urls.is_empty());
+        // Sent the statement exactly as signed, once.
+        let cose = state.substrate.last_checkpoint_cose().unwrap().to_vec();
+        assert_eq!(*stub.statements.lock().unwrap(), vec![cose.clone()]);
+        // Filed under the entry as configured, the prefix included.
+        assert_eq!(cp.witnesses.len(), 1);
+        assert_eq!(cp.witnesses[0].ts_url, entry);
+        assert_eq!(cp.witnesses[0].entry_hash, sha256_hex(&cose));
+    }
+
+    #[test]
+    fn a_late_scrapi_receipt_is_backfilled_bound_by_the_cose_and_read_back_after_a_restart() {
+        let stub = scrapi_stub();
+        let entry = stub.entry();
+        let dir = tempfile::tempdir().unwrap();
+        let (mut state, _) =
+            CheckpointState::load(dir.path(), "test-log", witnessed_cfg(&entry)).unwrap();
+        write_capsule(dir.path(), "one");
+        state.sync().unwrap();
+        // Cut without registering, then register late: the receipt arrives
+        // after the checkpoint's line was written.
+        let cp = state
+            .checkpoint_now(&signer(), &AnchorClient::new("http://127.0.0.1:1"), false)
+            .unwrap();
+        assert!(cp.witnesses.is_empty());
+        state.pending_witness_urls = vec![entry.clone()];
+        assert!(state.retry_pending_witnesses(&AnchorClient::new("http://127.0.0.1:1")));
+        let cose = state.substrate.last_checkpoint_cose().unwrap().to_vec();
+        assert_eq!(*stub.statements.lock().unwrap(), vec![cose.clone()]);
+
+        let path = dir.path().join("checkpoints.jsonl");
+        let backfills = read_witness_backfills(&path);
+        assert_eq!(backfills.len(), 1);
+        assert_eq!(backfills[0].witness.ts_url, entry);
+        assert_eq!(backfills[0].witness.entry_hash, sha256_hex(&cose));
+        // Bound by the COSE, and only when the COSE is known.
+        let merged = effective_witnesses_with_cose(&cp, Some(&cose), &backfills);
+        assert_eq!(merged.len(), 1);
+        assert!(effective_witnesses(&cp, &backfills).is_empty());
+        let (_, ignored) = effective_witnesses_noting_cose(&cp, Some(&cose), &backfills);
+        assert!(ignored.is_empty(), "{ignored:?}");
+
+        // A restart reads it back.
+        drop(state);
+        let (reopened, _) =
+            CheckpointState::load(dir.path(), "test-log", witnessed_cfg(&entry)).unwrap();
+        let again = reopened.last_checkpoint().unwrap();
+        assert_eq!(again.witnesses.len(), 1);
+        assert_eq!(again.witnesses[0].ts_url, entry);
+    }
+
+    #[test]
+    fn a_scrapi_receipt_for_another_checkpoint_is_dropped_and_digest_binding_stays_for_checkpoints_witnesses(
+    ) {
+        let stub = scrapi_stub();
+        let dir = tempfile::tempdir().unwrap();
+        let (mut state, _) =
+            CheckpointState::load(dir.path(), "test-log", witnessed_cfg(&stub.entry())).unwrap();
+        write_capsule(dir.path(), "one");
+        state.sync().unwrap();
+        let cp = state
+            .checkpoint_now(&signer(), &AnchorClient::new("http://127.0.0.1:1"), true)
+            .unwrap();
+        let cose = state.substrate.last_checkpoint_cose().unwrap().to_vec();
+        let bare = CheckpointRecord {
+            witnesses: Vec::new(),
+            ..cp.clone()
+        };
+        let scrapi_backfill = |entry_hash: String| WitnessBackfill {
+            mmr_size: cp.mmr_size,
+            root: cp.root.clone(),
+            witness: CheckpointWitness {
+                entry_hash,
+                ..cp.witnesses[0].clone()
+            },
+        };
+        // The digest-style hash a /checkpoints witness would return does not
+        // bind a SCRAPI entry, and an unrelated hash neither.
+        let digest_style = bound_entry_hash(&bare).unwrap();
+        for wrong in [digest_style.clone(), "ab".repeat(32)] {
+            let (merged, ignored) =
+                effective_witnesses_noting_cose(&bare, Some(&cose), &[scrapi_backfill(wrong)]);
+            assert!(merged.is_empty());
+            assert_eq!(ignored.len(), 1);
+        }
+        // The same digest-style hash under a /checkpoints URL, which carries
+        // no scheme of its own, still binds: legacy backfills are unchanged.
+        let legacy = WitnessBackfill {
+            mmr_size: cp.mmr_size,
+            root: cp.root.clone(),
+            witness: CheckpointWitness {
+                ts_url: "https://w.example".into(),
+                entry_hash: digest_style,
+                ..cp.witnesses[0].clone()
+            },
+        };
+        let (merged, ignored) = effective_witnesses_noting_cose(&bare, Some(&cose), &[legacy]);
+        assert_eq!(merged.len(), 1);
+        assert!(ignored.is_empty());
+    }
+
+    #[test]
+    fn a_scrapi_and_a_checkpoints_witness_are_each_delivered_to() {
+        let scrapi = scrapi_stub();
+        let witness = continuity_witness(None);
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = CheckpointCadenceConfig {
+            cadence_entries: 100,
+            cadence_seconds: 300,
+            witness_urls: vec![scrapi.entry(), witness.url.clone()],
+            pad_bucket: 0,
+        };
+        let (mut state, _) = CheckpointState::load(dir.path(), "test-log", cfg).unwrap();
+        write_capsule(dir.path(), "one");
+        state.sync().unwrap();
+        let cp = state
+            .checkpoint_now(&signer(), &AnchorClient::new("http://127.0.0.1:1"), true)
+            .unwrap();
+        assert!(state.pending_witness_urls.is_empty());
+        assert_eq!(scrapi.statements.lock().unwrap().len(), 1);
+        assert_eq!(*witness.accepted.lock().unwrap(), vec![cp.mmr_size]);
+        let urls: Vec<&str> = cp.witnesses.iter().map(|w| w.ts_url.as_str()).collect();
+        assert_eq!(urls, vec![scrapi.entry().as_str(), witness.url.as_str()]);
+    }
+
+    #[test]
+    fn store_a_scrapi_witness_gets_its_rows_and_the_receipt_is_bound_by_the_cose() {
+        let stub = scrapi_stub();
+        // Rows are keyed `scrapi:`, since `+` cannot key a CLL witness row.
+        let entry = stub.entry().replacen("scrapi+", "scrapi:", 1);
+        let log = memory_log();
+        let mut state = load_store(log.clone(), &[&stub.entry()]);
+        append_entry(log.as_ref(), "one");
+        let a = state
+            .reconnect(&signer(), &anchor_unused())
+            .unwrap()
+            .unwrap();
+        assert_eq!(a.witnesses.len(), 1);
+        assert_eq!(a.witnesses[0].ts_url, entry);
+        let delivered = row(log.as_ref(), &entry, a.mmr_size);
+        let receipt = delivered.receipt.expect("the row holds the SCRAPI receipt");
+        assert_eq!(receipt.entry_hash_scheme, None);
+        assert_eq!(
+            receipt.entry_hash.as_deref(),
+            Some(sha256_hex(&delivered.checkpoint).as_str())
+        );
+        assert_eq!(
+            *stub.statements.lock().unwrap(),
+            vec![delivered.checkpoint.clone()]
+        );
+    }
+
+    #[test]
+    fn store_receipt_for_binds_a_scrapi_receipt_by_the_cose_and_a_checkpoints_one_by_the_digest() {
+        let cose = {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut state, _) =
+                CheckpointState::load(dir.path(), "test-log", witnessed_cfg("https://w.example"))
+                    .unwrap();
+            write_capsule(dir.path(), "one");
+            state.sync().unwrap();
+            state
+                .checkpoint_now(&signer(), &AnchorClient::new("http://127.0.0.1:1"), false)
+                .unwrap();
+            state.substrate.last_checkpoint_cose().unwrap().to_vec()
+        };
+        let decoded = cll::checkpoint::verify_checkpoint_cose_offline(&cose)
+            .decoded
+            .unwrap();
+        let digest_hash = {
+            use sha2::{Digest, Sha256};
+            hex::encode(Sha256::digest(
+                hex::decode(decoded.to_checkpoint_record().digest()).unwrap(),
+            ))
+        };
+        let row_for = |id: &str| WitnessState {
+            witness_id: id.into(),
+            checkpoint_size: decoded.mmr_size,
+            checkpoint: cose.clone(),
+            attempts: 0,
+            next_attempt_at: Timestamp::now(),
+            receipt: None,
+            permanent: false,
+            last_error: None,
+        };
+        let receipt = |entry_hash: &str, scheme: &str| Receipt {
+            bytes: b"stub".to_vec(),
+            entry_hash: entry_hash.into(),
+            entry_hash_scheme: scheme.into(),
+            leaf_index: 0,
+            tree_size: 1,
+        };
+        let warned = |id: &str, hash: &str, scheme: &str| {
+            // receipt_for keeps the receipt either way; it only warns on
+            // stderr, so bind is observed through the same helpers it uses.
+            let row = row_for(id);
+            let kept = receipt_for(&row, &receipt(hash, scheme));
+            assert_eq!(kept.entry_hash.as_deref(), Some(hash));
+            if scrapi_base(id).is_some() {
+                bound_scrapi_entry_hash(&row.checkpoint) != hash
+            } else {
+                digest_hash != hash
+            }
+        };
+        let scrapi_id = "scrapi+http://ts.example";
+        assert!(!warned(scrapi_id, &sha256_hex(&cose), ""));
+        assert!(warned(scrapi_id, &digest_hash, ""));
+        assert!(!warned("https://w.example", &digest_hash, "legacy"));
+        assert!(warned("https://w.example", &sha256_hex(&cose), "legacy"));
     }
 }

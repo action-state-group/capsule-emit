@@ -36,8 +36,10 @@ env:
   RUST_TOOLCHAIN: "1.97.1"
   CARGO_TERM_COLOR: always
   # capsule-emit-artifact 0.0.4 is on crates.io, so capsule-emit's publish
-  # dry run resolves it from the index.
-  DEPS_ON_CRATES_IO: "true"
+  # dry run resolves it from the index. "false" while rust/Cargo.toml patches
+  # checkpointed-local-log to an unreleased git rev (its ScrapiClient): the
+  # index has no such version. Set it back to "true" when the patch goes.
+  DEPS_ON_CRATES_IO: "false"
 
 jobs:
   test:
