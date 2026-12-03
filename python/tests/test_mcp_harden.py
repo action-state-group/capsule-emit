@@ -26,6 +26,7 @@ import warnings
 from unittest.mock import patch
 
 import pytest
+from _mcp_compat import fastmcp
 
 from capsule_emit import read_ledger
 from capsule_emit.adapters.mcp import MCPCapsuleEmitter
@@ -287,8 +288,7 @@ class TestFastMCPIntegration:
         @emitter.tool uses functools.wraps, inspect.signature follows __wrapped__
         and returns the original fn's parameter names and types — not (*args, **kwargs).
         """
-        pytest.importorskip("mcp", reason="mcp not installed")
-        from mcp.server.fastmcp import FastMCP
+        FastMCP, _ = fastmcp()
 
         emitter = _emitter(tmp_path)
         app = FastMCP("test-server")
@@ -305,8 +305,7 @@ class TestFastMCPIntegration:
 
     def test_sync_tool_capsule_emits_correct_digests(self, tmp_path):
         """Sync tool with @app.tool @emitter.tool emits a valid capsule."""
-        pytest.importorskip("mcp", reason="mcp not installed")
-        from mcp.server.fastmcp import FastMCP
+        FastMCP, _ = fastmcp()
 
         emitter = _emitter(tmp_path)
         app = FastMCP("test-server")
@@ -327,8 +326,7 @@ class TestFastMCPIntegration:
 
     def test_async_tool_works_end_to_end(self, tmp_path):
         """Async tool with @app.tool @emitter.tool emits a valid capsule."""
-        pytest.importorskip("mcp", reason="mcp not installed")
-        from mcp.server.fastmcp import FastMCP
+        FastMCP, _ = fastmcp()
 
         emitter = _emitter(tmp_path)
         app = FastMCP("test-server")
@@ -349,8 +347,7 @@ class TestFastMCPIntegration:
 
     def test_ledger_trail_three_calls(self, tmp_path):
         """Three calls produce three ledger rows (audit trail)."""
-        pytest.importorskip("mcp", reason="mcp not installed")
-        from mcp.server.fastmcp import FastMCP
+        FastMCP, _ = fastmcp()
 
         emitter = _emitter(tmp_path)
         app = FastMCP("test-server")

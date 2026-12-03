@@ -13,7 +13,7 @@
 # matrix together.
 set -euo pipefail
 
-entries=(litellm llamaindex openai-agents msft-agent-framework strands nemo-guardrails crewai langgraph)
+entries=(litellm llamaindex openai-agents msft-agent-framework strands nemo-guardrails crewai langgraph mcp mcp-1 adk)
 
 if [[ "${1:-}" == --list ]]; then
   printf '%s\n' "${entries[@]}"
@@ -68,6 +68,26 @@ case "$entry" in
     install=(".[dev,langchain]" langgraph)
     modules=(langchain_core langgraph.graph langgraph.prebuilt)
     tests=(tests/test_langchain_listener.py)
+    ;;
+  mcp | mcp-1)
+    # The Goose companion server and the FastMCP tests. The extra resolves the
+    # newest mcp (2.x); mcp-1 keeps the 1.x API (mcp.server.fastmcp) covered.
+    install=(".[dev,mcp]")
+    modules=(mcp.server.mcpserver)
+    if [[ $entry == mcp-1 ]]; then
+      install+=("mcp<2")
+      modules=(mcp.server.fastmcp)
+    fi
+    tests=(tests/test_goose.py tests/test_mcp_capture.py tests/test_mcp_harden.py
+      tests/test_mcp_toolset_digest.py tests/test_server_stdio_smoke.py
+      "tests/test_ledger_layout.py::test_the_mcp_read_tools_never_refuse_a_path")
+    ;;
+  adk)
+    # test_adk.py drives the adapter with stand-ins; this runs it next to the
+    # real google-adk, so an import clash with the SDK shows up here.
+    install=(".[dev,adk]")
+    modules=(google.adk)
+    tests=(tests/test_adk.py)
     ;;
   *)
     echo "unknown entry: $entry (see --list)" >&2

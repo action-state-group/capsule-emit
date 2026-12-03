@@ -15,7 +15,7 @@
 #                             controls against the live anchor (network GETs;
 #                             their offline tests run without --full too) and
 #                             the Python tests that need an optional SDK
-#                             (python.yml extras; installs eight SDKs).
+#                             (python.yml extras; one SDK per entry).
 #
 # It cannot run the leak lint and neutrality scan (their vocabulary is a
 # repository secret) or the Rust tests on Linux; CI runs those.

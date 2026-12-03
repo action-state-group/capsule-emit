@@ -57,11 +57,11 @@ Set AAC_ANCHOR_URL / AAC_VERIFY_URL to override the default endpoints.
 
 from __future__ import annotations
 
+import argparse
 import base64
 import hashlib
 import json
 import os
-import sys
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -75,6 +75,29 @@ from scitt_cose import verify_receipt
 from capsule_emit import read_ledger
 from capsule_emit.adapters.mcp import MCPCapsuleEmitter
 from capsule_emit.signing import verify_store_signed
+
+# Parsed before any demo step runs, so --help prints and exits with no
+# network call.
+_PARSER = argparse.ArgumentParser(
+    description=(
+        "Seal a three-capsule Goose tool-call chain (an order, a human "
+        "denial, an escalation), verify it offline and show that a "
+        "tampered capsule fails. By default it then anchors the chain live."
+    ),
+    epilog=(
+        "Live anchoring sends each capsule_id (a digest, never the payload) "
+        "to AAC_ANCHOR_URL (default https://anchor.agentactioncapsule.org) "
+        "and fetches inclusion proofs and the host's did.json from it. "
+        "CAPSULE_ANCHOR=false (or 0, no) also skips it. The demo turns checkpoint "
+        "witnessing off unless CAPSULE_WITNESS is already set."
+    ),
+)
+_PARSER.add_argument(
+    "--no-anchor",
+    action="store_true",
+    help="skip the live anchor and its permalinks",
+)
+_ARGS = _PARSER.parse_args()
 
 
 def _verify_against_ledger(ledger, capsule_id: str):
@@ -98,7 +121,7 @@ def _tristate(result) -> str:
 
 # The demo anchors live by default (CAPSULE_ANCHOR="true" here, unlike the
 # shipped extension's off-by-default in server.py) — --no-anchor still wins.
-_ANCHOR = "--no-anchor" not in sys.argv and os.environ.get(
+_ANCHOR = not _ARGS.no_anchor and os.environ.get(
     "CAPSULE_ANCHOR", "true"
 ).lower() not in ("0", "false", "no")
 

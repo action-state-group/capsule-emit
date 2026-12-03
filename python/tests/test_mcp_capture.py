@@ -25,7 +25,7 @@ import asyncio
 import platform
 import socket
 
-import pytest
+from _mcp_compat import fastmcp
 
 from capsule_emit import read_ledger
 from capsule_emit.adapters.mcp import MCPCapsuleEmitter
@@ -122,7 +122,7 @@ class _MockRequestContext:
 
 
 class _MockContext:
-    """Minimal stand-in for mcp.server.fastmcp.Context in direct-call tests."""
+    """Minimal stand-in for the mcp Context (fastmcp in 1.x, mcpserver in 2.x) in direct-call tests."""
     _request_context = _MockRequestContext()
 
     @property
@@ -141,8 +141,7 @@ class _MockContext:
 
 def test_mcp_context_provenance_request_id_captured(tmp_path):
     """When a tool has a Context param, request_id is captured in compute_attestation."""
-    pytest.importorskip("mcp", reason="mcp not installed")
-    from mcp.server.fastmcp import Context
+    _, Context = fastmcp()
 
     emitter = _emitter(tmp_path)
 
@@ -159,8 +158,7 @@ def test_mcp_context_provenance_request_id_captured(tmp_path):
 
 def test_mcp_context_provenance_client_info_captured(tmp_path):
     """clientInfo name and version are captured from session.client_params."""
-    pytest.importorskip("mcp", reason="mcp not installed")
-    from mcp.server.fastmcp import Context
+    _, Context = fastmcp()
 
     emitter = _emitter(tmp_path)
 
@@ -175,10 +173,42 @@ def test_mcp_context_provenance_client_info_captured(tmp_path):
     assert ca.get("mcp_client_version") == "1.0.0"
 
 
+def test_mcp_context_client_info_from_sdk_params(tmp_path):
+    """The client name and version are read from the installed SDK's own
+    InitializeRequestParams: clientInfo in mcp 1.x, client_info in 2.x."""
+    _, Context = fastmcp()
+    import mcp.types as mcp_types
+
+    params = mcp_types.InitializeRequestParams.model_validate({
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "sdk-client", "version": "2.5.0"},
+    })
+
+    class _Session:
+        client_params = params
+
+    class _Ctx(_MockContext):
+        @property
+        def session(self):
+            return _Session()
+
+    emitter = _emitter(tmp_path)
+
+    @emitter.tool("ctx_tool")
+    def fn(x: int, ctx: Context) -> int:
+        return x
+
+    fn(x=1, ctx=_Ctx())
+
+    ca = _ca(emitter)
+    assert ca.get("mcp_client_name") == "sdk-client"
+    assert ca.get("mcp_client_version") == "2.5.0"
+
+
 def test_mcp_context_param_excluded_from_input_digest(tmp_path):
     """The ctx param must not appear in tool_input — it is infrastructure, not input."""
-    pytest.importorskip("mcp", reason="mcp not installed")
-    from mcp.server.fastmcp import Context
+    _, Context = fastmcp()
 
     emitter_with_ctx = _emitter(tmp_path)
     ledger_no_ctx = tmp_path / "no_ctx.jsonl"
@@ -223,8 +253,7 @@ def test_mcp_no_context_param_no_provenance_no_error(tmp_path):
 
 def test_mcp_context_outside_request_degrades_gracefully(tmp_path):
     """Context raised outside a real request → no provenance, no crash."""
-    pytest.importorskip("mcp", reason="mcp not installed")
-    from mcp.server.fastmcp import Context
+    _, Context = fastmcp()
 
     emitter = _emitter(tmp_path)
 
