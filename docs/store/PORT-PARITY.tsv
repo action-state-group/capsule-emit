@@ -34,6 +34,7 @@ package	kind	symbol	feature	rust	python
 .	func	OpenOriginalsFile	originals-and-stores	frozen #640	frozen #639
 .	func	OpenSQLiteIndex	indexes	frozen #638	frozen #637
 .	func	OpenSQLiteShelf	shelf	ported	ported
+.	func	OpenStampHost	shelf	frozen #1085	frozen #1085
 .	func	OpenedFieldsAgree	reconcile-halves	frozen #644	frozen #643
 .	func	OpeningsFor	shelf	ported	ported
 .	func	ParsePolicyChange	disclosure-policy	frozen #633	frozen #632
@@ -188,8 +189,16 @@ package	kind	symbol	feature	rust	python
 .	type	HeldLock	shelf	ported	ported
 .	type	HeldProof	shelf	ported	ported
 .	type	HeldRecord	shelf	ported	ported
+.	type	HostChain	shelf	frozen #1085	frozen #1085
+.	type	HostChainCOSE	shelf	frozen #1085	frozen #1085
+.	type	HostChainFinding	shelf	frozen #1085	frozen #1085
+.	type	HostChainHead	shelf	frozen #1085	frozen #1085
+.	type	HostChainParent	shelf	frozen #1085	frozen #1085
 .	type	HostLog	originals-and-stores	ported	ported
 .	type	HostLogStores	originals-and-stores	ported	ported
+.	type	HostMemberProof	shelf	frozen #1085	frozen #1085
+.	type	HostRequest	shelf	frozen #1085	frozen #1085
+.	type	HostTickResult	shelf	frozen #1085	frozen #1085
 .	type	InclusionEvidence	substrates	ported	ported
 .	type	IndexRoot	indexes	ported	frozen #637
 .	type	IntervalEvidence	substrates	frozen #650	frozen #649
@@ -274,6 +283,8 @@ package	kind	symbol	feature	rust	python
 .	type	SortedMerkleIndex	indexes	frozen #638	ported
 .	type	StampBatch	shelf	ported	ported
 .	type	StampEntry	shelf	ported	ported
+.	type	StampHost	shelf	frozen #1085	frozen #1085
+.	type	StampHostConfig	shelf	frozen #1085	frozen #1085
 .	type	StampProof	shelf	ported	ported
 .	type	StampStatusProvider	shelf	ported	frozen #645
 .	type	StandardHistoryAnchor	root-misc	ported	ported
