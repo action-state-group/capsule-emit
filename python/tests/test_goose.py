@@ -435,11 +435,32 @@ def test_capsule_anchor_env_on_values(monkeypatch, _server_reload, value):
     assert mod._ANCHOR is True
 
 
-def test_capsule_anchor_true_reaches_anchor_call(tmp_path, monkeypatch, _server_reload):
+@pytest.fixture
+def _anchor_ready_env(monkeypatch):
+    """Everything core needs besides the on/off switch to call the anchor.
+
+    core anchors only when the switch is on, the witness kill switch is not
+    off and an anchor endpoint is named (core._emit_capsule). The endpoint is
+    a placeholder: async_anchor is replaced in each test, so nothing dials
+    out. The witness runs as the in-process stub, which never dials out
+    either; CAPSULE_ENV and CAPSULE_WITNESS_URL are cleared so a developer's
+    shell cannot change the outcome.
+    """
+    monkeypatch.setenv("AAC_ANCHOR_URL", "http://anchor.invalid")
+    monkeypatch.setenv("CAPSULE_WITNESS", "stub")
+    monkeypatch.delenv("CAPSULE_WITNESS_URL", raising=False)
+    monkeypatch.delenv("CAPSULE_ENV", raising=False)
+
+
+def test_capsule_anchor_true_reaches_anchor_call(
+    tmp_path, monkeypatch, _server_reload, _anchor_ready_env
+):
     """CAPSULE_ANCHOR=true → capsule_record's seal() call invokes the anchor call.
 
-    Patches capsule_emit.core.async_anchor so no real network request is
-    made; only whether it was invoked is asserted.
+    The server passes anchor=True explicitly, so core uses it ahead of its own
+    CAPSULE_ANCHOR reading (which needs "legacy-on"). Patches
+    capsule_emit.core.async_anchor so no real network request is made; only
+    whether it was invoked is asserted.
     """
     calls: list = []
 
@@ -463,15 +484,25 @@ def test_capsule_anchor_true_reaches_anchor_call(tmp_path, monkeypatch, _server_
     )
     assert "sealed capsule_id=" in reply
     assert len(calls) == 1
+    (args, kwargs) = calls[0]
+    assert args == (reply.split("sealed capsule_id=", 1)[1],)
+    assert kwargs == {"ts_url": "http://anchor.invalid"}
 
 
-def test_capsule_anchor_false_skips_anchor_call(tmp_path, monkeypatch, _server_reload):
-    """CAPSULE_ANCHOR=false (or unset) → the anchor call is never invoked."""
+@pytest.mark.parametrize("value", [None, "false"])
+def test_capsule_anchor_false_skips_anchor_call(
+    tmp_path, monkeypatch, _server_reload, _anchor_ready_env, value
+):
+    """CAPSULE_ANCHOR=false or unset → the anchor call is never invoked,
+    even with an endpoint named and the witness on."""
     calls: list = []
     monkeypatch.setattr(
         "capsule_emit.core.async_anchor", lambda *a, **kw: calls.append((a, kw))
     )
-    monkeypatch.delenv("CAPSULE_ANCHOR", raising=False)
+    if value is None:
+        monkeypatch.delenv("CAPSULE_ANCHOR", raising=False)
+    else:
+        monkeypatch.setenv("CAPSULE_ANCHOR", value)
     mod = _server_reload()
 
     reply = mod.capsule_record(

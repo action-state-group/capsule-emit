@@ -275,5 +275,13 @@ def test_shell_registers_on_real_bus(tmp_path):
         future.result(timeout=10)
     assert listener.core.last is not None
     assert listener.core.last.capsule["effect"]["status"] == "planned"
-    # replay guard wired to the real module-level probe
-    assert listener.core._replay_check is not None
+    # The replay guard is wired exactly when this crewai has a replay probe.
+    # Older releases in the supported range (crewai 1.6.1, which the resolver
+    # picks beside openai-agents) have none, and the listener leaves it unset.
+    from capsule_emit.adapters import crewai_listener
+
+    probe = crewai_listener._is_replaying or getattr(crewai_event_bus, "is_replaying", None)
+    if callable(probe):
+        assert listener.core._replay_check is probe
+    else:
+        assert listener.core._replay_check is None

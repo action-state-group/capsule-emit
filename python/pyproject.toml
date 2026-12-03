@@ -55,7 +55,8 @@ dev = ["pytest>=7.0", "pydantic>=2", "ruff>=0.4,<0.16", "grpcio>=1.60", "protobu
 mysql = ["PyMySQL>=1.1"]
 langchain = ["langchain-core>=0.1"]
 crewai = ["crewai>=0.40"]
-mcp = ["mcp>=1.0"]
+# Tested on mcp 1.x and 2.x (python_extras_tests.sh, entries mcp-1 and mcp).
+mcp = ["mcp>=1.0,<3"]
 agentgateway = ["grpcio>=1.60", "protobuf>=5.0"]
 hermes = []
 adk = ["google-adk>=2.0"]

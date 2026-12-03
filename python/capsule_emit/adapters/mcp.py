@@ -208,7 +208,8 @@ def _extract_mcp_context(ctx: Any) -> dict[str, Any]:
         if session is not None:
             cp = getattr(session, "client_params", None)
             if cp is not None:
-                ci = getattr(cp, "clientInfo", None)
+                # mcp 2.x names the field client_info; 1.x clientInfo.
+                ci = getattr(cp, "client_info", None) or getattr(cp, "clientInfo", None)
                 if ci is not None:
                     name = getattr(ci, "name", None)
                     version = getattr(ci, "version", None)

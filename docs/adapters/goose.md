@@ -144,10 +144,8 @@ alongside MCP and AGENTS.md).
 hardened `MCPCapsuleEmitter` you already know is the foundation of this extension.
 No new glue is needed.
 
-There are two integration patterns. They compose once
-[capsule-emit#184](https://github.com/action-state-group/capsule-emit/issues/184)
-ports the companion server to mcp 2.x; until then Pattern B needs its own
-environment (uvx/pipx, pinned below).
+There are two integration patterns, and they compose: both run in one
+environment, on mcp 1.x or 2.x.
 
 ---
 
@@ -232,19 +230,18 @@ Tools exposed:
 | `capsule_verify(capsule_id, ledger)` | Verify a capsule by ID or prefix |
 | `capsule_ledger(ledger, limit)` | Summarise the ledger (most-recent rows) |
 
-Or with uvx, pinned the same way:
+Or with uvx:
 
 ```yaml
 extensions:
   capsule_emit:
     type: stdio
     cmd: uvx
-    args: ["--from", "capsule-emit[mcp]", "--with", "mcp<2", "capsule-emit-server"]
+    args: ["--from", "capsule-emit[mcp]", "capsule-emit-server"]
 ```
 
-Requires: `pip install "capsule-emit[mcp]" "mcp<2"` — the companion server still
-imports the mcp 1.x `FastMCP`; the port to mcp 2.x's `MCPServer` is tracked in
-[capsule-emit#184](https://github.com/action-state-group/capsule-emit/issues/184).
+Requires: `pip install "capsule-emit[mcp]"`. The companion server runs on
+mcp 1.x (`FastMCP`) and 2.x (`MCPServer`).
 
 ---
 

@@ -6,6 +6,11 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Fixed (python): the MCP and Goose tests pass on mcp 1.x and 2.x and run in CI
+
+The FastMCP tests imported `mcp.server.fastmcp`, which mcp 2.x renamed to `mcp.server.mcpserver`, so 10 of them failed on a fresh `capsule-emit[mcp]` install; they now import either, as the server already did. On mcp 2.x, `MCPCapsuleEmitter` dropped the client's name and version from a tool's `Context`, because 2.x names the field `client_info`; it now reads either. The `mcp` extra is now `mcp>=1.0,<3`, the range the tests run on. The Goose `CAPSULE_ANCHOR=true` test now names an anchor endpoint, which core needs before it anchors. The extras CI job (main, nightly, dispatch) gains `mcp`, `mcp-1` and `adk` entries, so these tests no longer skip there. `examples/goose-capsule/demo.py --help` prints usage and exits; before, it ran the demo, which anchors live by default. `docs/adapters/goose.md` no longer pins mcp below 2.
+([#531](https://github.com/action-state-group/capsule-emit/issues/531), [#365](https://github.com/action-state-group/capsule-emit/issues/365))
+
 ### Added (rust): a `scrapi+http(s)://` witness entry registers checkpoints with a SCRAPI Transparency Service
 
 `capsule-emit` (Rust) now sends a checkpoint to a SCRAPI service (`POST /entries`) when a witness-list entry is `scrapi+https://host` or `scrapi+http://host`, the same selector the Python package takes; every other entry still goes to a `/checkpoints` witness unchanged. The receipt binds to its checkpoint by SHA-256 of the checkpoint's COSE statement (the leaf a SCRAPI service registers), not by the digest a `/checkpoints` receipt carries, so a SCRAPI receipt is kept in `witness-backfill.jsonl` and read back after a restart; `effective_witnesses_with_cose` is the form that takes the COSE. A store-backed log keys a SCRAPI entry's witness rows `scrapi:https://host`, because `+` is not a CLL identifier character. The Rust crate (0.0.16) requires `checkpointed-local-log` 0.6.2, which carries the `ScrapiClient` it uses. Tested against a local SCRAPI stub only; no real service is contacted.

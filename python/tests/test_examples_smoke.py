@@ -57,6 +57,55 @@ def test_goose_capsule_demo_offline():
     )
 
 
+# Runs a script with every outbound connection and DNS lookup refused, and
+# each attempt reported on stderr. argv[1] is the script, the rest its args.
+_NO_NETWORK = """
+import runpy, socket, sys
+
+def _refuse(*args, **kwargs):
+    print("NETWORK ATTEMPT", args[:2], file=sys.stderr)
+    raise OSError("network blocked by test")
+
+socket.socket.connect = _refuse
+socket.socket.connect_ex = _refuse
+socket.create_connection = _refuse
+socket.getaddrinfo = _refuse
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def test_goose_capsule_demo_help_is_offline():
+    """demo.py --help prints usage and exits 0 without running the demo,
+    whose default is a live anchor (capsule-emit#531)."""
+    script = EXAMPLES / "goose-capsule" / "demo.py"
+    result = subprocess.run(
+        [sys.executable, "-c", _NO_NETWORK, str(script), "--help"],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    assert result.stdout.startswith("usage: demo.py"), result.stdout
+    assert "--no-anchor" in result.stdout
+    assert "NETWORK ATTEMPT" not in result.stderr, result.stderr
+    assert "Ledger:" not in result.stdout, "--help ran the demo"
+
+
+def test_no_network_wrapper_reports_attempts(tmp_path):
+    """The wrapper above does catch a connection, so the --help test's
+    NETWORK ATTEMPT check can fail."""
+    probe = tmp_path / "probe.py"
+    probe.write_text(
+        "import urllib.request\n"
+        "urllib.request.urlopen('https://example.invalid/', timeout=5)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", _NO_NETWORK, str(probe)],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode != 0
+    assert "NETWORK ATTEMPT" in result.stderr, result.stderr
+
+
 def test_wicket_demo():
     """wicket/demo.py must exit 0 (no float in digest-bearing fields)."""
     result = _run(EXAMPLES / "wicket" / "demo.py")

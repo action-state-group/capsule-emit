@@ -145,7 +145,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        entry: [litellm, llamaindex, openai-agents, msft-agent-framework, strands, nemo-guardrails, crewai, langgraph]
+        entry: [litellm, llamaindex, openai-agents, msft-agent-framework, strands, nemo-guardrails, crewai, langgraph, mcp, mcp-1, adk]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
