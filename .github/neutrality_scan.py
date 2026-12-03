@@ -295,6 +295,8 @@ def scan(
 #: scanner over the scan root. It must be exactly this, so a pull request's own
 #: copy (``pr/...``) never receives the term list.
 SCAN_RUN_LINE = 'run: python base/.github/neutrality_scan.py "$SCAN_ROOT"'
+#: The self-test step's line, the only other line allowed to name this scanner.
+SELF_TEST_RUN_LINE = "run: python base/.github/neutrality_scan.py --self-test"
 
 
 def _indent(line: str) -> int:
@@ -349,23 +351,26 @@ def _check_workflow_reveal_pin(workflow: Path) -> list[str]:
     step_indent = _indent(lines[step_idx])
     step_end = next((j for j in range(step_idx + 1, len(lines)) if code(j)
                      and _indent(lines[j]) <= step_indent), len(lines))
-    # Every non-comment line that names this scanner, other than its
-    # self-test, counts as a scan, wherever it sits (a block `run: |` script
-    # included). There must be exactly one, it must be exactly SCAN_RUN_LINE,
-    # and it must sit in the same step as the pin.
+    def bare(j: int) -> str:
+        s = lines[j].strip()
+        return s[2:].lstrip() if s.startswith("- ") else s
+
+    # Every non-comment line that names this scanner, other than the exact
+    # self-test line, counts as a scan, wherever it sits (a block `run: |`
+    # script included). There must be exactly one, it must be exactly
+    # SCAN_RUN_LINE, and it must be the pinned step's own `run:` key, at the
+    # same indent as its `env:`, not text inside a block script.
     scan_runs = [j for j in range(len(lines)) if code(j)
                  and "neutrality_scan.py" in lines[j]
-                 and "--self-test" not in lines[j]]
+                 and bare(j) != SELF_TEST_RUN_LINE]
     if len(scan_runs) != 1:
         return [(f"workflow-pin check: expected exactly one line that runs the "
                  f"scan, found {len(scan_runs)}")]
-    run_line = lines[scan_runs[0]].strip()
-    if run_line.startswith("- "):
-        run_line = run_line[2:].lstrip()
-    if run_line != SCAN_RUN_LINE:
+    scan_idx = scan_runs[0]
+    if bare(scan_idx) != SCAN_RUN_LINE:
         return [(f"workflow-pin check: the scan must be exactly {SCAN_RUN_LINE!r}, "
-                 f"found {run_line!r}")]
-    if not step_idx <= scan_runs[0] < step_end:
+                 f"found {bare(scan_idx)!r}")]
+    if not (step_idx < scan_idx < step_end and _indent(lines[scan_idx]) == env_indent):
         return [("workflow-pin check: NEUTRALITY_REVEAL is not in the env: of the "
                  "step that runs the scan")]
     return []
@@ -592,7 +597,7 @@ def _run_self_tests() -> None:
     scan_run = SCAN_RUN_LINE[len("run: "):]
     self_test = (
         "      - name: Neutrality scanner self-test\n"
-        "        run: python base/.github/neutrality_scan.py --self-test\n"
+        f"        {SELF_TEST_RUN_LINE}\n"
     )
     pin = '          NEUTRALITY_REVEAL: "false"\n'
     good = (
@@ -641,6 +646,13 @@ def _run_self_tests() -> None:
          good.replace("python base/", "python pr/"), False),
         ("an unpinned block-script scan beside the pinned one",
          good + f"      - name: Extra\n        run: |\n          {scan_run}\n", False),
+        ("an extra block scan whose line ends in a self-test comment",
+         good + f"      - name: Extra\n        run: |\n          {scan_run}  # --self-test\n",
+         False),
+        ("the scan line only printed inside the pinned step's block script",
+         good.replace(f"        run: {scan_run}\n",
+                      f"        run: |\n          cat <<'X'\n          run: {scan_run}\n"
+                      "          X\n"), False),
         ("a comment after env:", good.replace("        env:\n", "        env:  # x\n"),
          False),
     ):
