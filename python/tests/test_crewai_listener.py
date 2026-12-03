@@ -278,9 +278,12 @@ def test_shell_registers_on_real_bus(tmp_path):
     # The replay guard is wired exactly when this crewai has a replay probe.
     # Older releases in the supported range (crewai 1.6.1, which the resolver
     # picks beside openai-agents) have none, and the listener leaves it unset.
-    from capsule_emit.adapters import crewai_listener
-
-    probe = crewai_listener._is_replaying or getattr(crewai_event_bus, "is_replaying", None)
+    # Read from crewai itself, not the adapter, so a broken import in the
+    # adapter fails here rather than matching.
+    try:
+        from crewai.events.event_bus import is_replaying as probe
+    except ImportError:
+        probe = getattr(crewai_event_bus, "is_replaying", None)
     if callable(probe):
         assert listener.core._replay_check is probe
     else:

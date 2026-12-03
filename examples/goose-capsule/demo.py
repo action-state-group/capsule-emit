@@ -94,7 +94,7 @@ _PARSER = argparse.ArgumentParser(
 _PARSER.add_argument(
     "--no-anchor",
     action="store_true",
-    help="skip the live anchor: seal and verify locally only",
+    help="skip the live anchor and its permalinks",
 )
 _ARGS = _PARSER.parse_args()
 
