@@ -49,15 +49,16 @@
 # scanner also refuses the opt-in whenever GITHUB_ACTIONS is true, since a pull
 # request runs its own copy of this file but the base commit's scanner. To see
 # what matched, a maintainer reproduces the run locally with the term list
-# supplied locally (never set the opt-in in a workflow), using the same layout
-# as CI so a pull request's own scanner never sees the list: in an empty
-# directory, check out the trusted scanner commit into ./base (for a pull
+# supplied locally (never set the opt-in in a workflow): export
+# NEUTRALITY_TERMS from a protected local source, never typed on the command
+# line where shell history keeps it. Use the same layout as CI so a pull
+# request's own scanner never sees the list: in an empty directory, check out the trusted scanner commit into ./base (for a pull
 # request its base commit; for a push or manual run the commit that triggered
 # it) and, for a pull request only, the PR head into ./pr as a separate scan
 # target that nothing executes; then run, with ROOT=pr for a pull request and
 # ROOT=base otherwise:
 #
-#   NEUTRALITY_REVEAL=1 NEUTRALITY_TERMS='<term list JSON>' python base/.github/neutrality_scan.py "$ROOT"
+#   NEUTRALITY_REVEAL=1 python base/.github/neutrality_scan.py "$ROOT"
 #
 # Never run a pull request checkout's own scanner with a real term list.
 #

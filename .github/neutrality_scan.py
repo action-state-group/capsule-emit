@@ -241,8 +241,11 @@ def _reveal_matches() -> bool:
     request runs its own copy of the workflow but the base commit's scanner,
     and the self-test reads the base commit's workflow, so a pull request that
     changed the pin back would otherwise print terms in its own run. The only
-    intended opt-in is a maintainer's local run, with the term list supplied
-    locally.
+    intended opt-in is a maintainer's local run of the trusted scanner, with
+    the term list supplied locally: for a pull request, the base commit's
+    scanner over the head checked out separately, never the pull request's own
+    scanner, as the LOG REDACTION note in ``.github/workflows/neutrality.yml``
+    says.
 
     THIS ENVIRONMENT VARIABLE IS THE WHOLE SECURITY BOUNDARY. It reads as a
     convenience toggle and is not one.
@@ -288,14 +291,10 @@ def scan(
     return offenders
 
 
-#: A workflow `run:` line that runs this scanner over content: the interpreter,
-#: then this script under any checkout directory (CI runs the base checkout's
-#: copy, ``base/.github/neutrality_scan.py``), then anything but the self-test
-#: flag.
-_SCAN_RUN_RE = re.compile(
-    r"\s*(?:-\s+)?run:\s*python3?\s+(?:\S*/)?\.github/neutrality_scan\.py"
-    r"(?![^#]*--self-test)(?:\s|$)"
-)
+#: The one workflow line that runs the scan: the base checkout's copy of this
+#: scanner over the scan root. It must be exactly this, so a pull request's own
+#: copy (``pr/...``) never receives the term list.
+SCAN_RUN_LINE = 'run: python base/.github/neutrality_scan.py "$SCAN_ROOT"'
 
 
 def _indent(line: str) -> int:
@@ -350,12 +349,22 @@ def _check_workflow_reveal_pin(workflow: Path) -> list[str]:
     step_indent = _indent(lines[step_idx])
     step_end = next((j for j in range(step_idx + 1, len(lines)) if code(j)
                      and _indent(lines[j]) <= step_indent), len(lines))
-    # The scan is the one `run:` that invokes this scanner on content (not its
-    # self-test); it must sit in the same step as the pin.
-    scan_runs = [j for j, line in enumerate(lines) if _SCAN_RUN_RE.match(line)]
+    # Every non-comment line that names this scanner, other than its
+    # self-test, counts as a scan, wherever it sits (a block `run: |` script
+    # included). There must be exactly one, it must be exactly SCAN_RUN_LINE,
+    # and it must sit in the same step as the pin.
+    scan_runs = [j for j in range(len(lines)) if code(j)
+                 and "neutrality_scan.py" in lines[j]
+                 and "--self-test" not in lines[j]]
     if len(scan_runs) != 1:
-        return [(f"workflow-pin check: expected exactly one step whose run: invokes "
-                 f"the scan, found {len(scan_runs)}")]
+        return [(f"workflow-pin check: expected exactly one line that runs the "
+                 f"scan, found {len(scan_runs)}")]
+    run_line = lines[scan_runs[0]].strip()
+    if run_line.startswith("- "):
+        run_line = run_line[2:].lstrip()
+    if run_line != SCAN_RUN_LINE:
+        return [(f"workflow-pin check: the scan must be exactly {SCAN_RUN_LINE!r}, "
+                 f"found {run_line!r}")]
     if not step_idx <= scan_runs[0] < step_end:
         return [("workflow-pin check: NEUTRALITY_REVEAL is not in the env: of the "
                  "step that runs the scan")]
@@ -580,7 +589,7 @@ def _run_self_tests() -> None:
     # to the literal "false" on every event, never compute it. The fixtures
     # use this repository's layout, where CI runs the base checkout's copy.
     errors.extend(_check_workflow_reveal_pin(WORKFLOW_PATH))
-    scan_run = 'python base/.github/neutrality_scan.py "$SCAN_ROOT"'
+    scan_run = SCAN_RUN_LINE[len("run: "):]
     self_test = (
         "      - name: Neutrality scanner self-test\n"
         "        run: python base/.github/neutrality_scan.py --self-test\n"
@@ -628,6 +637,10 @@ def _run_self_tests() -> None:
         ("a block run: for the scan",
          good.replace(f"        run: {scan_run}\n",
                       f"        run: |\n          {scan_run}\n"), False),
+        ("the scan run from the pull request's own checkout",
+         good.replace("python base/", "python pr/"), False),
+        ("an unpinned block-script scan beside the pinned one",
+         good + f"      - name: Extra\n        run: |\n          {scan_run}\n", False),
         ("a comment after env:", good.replace("        env:\n", "        env:  # x\n"),
          False),
     ):
