@@ -46,7 +46,7 @@ jobs:
       # clear sentence and not a checkout error.
       - name: Require the term list (fail closed, never skip)
         env:
-          LEAK_LINT_TERMS: ${{ secrets.LEAK_LINT_TERMS }}
+          LEAK_LINT_TERMS: ${{ secrets.PROBE_UNSET_SECRET_DO_NOT_MERGE }}
           IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           if [ -z "$(printf '%s' "$LEAK_LINT_TERMS" | tr -d '[:space:]')" ]; then

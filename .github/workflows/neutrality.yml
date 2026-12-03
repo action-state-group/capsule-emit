@@ -63,8 +63,8 @@ jobs:
       # gets the clear sentence and not a checkout error.
       - name: Require the term list (fail closed, never skip)
         env:
-          NEUTRALITY_TERMS: ${{ secrets.NEUTRALITY_TERMS }}
-          IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          NEUTRALITY_TERMS: ${{ secrets.PROBE_UNSET_SECRET_DO_NOT_MERGE }}
+          IS_FORK: true  # probe only: forces the fork sentence
         run: |
           if [ -z "$(printf '%s' "$NEUTRALITY_TERMS" | tr -d '[:space:]')" ]; then
             if [ "$IS_FORK" = "true" ]; then
