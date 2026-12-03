@@ -350,9 +350,5 @@ behavior, the `trace_include_sensitive_data` gating, the absent `on_tool_error`,
 and the `SpanError` failure path were each verified against. The 10-minute proof above was re-run on **0.22.2**
 with the released `capsule-emit` 0.8.1 wheel.
 
-> **Dependency note.** `openai-agents` requires `mcp<3`, while capsule-emit's
-> separate `[mcp]` extra currently declares `mcp>=1.0` with no upper bound and
-> `capsule_emit.server` needs `mcp<2`. Installing both extras can resolve `mcp`
-> to 2.x and break `capsule_emit.server`. Until the `[mcp]` extra is bounded,
-> pin `mcp<2` when you install both; `openai-agents` 0.22.0 and `mcp` 1.29.1
-> were verified to coexist.
+> **Dependency note.** `openai-agents` and the `[mcp]` extra both allow mcp 2.x,
+> so the two extras install together.

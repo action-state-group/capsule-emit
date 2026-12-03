@@ -85,9 +85,10 @@ _PARSER = argparse.ArgumentParser(
         "tampered capsule fails. By default it then anchors the chain live."
     ),
     epilog=(
-        "Live anchoring sends each capsule_id digest, never the payload, to "
-        "AAC_ANCHOR_URL (default https://anchor.agentactioncapsule.org). "
-        "CAPSULE_ANCHOR=false also skips it. The demo turns checkpoint "
+        "Live anchoring sends each capsule_id (a digest, never the payload) "
+        "to AAC_ANCHOR_URL (default https://anchor.agentactioncapsule.org) "
+        "and fetches inclusion proofs and the host's did.json from it. "
+        "CAPSULE_ANCHOR=false (or 0, no) also skips it. The demo turns checkpoint "
         "witnessing off unless CAPSULE_WITNESS is already set."
     ),
 )
