@@ -42,6 +42,26 @@
 # >>> SAME-REPOSITORY PR RUNS ITS OWN CODE WITH THE NEUTRALITY_TERMS SECRET.
 # >>> Add such a step to a separate workflow, which receives no secrets.
 #
+# LOG REDACTION: the scan step pins NEUTRALITY_REVEAL to "false" on every
+# event, so a failing run prints one constant verdict and never a matched term,
+# path or line. The Actions log is public, and GitHub masks only the whole
+# NEUTRALITY_TERMS value, not each term the scanner parses out of it. The
+# scanner also refuses the opt-in whenever GITHUB_ACTIONS is true, since a pull
+# request runs its own copy of this file but the base commit's scanner. To see
+# what matched, a maintainer reproduces the run locally with the term list
+# supplied locally (never set the opt-in in a workflow): export
+# NEUTRALITY_TERMS from a protected local source, never typed on the command
+# line where shell history keeps it. Use the same layout as CI so a pull
+# request's own scanner never sees the list: in an empty directory, check out the trusted scanner commit into ./base (for a pull
+# request its base commit; for a push or manual run the commit that triggered
+# it) and, for a pull request only, the PR head into ./pr as a separate scan
+# target that nothing executes; then run, with ROOT=pr for a pull request and
+# ROOT=base otherwise:
+#
+#   NEUTRALITY_REVEAL=1 python base/.github/neutrality_scan.py "$ROOT"
+#
+# Never run a pull request checkout's own scanner with a real term list.
+#
 # To make this a required pre-merge gate, enable branch protection on `main`
 # and require the "neutrality" status check (repo Settings → Branches).
 name: Neutrality
@@ -98,7 +118,9 @@ jobs:
           python-version: "3.12"
 
       # Guards the scanner's own logic, including that matched terms stay
-      # redacted by default. Runs on the base checkout and needs no secret.
+      # redacted by default, that CI output is one constant verdict, and that
+      # the scan step below pins NEUTRALITY_REVEAL to "false". Runs on the base
+      # checkout and needs no secret.
       - name: Neutrality scanner self-test (span-based allow-phrase fix)
         run: python base/.github/neutrality_scan.py --self-test
 
@@ -106,13 +128,14 @@ jobs:
         env:
           NEUTRALITY_TERMS: ${{ secrets.NEUTRALITY_TERMS }}
           SCAN_ROOT: ${{ github.event_name == 'pull_request' && 'pr' || 'base' }}
-          # Print the matched term only when the run is trusted: not a pull_request
-          # from a fork. The scanner redacts by default; this is the sole opt-in.
-          # On an untrusted run the log carries one constant verdict, with no
-          # term, path, line or count; a maintainer can re-run on `main` or via
-          # workflow_dispatch to see which term fired. Actions' log masking does
-          # not cover the individual terms the scanner parses out and re-emits.
-          NEUTRALITY_REVEAL: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+          # Never print matched terms in CI: this repository and its Actions logs
+          # are public, and GitHub masks only the whole NEUTRALITY_TERMS value,
+          # not each term the scanner parses out of it. So a hit yields one
+          # constant verdict on every run (push, workflow_dispatch, pull
+          # request), with no term, path, line or count. For the detail, run the
+          # scanner locally as the LOG REDACTION note above says. The scanner's
+          # self-test checks that this stays the literal "false" on this step.
+          NEUTRALITY_REVEAL: "false"
         # The scanner enumerates via `git ls-files` with cwd=ROOT, so a separate
         # checkout directory works unmodified. Only base's copy of the script is
         # ever invoked.
