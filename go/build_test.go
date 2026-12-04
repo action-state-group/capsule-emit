@@ -136,6 +136,64 @@ func TestBuildMapsExplicitModelAndComputeAttestation(t *testing.T) {
 	assert.Equal(t, "custom-runtime", compute["runtime"])
 }
 
+func TestBuildPlacesComputeMembersInComputeAttestation(t *testing.T) {
+	input := validInput()
+	input.Compute = &ComputeAttestation{Runtime: "otel-collector"}
+	input.ComputeMembers = []Extension{
+		{Name: "org.agentactioncapsule.otel", Value: json.RawMessage(`{"span_id":"ab","semconv":{"gen_ai.request.max_tokens":100}}`)},
+		{Name: "ext.otel.span_time", Value: json.RawMessage(`{"start":"2026-01-01T00:00:00Z"}`)},
+	}
+	built, err := Build(input)
+	require.NoError(t, err)
+	compute := built.Value["model_attestation"].(map[string]any)["compute_attestation"].(map[string]any)
+	assert.Equal(t, "otel-collector", compute["runtime"])
+	block := compute["org.agentactioncapsule.otel"].(map[string]any)
+	assert.Equal(t, "ab", block["span_id"])
+	assert.Contains(t, compute, "ext.otel.span_time")
+
+	without := validInput()
+	without.Compute = &ComputeAttestation{Runtime: "otel-collector"}
+	other, err := Build(without)
+	require.NoError(t, err)
+	assert.NotEqual(t, other.CapsuleID, built.CapsuleID, "members participate in capsule_id")
+	class1, err := VerifyCapsule(built.JSON)
+	require.NoError(t, err)
+	assert.True(t, class1.OK)
+}
+
+func TestBuildRejectsInvalidComputeMembers(t *testing.T) {
+	tests := []struct {
+		name    string
+		members []Extension
+		runtime string
+		want    string
+	}{
+		{"base member", []Extension{{Name: "runtime", Value: json.RawMessage(`"x"`)}}, "r", "base compute_attestation member"},
+		{"carried artifact", []Extension{{Name: "carried_artifact", Value: json.RawMessage(`{}`)}}, "r", "base compute_attestation member"},
+		{"duplicate", []Extension{{Name: "ext.a", Value: json.RawMessage(`1`)}, {Name: "ext.a", Value: json.RawMessage(`2`)}}, "r", "more than once"},
+		{"bad name", []Extension{{Name: "Ext.A", Value: json.RawMessage(`1`)}}, "r", "dot-separated"},
+		{"trailing dot", []Extension{{Name: "ext.", Value: json.RawMessage(`1`)}}, "r", "dot-separated"},
+		{"empty value", []Extension{{Name: "ext.a"}}, "r", "has no value"},
+		{"null value", []Extension{{Name: "ext.a", Value: json.RawMessage(`null`)}}, "r", "must not be null"},
+		{"float", []Extension{{Name: "ext.a", Value: json.RawMessage(`{"t":0.7}`)}}, "r", "float at $.model_attestation.compute_attestation.ext.a.t"},
+		{"unsafe int", []Extension{{Name: "ext.a", Value: json.RawMessage(`9007199254740993`)}}, "r", "outside the interoperable range"},
+		{"malformed", []Extension{{Name: "ext.a", Value: json.RawMessage(`{`)}}, "r", "compute member \"ext.a\""},
+		{"members alone", []Extension{{Name: "ext.a", Value: json.RawMessage(`1`)}}, "", "need a compute attestation"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			input := validInput()
+			if test.runtime != "" {
+				input.Compute = &ComputeAttestation{Runtime: test.runtime}
+			}
+			input.ComputeMembers = test.members
+			_, err := Build(input)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), test.want)
+		})
+	}
+}
+
 func TestBuildRejectsInvalidInput(t *testing.T) {
 	tests := []struct {
 		name     string

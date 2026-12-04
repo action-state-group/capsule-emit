@@ -13,7 +13,7 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ### Fixed (python): an OTel span with a float attribute seals instead of failing
 
-A float attribute in the `org.agentactioncapsule.otel` block, also inside an array, is now carried as its RFC 8785 decimal string, so a span with `gen_ai.request.temperature` seals; before, the exporter and `seal_otlp_file` failed to seal it. NaN, infinities and integers outside ±(2^53−1) omit the attribute and the span still seals. `trace_flags` of `00` is omitted, and a `digest_only` row with a non-string value is omitted rather than digested as text. These rules match the Go Collector component, which will be the reference, with the Python exporter and `seal_otlp_file` as its ports.
+A float attribute in the `org.agentactioncapsule.otel` block, also inside an array, is now carried as its RFC 8785 decimal string, so a span with `gen_ai.request.temperature` seals; before, the exporter and `seal_otlp_file` failed to seal it. NaN, infinities and integers outside ±(2^53−1) omit the attribute and the span still seals. `trace_flags` of `00` is omitted, and a `digest_only` row with a non-string value is omitted rather than digested as text. These rules match the Go Collector component, which is the reference, with the Python exporter and `seal_otlp_file` as its ports.
 ([#519](https://github.com/action-state-group/capsule-emit/issues/519))
 
 ### Added (python): span references in the telemetry-binding profile's field names; `stamp_reverse_join` deprecated
@@ -25,6 +25,11 @@ A float attribute in the `org.agentactioncapsule.otel` block, also inside an arr
 
 The capsule gets the active OpenTelemetry span's `org.agentactioncapsule.otel` block, the same digest-only block `CapsuleOTelSpanExporter` builds for that span. With no active span or without `opentelemetry` installed it seals without the block and raises nothing. Once the seal succeeds, the exporter in the same process does not seal that span again. In the slot form the block goes on the composition only.
 ([#518](https://github.com/action-state-group/capsule-emit/issues/518))
+
+### Added (go): an OpenTelemetry Collector exporter that seals effect spans in the tracing pipeline
+
+The `capsule` exporter (module `github.com/action-state-group/capsule-emit/go/otelcollector`, package `capsuleexporter`) classifies each span the Collector hands it and writes one signed Capsule per effect span, with the `org.agentactioncapsule.otel` block at `model_attestation.compute_attestation`, the same path as the Python producer. It is the reference for span classification, the default-deny allow-list and the block; the shared vectors in `test-vectors/otel` pin it, and the Python `seal_otlp_file` runs them in CI. It only observes: it hands signed records to its own writer through a queue bounded by count and bytes, so a slow disk never delays the pipeline, and it never returns an error to it. Records carry `provenance: "collector"` and `runtime: "otel-collector"`, and no `effect` member, since a tap never sees an effect's response. A float attribute is carried as its RFC 8785 decimal string. `examples/otel-collector/run.sh` runs a real Collector over the fixture, verifies each record with the new `capsule-verify-records` command, and compares the records with both Python ports' (`seal_otlp_file` and `CapsuleOTelSpanExporter`); `scripts/check.sh` and the new `OTel Collector component` workflow run it. The Go producer gains `Input.ComputeMembers` for extra `compute_attestation` members. Not released: the block must first be defined in the aac-otel -01 draft. Docs: `docs/extensions/otel-collector.md`.
+([#519](https://github.com/action-state-group/capsule-emit/issues/519))
 
 ### Fixed (python): the MCP and Goose tests pass on mcp 1.x and 2.x and run in CI
 

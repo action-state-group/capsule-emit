@@ -118,6 +118,9 @@ func Seal(input SealInput) (Result, error) {
 		if !isAbsentJSONValue(input.Payload) || !isAbsentJSONValue(input.AgentOutput) {
 			return Result{}, fmt.Errorf("composition Seal must not include payload or agent output")
 		}
+		if input.Capsule.ComputeMembers != nil {
+			return Result{}, fmt.Errorf("composition Seal must not include compute members")
+		}
 		if input.Runtime != "" {
 			capsule.Compute = &ComputeAttestation{Runtime: input.Runtime}
 		}

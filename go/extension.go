@@ -23,6 +23,32 @@ var baseMembers = map[string]bool{
 	"compliance": true, "signature": true, "key_id": true,
 }
 
+// computeMemberNamePattern admits dotted names such as
+// `org.agentactioncapsule.otel` and `ext.otel.span_time`.
+var computeMemberNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
+
+// baseComputeMembers are the compute_attestation members this library writes
+// itself. A ComputeAttestation member may not use them.
+var baseComputeMembers = map[string]bool{
+	"agent_input_digest": true, "agent_output_digest": true, "runtime": true,
+	"carried_artifact": true, "carried_input_digest": true, "composed_members": true,
+}
+
+// computeMemberValue validates one ComputeAttestation member against the
+// compute_attestation built so far and returns its decoded value.
+func computeMemberValue(member Extension, compute map[string]any) (any, error) {
+	if !computeMemberNamePattern.MatchString(member.Name) {
+		return nil, fmt.Errorf("compute member name %q must be dot-separated lowercase segments of letters, digits and underscores", member.Name)
+	}
+	if baseComputeMembers[member.Name] {
+		return nil, fmt.Errorf("compute member %q is a base compute_attestation member", member.Name)
+	}
+	if _, exists := compute[member.Name]; exists {
+		return nil, fmt.Errorf("compute member %q is given more than once", member.Name)
+	}
+	return memberValue("compute member", member, "$.model_attestation.compute_attestation."+member.Name)
+}
+
 // extensionValue validates one Extension against the payload built so far and
 // returns its decoded value.
 func extensionValue(extension Extension, payload map[string]any) (any, error) {
@@ -35,17 +61,23 @@ func extensionValue(extension Extension, payload map[string]any) (any, error) {
 	if _, exists := payload[extension.Name]; exists {
 		return nil, fmt.Errorf("extension %q is given more than once", extension.Name)
 	}
-	if len(extension.Value) == 0 {
-		return nil, fmt.Errorf("extension %q has no value", extension.Name)
+	return memberValue("extension", extension, "$."+extension.Name)
+}
+
+// memberValue decodes and checks one named JSON value: present, not null,
+// float-free and within the interoperable integer range.
+func memberValue(kind string, member Extension, path string) (any, error) {
+	if len(member.Value) == 0 {
+		return nil, fmt.Errorf("%s %q has no value", kind, member.Name)
 	}
-	value, err := decodeStrictJSON(extension.Value)
+	value, err := decodeStrictJSON(member.Value)
 	if err != nil {
-		return nil, fmt.Errorf("extension %q: %w", extension.Name, err)
+		return nil, fmt.Errorf("%s %q: %w", kind, member.Name, err)
 	}
 	if value == nil {
-		return nil, fmt.Errorf("extension %q must not be null", extension.Name)
+		return nil, fmt.Errorf("%s %q must not be null", kind, member.Name)
 	}
-	if err := checkExtensionNumbers(value, "$."+extension.Name); err != nil {
+	if err := checkExtensionNumbers(value, path); err != nil {
 		return nil, err
 	}
 	return value, nil

@@ -45,11 +45,12 @@ A record sealed from a span still claims `effect.status: confirmed` (`failed` fo
 span), which the span's status alone does not establish
 ([#545](https://github.com/action-state-group/capsule-emit/issues/545)).
 
-**The Go Collector component will be the reference.** Span classification, the allow-list
-and this block will be owned by capsule-emit's Go OpenTelemetry Collector component
+**The Go Collector component is the reference.** Span classification, the allow-list
+and this block are owned by capsule-emit's Go OpenTelemetry Collector component
 ([#519](https://github.com/action-state-group/capsule-emit/issues/519)), with the Python
 exporter and `seal_otlp_file` as its ports. The exporter composes at the OpenTelemetry Python SDK
 level, the same way every other adapter here plugs into its host framework's own seam.
+The Go component is documented in [otel-collector.md](otel-collector.md).
 
 ## The block
 
