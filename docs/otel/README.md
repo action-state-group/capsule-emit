@@ -335,7 +335,8 @@ From [`otel/3-export-digest/README.md`, line 11](https://github.com/action-state
   the file is complete (spans that never reached the export are not
   covered).
 - **Pros:** one call; covers every span, including those the classifier
-  skips; makes later edits to your trace archive detectable.
+  skips; makes later edits to your trace archive detectable to anyone holding
+  the earlier record.
 - **Cons:** one opaque record per file, saying nothing about any action.
 
 ### Option 4: Collector exporter
@@ -494,7 +495,7 @@ sealed at the action and one from telemetry, each saying which it is
 A native record is the only one of the six that your application makes at
 the action, with its real inputs: sampling and pipeline changes do not touch it, and a
 counterparty or auditor can check it without trusting your telemetry
-pipeline. It needs code at each call site, a decision about which actions
+pipeline, though they still trust your signing key. It needs code at each call site, a decision about which actions
 count, a library per language and a signing key in the app.
 
 ## 4. The Evidence Layer
@@ -535,7 +536,9 @@ questions.
   registered reason.
 - **Completeness you can check.** The bundle states three separate claims
   (citation closure, interval coverage, per-record membership) and declares
-  anything missing.
+  anything missing; the
+  [disclosure bundle draft](https://github.com/action-state-group/agent-action-capsule/blob/cbae43d97ea7855ada67fafb6869db3d4d827a25/spec/draft-mih-zhang-agent-disclosure-bundle-02.md)
+  defines them ("Citation Closure", "Completeness Claims and Log Membership").
 - **Three kinds of "no", never confused.** A proof that no record is there, a
   record withheld under policy, and the holder's own unproven assertion of
   absence are different answers.
@@ -561,7 +564,7 @@ says how it is judged: one `pack-source.yaml` whose criteria are either
 `recomputed` from the records or `judged` by a pinned judge. Each criterion's
 result has a verdict, `met`, `not_met`, `not_evaluable` or `out_of_scope`
 ([evidence-result-v0.md](https://github.com/action-state-group/agent-action-capsule/blob/cbae43d97ea7855ada67fafb6869db3d4d827a25/spec/evidence-result-v0.md)).
-No claims pack exists yet; this example is from an example pack (labelled
+No pack for these decisions exists yet; this example is from an example pack (labelled
 `example` in the pack catalog) that judges airline customer-support
 conversations. Its scope and outcome:
 
@@ -599,18 +602,18 @@ From [`packs/airline-support-outcomes/pack-source.yaml`, lines 76-83](https://gi
 | `not_evaluable` | the evidence was not sufficient to judge; never counted as met or as not met |
 | `out_of_scope` | the evidence was sufficient to show the criterion does not apply, and the pack allows `out_of_scope` for it; never counted as met |
 
-For the claims scenario, an illustration only (no claims pack exists, and no
-run produced these): a pack with three criteria, "the policy was active on
-the loss date" and "the payout is at most the coverage limit less the
-deductible" (both `recomputed`), and "a denial names the exclusion that
-applied" (`judged`), run over four sealed decisions, might give:
+For the quickstarts' decisions, an illustration only (no such pack exists,
+and no run produced these): a pack with three criteria, "the record the
+decision cites was current" and "the amount is within the stated limit"
+(both `recomputed`), and "a refusal names its reason" (`judged`), run over
+four sealed decisions, might give:
 
-| Decision | Policy active | Payout within limit | Exclusion named |
+| Decision | Cited record current | Amount within limit | Refusal reason named |
 |---|---|---|---|
-| approve, payout 1250.00 | `met` | `met` | `out_of_scope` (not a denial) |
-| approve, payout above the limit | `met` | `not_met` | `out_of_scope` |
-| deny, flood exclusion | `met` | `out_of_scope` (no payout) | `met` |
-| approve, policy record withheld (the decision disclosed) | `not_evaluable` | `not_evaluable` | `out_of_scope` |
+| approve, amount 1250.00 | `met` | `met` | `out_of_scope` (not a refusal) |
+| approve, amount above the limit | `met` | `not_met` | `out_of_scope` |
+| refuse, reason stated | `met` | `out_of_scope` (no amount) | `met` |
+| approve, cited record withheld (the decision disclosed) | `not_evaluable` | `not_evaluable` | `out_of_scope` |
 
 Verdicts are separate records that cite the capsules they judged, so a new
 pack version judges the same records again without changing them. The full
