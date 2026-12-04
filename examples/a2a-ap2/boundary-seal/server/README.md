@@ -18,11 +18,24 @@ cross-network bilateral close.
   reference OFFLINE via `scitt-cose` (`verify_receipt` + RFC6962 `verify_inclusion`).
 
 ## Run
+From the `boundary-seal` directory:
 ```bash
-pip install "capsule-emit" "a2a-sdk==1.1.1" "scitt-cose" uvicorn fastapi
+pip install "capsule-emit" "a2a-sdk[fastapi]==1.1.1" "scitt-cose" uvicorn fastapi "opentelemetry-api<1.46"
 python server/serve_boundary_agent.py --host 127.0.0.1 --port 8080 &
+until curl -sf http://127.0.0.1:8080/healthz >/dev/null; do sleep 1; done
 python server/rehearse_loopback.py
 ```
+
+- `a2a-sdk[fastapi]` brings `sse-starlette`, which a2a-sdk's server routes
+  import.
+- The `opentelemetry-api<1.46` bound is needed today: fastapi 0.165.1's
+  telemetry fails every request with opentelemetry-api 1.46.0
+  (`TypeError: get_logger() takes 1 positional argument`). Drop it once a
+  fastapi release works with opentelemetry-api 1.46.
+- Both scripts anchor on the public transparency log by default. To rehearse
+  against another capsule-anchor, such as a local one, set `AAC_ANCHOR_URL` to
+  its base URL for both: the server registers there and the client fetches the
+  receipt, key and inclusion proof from there.
 
 Expected: task `TASK_STATE_COMPLETED`; `verify_receipt ok=True`;
 `verify_inclusion True`; the rehearsal prints its coordinates (record these
