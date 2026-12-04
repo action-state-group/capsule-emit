@@ -19,6 +19,11 @@
 #                             their offline tests run without --full too) and
 #                             the Python tests that need an optional SDK
 #                             (python.yml extras; one SDK per entry).
+#   scripts/check.sh --resolve-main NAME...
+#                             Only resolve action-state-group/NAME's main to
+#                             its full commit, one NAME=SHA line each (the
+#                             name's dashes become underscores); rust.yml's
+#                             conformance job resolves its checkouts with it.
 #
 # It cannot run the leak lint and the neutrality term scan (their vocabulary
 # is a repository secret) or the Rust tests on Linux; CI runs those.
@@ -27,9 +32,11 @@
 # interlock MySQL started with its lane, and the TypeScript MySQL tests' own
 # container, one at a time), Go, rustup, uv (Python 3.9 and 3.12),
 # git, curl and network access. It fetches Node 22 and 24, the
-# agent-action-capsule commits the other workflows pin, and the default branch
+# agent-action-capsule commits the other workflows pin, the default branch
 # heads of agent-action-capsule and checkpointed-local-log that
-# producer-interop.yml takes,
+# producer-interop.yml takes, and the main of scitt-cose and capsule-anchor
+# that rust.yml's conformance job takes (resolved once per run; the commits
+# used are in the summary),
 # into $CAPSULE_EMIT_CHECK_CACHE (default ~/.cache/capsule-emit-check); Node comes
 # from $CHECK_NODE_DIST (default https://nodejs.org/dist). With Colima, point
 # DOCKER_HOST at its socket and set
@@ -44,11 +51,43 @@
 # steps that share one take turns, so the default 2 GiB Colima VM is enough.
 set -euo pipefail
 
-usage() { echo "usage: scripts/check.sh [--full]" >&2; }
+usage() { echo "usage: scripts/check.sh [--full | --resolve-main NAME...]" >&2; }
+
+# resolve_ref URL REF: the full commit REF names on URL right now, on stdout,
+# with "URL REF resolved to SHA" on stderr. It fails, saying why, unless
+# exactly one ref of that exact name exists: there is no fallback to an older
+# commit.
+resolve_ref() {
+  local out sha
+  out=$(git ls-remote "$1" "$2") || { echo "check.sh: git ls-remote $1 $2 failed" >&2; return 1; }
+  sha=$(printf '%s\n' "$out" | awk -F '\t' -v ref="$2" '$2 == ref { print $1 }')
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "check.sh: cannot resolve $2 of $1" >&2; return 1; }
+  echo "$1 $2 resolved to $sha" >&2
+  echo "$sha"
+}
+
+# The internal test dependencies taken at their main (asg-rules standing rule
+# 3: internal CI test checkouts follow main and record the commit) live here;
+# CHECK_GIT_BASE lets the tests point it at local repositories.
+git_base=${CHECK_GIT_BASE:-https://github.com/action-state-group}
+
+# resolve_main NAME: action-state-group/NAME's main, by its explicit ref so a
+# changed default branch never changes what is tested.
+resolve_main() { resolve_ref "$git_base/$1.git" refs/heads/main; }
+
 full=0
 case "${1:-}" in
   "") ;;
   --full) full=1 ;;
+  --resolve-main)
+    shift
+    (($#)) || { usage; exit 2; }
+    for name in "$@"; do
+      sha=$(resolve_main "$name") || exit 1
+      echo "${name//-/_}=$sha"
+    done
+    exit 0
+    ;;
   -h | --help) usage; exit 0 ;;
   *) usage; exit 2 ;;
 esac
@@ -61,11 +100,7 @@ mkdir -p "$cache"
 # Pins the workflows use; scripts/check.sh reads them so the two cannot drift.
 aac_ts_pin=$(sed -n 's/^export const AAC_COMMIT = "\([0-9a-f]\{40\}\)";$/\1/p' "$repo/ts/test/aac-pin.ts")
 rust_toolchain=$(sed -n 's/^ *RUST_TOOLCHAIN: "\(.*\)"/\1/p' "$repo/.github/workflows/rust.yml")
-# rust.yml checks out these two at "ref:" on the line after "repository:".
-ext_pin() { sed -n "/repository: action-state-group\/$1\$/{n;s/^ *ref: \([0-9a-f]\{40\}\)\$/\1/p;}" "$repo/.github/workflows/rust.yml"; }
-scitt_cose_pin=$(ext_pin scitt-cose)
-anchor_pin=$(ext_pin capsule-anchor)
-for v in aac_ts_pin rust_toolchain scitt_cose_pin anchor_pin; do
+for v in aac_ts_pin rust_toolchain; do
   [[ -n "${!v}" ]] || { echo "check.sh: could not read $v from the workflows" >&2; exit 2; }
 done
 
@@ -94,8 +129,9 @@ docker info > /dev/null 2>&1 || { echo "check.sh: needs a running Docker daemon"
 # so each one returns non-zero itself on any failure; the caller's assignment
 # then fails the step.
 
-# checkout NAME URL SHA: a cached checkout of one commit. The .done marker is
-# written only after the fetch and checkout succeeded.
+# checkout NAME URL SHA: a cached checkout of one commit. HEAD is checked on
+# every call, a cached one too, so the directory returned is at SHA; the .done
+# marker is written only after a new checkout passed that check.
 checkout() {
   local dir="$cache/$1-$3"
   if [[ ! -e "$dir/.done" ]]; then
@@ -103,22 +139,25 @@ checkout() {
     git init -q "$dir" >&2 || return 1
     git -C "$dir" fetch -q --depth 1 "$2" "$3" >&2 || { echo "check.sh: cannot fetch $3 from $2" >&2; return 1; }
     git -C "$dir" checkout -q FETCH_HEAD >&2 || return 1
-    [[ "$(git -C "$dir" rev-parse HEAD)" == "$3" ]] || { echo "check.sh: $dir is not at $3" >&2; return 1; }
-    touch "$dir/.done" || return 1
   fi
+  [[ "$(git -C "$dir" rev-parse HEAD)" == "$3" ]] || { echo "check.sh: $dir is not at $3" >&2; return 1; }
+  [[ -e "$dir/.done" ]] || touch "$dir/.done" || return 1
   echo "$dir"
 }
 
 # checkout_head NAME URL: the default branch head right now, as producer-interop.yml
-# checks the siblings out (no pin). The resolved SHA is printed to stderr and the
-# commit is cached by SHA like a pinned one. A failed lookup fails the step: there
-# is no fallback to an older commit.
+# checks the siblings out (no pin), cached by SHA like a pinned one.
 checkout_head() {
   local sha
-  sha=$(git ls-remote "$2" HEAD | cut -f1)
-  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "check.sh: cannot resolve HEAD of $2" >&2; return 1; }
-  echo "$1 resolved to $sha" >&2
+  sha=$(resolve_ref "$2" HEAD) || return 1
   checkout "$1" "$2" "$sha"
+}
+
+# checkout_main NAME: action-state-group/NAME at its main right now, cached by SHA.
+checkout_main() {
+  local sha
+  sha=$(resolve_main "$1") || return 1
+  checkout "$1" "$git_base/$1.git" "$sha"
 }
 
 # node_home MAJOR: the latest Node MAJOR.x, as actions/setup-node resolves it,
@@ -397,11 +436,16 @@ rust_artifact_tests() {
   cargo test --locked -p capsule-emit-artifact --all-features
 }
 
-# rust.yml conformance.
+# rust.yml conformance, against scitt-cose and capsule-anchor at their main,
+# each resolved once here, as rust.yml's resolve step does. The commits used
+# go into the step's results, which the summary prints.
 rust_conformance() {
-  local ref scitt anchor
-  scitt=$(checkout scitt-cose https://github.com/action-state-group/scitt-cose.git "$scitt_cose_pin")
-  anchor=$(checkout capsule-anchor https://github.com/action-state-group/capsule-anchor.git "$anchor_pin")
+  local ref scitt anchor scitt_sha anchor_sha
+  scitt=$(checkout_main scitt-cose)
+  anchor=$(checkout_main capsule-anchor)
+  scitt_sha=$(git -C "$scitt" rev-parse HEAD)
+  anchor_sha=$(git -C "$anchor" rev-parse HEAD)
+  echo "used  rust conformance: action-state-group/scitt-cose main $scitt_sha, action-state-group/capsule-anchor main $anchor_sha" >> "$tmp/results/$lane"
   ref=$(venv rust-ref 3.12)
   (cd "$repo/python" && "$ref/bin/pip" install -q . "$anchor")
   "$ref/bin/python" -c "import scitt_cose, agent_action_capsule, capsule_emit, capsule_anchor.app, uvicorn"
