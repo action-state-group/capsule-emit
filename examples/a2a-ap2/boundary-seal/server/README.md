@@ -22,14 +22,17 @@ From the `boundary-seal` directory:
 ```bash
 pip install "capsule-emit" "a2a-sdk[fastapi]==1.1.1" "scitt-cose" uvicorn fastapi "opentelemetry-api<1.46"
 (
-  if curl -sf http://127.0.0.1:8080/healthz >/dev/null; then
+  if curl -sf --max-time 2 http://127.0.0.1:8080/healthz >/dev/null; then
     echo "something already serves port 8080: stop it first" >&2; exit 1
   fi
   python server/serve_boundary_agent.py --host 127.0.0.1 --port 8080 &
   server=$!
   trap 'kill "$server" 2>/dev/null; wait "$server" 2>/dev/null' EXIT
-  until curl -sf http://127.0.0.1:8080/healthz >/dev/null; do
+  tries=0
+  until curl -sf --max-time 2 http://127.0.0.1:8080/healthz >/dev/null; do
     kill -0 "$server" 2>/dev/null || { echo "the server exited" >&2; exit 1; }
+    tries=$((tries + 1))
+    [ "$tries" -lt 60 ] || { echo "the server is not ready after 60 tries" >&2; exit 1; }
     sleep 1
   done
   python server/rehearse_loopback.py
