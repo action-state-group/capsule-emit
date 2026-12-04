@@ -292,8 +292,8 @@ def _relative(href: str) -> bool:
 FRONT_MATTER_LINE = re.compile(r"[A-Za-z0-9_-]+:.*|[ \t].*|")
 #: A code span on one line (CommonMark: a backtick string, closed by one of the same length).
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
-#: A link or image target in raw HTML.
-HTML_TARGET = re.compile(r"""\b(?:src|href|srcset)\s*=\s*["']?([^"'\s>]+)""", re.IGNORECASE)
+#: A link or image attribute in raw HTML (not data-href and the like).
+HTML_TARGET = re.compile(r"(?<![\w-])(?:src|href|srcset)\s*=", re.IGNORECASE)
 
 
 def _shape(tokens: list[Token], rewrite=None) -> list[tuple]:
@@ -362,7 +362,8 @@ def render_guide(source: str, sha: str, repo: str = GUIDE_REPO, path: str = GUID
     its raw file), and a header naming the source on top. Nothing else
     changes. Raises ValueError, so nothing is written, when the front matter
     is malformed, a target leaves the repository, a relative target is in a
-    form this does not rewrite (a reference definition or raw HTML), or the
+    form this does not rewrite (a reference definition), raw HTML has a
+    link or image attribute, or the
     result would render anything but those targets differently."""
     label = f"{repo}/{path} at {sha[:12]}"
     body = _strip_front_matter(source, label)
@@ -389,20 +390,21 @@ def render_guide(source: str, sha: str, repo: str = GUIDE_REPO, path: str = GUID
     parser = MarkdownIt("commonmark").enable("table")
     env: dict = {}
     tokens = parser.parse(body, env)
-    for name, reference in env.get("references", {}).items():
+    references = list(env.get("references", {}).items()) + [
+        (duplicate.get("label", ""), duplicate) for duplicate in env.get("duplicate_refs", [])
+    ]
+    for name, reference in references:
         if _relative(str(reference.get("href", ""))):
             raise ValueError(
                 f"{label}: the reference [{name}] has a relative target; write it as an inline link"
             )
     for token in tokens:
         for html in [token] + list(token.children or []):
-            if html.type in ("html_block", "html_inline"):
-                for found in HTML_TARGET.finditer(html.content):
-                    if _relative(found.group(1)):
-                        line = token.map[0] + 1 if token.map else 0
-                        raise ValueError(
-                            f"{label}: line {line}: raw HTML with a relative target {found.group(1)!r}"
-                        )
+            # Raw HTML is passed through as it is, so a target in it cannot be
+            # rewritten: refuse any, rather than parse HTML attributes here.
+            if html.type in ("html_block", "html_inline") and HTML_TARGET.search(html.content):
+                line = token.map[0] + 1 if token.map else 0
+                raise ValueError(f"{label}: line {line}: raw HTML with a link or image; write it in Markdown")
     want = _shape(tokens, absolute)
     if want != _shape(tokens):
         code: set[int] = set()

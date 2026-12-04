@@ -398,14 +398,20 @@ class GuideTest(unittest.TestCase):
         for text, error in (
             ("[a][r]\n\n[r]: notes/r.md\n", r"reference \[R\] has a relative target"),
             ("![a][d]\n\n[d]: d.png\n", r"reference \[D\] has a relative target"),
-            ('<picture><img src="d.png"></picture>\n', "line 3: raw HTML with a relative target 'd.png'"),
-            ('Text <a href="x.md">x</a>.\n', "line 3: raw HTML with a relative target 'x.md'"),
+            (
+                "[r]: https://example.com/a\n[r]: local.md\n\n[a][r]\n",
+                r"reference \[R\] has a relative target",
+            ),
+            ('<picture><img src="d.png"></picture>\n', "line 3: raw HTML with a link or image"),
+            ('Text <a href=" x.md">x</a>.\n', "line 3: raw HTML with a link or image"),
+            ('<img SRCSET="https://example.com/1x.png 1x, local.png 2x">\n', "raw HTML with a link or image"),
+            ('<img src="https://example.com/d.png">\n', "raw HTML with a link or image"),
         ):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, error):
                 check_otel_docs.render_guide("# T\n\n" + text, self.sha)
         self.assertIn(
-            '<img src="https://example.com/d.png">',
-            check_otel_docs.render_guide('# T\n\n<img src="https://example.com/d.png">\n', self.sha),
+            '<span data-href="x.md">x</span>',
+            check_otel_docs.render_guide('# T\n\n<span data-href="x.md">x</span>\n', self.sha),
         )
         with self.assertRaisesRegex(ValueError, "without changing anything else"):
             check_otel_docs.render_guide("# T\n\n[a](<a b.md>)\n", self.sha)
