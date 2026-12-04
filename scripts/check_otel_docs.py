@@ -14,8 +14,9 @@ after fetching the commit) and fails when:
 
 - a block differs from its lines by even one character, or has no such link;
 - a code fence is anywhere but the start of a line (inside a list item, a
-  block quote or indented), or the page has an indented code block: the page
-  keeps to the one block form this check reads;
+  block quote or indented), or the page has an indented code block, raw HTML
+  or a heading inside a list or quote: the page keeps to the forms this
+  check reads;
 - the page links capsule-examples at a branch, or at more than one commit
   (the quickstarts are pinned once, so the page moves to a new commit in one
   edit);
@@ -118,7 +119,13 @@ def parse_page(text: str, options: dict[str, str]) -> Page:
     option_level = 0
     for i, token in enumerate(tokens):
         line = (token.map[0] + 1) if token.map else 0
-        if token.type == "heading_open":
+        if token.type == "html_block":
+            problems.append(
+                f"line {line}: raw HTML; the page is Markdown only, so every code block is checked"
+            )
+        elif token.type == "heading_open" and token.level != 0:
+            problems.append(f"line {line}: a heading inside a list or a quote")
+        elif token.type == "heading_open":
             level = int(token.tag[1])
             if option is not None and level <= option_level:
                 option = None

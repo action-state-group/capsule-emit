@@ -229,8 +229,9 @@ class CheckOtelDocsTest(unittest.TestCase):
         ):
             with self.subTest(bad=bad):
                 problems = self.run_check(f"```python\nfrom capsule_emit import seal\n```\n{bad}\n")
-                self.assertEqual(len(problems), 1, problems)
-                self.assertIn("is not 'From [...](<pinned line range>).'", problems[0])
+                # The HTML comment is also raw HTML, reported on its own.
+                self.assertEqual(len(problems), 2 if bad.startswith("<!--") else 1, problems)
+                self.assertIn("is not 'From [...](<pinned line range>).'", problems[-1])
 
     def test_line_zero_is_not_a_range(self) -> None:
         problems = self.run_check(f"```python\n```\n{self.link(0, 1)}\n")
@@ -285,6 +286,29 @@ class CheckOtelDocsTest(unittest.TestCase):
         self.assertIn("more than one commit", problems[0])
         self.assertIn("code block at line 6", problems[1])
         self.assertIn("cannot fetch capsule-examples", problems[1])
+
+    def test_raw_html_and_quoted_heading_fail(self) -> None:
+        good = f"```python\nfrom capsule_emit import seal\n```\n{self.link(1, 1)}\n\n"
+        problems = self.run_check(good + "<pre><code>seal()\n</code></pre>\n")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("raw HTML", problems[0])
+        problems = self.run_check(good + "> ### Option 2: quoted\n")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("a heading inside a list or a quote", problems[0])
+
+    def test_quoted_heading_does_not_end_an_option(self) -> None:
+        options = {"### Option 1:": "otel/one/", "### Option 2:": "otel/two/"}
+        for name in ("one", "two"):
+            (self.repo / "otel" / name).mkdir()
+            (self.repo / "otel" / name / "q.py").write_text(f"{name}\n", encoding="utf-8")
+        self.sha = commit(self.repo, "opts")
+        one = f"```\none\n```\n{self.link(1, 1, path='otel/one/q.py')}\n\n"
+        two = f"```\ntwo\n```\n{self.link(1, 1, path='otel/two/q.py')}\n\n"
+        page = f"### Option 1: one\n\n{one}> ### Note\n\n{two}### Option 2: two\n\n{two}"
+        problems = self.run_check(page, options)
+        self.assertEqual(len(problems), 2, problems)
+        self.assertIn("a heading inside a list or a quote", problems[0])
+        self.assertIn("under '### Option 1:' it quotes capsule-examples/otel/two/q.py", problems[1])
 
     def test_page_without_blocks_fails(self) -> None:
         self.assertEqual(self.run_check("# Page\n"), ["the page has no code blocks"])

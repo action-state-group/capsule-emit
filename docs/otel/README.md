@@ -418,12 +418,13 @@ capsule-emit's service ([agentgateway.md](../adapters/agentgateway.md)). It
 seals a `planned` record when the gateway shows it the call and an outcome
 record when the response returns, chained to the plan when the service can
 pair the two unambiguously (otherwise the outcome is recorded unchained).
-The planned record carries the trace context the agent propagated in its
-`traceparent` header; the outcome carries the response's own trace context,
-or the plan's when the pairing is unambiguous, and an unchained outcome
-without its own carries none. Afterwards, a join reads the records and your OTLP trace export as it
-is (no backfill needed), and counts the model calls in the same trace that
-started earlier:
+When the call carries W3C trace context, a record seals it by digest. Where
+that context comes from (the gateway's own tracing, the agent's
+`traceparent` header, or the planned record) and what its span id then names
+are in [agentgateway.md](../adapters/agentgateway.md#trace-context-and-the-trace-join).
+Afterwards, a join reads the records and your OTLP trace export as it is (no
+backfill needed), and counts the model calls in the same trace that started
+earlier:
 
 ```sh
    python -m capsule_emit.adapters.agentgateway_join \
@@ -442,13 +443,11 @@ No gateway binary runs in the quickstart: it makes the gateway's two ExtMcp
 calls (`CheckRequest`, then `CheckResponse`) on the service's own class.
 
 Each join row is `matched` (one earlier model call), `unresolved` (more than
-one), `unmatched` (none) or `no trace`. "Earlier" means started before the
-start of the span the planned record names, or the planned record's own time
-when that span is not in the export. An outcome with no planned record in
-the ledger is its own row. When its trace context is the response's own, it
-is compared from the response side, which is later than the call, so it can
-count a model call made while the tool ran; the row's `basis` says which
-(`response_span` or `response_record_time`).
+one), `unmatched` (none) or `no trace` (the record carries no trace context,
+or its trace is not in the export). Each row's `basis` names the point
+"earlier" was measured from, a span's start or a record's time; for an
+outcome with no planned record it can be a point after the call, so a model
+call made while the tool ran can count.
 
 - **What the records show:** the call was planned, and, when the pairing was
   unambiguous, the outcome record is chained to the plan; a record that
@@ -463,8 +462,8 @@ count a model call made while the tool ran; the row's `basis` says which
   agent's code; effects sealed live at the gateway; the join reads the trace
   export you already write.
 - **Cons:** same trace is not same call; needs the agent to propagate
-  `traceparent` on both model and tool calls; only calls that carry trace
-  context are joined.
+  trace context on both model and tool calls; a call without it is a
+  `no trace` row.
 
 ### Getting to native
 
