@@ -72,7 +72,7 @@
 # Dependabot pull requests. It runs the base commit's scanner with --deps over
 # the PR head's manifests, read as data, and needs each action-state-group
 # repository they use in allowed_repositories of both the base commit's and
-# the head's .github/asg-dependency-allowlist.json: a pull request cannot add a
+# the head's .github/neutrality-dependencies.json: a pull request cannot add a
 # dependency and widen the allowlist in one step (the allowlist change merges
 # first, in its own pull request), nor drop a permission still in use. On a
 # push it checks the commit against its own list and compares its package map
@@ -190,11 +190,11 @@ jobs:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
         run: |
-          base=base/.github/asg-dependency-allowlist.json
+          base=base/.github/neutrality-dependencies.json
           if [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
             git -C base fetch -q --depth=1 origin "$BEFORE"
-            if git -C base cat-file -e "$BEFORE:.github/asg-dependency-allowlist.json" 2> /dev/null; then
-              git -C base show "$BEFORE:.github/asg-dependency-allowlist.json" > previous-allowlist.json
+            if git -C base cat-file -e "$BEFORE:.github/neutrality-dependencies.json" 2> /dev/null; then
+              git -C base show "$BEFORE:.github/neutrality-dependencies.json" > previous-allowlist.json
               base=previous-allowlist.json
             else
               echo "The previous commit has no dependency allowlist; comparing this commit with itself."
@@ -203,13 +203,13 @@ jobs:
           echo "DEPS_BASE=$base" >> "$GITHUB_ENV"
 
       - name: Base commit has no dependency allowlist yet
-        if: github.event_name == 'pull_request' && hashFiles('base/.github/asg-dependency-allowlist.json') == ''
-        run: echo "The base commit has no .github/asg-dependency-allowlist.json (this pull request adds it); the dependency check runs from the next one."
+        if: github.event_name == 'pull_request' && hashFiles('base/.github/neutrality-dependencies.json') == ''
+        run: echo "The base commit has no .github/neutrality-dependencies.json (this pull request adds it); the dependency check runs from the next one."
 
       # Permission comes from both the base and the head list on a pull
       # request, and from the commit's own list on a push or manual run.
       - name: Dependency allowlist check
-        if: github.event_name != 'pull_request' || hashFiles('base/.github/asg-dependency-allowlist.json') != ''
+        if: github.event_name != 'pull_request' || hashFiles('base/.github/neutrality-dependencies.json') != ''
         env:
           DEPS_ROOT: ${{ github.event_name == 'pull_request' && 'pr' || 'base' }}
           DEPS_PERMISSION: ${{ github.event_name == 'pull_request' && 'base' || 'head' }}

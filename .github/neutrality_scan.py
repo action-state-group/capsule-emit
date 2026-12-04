@@ -49,7 +49,7 @@ truthy, on a local run); 2 = misconfig.
 checkout's own manifests; --synthetic leaves that one out (the term scan's CI
 job, so a dependency problem never stops the term scan). --deps checks the
 manifests' action-state-group dependencies against
-.github/asg-dependency-allowlist.json and needs no secret; see the "Dependency
+.github/neutrality-dependencies.json and needs no secret; see the "Dependency
 allowlist" section below. Exit 0 = allowed; 1 = a dependency, manifest or
 mapping problem; 2 = a missing or invalid allowlist.
 """
@@ -320,7 +320,7 @@ DEPS_RUN_LINE = (
 # ---------------------------------------------------------------------------
 #
 # The manifests' dependency declarations may name action-state-group
-# repositories only as `.github/asg-dependency-allowlist.json` allows. The
+# repositories only as `.github/neutrality-dependencies.json` allows. The
 # check reads no secret: package names and repository names are public.
 #
 # Ownership (is a dependency an action-state-group one, and of which
@@ -333,7 +333,7 @@ DEPS_RUN_LINE = (
 # (`--permission head`). In both modes the head map may not drop or re-point
 # a base mapping whose name the head manifests still use.
 
-ALLOWLIST_PATH = Path(".github") / "asg-dependency-allowlist.json"
+ALLOWLIST_PATH = Path(".github") / "neutrality-dependencies.json"
 ORG = "action-state-group"
 ECOSYSTEMS = ("go", "npm", "pypi", "crates")
 MANIFEST_KINDS = {

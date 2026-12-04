@@ -568,15 +568,15 @@ hostname_lint() {
 # origin/main's list; the scan reads this lane's copy of the snapshot, which
 # go_quality's `go mod tidy` in the repository does not touch.
 neutrality_deps() {
-  local checkout=$1 py base=.github/asg-dependency-allowlist.json
+  local checkout=$1 py base=.github/neutrality-dependencies.json
   py=$(venv neutrality 3.12)
   git -C "$checkout" rev-parse -q --verify 'origin/main^{commit}' > /dev/null || {
     echo "check.sh: no origin/main to read the base dependency allowlist from; run git fetch origin" >&2
     return 1
   }
   if git -C "$checkout" cat-file -e "origin/main:$base" 2> /dev/null; then
-    git -C "$checkout" show "origin/main:$base" > "$tmp/asg-dependency-allowlist.base.json"
-    base="$tmp/asg-dependency-allowlist.base.json"
+    git -C "$checkout" show "origin/main:$base" > "$tmp/neutrality-dependencies.base.json"
+    base="$tmp/neutrality-dependencies.base.json"
   else
     echo "origin/main has no $base yet: checking the head allowlist against itself"
   fi
