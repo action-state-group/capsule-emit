@@ -168,7 +168,7 @@ From [`otel/N-native/quickstart.py`, lines 69-75](https://github.com/action-stat
 It seals the payment the same way, as a confirmed effect over the payments
 tool's response, inside its own span, then the composition shown in section 2.
 The decision is a Pydantic model with a `Decimal` payout: `seal()` refuses a
-float and names the field. Run it from a capsule-examples checkout:
+float (`FloatInDigestError`). Run it from a capsule-examples checkout:
 
 ```sh
 sh otel/run.sh N
