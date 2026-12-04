@@ -393,3 +393,34 @@ def test_outcome_naming_another_trace_is_not_folded(tmp_path):
     rows = join([planned_b, late_a], export)
     assert [(r.capsule_id, r.outcome) for r in rows] == [("B", None), ("A", "confirmed")]
     assert rows[1].state == "matched"
+
+
+@pytest.mark.parametrize("jsonl", [False, True])
+def test_huge_json_number_is_an_input_error(tmp_path, jsonl):
+    text = json.dumps(doc(span(T1, M1, 5, "chat"))).replace('"5"', "9" * 4500)
+    if jsonl:
+        text = json.dumps(doc()) + "\n" + text
+    # An interpreter without the integer-digit limit parses it and the
+    # uint64 check refuses it instead; either way it is an input error.
+    with pytest.raises(InputError, match="invalid JSON|startTimeUnixNano"):
+        load_export([write(tmp_path, "t.json", text)])
+
+
+def test_clear_and_digest_forms_of_one_trace_do_not_conflict(tmp_path):
+    import hashlib
+
+    def rec(cid, status, trace, parent=None):
+        r = {
+            "capsule_id": cid, "timestamp": "2026-01-01T00:00:00Z",
+            "effect": {"type": "t", "status": status},
+            "model_attestation": {"compute_attestation": {
+                "runtime": "agentgateway",
+                "org.agentactioncapsule.otel": {"trace_id": trace, "span_id": GW_REQ},
+            }},
+        }
+        if parent:
+            r["chain"] = {"parent_capsule_id": parent, "relation": "confirms"}
+        return r
+    digest = hashlib.sha256(T1.encode()).hexdigest()
+    rows = join([rec("P", "planned", T1), rec("O", "confirmed", digest, parent="P")], load_export([]))
+    assert [(r.capsule_id, r.outcome) for r in rows] == [("P", "confirmed")]

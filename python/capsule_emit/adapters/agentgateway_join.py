@@ -243,6 +243,8 @@ def load_export(paths: Iterable[str | Path], export: _Export | None = None) -> _
             text = Path(path).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             raise InputError(f"{path}: cannot read: {exc}") from exc
+        # Any ValueError from the parser (invalid JSON, or a number past the
+        # interpreter's integer-digit limit) is an input error, never a crash.
         try:
             docs: list[tuple[Any, str]] = [(json.loads(text), str(path))]
         except json.JSONDecodeError:
@@ -252,8 +254,10 @@ def load_export(paths: Iterable[str | Path], export: _Export | None = None) -> _
                     continue
                 try:
                     docs.append((json.loads(line), f"{path}:{lineno}"))
-                except json.JSONDecodeError as exc:
-                    raise InputError(f"{path}:{lineno}: invalid JSON: {exc.msg}") from exc
+                except ValueError as exc:
+                    raise InputError(f"{path}:{lineno}: invalid JSON: {exc}") from exc
+        except ValueError as exc:
+            raise InputError(f"{path}: invalid JSON: {exc}") from exc
         for doc, where in docs:
             _add_document(export, doc, where)
     return export
@@ -377,7 +381,12 @@ def _traces_conflict(planned: dict[str, Any], outcome: dict[str, Any]) -> bool:
     its own row rather than folded into a call it does not belong to.
     """
     a, b = _block(planned), _block(outcome)
-    return a is not None and b is not None and a["trace_id"] != b["trace_id"]
+    return a is not None and b is not None and _digest_form(a["trace_id"]) != _digest_form(b["trace_id"])
+
+
+def _digest_form(trace_id: str) -> str:
+    """A block's trace id as the digest, whether it was sealed clear or not."""
+    return _sha256(trace_id) if _HEX32.match(trace_id) else trace_id
 
 
 def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
