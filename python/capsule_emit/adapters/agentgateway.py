@@ -156,6 +156,7 @@ import collections
 import json
 import logging
 import os
+import re
 import threading
 import time
 from concurrent import futures
@@ -176,6 +177,15 @@ from .agentgateway_audit import (
     normalize_key_map,
 )
 
+# The trace-context vocabulary lives with the join, which reads it and must
+# import without grpc.
+from .agentgateway_join import (
+    SOURCE_GRPC,
+    SOURCE_HEADERS,
+    SOURCE_PLANNED,
+    TRACE_CONTEXT_KEY,
+)
+
 _log = logging.getLogger(__name__)
 
 # None: seal() resolves CAPSULE_LEDGER, else the default (./capsule-ledger/).
@@ -191,12 +201,6 @@ _SERVICE_NAME = "agentgateway.dev.ext_mcp.ExtMcp"
 AUTHORITY_KEY = "ext.agentgateway.authority"
 BACKENDS_KEY = "ext.agentgateway.backends"
 PAIRING_KEY = "ext.agentgateway.pairing"
-TRACE_CONTEXT_KEY = "ext.agentgateway.trace_context"
-
-#: Values of ``compute_attestation[TRACE_CONTEXT_KEY]["source"]``.
-SOURCE_GRPC = "grpc_metadata"
-SOURCE_HEADERS = "request_headers"
-SOURCE_PLANNED = "planned_record"
 
 #: Stamped on an outcome capsule that could not be chained because its
 #: planned capsule failed to seal (ledger unwritable, digest error).
@@ -270,9 +274,18 @@ def _parse_traceparent(value: str) -> tuple[str, str, str] | None:
     return trace_id, span_id, flags
 
 
+# W3C Trace Context, tracestate list-member: key "=" value.
+_TS_KEY = r"(?:[a-z][a-z0-9_\-*/]{0,255}|[a-z0-9][a-z0-9_\-*/]{0,240}@[a-z][a-z0-9_\-*/]{0,13})"
+_TS_VALUE = r"[\x20-\x2b\x2d-\x3c\x3e-\x7e]{0,255}[\x21-\x2b\x2d-\x3c\x3e-\x7e]"
+_TS_MEMBER = re.compile(rf"{_TS_KEY}={_TS_VALUE}")
+
+
 def _valid_tracestate(value: str) -> bool:
-    """A loose W3C ``tracestate`` check: printable ASCII, at most 512 chars."""
-    return 0 < len(value) <= 512 and all(0x20 <= ord(c) <= 0x7E for c in value)
+    """Whether *value* is a W3C ``tracestate``: up to 32 list-members joined
+    by commas with optional spaces or tabs; empty members are allowed."""
+    members = [m.strip(" \t") for m in value.split(",")]
+    present = [m for m in members if m]
+    return 0 < len(present) <= 32 and all(_TS_MEMBER.fullmatch(m) for m in present)
 
 
 def _one(values: list[str]) -> str | None:
@@ -314,7 +327,7 @@ def _context_from_headers(request: ext_mcp_pb2.McpRequest) -> _TraceContext | No
     if parsed is None:
         return None
     # W3C allows tracestate split across several headers, joined by commas.
-    tracestate = ",".join(s.strip() for s in states) if states else None
+    tracestate = ",".join(states) if states else None
     if tracestate is not None and not _valid_tracestate(tracestate):
         tracestate = None
     return _TraceContext(*parsed, tracestate=tracestate, source=SOURCE_HEADERS)

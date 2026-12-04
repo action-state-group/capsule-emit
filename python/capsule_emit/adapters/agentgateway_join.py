@@ -38,7 +38,7 @@ the tool ran.
 Run::
 
     python -m capsule_emit.adapters.agentgateway_join \\
-        --ledger ./capsule-ledger --traces traces.json [--traces more.jsonl] [--json]
+        --ledger ./capsule-ledger --traces traces.json --traces more.jsonl --json
 
 Exit status: 0 when the join ran (whatever the states), 2 when an input could
 not be read; a malformed export is an error, never shown as unmatched or no
@@ -62,9 +62,11 @@ from typing import Any
 from capsule_emit.ledger import read_ledger
 from capsule_emit.otel.block import OTEL_BLOCK_KEY
 
-from .agentgateway import TRACE_CONTEXT_KEY
-
 __all__ = [
+    "SOURCE_GRPC",
+    "SOURCE_HEADERS",
+    "SOURCE_PLANNED",
+    "TRACE_CONTEXT_KEY",
     "MODEL_OPERATIONS",
     "NOTE",
     "InputError",
@@ -73,6 +75,15 @@ __all__ = [
     "load_export",
     "main",
 ]
+
+#: ``compute_attestation`` key the agentgateway adapter seals beside the
+#: ``org.agentactioncapsule.otel`` block, and its ``source`` values: which span
+#: the block's ``span_id`` names.  Defined here, not in the adapter, so this
+#: tool imports without grpc.
+TRACE_CONTEXT_KEY = "ext.agentgateway.trace_context"
+SOURCE_GRPC = "grpc_metadata"        # the gateway's guardrail span
+SOURCE_HEADERS = "request_headers"   # the agent's client span
+SOURCE_PLANNED = "planned_record"    # copied from the planned record
 
 #: ``gen_ai.operation.name`` values that are model inference calls
 #: (OpenTelemetry GenAI semantic conventions).  ``execute_tool`` and the
@@ -121,10 +132,16 @@ class _Export:
     #: SHA-256(trace id) -> clear trace id
     by_digest: dict[str, str] = field(default_factory=dict)
 
-    def add(self, trace_id: str, span: _Span) -> None:
+    def add(self, trace_id: str, span: _Span, where: str = "") -> None:
         spans = self.traces.setdefault(trace_id, {})
-        # The same span in two files (or twice in one) counts once.
-        spans.setdefault(span.span_id, span)
+        # The same span in two files (or twice in one) counts once; two
+        # copies that disagree would make the result depend on file order.
+        seen = spans.setdefault(span.span_id, span)
+        if seen != span:
+            raise InputError(
+                f"{where}: span {trace_id}/{span.span_id} appears again with a different "
+                "start time or operation"
+            )
         self.by_digest.setdefault(_sha256(trace_id), trace_id)
 
     def find(self, block_trace_id: str) -> str | None:
@@ -145,24 +162,30 @@ def _otlp_id(value: Any, nbytes: int, where: str, what: str) -> str:
         raise InputError(f"{where}: span {what} missing or not a string")
     lowered = value.lower()
     if len(lowered) == nbytes * 2 and all(c in "0123456789abcdef" for c in lowered):
-        return lowered
+        return _nonzero(lowered, where, what)
     try:
         raw = base64.b64decode(value, validate=True)
     except (binascii.Error, ValueError):
         raw = b""
     if len(raw) != nbytes:
         raise InputError(f"{where}: span {what} {value!r} is neither {nbytes * 2}-char hex nor base64 of {nbytes} bytes")
-    return raw.hex()
+    return _nonzero(raw.hex(), where, what)
+
+
+def _nonzero(hex_id: str, where: str, what: str) -> str:
+    if not hex_id.strip("0"):
+        raise InputError(f"{where}: span {what} is all zeros")
+    return hex_id
 
 
 def _nanos(value: Any, where: str) -> int:
     if isinstance(value, bool):
         raise InputError(f"{where}: startTimeUnixNano is not an integer")
-    if isinstance(value, int):
+    if isinstance(value, int) and value >= 0:
         return value
-    if isinstance(value, str) and value.isdigit():
+    if isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
         return int(value)
-    raise InputError(f"{where}: startTimeUnixNano missing or not an integer")
+    raise InputError(f"{where}: startTimeUnixNano missing or not a non-negative integer")
 
 
 def _operation(attributes: Any, where: str) -> str | None:
@@ -171,10 +194,13 @@ def _operation(attributes: Any, where: str) -> str | None:
     if not isinstance(attributes, list):
         raise InputError(f"{where}: span attributes is not a list")
     for attr in attributes:
-        if isinstance(attr, dict) and attr.get("key") == "gen_ai.operation.name":
+        if not isinstance(attr, dict) or not isinstance(attr.get("key"), str):
+            raise InputError(f"{where}: span attribute is not a {{key, value}} object")
+        if attr["key"] == "gen_ai.operation.name":
             value = attr.get("value")
-            if isinstance(value, dict) and isinstance(value.get("stringValue"), str):
-                return value["stringValue"]
+            if not isinstance(value, dict) or not isinstance(value.get("stringValue"), str):
+                raise InputError(f"{where}: gen_ai.operation.name is not a stringValue")
+            return value["stringValue"]
     return None
 
 
@@ -202,7 +228,7 @@ def _add_document(export: _Export, doc: Any, where: str) -> None:
                 span_id = _otlp_id(span.get("spanId"), 8, where, "spanId")
                 start = _nanos(span.get("startTimeUnixNano"), where)
                 op = _operation(span.get("attributes"), where)
-                export.add(trace_id, _Span(span_id, start, op in MODEL_OPERATIONS))
+                export.add(trace_id, _Span(span_id, start, op in MODEL_OPERATIONS), where)
 
 
 def load_export(paths: Iterable[str | Path], export: _Export | None = None) -> _Export:
@@ -314,6 +340,7 @@ def _state(
     time_record: dict[str, Any],
     time_block: dict[str, Any] | None,
     response_side: bool,
+    span_is_request: bool = True,
 ) -> tuple[str, str | None, str | None, int | None]:
     """``(state, cause, basis, earlier)`` for one row."""
     if block is None:
@@ -329,7 +356,9 @@ def _state(
         boundary, basis = named.start_ns, "span"
     else:
         boundary, basis = _record_nanos(time_record), "record_time"
-    if response_side:
+    # On an unchained outcome the record time is the response's, and so is
+    # the named span unless the context was copied from the planned record.
+    if response_side and (named is None or not span_is_request):
         basis = "response_" + basis
     earlier = sum(1 for s in spans.values() if s.model and s.start_ns < boundary)
     state = "unmatched" if earlier == 0 else "matched" if earlier == 1 else "unresolved"
@@ -378,7 +407,10 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
             ))
         elif id(r) in standalone_ids:
             block = _block(r)
-            state, cause, basis, earlier = _state(export, block, r, block, response_side=True)
+            state, cause, basis, earlier = _state(
+                export, block, r, block, response_side=True,
+                span_is_request=_source(r) == SOURCE_PLANNED,
+            )
             effect = r.get("effect") if isinstance(r.get("effect"), dict) else {}
             rows.append(JoinRow(
                 capsule_id=str(cid),
@@ -392,6 +424,15 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
 
 
 # -- output ---------------------------------------------------------------
+
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def _printable(value: str) -> str:
+    """Ledger text made safe for a terminal: control characters escaped, so
+    a tool name can neither add a line nor move the cursor."""
+    return _CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", value)
 
 
 def _detail(row: JoinRow) -> str:
@@ -425,7 +466,8 @@ def render_text(rows: list[JoinRow]) -> str:
     for row in rows:
         outcome = row.outcome or "no outcome record"
         lines.append(
-            f"{row.state:<10}  {row.tool}  [{outcome}]  {row.capsule_id[:16]}  {_detail(row)}"
+            f"{row.state:<10}  {_printable(row.tool)}  [{_printable(outcome)}]  "
+            f"{_printable(row.capsule_id[:16])}  {_detail(row)}"
         )
     c = summary(rows)
     lines += [

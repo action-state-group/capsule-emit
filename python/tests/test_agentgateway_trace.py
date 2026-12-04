@@ -293,3 +293,17 @@ def test_end_to_end_over_grpc_metadata(tmp_path):
 ])
 def test_parse_traceparent(value, expected):
     assert _parse_traceparent(value) == expected
+
+
+@pytest.mark.parametrize("state,kept", [
+    (b"vendor", False),            # a member without "=value"
+    (b"a=1,\tb=2", True),          # tab is optional whitespace between members
+    (b"a=1,,b=2", True),           # empty members are allowed
+    (b"A=1", False),               # keys are lowercase
+    (b"t@sys=v", True),            # multi-tenant key
+])
+def test_tracestate_grammar(servicer, state, kept):
+    svc, ledger = servicer
+    request(svc, headers=[("traceparent", tp(T1, S1).encode()), ("tracestate", state)])
+    (planned,) = read_ledger(ledger)
+    assert ("tracestate_digest" in block(planned)) is kept

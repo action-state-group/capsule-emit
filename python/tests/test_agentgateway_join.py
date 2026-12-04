@@ -284,3 +284,78 @@ def test_runs_as_a_module():
         capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, timeout=120,
     )
     assert "Not proof of causation" in out.stdout
+
+
+@pytest.mark.parametrize("order", [0, 1])
+def test_conflicting_duplicate_spans_are_an_error_in_either_order(tmp_path, order):
+    a = write(tmp_path, "a.json", doc(span(T1, M1, 5, "chat")))
+    b = write(tmp_path, "b.json", doc(span(T1, M1, 5)))
+    files = [a, b] if order == 0 else [b, a]
+    with pytest.raises(InputError, match="different start time or operation"):
+        load_export(files)
+
+
+@pytest.mark.parametrize("bad,where", [
+    ({"attributes": [{"key": "gen_ai.operation.name", "value": "chat"}]}, "stringValue"),
+    ({"attributes": [None]}, "key, value"),
+    ({"startTimeUnixNano": "²"}, "startTimeUnixNano"),
+    ({"startTimeUnixNano": -1}, "startTimeUnixNano"),
+    ({"spanId": "0" * 16}, "all zeros"),
+    ({"traceId": "0" * 32}, "all zeros"),
+])
+def test_malformed_span_fields_are_errors(tmp_path, bad, where, capsys, svc):
+    s_ = span(T1, M1, 5, "chat")
+    s_.update(bad)
+    path = write(tmp_path, "t.json", doc(s_))
+    with pytest.raises(InputError, match=where):
+        load_export([path])
+    _, ledger = svc
+    assert main(["--ledger", str(ledger.parent), "--traces", str(path)]) == 2
+
+
+def test_control_characters_in_a_tool_name_stay_on_one_line(svc, tmp_path, capsys):
+    s, ledger = svc
+    call(s, tool="evil\nmatched     fake  [confirmed]\x1b[2J", req=tp(T1, GW_REQ))
+    traces = write(tmp_path, "t.json", doc(span(T1, GW_REQ, 5)))
+    assert main(["--ledger", str(ledger), "--traces", str(traces)]) == 0
+    out = capsys.readouterr().out
+    rows = [ln for ln in out.splitlines() if ln.startswith(("matched", "unmatched", "unresolved", "no trace"))]
+    assert len(rows) == 1
+    assert "\x1b" not in out
+    assert "\\x0a" in rows[0] and "\\x1b" in rows[0]
+
+
+def test_unchained_outcome_with_copied_context_uses_the_request_span(tmp_path):
+    record = {
+        "capsule_id": "c" * 64, "timestamp": "2026-01-01T00:00:00Z",
+        "effect": {"type": "t", "status": "confirmed"},
+        "model_attestation": {"compute_attestation": {
+            "runtime": "agentgateway",
+            "org.agentactioncapsule.otel": {"trace_id": T1, "span_id": GW_REQ},
+            "ext.agentgateway.trace_context": {"source": "planned_record"},
+        }},
+    }
+    export = load_export([write(tmp_path, "t.json", doc(
+        span(T1, M1, 1, "chat"), span(T1, GW_REQ, 2),
+    ))])
+    (row,) = join([record], export)
+    assert (row.state, row.basis) == ("matched", "span")
+    other = load_export([write(tmp_path, "u.json", doc(span(T1, M1, 1, "chat")))])
+    (row,) = join([record], other)
+    assert row.basis == "response_record_time"
+
+
+def test_join_imports_and_runs_without_grpc():
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; sys.modules['grpc'] = None\n"
+        "from capsule_emit.adapters import agentgateway_join as j\n"
+        "sys.exit(j.main(['--help']))\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True,
+        stdin=subprocess.DEVNULL, timeout=120, env={"CAPSULE_PORT": "not-a-port", "PATH": ""},
+    )
+    assert out.returncode == 0, out.stderr

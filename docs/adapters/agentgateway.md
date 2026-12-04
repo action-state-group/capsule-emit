@@ -326,8 +326,10 @@ writes (OTLP/JSON, one document or JSON Lines, several files allowed):
 
 ```sh
 python -m capsule_emit.adapters.agentgateway_join \
-    --ledger ./capsule-ledger --traces traces.json [--json]
+    --ledger ./capsule-ledger --traces traces.json
 ```
+
+Add `--json` for machine-readable output, and repeat `--traces` for several files.
 
 It is a best-effort, trace-level join. Each tools/call is one row, with its
 outcome record folded in, in one of four states:
