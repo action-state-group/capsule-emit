@@ -69,7 +69,7 @@ python examples/msft-agent-framework/demo.py
 ```
 
 The `opentelemetry-api<1.46` bound is needed today: agent-framework-core
-(1.26.0 and earlier) fails at import with opentelemetry-api 1.46.0
+(1.26.0, the latest release) fails at import with opentelemetry-api 1.46.0
 (`TypeError: get_logger() takes 1 positional argument`). Drop it once an
 agent-framework-core release imports with opentelemetry-api 1.46.
 
