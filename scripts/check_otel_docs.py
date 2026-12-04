@@ -290,6 +290,10 @@ def _relative(href: str) -> bool:
 
 #: A front matter line: a key, or an indented continuation of the one before.
 FRONT_MATTER_LINE = re.compile(r"[A-Za-z0-9_-]+:.*|[ \t].*|")
+#: A code span on one line (CommonMark: a backtick string, closed by one of the same length).
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
+#: A link or image target in raw HTML.
+HTML_TARGET = re.compile(r"""\b(?:src|href|srcset)\s*=\s*["']?([^"'\s>]+)""", re.IGNORECASE)
 
 
 def _shape(tokens: list[Token], rewrite=None) -> list[tuple]:
@@ -310,47 +314,56 @@ def _shape(tokens: list[Token], rewrite=None) -> list[tuple]:
 
 
 def _strip_front_matter(source: str, label: str) -> str:
-    lines = source.split("\n")
-    if lines[0] != "---":
+    """*source* after its front matter's closing line, byte for byte."""
+    if source.startswith("---\r\n"):
+        raise ValueError(f"{label}: front matter with CRLF line ends")
+    if not source.startswith("---\n"):
         return source
+    lines = source.split("\n")
     end = next((n for n in range(1, len(lines)) if lines[n] == "---"), None)
     if end is None:
         raise ValueError(f"{label}: the front matter is not closed")
     for n in range(1, end):
         if not FRONT_MATTER_LINE.fullmatch(lines[n]):
             raise ValueError(f"{label}: line {n + 1} is not front matter: {lines[n]!r}")
-    return "\n".join(lines[end + 1 :]).lstrip("\n")
+    return source[sum(len(line) + 1 for line in lines[: end + 1]) :]
 
 
-#: A code span on one line (CommonMark: a backtick string, closed by one of the same length).
-CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
-
-
-def _rewrite_line(text: str, relative: list[str], absolute) -> str:
-    """*text* with each target in *relative* written absolute where it is a
-    link's or image's inline target or a reference definition's."""
-    end = r"(?=[>\s)])"
-    for href in relative:
-        image, link = absolute(href, True), absolute(href, False)
-        text = re.sub(
-            r"(!\[[^\]]*\]\(\s*<?)" + re.escape(href) + end, lambda m, url=image: m.group(1) + url, text
-        )
-        text = re.sub(r"(\]\(\s*<?)" + re.escape(href) + end, lambda m, url=link: m.group(1) + url, text)
-        text = re.sub(
-            r"^( {0,3}\[[^\]]+\]:\s*<?)" + re.escape(href) + r"(?=>|\s|$)",
-            lambda m, url=link: m.group(1) + url,
-            text,
-        )
-    return text
+def _rewrite_inline(text: str, relative: list[str], absolute) -> str:
+    """*text* with each target in *relative* made absolute where it is an
+    inline link's or image's target, outside code spans."""
+    out, at = [], 0
+    pieces = []
+    for span in CODE_SPAN.finditer(text):
+        pieces += [(text[at : span.start()], False), (span.group(), True)]
+        at = span.end()
+    pieces.append((text[at:], False))
+    for piece, code in pieces:
+        if not code:
+            for href in relative:
+                end = r"(?=[>\s)])"
+                image, link = absolute(href, True), absolute(href, False)
+                piece = re.sub(
+                    r"(!\[[^\]]*\]\(\s*<?)" + re.escape(href) + end,
+                    lambda m, url=image: m.group(1) + url,
+                    piece,
+                )
+                piece = re.sub(
+                    r"(\]\(\s*<?)" + re.escape(href) + end, lambda m, url=link: m.group(1) + url, piece
+                )
+        out.append(piece)
+    return "".join(out)
 
 
 def render_guide(source: str, sha: str, repo: str = GUIDE_REPO, path: str = GUIDE_PATH) -> str:
     """The agent guide page for *source*, the text of *path* in *repo* at
-    *sha*: the front matter dropped, each relative target made absolute at
-    *sha* (a link to its GitHub page, an image to its raw file), and a header
-    naming the source on top. Nothing else changes: raises ValueError when
-    the front matter is malformed, a target leaves the repository, or the
-    rewritten page would render anything but those targets differently."""
+    *sha*: the front matter dropped, each relative inline link or image
+    target made absolute at *sha* (a link to its GitHub page, an image to
+    its raw file), and a header naming the source on top. Nothing else
+    changes. Raises ValueError, so nothing is written, when the front matter
+    is malformed, a target leaves the repository, a relative target is in a
+    form this does not rewrite (a reference definition or raw HTML), or the
+    result would render anything but those targets differently."""
     label = f"{repo}/{path} at {sha[:12]}"
     body = _strip_front_matter(source, label)
     directory = posixpath.dirname(path)
@@ -358,7 +371,9 @@ def render_guide(source: str, sha: str, repo: str = GUIDE_REPO, path: str = GUID
     def absolute(href: str, image: bool) -> str:
         target, hash_mark, fragment = href.partition("#")
         target, question, query = target.partition("?")
-        if target.startswith("/"):
+        if not target:
+            resolved = path  # only a query or fragment: the source file itself
+        elif target.startswith("/"):
             resolved = posixpath.normpath(target.lstrip("/") or ".")  # GitHub reads / as the repository root
         else:
             resolved = posixpath.normpath(posixpath.join(directory, target))
@@ -372,32 +387,34 @@ def render_guide(source: str, sha: str, repo: str = GUIDE_REPO, path: str = GUID
         return base + resolved + question + query + hash_mark + fragment
 
     parser = MarkdownIt("commonmark").enable("table")
-    tokens = parser.parse(body)
+    env: dict = {}
+    tokens = parser.parse(body, env)
+    for name, reference in env.get("references", {}).items():
+        if _relative(str(reference.get("href", ""))):
+            raise ValueError(
+                f"{label}: the reference [{name}] has a relative target; write it as an inline link"
+            )
+    for token in tokens:
+        for html in [token] + list(token.children or []):
+            if html.type in ("html_block", "html_inline"):
+                for found in HTML_TARGET.finditer(html.content):
+                    if _relative(found.group(1)):
+                        line = token.map[0] + 1 if token.map else 0
+                        raise ValueError(
+                            f"{label}: line {line}: raw HTML with a relative target {found.group(1)!r}"
+                        )
     want = _shape(tokens, absolute)
     if want != _shape(tokens):
-        # Rewrite each target where the source writes it: inline, as an image
-        # or a link, or in a reference definition; never inside a code block.
         code: set[int] = set()
         for token in tokens:
             if token.type in ("fence", "code_block", "html_block") and token.map:
                 code.update(range(*token.map))
-        targets = {
-            str(child.attrs.get(key, ""))
-            for token in tokens
-            for child in token.children or []
-            for key in ("href", "src")
-        }
+        targets = {str(c.attrs.get(k, "")) for t in tokens for c in t.children or [] for k in ("href", "src")}
         relative = sorted((t for t in targets if _relative(t)), key=len, reverse=True)
         lines = body.split("\n")
-        for n, line in enumerate(lines):
-            if n not in code:
-                # Code spans on this line stay as they are.
-                out, at = [], 0
-                for span in CODE_SPAN.finditer(line):
-                    out += [_rewrite_line(line[at : span.start()], relative, absolute), span.group()]
-                    at = span.end()
-                lines[n] = "".join(out) + _rewrite_line(line[at:], relative, absolute)
-        body = "\n".join(lines)
+        body = "\n".join(
+            line if n in code else _rewrite_inline(line, relative, absolute) for n, line in enumerate(lines)
+        )
         if _shape(parser.parse(body)) != want:
             raise ValueError(
                 f"{label}: cannot make its relative link targets absolute without changing anything else"
@@ -409,7 +426,8 @@ def render_guide(source: str, sha: str, repo: str = GUIDE_REPO, path: str = GUID
         f"> in {repo}, at commit `{sha[:12]}`. Do not edit it here: change the\n"
         f"> skill in {repo}. Once that change merges, a capsule-emit pull request\n"
         "> sets `GUIDE_SHA` in `scripts/check_otel_docs.py` to the merged commit and\n"
-        "> regenerates this page with `python scripts/check_otel_docs.py --write-guide`.\n"
+        "> regenerates this page with `python scripts/check_otel_docs.py --write-guide`\n"
+        "> (it needs `pip install markdown-it-py==3.0.0`).\n"
     )
     return header + "\n" + body
 

@@ -2,7 +2,8 @@
 > in evidencebook-skills, at commit `5eb33dea9dbc`. Do not edit it here: change the
 > skill in evidencebook-skills. Once that change merges, a capsule-emit pull request
 > sets `GUIDE_SHA` in `scripts/check_otel_docs.py` to the merged commit and
-> regenerates this page with `python scripts/check_otel_docs.py --write-guide`.
+> regenerates this page with `python scripts/check_otel_docs.py --write-guide`
+> (it needs `pip install markdown-it-py==3.0.0`).
 
 # Add capsules to an OpenTelemetry-instrumented app
 

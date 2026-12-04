@@ -325,7 +325,7 @@ description: A test skill.
 # Add capsules
 
 See [the sibling](AGENTS.md), [a parent file](../README.md#top), ![a picture](img/x.png),
-[a query](notes/q.md?plain=1#L2), `[code](AGENTS.md)`,
+[a query](notes/q.md?plain=1#L2), [this file](?plain=1#L2), `[code](AGENTS.md)`,
 [the options page](https://github.com/action-state-group/capsule-emit/blob/main/docs/otel/README.md),
 [a section](#add-capsules), [root](/docs/a.md) and [a reference][ref].
 
@@ -333,7 +333,7 @@ See [the sibling](AGENTS.md), [a parent file](../README.md#top), ![a picture](im
 [not a link](inside-a-fence.md)
 ```
 
-[ref]: notes/ref.md
+[ref]: https://example.com/ref
 """
 
 
@@ -362,16 +362,29 @@ class GuideTest(unittest.TestCase):
         self.assertIn(f"[a query]({self.base}skills/otel-capsules/notes/q.md?plain=1#L2)", page)
         self.assertIn("`[code](AGENTS.md)`", page)
         self.assertIn(f"[root]({self.base}docs/a.md)", page)
-        self.assertIn(f"[ref]: {self.base}skills/otel-capsules/notes/ref.md", page)
+        self.assertIn(f"[this file]({self.base}skills/otel-capsules/SKILL.md?plain=1#L2)", page)
+        self.assertIn("[ref]: https://example.com/ref", page)
         self.assertIn("[a section](#add-capsules)", page)
         self.assertIn(
             "(https://github.com/action-state-group/capsule-emit/blob/main/docs/otel/README.md)", page
         )
         self.assertIn("[not a link](inside-a-fence.md)", page)
-        # Apart from the header and the rewritten targets, the body is the skill's.
+        # Apart from the header and the rewritten targets, the body is the skill's, byte for byte.
         body = page.split("\n\n", 1)[1]
-        self.assertEqual(body.split("\n")[0], "# Add capsules")
-        self.assertEqual(len(body.split("\n")), len(SKILL.split("\n")) - 4)
+        want = SKILL.split("---\n", 2)[2]
+        for target, url in (
+            ("(AGENTS.md)", f"({self.base}skills/otel-capsules/AGENTS.md)"),
+            ("(../README.md#top)", f"({self.base}skills/README.md#top)"),
+            ("(img/x.png)", f"({raw}skills/otel-capsules/img/x.png)"),
+            ("(notes/q.md?plain=1#L2)", f"({self.base}skills/otel-capsules/notes/q.md?plain=1#L2)"),
+            ("(?plain=1#L2)", f"({self.base}skills/otel-capsules/SKILL.md?plain=1#L2)"),
+            ("(/docs/a.md)", f"({self.base}docs/a.md)"),
+        ):
+            want = want.replace(target, url, 1)
+        self.assertEqual(body, want)
+        # Blank lines after the front matter are the body's own and stay.
+        page = check_otel_docs.render_guide("---\nname: x\n---\n\n# T\n", self.sha)
+        self.assertTrue(page.endswith("`).\n\n\n# T\n"), page)
 
     def test_render_refuses_what_it_cannot_rewrite(self) -> None:
         with self.assertRaisesRegex(ValueError, "front matter is not closed"):
@@ -379,7 +392,21 @@ class GuideTest(unittest.TestCase):
         # A missing closing line does not end the front matter at a later rule.
         with self.assertRaisesRegex(ValueError, "line 3 is not front matter: '# Title'"):
             check_otel_docs.render_guide("---\nname: x\n# Title\n\ntext\n\n---\n\nmore\n", self.sha)
-        # A target written in a form the rewrite does not read fails, never half rewritten.
+        with self.assertRaisesRegex(ValueError, "CRLF"):
+            check_otel_docs.render_guide("---\r\nname: x\r\n---\r\n# T\r\n", self.sha)
+        # A relative target in a form the rewrite does not read fails, never half rewritten.
+        for text, error in (
+            ("[a][r]\n\n[r]: notes/r.md\n", r"reference \[R\] has a relative target"),
+            ("![a][d]\n\n[d]: d.png\n", r"reference \[D\] has a relative target"),
+            ('<picture><img src="d.png"></picture>\n', "line 3: raw HTML with a relative target 'd.png'"),
+            ('Text <a href="x.md">x</a>.\n', "line 3: raw HTML with a relative target 'x.md'"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, error):
+                check_otel_docs.render_guide("# T\n\n" + text, self.sha)
+        self.assertIn(
+            '<img src="https://example.com/d.png">',
+            check_otel_docs.render_guide('# T\n\n<img src="https://example.com/d.png">\n', self.sha),
+        )
         with self.assertRaisesRegex(ValueError, "without changing anything else"):
             check_otel_docs.render_guide("# T\n\n[a](<a b.md>)\n", self.sha)
         with self.assertRaisesRegex(ValueError, "leaves evidencebook-skills"):
@@ -394,7 +421,7 @@ class GuideTest(unittest.TestCase):
             good.replace("Add capsules", "Add capsu1es", 1), sources, self.sha
         )
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("line 7 is '# Add capsu1es'", problems[0])
+        self.assertIn("line 8 is '# Add capsu1es'", problems[0])
         problems = check_otel_docs.check_guide(good.replace("\n", "\r\n", 1), sources, self.sha)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("\\r", problems[0])
@@ -468,7 +495,7 @@ class GuideTest(unittest.TestCase):
             self.assertNotIn("agent-guide.md:", err.getvalue())
             del out
 
-    def test_the_committed_guide_is_generated_from_the_pin(self) -> None:
+    def test_the_pin_is_a_full_sha_and_the_committed_header_names_it(self) -> None:
         page = check_otel_docs.GUIDE_PAGE.read_text(encoding="utf-8")
         self.assertIn(f"/blob/{check_otel_docs.GUIDE_SHA}/{check_otel_docs.GUIDE_PATH})", page)
         self.assertRegex(check_otel_docs.GUIDE_SHA, r"^[0-9a-f]{40}$")
