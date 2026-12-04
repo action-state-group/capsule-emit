@@ -156,7 +156,11 @@ jobs:
 
       # The Go COSE verifier (scitt-cose-go-verify) and the capsule-anchor
       # server the cross-language and anchor tests run against, at pinned
-      # commits.
+      # commits. capsule-anchor 0aabd442 carries its opentelemetry-api<1.46
+      # bound (capsule-anchor#151): with 1.46 the server answers every request
+      # 500 (capsule-emit#559). scripts/check.sh reads both `ref:` lines; a
+      # stopgap until the anchor tests resolve capsule-anchor main at run time
+      # (capsule-emit#560).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: action-state-group/scitt-cose
@@ -167,7 +171,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: action-state-group/capsule-anchor
-          ref: 45f2e89a01267e033664bd4d8cb95a0204043a39
+          ref: 0aabd4424c86a52df18693a7093647a9cd76c5c6
           path: ext/capsule-anchor
           persist-credentials: false
 

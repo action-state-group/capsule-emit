@@ -44,7 +44,12 @@ case "$entry" in
     tests=(tests/test_openai_agents_listener.py tests/test_openai_agents_listener_sdk.py)
     ;;
   msft-agent-framework)
-    install=(".[dev,msft-agent-framework]")
+    # agent_framework/observability.py passes get_logger a second positional
+    # argument, which opentelemetry-api 1.46.0 rejects at import
+    # (capsule-emit#559). Its own pin, not the dev extra's: the two lift at
+    # different times. Lift it once an agent-framework-core release imports
+    # with 1.46; examples.sh carries the same pin.
+    install=(".[dev,msft-agent-framework]" "opentelemetry-api<1.46")
     modules=(agent_framework)
     tests=(tests/test_msft_agent_framework_sdk.py tests/test_docs_msft_agent_framework.py)
     ;;
