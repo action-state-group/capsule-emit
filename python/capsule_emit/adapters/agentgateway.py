@@ -75,11 +75,12 @@ Gateway config snippet (config.yaml)::
             metadata:
               # a role or tenant claim, not a person; never `jwt.sub` as is (see the note below)
               backendAuth.subject: jwt.tenant
-            # An empty `allowed` list forwards EVERY header to this processor,
-            # `authorization` included.  This adapter never reads headers, but
-            # drop it at the gateway so the credential is not on the wire.
+            # Forward only the W3C trace context headers.  The adapter reads
+            # `traceparent` and `tracestate` and no other header (see "Trace
+            # context" below); an allow list also keeps `authorization` off
+            # the wire.  An empty `allowed` list would forward EVERY header.
             requestHeaders:
-              disallowed: [authorization]
+              allowed: [traceparent, tracestate]
 
 Do not map ``jwt.sub`` as is: in most identity providers it is a stable personal
 identifier, and what ``metadata`` resolves seals into the record permanently with no
@@ -102,6 +103,33 @@ block; the outcome capsule carries both phases.
 The backend(s) the gateway routed the call to (``McpRequest.service_names``)
 are sealed under ``compute_attestation["ext.agentgateway.backends"]`` so a
 record can be joined to the gateway's own access log.
+
+Trace context (design note option B)
+------------------------------------
+When the call carries W3C trace context, both records seal it as the
+``org.agentactioncapsule.otel`` block (:func:`capsule_emit.otel.build_otel_block`,
+digests by default) under ``compute_attestation["org.agentactioncapsule.otel"]``,
+and ``compute_attestation["ext.agentgateway.trace_context"]`` says where it came
+from, so a reviewer knows which span the block's ``span_id`` names:
+
+* ``grpc_metadata`` (lead): the ``traceparent`` agentgateway injects into its own
+  ``CheckRequest``/``CheckResponse`` gRPC call when gateway tracing is on and the
+  request is sampled; ``span_id`` names the gateway's guardrail span.  Read on
+  both hooks, whatever the pairing outcome.
+* ``request_headers`` (fallback, request phase only): ``traceparent`` and
+  ``tracestate`` from ``McpRequest.headers``; ``span_id`` names the agent's client
+  span.  ``tracestate`` is sealed only as a digest and only from this source.
+* ``planned_record``: an outcome with no gRPC trace context of its own copies
+  its planned record's context, only when the pairing was asserted
+  (``status: paired``) and no pending call was expired in the same step.  Order
+  pairing is the only link, so the copy is exactly as reliable as the chain.
+  An unmatched or unresolved outcome never borrows another call's trace.
+
+The adapter reads ``traceparent`` and ``tracestate`` and no other header or
+gRPC metadata key.  A missing, malformed, all-zero or repeated ``traceparent``
+seals no block; a malformed ``tracestate`` only drops its digest.  The trace id
+is the agent's claim, so the block is a correlation reference for review
+(:mod:`capsule_emit.adapters.agentgateway_join`), never proof of causation.
 
 Environment variables::
 
@@ -137,6 +165,7 @@ import grpc
 
 from capsule_emit.core import _emit_capsule
 from capsule_emit.numbers import canonicalize_for_digest
+from capsule_emit.otel.block import OTEL_BLOCK_KEY, build_otel_block
 
 from . import ext_mcp_pb2
 from .agentgateway_audit import (
@@ -162,6 +191,12 @@ _SERVICE_NAME = "agentgateway.dev.ext_mcp.ExtMcp"
 AUTHORITY_KEY = "ext.agentgateway.authority"
 BACKENDS_KEY = "ext.agentgateway.backends"
 PAIRING_KEY = "ext.agentgateway.pairing"
+TRACE_CONTEXT_KEY = "ext.agentgateway.trace_context"
+
+#: Values of ``compute_attestation[TRACE_CONTEXT_KEY]["source"]``.
+SOURCE_GRPC = "grpc_metadata"
+SOURCE_HEADERS = "request_headers"
+SOURCE_PLANNED = "planned_record"
 
 #: Stamped on an outcome capsule that could not be chained because its
 #: planned capsule failed to seal (ledger unwritable, digest error).
@@ -171,10 +206,124 @@ UNCHAINED_REASON = (
 )
 
 
+class _TraceContext:
+    """A parsed W3C trace context and where it came from."""
+
+    __slots__ = ("trace_id", "span_id", "trace_flags", "tracestate", "source")
+
+    def __init__(
+        self,
+        trace_id: str,
+        span_id: str,
+        trace_flags: str,
+        tracestate: str | None,
+        source: str,
+    ) -> None:
+        self.trace_id = trace_id
+        self.span_id = span_id
+        self.trace_flags = trace_flags
+        self.tracestate = tracestate
+        self.source = source
+
+    def with_source(self, source: str) -> _TraceContext:
+        return _TraceContext(self.trace_id, self.span_id, self.trace_flags, self.tracestate, source)
+
+    def sealed(self) -> dict[str, Any]:
+        """The ``extra_compute`` entries for this context."""
+        block = build_otel_block(
+            "",
+            trace_id=self.trace_id,
+            span_id=self.span_id,
+            trace_flags=self.trace_flags,
+            tracestate=self.tracestate,
+        )
+        return {OTEL_BLOCK_KEY: dict(block), TRACE_CONTEXT_KEY: {"source": self.source}}
+
+
+_HEX = frozenset("0123456789abcdef")
+
+
+def _is_hex(value: str, length: int) -> bool:
+    return len(value) == length and set(value) <= _HEX
+
+
+def _parse_traceparent(value: str) -> tuple[str, str, str] | None:
+    """``(trace_id, span_id, trace_flags)`` from a W3C ``traceparent``, else None.
+
+    Version ``00`` has exactly four fields; a later version may append fields,
+    which are ignored, and ``ff`` is invalid.  All-zero ids are invalid.
+    Values are lowercase hex as W3C Trace Context requires; anything else is
+    rejected rather than normalised.
+    """
+    parts = value.strip().split("-")
+    if len(parts) < 4:
+        return None
+    version, trace_id, span_id, flags = parts[:4]
+    if not _is_hex(version, 2) or version == "ff":
+        return None
+    if version == "00" and len(parts) != 4:
+        return None
+    if not (_is_hex(trace_id, 32) and _is_hex(span_id, 16) and _is_hex(flags, 2)):
+        return None
+    if not trace_id.strip("0") or not span_id.strip("0"):
+        return None
+    return trace_id, span_id, flags
+
+
+def _valid_tracestate(value: str) -> bool:
+    """A loose W3C ``tracestate`` check: printable ASCII, at most 512 chars."""
+    return 0 < len(value) <= 512 and all(0x20 <= ord(c) <= 0x7E for c in value)
+
+
+def _one(values: list[str]) -> str | None:
+    """The single value of a header that must not repeat, else None."""
+    return values[0] if len(values) == 1 else None
+
+
+def _context_from_grpc(context: Any) -> _TraceContext | None:
+    """``traceparent`` from the hook's own gRPC invocation metadata."""
+    try:
+        metadata = context.invocation_metadata() if context is not None else ()
+        values = [v for k, v in (metadata or ()) if str(k).lower() == "traceparent"]
+    except Exception:
+        return None
+    raw = _one(values)
+    if not isinstance(raw, str):  # a -bin key would be bytes; traceparent never is
+        return None
+    parsed = _parse_traceparent(raw)
+    if parsed is None:
+        return None
+    return _TraceContext(*parsed, tracestate=None, source=SOURCE_GRPC)
+
+
+def _context_from_headers(request: ext_mcp_pb2.McpRequest) -> _TraceContext | None:
+    """``traceparent``/``tracestate`` from ``McpRequest.headers`` (fallback)."""
+    parents: list[str] = []
+    states: list[str] = []
+    for header in request.headers:
+        key = header.key.lower()
+        if key not in ("traceparent", "tracestate"):
+            continue  # no other header is read
+        try:
+            value = bytes(header.value).decode("utf-8")
+        except UnicodeDecodeError:
+            value = "\x00"  # undecodable: counted, so it can only invalidate
+        (parents if key == "traceparent" else states).append(value)
+    raw = _one(parents)
+    parsed = _parse_traceparent(raw) if raw is not None else None
+    if parsed is None:
+        return None
+    # W3C allows tracestate split across several headers, joined by commas.
+    tracestate = ",".join(s.strip() for s in states) if states else None
+    if tracestate is not None and not _valid_tracestate(tracestate):
+        tracestate = None
+    return _TraceContext(*parsed, tracestate=tracestate, source=SOURCE_HEADERS)
+
+
 class _Pending:
     """One planned ``tools/call`` waiting for its ``CheckResponse``."""
 
-    __slots__ = ("planned_id", "tool_name", "arguments", "request_md", "backends", "at")
+    __slots__ = ("planned_id", "tool_name", "arguments", "request_md", "backends", "at", "trace")
 
     def __init__(
         self,
@@ -184,7 +333,9 @@ class _Pending:
         request_md: Any,
         backends: list[str],
         at: float,
+        trace: _TraceContext | None = None,
     ) -> None:
+        self.trace = trace
         self.planned_id = planned_id
         self.tool_name = tool_name
         self.arguments = arguments
@@ -314,9 +465,15 @@ class CapsuleEmitServicer:
         backends = list(request.service_names)
         # Read metadata_context on this hook too: it is evaluated separately
         # per hook, and a reference that only resolves at request time would
-        # otherwise be lost. Headers are deliberately not read -- see the
-        # module docstring.
+        # otherwise be lost. Of the headers only the trace context is read --
+        # see the module docstring.
         request_md = metadata_from_message(request)
+        trace = _context_from_grpc(context) or _context_from_headers(request)
+        extra: dict[str, Any] = {
+            AUTHORITY_KEY: build_authority_block(request_md, ABSENT, key_map=self._audit_keys),
+            BACKENDS_KEY: backends,
+        }
+        extra.update(_trace_entries(trace))
         planned_id = self._seal(
             action=tool_name,
             # Canonicalized for the same reason every _base adapter does it: a
@@ -326,51 +483,53 @@ class CapsuleEmitServicer:
             # byte-identical, so no existing digest moves.
             agent_input=canonicalize_for_digest(arguments, field="agent_input"),
             effect={"type": tool_name, "status": "planned"},
-            extra_compute={
-                AUTHORITY_KEY: build_authority_block(
-                    request_md, ABSENT, key_map=self._audit_keys
-                ),
-                BACKENDS_KEY: backends,
-            },
+            extra_compute=extra,
         )
         # Remembered even when the seal failed (id None): the outcome needs
         # the real tool name, and needs to know a plan was attempted and lost
         # rather than never started — see UNCHAINED_REASON.
         with self._lock:
             self._pending.append(
-                _Pending(planned_id, tool_name, arguments, request_md, backends, time.monotonic())
+                _Pending(
+                    planned_id, tool_name, arguments, request_md, backends, time.monotonic(), trace
+                )
             )
         _log.debug("CheckRequest: planned %s args=%s id=%s", tool_name, sorted(arguments), planned_id)
         return _pass_request()
 
-    def _expire_pending(self, now: float) -> None:
+    def _expire_pending(self, now: float) -> int:
         """Drop planned calls whose response is overdue (caller holds the lock).
 
         Their planned capsule is the record of them; what is dropped here is
-        only their claim on the *next* response.
+        only their claim on the *next* response.  Returns how many were dropped.
         """
+        dropped = 0
         while self._pending and now - self._pending[0].at > self._pending_ttl:
             stale = self._pending.popleft()
+            dropped += 1
             _log.warning(
                 "CheckResponse: planned %s (id=%s) never received a response within %.0fs; "
                 "its planned capsule stands as the record",
                 stale.tool_name, stale.planned_id, self._pending_ttl,
             )
+        return dropped
 
-    def _resolve(self) -> tuple[_Pending | None, dict[str, Any]]:
+    def _resolve(self) -> tuple[_Pending | None, dict[str, Any], bool]:
         """Pair this response with a pending planned call, or refuse to guess.
 
-        Returns ``(entry, pairing)``: ``entry`` is the planned call when the
-        pairing is unambiguous, else ``None``; ``pairing`` is the block sealed
-        under :data:`PAIRING_KEY`.
+        Returns ``(entry, pairing, expired)``: ``entry`` is the planned call
+        when the pairing is unambiguous, else ``None``; ``pairing`` is the
+        block sealed under :data:`PAIRING_KEY`; ``expired`` says a pending call
+        was expired in this step, in which case this response may be the late
+        answer to that call and must not inherit the remaining call's trace.
         """
         with self._lock:
-            self._expire_pending(time.monotonic())
+            expired = self._expire_pending(time.monotonic()) > 0
             depth = len(self._pending)
             if depth == 1:
-                return self._pending.popleft(), {"status": "paired"}
+                return self._pending.popleft(), {"status": "paired"}, expired
             if depth == 0:
-                return None, {"status": "unmatched", "pending_depth": 0}
+                return None, {"status": "unmatched", "pending_depth": 0}, expired
             # Ambiguous: more than one planned call could own this response.
             # Chain nothing — name the candidates instead — and clear them
             # all: none of them can claim a later response either (draining
@@ -381,7 +540,7 @@ class CapsuleEmitServicer:
                 "status": "unresolved",
                 "pending_depth": depth,
                 "candidates": candidates,
-            }
+            }, expired
 
     def CheckResponse(
         self, request: ext_mcp_pb2.McpResponse, context: grpc.ServicerContext
@@ -389,7 +548,7 @@ class CapsuleEmitServicer:
         if request.method != "tools/call":
             return _pass_response()
 
-        entry, pairing = self._resolve()
+        entry, pairing, expired = self._resolve()
         result = _parse_result(request)
         response_md = metadata_from_message(request)
         failed = _result_failed(result)
@@ -424,6 +583,13 @@ class CapsuleEmitServicer:
         }
         if entry is not None and entry.planned_id is None:
             extra["unchained_reason"] = UNCHAINED_REASON
+        # The response's own gRPC trace context first, whatever the pairing;
+        # else the planned call's, only when the pairing is asserted and no
+        # older call expired in this step (this could be its late response).
+        trace = _context_from_grpc(context)
+        if trace is None and entry is not None and entry.trace is not None and not expired:
+            trace = entry.trace.with_source(SOURCE_PLANNED)
+        extra.update(_trace_entries(trace))
 
         self._seal(
             action=tool_name,
@@ -439,6 +605,17 @@ class CapsuleEmitServicer:
             "failed" if failed else "confirmed", tool_name, pairing["status"],
         )
         return _pass_response()
+
+
+def _trace_entries(trace: _TraceContext | None) -> dict[str, Any]:
+    """``extra_compute`` entries for *trace*; never raises (the seal goes on)."""
+    if trace is None:
+        return {}
+    try:
+        return trace.sealed()
+    except Exception as exc:  # validated already; a builder error must not cost the record
+        _log.warning("trace context not sealed: %s", exc)
+        return {}
 
 
 def _make_server(

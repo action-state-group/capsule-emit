@@ -1,7 +1,13 @@
 # Design note: how capsules ride OpenTelemetry spans and logs
 
-**Status:** design only. Nothing here ships, and no record key, attribute or
-API changes with this note. Tracking issue:
+**Status:** design note. Option B (section 4) is built by
+[#520](https://github.com/action-state-group/capsule-emit/issues/520): the
+agentgateway adapter seals trace context and
+`python -m capsule_emit.adapters.agentgateway_join` joins records to a trace
+export ([docs/adapters/agentgateway.md](../adapters/agentgateway.md#trace-context-and-the-trace-join)).
+The block ships in a release only after the aac-otel -01 draft defines it
+([#533](https://github.com/action-state-group/capsule-emit/issues/533)).
+Tracking issue for this note:
 [#482](https://github.com/action-state-group/capsule-emit/issues/482).
 
 **Scope.** A pilot adopter running agentgateway as its only egress asked
@@ -88,10 +94,10 @@ digest of the trace and span ids, the file's digest as `import_batch`, and
 the span's own start and end under `ext.otel.span_time`. A re-run skips spans
 whose `source_ref` the ledger already holds.
 
-The agentgateway MCP adapter seals the effect records phase 1 relies on, and
-carries no trace context: it does not read request headers
-(`python/capsule_emit/adapters/agentgateway.py:317-318`), so nothing in a
-`planned` or outcome record names the trace the call belongs to.
+The agentgateway MCP adapter seals the effect records phase 1 relies on. When
+this note was written it carried no trace context and read no request headers,
+so nothing in a `planned` or outcome record named the trace the call belongs
+to; option B (section 4) adds it.
 
 ## 3. Option A: seal the trace export
 
@@ -209,12 +215,10 @@ export can find, for each effect, the LLM calls in the same trace.
 
 When a missing or malformed `traceparent` leaves no block, the record says
 nothing about a trace, and its effect shows as "no trace" (below). The item
-that builds this also changes the adapter's stated contract: the module says
-today that the adapter never reads headers (`agentgateway.py:78-82`,
-`:317-318`), and if the header fallback is used, the reference configs in
-`docs/adapters/agentgateway.md`, which forward every header but
-`authorization` (`agentgateway.md:116-118`, `:245`, `:396`), change to the
-narrower allow list.
+that builds this also changes the adapter's stated contract, which said the
+adapter never reads headers, and the reference configs in
+`docs/adapters/agentgateway.md`, which forwarded every header but
+`authorization`, change to the narrower allow list. Both are done in #520.
 
 A trace id is 128 bits and normally random, so its digest cannot be guessed
 the way a digest of an account number can. That is why B avoids the
@@ -227,13 +231,17 @@ digest.
   and several tool calls in one trace. B groups them; it does not pair one
   decision with one effect. Pairing one to one needs a per-call id on both
   sides, which is not being built.
-- **Shown per effect in one of four states**: *matched* (one LLM call in the
-  trace before it), *unmatched* (the trace is known and holds no LLM call
-  before it, which is the real signal: an effect with no decision ahead of
-  it), *unresolved* (several LLM calls before it), or *no trace* (the record
-  carries no trace context, which says only that the context did not
-  arrive). This follows the recommendation of best effort; whether the product presents it that way is not ruled yet
-  (decision 2).
+- **Shown per effect in one of four states**, each about the trace export
+  the reviewer provides: *matched* (the export holds one LLM call in the
+  trace before the effect), *unresolved* (it holds several), *unmatched* (the
+  export holds the trace but no earlier LLM call in it; an export can miss
+  spans, so this never says that no decision preceded the effect), or *no
+  trace*, which has two causes the join names: the record carries no trace
+  context, or it does but the export does not hold that trace (unsampled or
+  not exported). Neither is shown as unmatched. This follows the
+  recommendation of best effort and #520's acceptance (best effort, trace
+  level, never proof that a decision caused an effect); how the product
+  presents it beyond this tool is decision 2.
 - **The trace id is the agent's claim.** The gateway continues whatever trace
   the agent started, so a faulty or hostile agent can put any trace id on its
   calls; the gRPC source makes the span id a real gateway span, not the trace
@@ -241,7 +249,9 @@ digest.
   caused an effect.
 - **"No trace" is not an error**: the agent did not propagate trace
   context, gateway tracing was off or the request was not sampled, or (with
-  the header fallback) the call came over stdio.
+  the header fallback) the call came over stdio; or the record names a trace
+  the provided export does not hold, because it was not sampled or not
+  exported.
 
 B is a small build in this repository (items 2 to 4) plus a configuration
 change on the adopter's side (item 1). It adds a block to agentgateway

@@ -1,0 +1,286 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The agentgateway trace join (design note option B, #520).
+
+Each tools/call is shown as matched, unresolved, unmatched or no trace, and
+"no trace" says which of its two causes applies.  The join is best effort at
+trace level: the tests assert only what the provided export holds, never that
+a decision caused an effect.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import time
+
+import pytest
+
+from capsule_emit import read_ledger
+from capsule_emit.adapters import ext_mcp_pb2
+from capsule_emit.adapters.agentgateway import CapsuleEmitServicer
+from capsule_emit.adapters.agentgateway_join import (
+    CAUSE_NO_CONTEXT,
+    CAUSE_NOT_IN_EXPORT,
+    NOTE,
+    InputError,
+    join,
+    load_export,
+    main,
+)
+
+T1 = "4bf92f3577b34da6a3ce929d0e0e4736"
+T2 = "0af7651916cd43dd8448eb211c80319c"
+T3 = "11112222333344445555666677778888"
+GW_REQ = "00f067aa0ba902b7"   # gateway guardrail span, request phase
+GW_RESP = "b7ad6b7169203331"  # gateway guardrail span, response phase
+M1, M2, M3 = "1111111111111111", "2222222222222222", "3333333333333333"
+
+SEC = 1_000_000_000
+
+
+class Ctx:
+    def __init__(self, traceparent=None):
+        self._md = (("traceparent", traceparent),) if traceparent else ()
+
+    def invocation_metadata(self):
+        return self._md
+
+
+def tp(trace, span):
+    return f"00-{trace}-{span}-01"
+
+
+def call(svc, *, tool, req=None, resp=None, headers=()):
+    svc.CheckRequest(ext_mcp_pb2.McpRequest(
+        method="tools/call",
+        mcp_request=json.dumps({"name": tool, "arguments": {}}).encode(),
+        headers=[ext_mcp_pb2.McpHeader(key=k, value=v) for k, v in headers],
+    ), Ctx(req))
+    if resp is not False:
+        svc.CheckResponse(
+            ext_mcp_pb2.McpResponse(method="tools/call", mcp_response=b"{}"), Ctx(resp)
+        )
+
+
+def span(trace, span_id, start, op=None):
+    attrs = [{"key": "gen_ai.operation.name", "value": {"stringValue": op}}] if op else []
+    return {"traceId": trace, "spanId": span_id, "name": op or "gateway",
+            "startTimeUnixNano": str(start), "endTimeUnixNano": str(start + 1), "attributes": attrs}
+
+
+def doc(*spans):
+    return {"resourceSpans": [{"resource": {"attributes": []},
+                               "scopeSpans": [{"scope": {"name": "t"}, "spans": list(spans)}]}]}
+
+
+@pytest.fixture()
+def svc(tmp_path):
+    ledger = tmp_path / "capsules.jsonl"
+    return CapsuleEmitServicer(operator="o", developer="d", ledger=str(ledger), anchor=False), ledger
+
+
+def write(tmp_path, name, content):
+    path = tmp_path / name
+    path.write_text(content if isinstance(content, str) else json.dumps(content))
+    return path
+
+
+def by_tool(rows):
+    return {r.tool: r for r in rows}
+
+
+def test_four_states_and_both_no_trace_causes(svc, tmp_path):
+    s, ledger = svc
+    call(s, tool="one", req=tp(T1, GW_REQ), resp=tp(T1, GW_RESP))
+    call(s, tool="several", req=tp(T2, GW_REQ), resp=tp(T2, GW_RESP))
+    call(s, tool="none", req=tp(T3, GW_REQ), resp=tp(T3, GW_RESP))
+    call(s, tool="nocontext")
+    call(s, tool="missing", req=tp("9" * 32, GW_REQ), resp=False)  # its response never came
+    t = 100 * SEC
+    export = load_export([write(tmp_path, "t.json", doc(
+        span(T1, M1, t - 5, "chat"), span(T1, GW_REQ, t),
+        span(T2, M1, t - 5, "chat"), span(T2, M2, t - 3, "text_completion"), span(T2, GW_REQ, t),
+        # T3: the only model call starts after the tool call, and a tool span
+        # (not a model call) comes before it.
+        span(T3, M3, t - 9, "execute_tool"), span(T3, GW_REQ, t), span(T3, M1, t + 5, "chat"),
+    ))])
+    rows = by_tool(join(read_ledger(ledger), export))
+    assert len(rows) == 5
+    assert (rows["one"].state, rows["one"].earlier_model_calls, rows["one"].basis) == ("matched", 1, "span")
+    assert (rows["several"].state, rows["several"].earlier_model_calls) == ("unresolved", 2)
+    assert (rows["none"].state, rows["none"].earlier_model_calls) == ("unmatched", 0)
+    # Present trace context, trace absent from the export: no trace, never unmatched.
+    assert (rows["missing"].state, rows["missing"].cause) == ("no trace", CAUSE_NOT_IN_EXPORT)
+    assert (rows["nocontext"].state, rows["nocontext"].cause) == ("no trace", CAUSE_NO_CONTEXT)
+    # Outcomes are folded into their planned row.
+    assert rows["one"].outcome == "confirmed"
+    assert rows["missing"].outcome is None
+
+
+def test_boundary_is_the_planned_phase_not_the_response(svc, tmp_path):
+    """A model call made while the tool ran is not earlier than the call."""
+    s, ledger = svc
+    call(s, tool="t", req=tp(T1, GW_REQ), resp=tp(T1, GW_RESP))
+    t = 100 * SEC
+    export = load_export([write(tmp_path, "t.json", doc(
+        span(T1, GW_REQ, t), span(T1, M1, t + 2, "chat"), span(T1, GW_RESP, t + 4),
+    ))])
+    (row,) = join(read_ledger(ledger), export)
+    assert row.state == "unmatched"
+
+
+def test_planned_without_context_uses_outcome_trace_but_planned_time(svc, tmp_path):
+    s, ledger = svc
+    call(s, tool="t", resp=tp(T1, GW_RESP))
+    now = time.time_ns()
+    export = load_export([write(tmp_path, "t.json", doc(
+        span(T1, M1, now - 3600 * SEC, "chat"),
+        # Starts after the planned record was sealed, before the response span.
+        span(T1, M2, now + 3600 * SEC, "chat"),
+        span(T1, GW_RESP, now + 7200 * SEC),
+    ))])
+    (row,) = join(read_ledger(ledger), export)
+    assert (row.state, row.basis, row.trace_source) == ("matched", "record_time", "grpc_metadata")
+
+
+def test_record_time_basis_when_named_span_not_exported(svc, tmp_path):
+    s, ledger = svc
+    call(s, tool="t", headers=[("traceparent", tp(T1, M3).encode())])
+    now = time.time_ns()
+    export = load_export([write(tmp_path, "t.json", doc(
+        span(T1, M1, now - 3600 * SEC, "chat"),
+    ))])
+    (row,) = join(read_ledger(ledger), export)
+    assert (row.state, row.basis, row.trace_source) == ("matched", "record_time", "request_headers")
+
+
+def test_unchained_outcome_is_its_own_row_on_the_response_side(svc, tmp_path):
+    s, ledger = svc
+    s.CheckResponse(ext_mcp_pb2.McpResponse(method="tools/call", mcp_response=b"{}"),
+                    Ctx(tp(T1, GW_RESP)))
+    t = 100 * SEC
+    export = load_export([write(tmp_path, "t.json", doc(
+        span(T1, M1, t - 1, "chat"), span(T1, GW_RESP, t),
+    ))])
+    (row,) = join(read_ledger(ledger), export)
+    assert (row.state, row.basis, row.outcome) == ("matched", "response_span", "confirmed")
+
+
+def test_outcome_whose_planned_record_is_not_in_the_ledger_is_kept(svc, tmp_path):
+    s, ledger = svc
+    call(s, tool="t", req=tp(T1, GW_REQ), resp=tp(T1, GW_RESP))
+    planned, outcome = read_ledger(ledger)
+    export = load_export([write(tmp_path, "t.json", doc(span(T1, M1, 1, "chat")))])
+    (row,) = join([outcome], export)
+    assert row.capsule_id == outcome["capsule_id"]
+
+
+def test_duplicate_spans_across_files_count_once(svc, tmp_path):
+    s, ledger = svc
+    call(s, tool="t", req=tp(T1, GW_REQ))
+    t = 100 * SEC
+    d = doc(span(T1, M1, t - 5, "chat"), span(T1, GW_REQ, t))
+    export = load_export([write(tmp_path, "a.json", d), write(tmp_path, "b.json", d)])
+    (row,) = join(read_ledger(ledger), export)
+    assert (row.state, row.earlier_model_calls) == ("matched", 1)
+
+
+def test_json_lines_and_base64_ids(svc, tmp_path):
+    s, ledger = svc
+    call(s, tool="t", req=tp(T1, GW_REQ))
+    t = 100 * SEC
+    b64 = lambda h: base64.b64encode(bytes.fromhex(h)).decode()  # noqa: E731
+    lines = "\n".join([
+        json.dumps(doc(span(b64(T1), b64(M1), t - 5, "chat"))),
+        "",
+        json.dumps(doc(span(T1.upper(), GW_REQ, t))),
+    ])
+    export = load_export([write(tmp_path, "t.jsonl", lines)])
+    (row,) = join(read_ledger(ledger), export)
+    assert (row.state, row.basis) == ("matched", "span")
+
+
+def test_clear_trace_ids_in_a_record_also_join(tmp_path):
+    record = {
+        "capsule_id": "c" * 64, "timestamp": "2026-01-01T00:00:00Z",
+        "effect": {"type": "t", "status": "planned"},
+        "model_attestation": {"compute_attestation": {
+            "runtime": "agentgateway",
+            "org.agentactioncapsule.otel": {"trace_id": T1, "span_id": GW_REQ},
+        }},
+    }
+    export = load_export([write(tmp_path, "t.json", doc(
+        span(T1, M1, 1, "chat"), span(T1, GW_REQ, 2),
+    ))])
+    (row,) = join([record], export)
+    assert (row.state, row.basis) == ("matched", "span")
+
+
+def test_non_agentgateway_records_are_ignored(tmp_path):
+    record = {"capsule_id": "c", "effect": {"status": "planned"},
+              "model_attestation": {"compute_attestation": {"runtime": "langchain"}}}
+    assert join([record], load_export([])) == []
+
+
+@pytest.mark.parametrize("content,where", [
+    ("{not json", "t.json:1"),
+    ('{"resourceSpans": []}\n{oops', "t.json:2"),
+    ({"spans": []}, "no resourceSpans"),
+    ({"resourceSpans": {}}, "is not a list"),
+    (doc(span("zz", M1, 1)), "traceId"),
+    (doc(span(T1, base64.b64encode(b"\x01\x02").decode(), 1)), "spanId"),
+    (doc({"traceId": T1, "spanId": M1}), "startTimeUnixNano"),
+])
+def test_malformed_export_is_an_error(tmp_path, content, where):
+    with pytest.raises(InputError, match=where):
+        load_export([write(tmp_path, "t.json", content)])
+
+
+def test_cli_text_wording(svc, tmp_path, capsys):
+    s, ledger = svc
+    call(s, tool="none", req=tp(T3, GW_REQ))
+    call(s, tool="missing", req=tp(T2, GW_REQ))
+    call(s, tool="nocontext")
+    traces = write(tmp_path, "t.json", doc(span(T3, GW_REQ, 5)))
+    assert main(["--ledger", str(ledger), "--traces", str(traces)]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(NOTE)
+    assert "not proof that a model call caused the effect" in out
+    assert "the provided export holds no earlier model call in this trace" in out
+    assert "the record's trace is not in the provided export (unsampled or not exported)" in out
+    assert "the record carries no trace context" in out
+    lowered = out.lower()
+    for claim in ("no decision preceded", "caused by", "proves", "guarantee"):
+        assert claim not in lowered
+
+
+def test_cli_json(svc, tmp_path, capsys):
+    s, ledger = svc
+    call(s, tool="t", req=tp(T1, GW_REQ))
+    traces = write(tmp_path, "t.json", doc(span(T1, M1, 1, "chat"), span(T1, GW_REQ, 2)))
+    assert main(["--ledger", str(ledger), "--traces", str(traces), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["note"] == NOTE
+    assert data["rows"][0]["state"] == "matched"
+    assert data["summary"]["matched"] == 1
+
+
+def test_cli_bad_inputs_exit_2(svc, tmp_path, capsys):
+    s, ledger = svc
+    call(s, tool="t")
+    bad = write(tmp_path, "bad.json", "{nope")
+    assert main(["--ledger", str(ledger), "--traces", str(bad)]) == 2
+    assert "bad.json:1" in capsys.readouterr().err
+    good = write(tmp_path, "good.json", doc())
+    assert main(["--ledger", str(tmp_path / "absent"), "--traces", str(good)]) == 2
+    assert main(["--ledger", str(ledger), "--traces", str(tmp_path / "absent.json")]) == 2
+
+
+def test_runs_as_a_module():
+    import subprocess
+    import sys
+
+    out = subprocess.run(
+        [sys.executable, "-m", "capsule_emit.adapters.agentgateway_join", "--help"],
+        capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, timeout=120,
+    )
+    assert "Not proof of causation" in out.stdout

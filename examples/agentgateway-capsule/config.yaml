@@ -31,6 +31,12 @@ binds:
                     methods:
                       "tools/call": full      # hook request + response for tool calls ONLY
                     failureMode: failOpen     # capsule outage degrades gracefully
+                    # Forward only the W3C trace context, which the processor
+                    # seals as a digest (docs/adapters/agentgateway.md, "Trace
+                    # context and the trace join"); this also keeps the
+                    # caller's `authorization` header off the wire.
+                    requestHeaders:
+                      allowed: [traceparent, tracestate]
             backends:
               - mcp:
                   targets:
