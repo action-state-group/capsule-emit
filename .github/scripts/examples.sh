@@ -57,12 +57,18 @@ suite() {
 run() {
   case "$1" in
     agno | strands | llamaindex | litellm | openai-agents | msft-agent-framework | nemo-guardrails)
-      local dir
+      local dir pins=()
       case "$1" in
         msft-agent-framework | nemo-guardrails) dir=$1 ;;
         *) dir=$1-listener ;;
       esac
-      install -e "$repo/python[$1]"
+      # agent_framework/observability.py passes get_logger a second positional
+      # argument, which opentelemetry-api 1.46.0 rejects at import
+      # (capsule-emit#559). Lift it once an agent-framework-core release
+      # imports with 1.46; python_extras_tests.sh carries the same pin.
+      if [[ $1 == msft-agent-framework ]]; then pins=("opentelemetry-api<1.46"); fi
+      # ${pins[@]+...}: bash before 4.4 calls an empty array unbound under set -u.
+      install -e "$repo/python[$1]" ${pins[@]+"${pins[@]}"}
       demo "examples/$dir/demo.py"
       ;;
     adk)
