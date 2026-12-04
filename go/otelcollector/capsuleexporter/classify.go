@@ -19,36 +19,6 @@ const (
 	Observation Classification = "OBSERVATION"
 )
 
-// inferenceOperations are the gen_ai.operation.name values of a model
-// inference call. Such a span is an observation, not an effect (ruling on
-// capsule-emit#516, option B); tool execution (execute_tool) is not one.
-var inferenceOperations = map[string]bool{
-	"chat": true, "text_completion": true, "generate_content": true, "embeddings": true,
-}
-
-var readOnlyHTTPMethods = map[string]bool{"GET": true, "HEAD": true, "OPTIONS": true}
-
-var (
-	writeDBOps        = map[string]bool{"INSERT": true, "UPDATE": true, "DELETE": true, "MERGE": true}
-	readDBOps         = map[string]bool{"SELECT": true}
-	writeMessagingOps = map[string]bool{"create": true, "send": true, "settle": true}
-	readMessagingOps  = map[string]bool{"receive": true, "process": true}
-)
-
-// An rpc.method carries only a bare method name. These prefixes read
-// unambiguously as a command or a query; any other name falls to the
-// fail-safe default.
-var (
-	mutatingRPCPrefixes = []string{
-		"Create", "Update", "Delete", "Put", "Post", "Insert", "Remove", "Set",
-		"Write", "Patch", "Merge", "Cancel", "Submit", "Register", "Revoke", "Grant",
-	}
-	queryRPCPrefixes = []string{
-		"Get", "List", "Describe", "Read", "Query", "Find", "Search", "Lookup",
-		"Check", "Head", "Fetch", "Watch",
-	}
-)
-
 // Classify reads Signal 1 off one span's own attributes (never a parent's or
 // a child's), first deciding attribute wins:
 //
@@ -60,15 +30,16 @@ var (
 //     write is Effect, a read Observation, an unrecognized value undecided.
 //  4. Nothing decided: Effect. Unknown is fail-safe, never fail-open.
 //
-// The order and sets match docs/whats-consequential.md and the Python port
-// (python/capsule_emit/otel/signal.py); test-vectors/otel pins both.
+// The order matches docs/whats-consequential.md and the Python port
+// (python/capsule_emit/otel/signal.py); the sets are in table.go, and
+// test-vectors/otel pins both ports.
 func Classify(attributes map[string]any) Classification {
-	if op, ok := attributes["gen_ai.operation.name"].(string); ok && inferenceOperations[op] {
-		if tool, named := attributes["gen_ai.tool.name"].(string); !named || strings.TrimFunc(tool, isPythonSpace) == "" {
+	if op, ok := attributes[operationNameAttribute].(string); ok && inferenceOperations[op] {
+		if tool, named := attributes[toolNameAttribute].(string); !named || strings.TrimFunc(tool, isPythonSpace) == "" {
 			return Observation
 		}
 	}
-	if method, ok := attributes["http.request.method"].(string); ok && method != "" {
+	if method, ok := attributes[httpMethodAttribute].(string); ok && method != "" {
 		if readOnlyHTTPMethods[strings.ToUpper(method)] {
 			return Observation
 		}
@@ -84,7 +55,7 @@ func Classify(attributes map[string]any) Classification {
 }
 
 func commitStep(attributes map[string]any) (write, decided bool) {
-	if op, ok := attributes["db.operation.name"].(string); ok {
+	if op, ok := attributes[dbOperationAttribute].(string); ok {
 		normalized := strings.ToUpper(strings.TrimSpace(op))
 		if writeDBOps[normalized] {
 			return true, true
@@ -93,7 +64,7 @@ func commitStep(attributes map[string]any) (write, decided bool) {
 			return false, true
 		}
 	}
-	if op, ok := attributes["messaging.operation.type"].(string); ok {
+	if op, ok := attributes[messagingOperationAttribute].(string); ok {
 		normalized := strings.ToLower(strings.TrimSpace(op))
 		if writeMessagingOps[normalized] {
 			return true, true
@@ -102,7 +73,7 @@ func commitStep(attributes map[string]any) (write, decided bool) {
 			return false, true
 		}
 	}
-	if method, ok := attributes["rpc.method"].(string); ok {
+	if method, ok := attributes[rpcMethodAttribute].(string); ok {
 		if hasAnyPrefix(method, mutatingRPCPrefixes) {
 			return true, true
 		}

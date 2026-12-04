@@ -38,6 +38,8 @@ from __future__ import annotations
 import re
 from enum import Enum
 
+from . import _table
+
 __all__ = [
     "Tier",
     "RESOURCE_ATTRS",
@@ -66,108 +68,39 @@ class Tier(str, Enum):
     NEVER_ENTERS = "never_enters"
 
 
-#: The draft's "GenAI semantic conventions" commit this table was transcribed
-#: against — carried in the block's ``semconv.source`` field per the draft's
-#: own requirement ("MUST name the repository and the commit or release").
-DEFAULT_SEMCONV_SOURCE = "open-telemetry/semantic-conventions-genai@8c1b98a"
+#: The draft's "GenAI semantic conventions" commit these tables were
+#: transcribed against — carried in the block's ``semconv.source`` field per
+#: the draft's own requirement ("MUST name the repository and the commit or
+#: release").
+DEFAULT_SEMCONV_SOURCE = _table.DEFAULT_SEMCONV_SOURCE
+
+# The tables below come from the Go reference's table (:mod:`._table`,
+# generated from ``go/otelcollector/capsuleexporter/table.go``, which carries
+# each row's reason); this module only gives them their Python types.
 
 #: Resource attributes table (draft, "Resource attributes"). Deliberately
 #: narrower than the draft's own ceiling: the draft lists
 #: ``service.instance.id``/``host.name``/``host.id``/``container.id`` as
-#: "digest-only at most and SHOULD be omitted" (small effective entropy,
-#: hashing is not anonymization). v0 takes the SHOULD literally and omits
-#: them outright rather than shipping a digest-only path for values the
-#: draft itself recommends never emitting.
-RESOURCE_ATTRS: dict[str, Tier] = {
-    "service.name": Tier.CLEAR_SAFE,
-    "service.version": Tier.CLEAR_SAFE,
-    "service.namespace": Tier.CLEAR_SAFE,
-    "deployment.environment.name": Tier.CLEAR_SAFE,
-    "telemetry.sdk.name": Tier.CLEAR_SAFE,
-    "telemetry.sdk.version": Tier.CLEAR_SAFE,
-}
+#: "digest-only at most and SHOULD be omitted"; they are omitted outright.
+RESOURCE_ATTRS: dict[str, Tier] = {key: Tier(tier) for key, tier in _table.RESOURCE_ATTRIBUTES.items()}
 
 #: GenAI semantic-convention attributes table (draft, "GenAI semantic
-#: conventions"). Every CLEAR_SAFE/DIGEST_ONLY row here is transcribed from
-#: the draft's disposition column; rows the draft marks "out of scope" or
-#: leaves unclassified are simply absent (default-deny already covers them —
-#: they do not need a tier).
-SEMCONV_ATTRS: dict[str, Tier] = {
-    # clear-safe
-    "gen_ai.provider.name": Tier.CLEAR_SAFE,
-    "gen_ai.request.model": Tier.CLEAR_SAFE,
-    "gen_ai.response.model": Tier.CLEAR_SAFE,
-    "gen_ai.operation.name": Tier.CLEAR_SAFE,
-    "gen_ai.agent.id": Tier.CLEAR_SAFE,
-    "gen_ai.agent.name": Tier.CLEAR_SAFE,
-    "gen_ai.agent.version": Tier.CLEAR_SAFE,
-    "gen_ai.tool.name": Tier.CLEAR_SAFE,
-    "gen_ai.tool.type": Tier.CLEAR_SAFE,
-    # Usage counts. The ``cache_*`` row names the two cache counters that
-    # exist at the pinned commit: ``cache_read`` and ``cache_creation``.
-    "gen_ai.usage.input_tokens": Tier.CLEAR_SAFE,
-    "gen_ai.usage.output_tokens": Tier.CLEAR_SAFE,
-    "gen_ai.usage.reasoning.output_tokens": Tier.CLEAR_SAFE,
-    "gen_ai.usage.cache_read.input_tokens": Tier.CLEAR_SAFE,
-    "gen_ai.usage.cache_creation.input_tokens": Tier.CLEAR_SAFE,
-    "gen_ai.request.temperature": Tier.CLEAR_SAFE,
-    "gen_ai.request.top_p": Tier.CLEAR_SAFE,
-    "gen_ai.request.top_k": Tier.CLEAR_SAFE,
-    "gen_ai.request.max_tokens": Tier.CLEAR_SAFE,
-    "gen_ai.request.seed": Tier.CLEAR_SAFE,
-    "gen_ai.request.stop_sequences": Tier.CLEAR_SAFE,
-    "gen_ai.request.reasoning.level": Tier.CLEAR_SAFE,
-    "gen_ai.request.choice.count": Tier.CLEAR_SAFE,
-    "gen_ai.response.finish_reasons": Tier.CLEAR_SAFE,
-    "gen_ai.response.status": Tier.CLEAR_SAFE,
-    "gen_ai.output.type": Tier.CLEAR_SAFE,
-    # clear-safe, conditional -- "fixed workflow names only; never
-    # user-derived", "carry only if non-identifying", "only when a deployment
-    # constant naming a store", "small value spaces". None of these is
-    # mechanically checkable here, so each row is omitted unless the caller
-    # admits it by name (``admit_conditional``).
-    "gen_ai.workflow.name": Tier.CLEAR_SAFE_CONDITIONAL,
-    "gen_ai.tool.call.id": Tier.CLEAR_SAFE_CONDITIONAL,
-    "gen_ai.data_source.id": Tier.CLEAR_SAFE_CONDITIONAL,
-    "gen_ai.memory.store.id": Tier.CLEAR_SAFE_CONDITIONAL,
-    "gen_ai.prompt.name": Tier.CLEAR_SAFE_CONDITIONAL,
-    "gen_ai.prompt.version": Tier.CLEAR_SAFE_CONDITIONAL,
-    # digest-only — provider-assigned correlation handles into provider logs.
-    "gen_ai.response.id": Tier.DIGEST_ONLY,
-    "gen_ai.request.previous_response.id": Tier.DIGEST_ONLY,
-}
+#: conventions"). Rows the draft marks "out of scope" or leaves unclassified
+#: are absent (default-deny already covers them). Conditional rows are
+#: omitted unless the caller admits them by name (``admit_conditional``).
+SEMCONV_ATTRS: dict[str, Tier] = {key: Tier(tier) for key, tier in _table.SEMCONV_ATTRIBUTES.items()}
 
-#: The draft's "never-enters" semconv rows, transcribed verbatim as their own
-#: table — NOT consulted by the allow-list lookup (absence from
-#: ``SEMCONV_ATTRS`` already denies them). Exists so a test can plant one of
-#: these keys into a *copy* of ``SEMCONV_ATTRS`` and prove the real
-#: block-builder leaks it (the leak-mutant test). Never imported
-#: by production code paths other than that test.
-NEVER_ENTERS_SEMCONV: frozenset[str] = frozenset(
-    {
-        "gen_ai.input.messages",
-        "gen_ai.output.messages",
-        "gen_ai.system_instructions",
-        "gen_ai.tool.call.arguments",
-        "gen_ai.tool.call.result",
-        "gen_ai.tool.definitions",
-        "gen_ai.memory.records",
-        "gen_ai.memory.query.text",
-        "gen_ai.retrieval.query.text",
-        "gen_ai.retrieval.documents",
-        "gen_ai.conversation.id",
-        "mcp.session.id",
-        "session_id",
-    }
-)
+#: The draft's "never-enters" semconv rows as their own table — NOT consulted
+#: by the allow-list lookup (absence from ``SEMCONV_ATTRS`` already denies
+#: them). Exists so a test can plant one of these keys into a *copy* of
+#: ``SEMCONV_ATTRS`` and prove the real block-builder leaks it (the
+#: leak-mutant test). Never imported by production code paths other than
+#: that test.
+NEVER_ENTERS_SEMCONV: frozenset[str] = _table.NEVER_ENTERS
 
 #: Prefix form of the draft's ``gen_ai.prompt.variable.*``/``enduser.*``/
 #: ``user.*`` never-enters rows (arbitrary suffixes, not enumerable keys).
-NEVER_ENTERS_SEMCONV_PREFIXES: tuple[str, ...] = (
-    "gen_ai.prompt.variable.",
-    "enduser.",
-    "user.",
-)
+NEVER_ENTERS_SEMCONV_PREFIXES: tuple[str, ...] = _table.NEVER_ENTERS_PREFIXES
 
 #: The field set of the block itself. Anything else under the block would
 #: have to be namespaced; this module emits nothing else.

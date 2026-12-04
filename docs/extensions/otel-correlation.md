@@ -48,7 +48,13 @@ span), which the span's status alone does not establish
 **The Go Collector component is the reference.** Span classification, the allow-list
 and this block are owned by capsule-emit's Go OpenTelemetry Collector component
 ([#519](https://github.com/action-state-group/capsule-emit/issues/519)), with the Python
-exporter and `seal_otlp_file` as its ports. The exporter composes at the OpenTelemetry Python SDK
+exporter and `seal_otlp_file` as its ports. The classification's attribute names and values
+and the allow-list are one table in the Go component; the Python port reads a module generated
+from it (`capsule_emit/otel/_table.py`), and a check fails when the two differ. Python matches
+Go exactly: `db.operation.name` and `messaging.operation.type` are trimmed of the whitespace
+Go trims, so a value padded with a control separator (U+001C to U+001F) is not recognized and
+the span seals by the fail-safe default, and they are case-mapped as Go maps them, so
+`receİve` (with U+0130) reads as `receive`. The exporter composes at the OpenTelemetry Python SDK
 level, the same way every other adapter here plugs into its host framework's own seam.
 The Go component is documented in [otel-collector.md](otel-collector.md).
 

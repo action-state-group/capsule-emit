@@ -19,62 +19,55 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ..connector import Classification, ConnectorEvent, classify_signal_1
+from . import _table
 from .attributes import SpanAttributeValue
 
 __all__ = ["GENAI_INFERENCE_OPERATIONS", "classify_span_signal_1"]
 
 #: ``gen_ai.operation.name`` values that name a model inference call, from the
-#: pinned GenAI semconv (``allowlist.DEFAULT_SEMCONV_SOURCE``,
-#: ``model/gen-ai/registry.yaml``). Steven's ruling on capsule-emit#516
-#: (option B, 2026-12-03): such a span is an observation and is not sealed by
-#: default. Deliberately absent, so they keep the fail-safe default:
-#: ``fetch_response`` (the registry: "without performing inference"),
-#: ``retrieval`` (a vector-store search, not a model call), ``execute_tool``,
-#: and the agent, workflow, plan and memory operations.
-GENAI_INFERENCE_OPERATIONS = frozenset({"chat", "generate_content", "text_completion", "embeddings"})
+#: pinned GenAI semconv (``allowlist.DEFAULT_SEMCONV_SOURCE``). Steven's ruling
+#: on capsule-emit#516 (option B, 2026-12-03): such a span is an observation
+#: and is not sealed by default. The set, and every other set this module
+#: reads, comes from the Go reference's table (:mod:`._table`, generated from
+#: ``go/otelcollector/capsuleexporter/table.go``, which says why each
+#: operation is in or out).
+GENAI_INFERENCE_OPERATIONS = _table.INFERENCE_OPERATIONS
 
-_WRITE_DB_OPS = frozenset({"INSERT", "UPDATE", "DELETE", "MERGE"})
-_READ_DB_OPS = frozenset({"SELECT"})
-
-_WRITE_MESSAGING_OPS = frozenset({"create", "send", "settle"})
-_READ_MESSAGING_OPS = frozenset({"receive", "process"})
-
-# rpc.method carries no MCP-style hint and no HTTP verb -- only a bare method
-# name (docs/whats-consequential.md, "OTel span" table: "an rpc.method name
-# that does not read unambiguously as a verb" falls to the fail-safe). These
-# prefixes are the unambiguous case; anything else is ambiguous by design.
-_MUTATING_RPC_PREFIXES = (
-    "Create", "Update", "Delete", "Put", "Post", "Insert", "Remove", "Set",
-    "Write", "Patch", "Merge", "Cancel", "Submit", "Register", "Revoke", "Grant",
-)
-_QUERY_RPC_PREFIXES = (
-    "Get", "List", "Describe", "Read", "Query", "Find", "Search", "Lookup",
-    "Check", "Head", "Fetch", "Watch",
-)
+_UPPER = str.maketrans(_table.UPPER_CASE)
+_LOWER = str.maketrans(_table.LOWER_CASE)
 
 
+# DB and messaging values are trimmed and case-mapped exactly as the Go
+# reference does (strings.TrimSpace, strings.ToUpper/ToLower), not with
+# str.strip/upper/lower: str.strip also removes U+001C..U+001F, and str.lower
+# maps U+0130 to two characters, so the ports would disagree on such values.
 def _db_operation_signal(op: str) -> bool | None:
-    normalized = op.strip().upper()
-    if normalized in _WRITE_DB_OPS:
+    normalized = op.strip(_table.TRIM_CHARACTERS).translate(_UPPER)
+    if normalized in _table.WRITE_DB_OPERATIONS:
         return True
-    if normalized in _READ_DB_OPS:
+    if normalized in _table.READ_DB_OPERATIONS:
         return False
     return None
 
 
 def _messaging_operation_signal(op: str) -> bool | None:
-    normalized = op.strip().lower()
-    if normalized in _WRITE_MESSAGING_OPS:
+    normalized = op.strip(_table.TRIM_CHARACTERS).translate(_LOWER)
+    if normalized in _table.WRITE_MESSAGING_OPERATIONS:
         return True
-    if normalized in _READ_MESSAGING_OPS:
+    if normalized in _table.READ_MESSAGING_OPERATIONS:
         return False
     return None
 
 
+# rpc.method carries no MCP-style hint and no HTTP verb -- only a bare method
+# name (docs/whats-consequential.md, "OTel span" table: "an rpc.method name
+# that does not read unambiguously as a verb" falls to the fail-safe). The
+# table's prefixes are the unambiguous case; anything else is ambiguous by
+# design.
 def _rpc_method_signal(method: str) -> bool | None:
-    if method.startswith(_MUTATING_RPC_PREFIXES):
+    if method.startswith(_table.MUTATING_RPC_PREFIXES):
         return True
-    if method.startswith(_QUERY_RPC_PREFIXES):
+    if method.startswith(_table.QUERY_RPC_PREFIXES):
         return False
     return None
 
@@ -89,17 +82,17 @@ def _span_commit_step_signal(attributes: Mapping[str, SpanAttributeValue]) -> bo
     of a read either way" per the taxonomy doc and falls straight through to
     ``classify_signal_1``'s own fail-safe default.
     """
-    db_op = attributes.get("db.operation.name")
+    db_op = attributes.get(_table.DB_OPERATION_ATTRIBUTE)
     if isinstance(db_op, str):
         signal = _db_operation_signal(db_op)
         if signal is not None:
             return signal
-    messaging_op = attributes.get("messaging.operation.type")
+    messaging_op = attributes.get(_table.MESSAGING_OPERATION_ATTRIBUTE)
     if isinstance(messaging_op, str):
         signal = _messaging_operation_signal(messaging_op)
         if signal is not None:
             return signal
-    rpc_method = attributes.get("rpc.method")
+    rpc_method = attributes.get(_table.RPC_METHOD_ATTRIBUTE)
     if isinstance(rpc_method, str):
         signal = _rpc_method_signal(rpc_method)
         if signal is not None:
@@ -108,7 +101,7 @@ def _span_commit_step_signal(attributes: Mapping[str, SpanAttributeValue]) -> bo
 
 
 def _names_a_tool(attributes: Mapping[str, SpanAttributeValue]) -> bool:
-    tool = attributes.get("gen_ai.tool.name")
+    tool = attributes.get(_table.TOOL_NAME_ATTRIBUTE)
     return isinstance(tool, str) and bool(tool.strip())
 
 
@@ -129,14 +122,14 @@ def classify_span_signal_1(name: str, attributes: Mapping[str, SpanAttributeValu
     of that, unless it also names a tool (``gen_ai.tool.name``): a model call
     is not an action done, and a tool span keeps the rules above.
     """
-    operation = attributes.get("gen_ai.operation.name")
+    operation = attributes.get(_table.OPERATION_NAME_ATTRIBUTE)
     if (
         isinstance(operation, str)
         and operation in GENAI_INFERENCE_OPERATIONS
         and not _names_a_tool(attributes)
     ):
         return Classification.OBSERVATION
-    http_method = attributes.get("http.request.method")
+    http_method = attributes.get(_table.HTTP_METHOD_ATTRIBUTE)
     if isinstance(http_method, str) and http_method:
         event = ConnectorEvent(name=name, http_method=http_method)
     else:

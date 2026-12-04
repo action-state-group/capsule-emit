@@ -32,7 +32,12 @@ Not released yet. The block must be defined in the aac-otel -01 draft first.
   `gen_ai.tool.name`) is an observation; then `http.request.method`
   (`GET`, `HEAD`, `OPTIONS` are reads); then `db.operation.name`,
   `messaging.operation.type` and `rpc.method`; a span none of these decides is
-  an effect, the fail-safe default. Only effects are sealed.
+  an effect, the fail-safe default. Only effects are sealed. The
+  attribute names, the values each rule recognizes and the allow-list are one
+  table, `capsuleexporter/table.go`; the Python port's
+  `python/capsule_emit/otel/_table.py` is generated from it (in
+  `go/otelcollector`: `go test ./capsuleexporter -run TestPythonTable -update`)
+  and `TestPythonTable` fails when the two differ.
 - **Default-deny.** Only allow-listed attributes reach the block. Trace, span
   and parent ids are SHA-256 digests unless `clear_trace_context` is set;
   `tracestate` is only ever a digest; the span name is carried in clear only
@@ -135,7 +140,8 @@ put `capsule` in a traces pipeline beside your other exporters.
 
 `examples/otel-collector/run.sh` is the one entry that `scripts/check.sh` and
 the `OTel Collector component` workflow run: the module's checks and race
-tests (shared vectors, leak tests with a clear and a digest mutant), a real
+tests (shared vectors, leak tests with a clear and a digest mutant), an
+uncached run of the generated-table drift check and the shared vectors, a real
 Collector run over the fixture, Go verification of every record, and
 `test-vectors/otel/check_python.py`, which runs the Python ports
 (`seal_otlp_file`, and `CapsuleOTelSpanExporter` over SDK spans built from the

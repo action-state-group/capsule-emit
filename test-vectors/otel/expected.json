@@ -282,6 +282,337 @@
           "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
           "span_id": "",
           "classification": "INVALID"
+        },
+        {
+          "name": "inference op is case-sensitive",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000001",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "semconv": {
+              "gen_ai.operation.name": "Chat",
+              "source": "open-telemetry/semantic-conventions-genai@8c1b98a"
+            },
+            "span_id": "119c81415540e90ec925150c4d29af882d6476b926f6f68348b31a751fb372d1",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
+        },
+        {
+          "name": "chat with a separator-only tool name",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000002",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "HEAD",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000003",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "options lower",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000004",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "PROPFIND",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000005",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "9c957c9b7a54241e6e4c16c1e75c006e7ed06753776578c2acb5e7531cd49b2f",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
+        },
+        {
+          "name": "db INSERT over a messaging read",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000006",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "937666fb9600ccead6e3940746cd35a9fce9e5e0d46f7ad9527d6af5e159d6e9",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
+        },
+        {
+          "name": "db update over a messaging read",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000007",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "8c0d9533aee62c9b677097d912c838e145ec76548e1abe12750203d3c35c357f",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
+        },
+        {
+          "name": "db DELETE over a messaging read",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000008",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "11be12c473a36b756de04e2309f46f02c1a38482f322a27aaebc5bd2eb84ac49",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
+        },
+        {
+          "name": "db MERGE over a messaging read",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000009",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "56fba5eaf6fd6b61dac77cbb17b2abddb6ddf5e0ed2fce9be2660c16fa1c1f49",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
+        },
+        {
+          "name": "db SELECT over a messaging write",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000000a",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "db write in Go-trimmed whitespace",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000000b",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "6b6c0a04c2ee6028752ffe8968ad95ca96989d300ddb116fe517d6b548c00701",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
+        },
+        {
+          "name": "db write after U+001C falls through",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000000c",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "db write before U+001F falls through",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000000d",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "db read after U+001C",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000000e",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "38ec5be3e4bf984d88f0ece65021bcf69a41b50fc79294a2ded5b38d517b9b42",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
+        },
+        {
+          "name": "db read before U+001E",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000000f",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "7b19481ddb57e5961c8e66d80bb3e09605c80a0e52287d66fa2e24a384fadb12",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
+        },
+        {
+          "name": "db long s",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000010",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "db dotless i over a messaging read",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000011",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "943580a87aa57b581b331167eededafd2b5603a1ed0323761f3b09f772441496",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
+        },
+        {
+          "name": "messaging create over an rpc query",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000012",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "873fb01271f5ffc70dd8800cd3e2b545e73e0b35a65624ad015174808985399b",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
+        },
+        {
+          "name": "messaging send over an rpc query",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000013",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "b19fb1e06466a5d5199d325582aab6bb5f2ea18eac704e58ea3167ce24f458c8",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
+        },
+        {
+          "name": "messaging settle over an rpc query",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000014",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "1a05371d1c4f4d286f9edfc37a070cf0c190dc7138ddae5dc4ea338618891d51",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
+        },
+        {
+          "name": "messaging PROCESS over an rpc write",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000015",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "messaging read in Go-trimmed whitespace",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000016",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "messaging write after U+001E falls through",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000017",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "messaging write before U+001F falls through",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000018",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "messaging read after U+001C",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000019",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "e8799fbe9878862c9f5d152f9369bcca16b0a8b952e893c867a49cc07ef2acd5",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
+        },
+        {
+          "name": "messaging read before U+001D",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000001a",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "eefed2beecd8fce1fbd8d9b5e9e98574718f1ed56b85f3a486186f260d6a017b",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
+        },
+        {
+          "name": "messaging capital I with dot",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000001b",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "rpc mutating",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000001c",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "f4aed0e27ef7b8debb412d1b1cb0100ec5d4524c8738a683e575bebff0e8e2f6",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
+        },
+        {
+          "name": "rpc prefix is case-sensitive",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000001d",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "786182e16901b4dc434e37c4552aab23e1aad41154a86f2f5331c0098714e1fd",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
         }
       ]
     },
@@ -582,6 +913,354 @@
           "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
           "span_id": "",
           "classification": "INVALID"
+        },
+        {
+          "name": "inference op is case-sensitive",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000001",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "semconv": {
+              "gen_ai.operation.name": "Chat",
+              "source": "open-telemetry/semantic-conventions-genai@8c1b98a"
+            },
+            "span_id": "c0de000000000001",
+            "span_name": "inference op is case-sensitive",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
+        },
+        {
+          "name": "chat with a separator-only tool name",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000002",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "HEAD",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000003",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "options lower",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000004",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "PROPFIND",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000005",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de000000000005",
+            "span_name": "PROPFIND",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
+        },
+        {
+          "name": "db INSERT over a messaging read",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000006",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de000000000006",
+            "span_name": "db INSERT over a messaging read",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
+        },
+        {
+          "name": "db update over a messaging read",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000007",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de000000000007",
+            "span_name": "db update over a messaging read",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
+        },
+        {
+          "name": "db DELETE over a messaging read",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000008",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de000000000008",
+            "span_name": "db DELETE over a messaging read",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
+        },
+        {
+          "name": "db MERGE over a messaging read",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000009",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de000000000009",
+            "span_name": "db MERGE over a messaging read",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
+        },
+        {
+          "name": "db SELECT over a messaging write",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000000a",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "db write in Go-trimmed whitespace",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000000b",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de00000000000b",
+            "span_name": "db write in Go-trimmed whitespace",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
+        },
+        {
+          "name": "db write after U+001C falls through",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000000c",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "db write before U+001F falls through",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000000d",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "db read after U+001C",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000000e",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de00000000000e",
+            "span_name": "db read after U+001C",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
+        },
+        {
+          "name": "db read before U+001E",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000000f",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de00000000000f",
+            "span_name": "db read before U+001E",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
+        },
+        {
+          "name": "db long s",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000010",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "db dotless i over a messaging read",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000011",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de000000000011",
+            "span_name": "db dotless i over a messaging read",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
+        },
+        {
+          "name": "messaging create over an rpc query",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000012",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de000000000012",
+            "span_name": "messaging create over an rpc query",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
+        },
+        {
+          "name": "messaging send over an rpc query",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000013",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de000000000013",
+            "span_name": "messaging send over an rpc query",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
+        },
+        {
+          "name": "messaging settle over an rpc query",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000014",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de000000000014",
+            "span_name": "messaging settle over an rpc query",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
+        },
+        {
+          "name": "messaging PROCESS over an rpc write",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000015",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "messaging read in Go-trimmed whitespace",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000016",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "messaging write after U+001E falls through",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000017",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "messaging write before U+001F falls through",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000018",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "messaging read after U+001C",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000019",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de000000000019",
+            "span_name": "messaging read after U+001C",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
+        },
+        {
+          "name": "messaging read before U+001D",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000001a",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de00000000001a",
+            "span_name": "messaging read before U+001D",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
+        },
+        {
+          "name": "messaging capital I with dot",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000001b",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "rpc mutating",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000001c",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de00000000001c",
+            "span_name": "rpc mutating",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
+        },
+        {
+          "name": "rpc prefix is case-sensitive",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000001d",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de00000000001d",
+            "span_name": "rpc prefix is case-sensitive",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
         }
       ]
     }
