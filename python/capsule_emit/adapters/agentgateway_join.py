@@ -235,6 +235,29 @@ def _add_document(export: _Export, doc: Any, where: str) -> None:
                 export.add(trace_id, _Span(span_id, start, op in MODEL_OPERATIONS), where)
 
 
+def _json_lines(text: str, path: str, whole: ValueError) -> list[tuple[Any, str]]:
+    """Parse *text* as JSON Lines after it failed as one document.
+
+    A line that is not valid JSON is reported with its number.  When the
+    whole text failed for a reason other than syntax (a number past the
+    integer-digit limit) and its lines are not JSON on their own, it was one
+    pretty-printed document, and the original error is reported for the file.
+    """
+    docs: list[tuple[Any, str]] = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            docs.append((json.loads(line), f"{path}:{lineno}"))
+        except json.JSONDecodeError as exc:
+            if not isinstance(whole, json.JSONDecodeError):
+                raise InputError(f"{path}: invalid JSON: {whole}") from whole
+            raise InputError(f"{path}:{lineno}: invalid JSON: {exc.msg}") from exc
+        except ValueError as exc:
+            raise InputError(f"{path}:{lineno}: invalid JSON: {exc}") from exc
+    return docs
+
+
 def load_export(paths: Iterable[str | Path], export: _Export | None = None) -> _Export:
     """Read OTLP/JSON trace files (one document each, or JSON Lines)."""
     export = export if export is not None else _Export()
@@ -247,17 +270,8 @@ def load_export(paths: Iterable[str | Path], export: _Export | None = None) -> _
         # interpreter's integer-digit limit) is an input error, never a crash.
         try:
             docs: list[tuple[Any, str]] = [(json.loads(text), str(path))]
-        except json.JSONDecodeError:
-            docs = []
-            for lineno, line in enumerate(text.splitlines(), 1):
-                if not line.strip():
-                    continue
-                try:
-                    docs.append((json.loads(line), f"{path}:{lineno}"))
-                except ValueError as exc:
-                    raise InputError(f"{path}:{lineno}: invalid JSON: {exc}") from exc
-        except ValueError as exc:
-            raise InputError(f"{path}: invalid JSON: {exc}") from exc
+        except ValueError as whole:
+            docs = _json_lines(text, str(path), whole)
         for doc, where in docs:
             _add_document(export, doc, where)
     return export

@@ -424,3 +424,26 @@ def test_clear_and_digest_forms_of_one_trace_do_not_conflict(tmp_path):
     digest = hashlib.sha256(T1.encode()).hexdigest()
     rows = join([rec("P", "planned", T1), rec("O", "confirmed", digest, parent="P")], load_export([]))
     assert [(r.capsule_id, r.outcome) for r in rows] == [("P", "confirmed")]
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_huge_number_in_json_lines_names_its_line(tmp_path, first):
+    import sys
+
+    if not hasattr(sys, "set_int_max_str_digits"):
+        pytest.skip("this interpreter has no integer-digit limit")
+    bad = json.dumps(doc(span(T1, M1, 5, "chat"))).replace('"5"', "9" * 4500)
+    good = json.dumps(doc())
+    text = "\n".join([bad, good] if first else [good, bad])
+    with pytest.raises(InputError, match=f"t.json:{1 if first else 2}: invalid JSON"):
+        load_export([write(tmp_path, "t.json", text)])
+
+
+def test_huge_number_in_pretty_document_is_reported_for_the_file(tmp_path):
+    import sys
+
+    if not hasattr(sys, "set_int_max_str_digits"):
+        pytest.skip("this interpreter has no integer-digit limit")
+    text = json.dumps(doc(span(T1, M1, 5, "chat")), indent=2).replace('"5"', "9" * 4500)
+    with pytest.raises(InputError, match=r"t.json: invalid JSON"):
+        load_export([write(tmp_path, "t.json", text)])
