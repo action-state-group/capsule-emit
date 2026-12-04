@@ -24,6 +24,7 @@ import re
 from collections.abc import Mapping
 from typing import TypedDict
 
+from ..numbers import canonicalize_for_digest
 from .allowlist import (
     DEFAULT_SEMCONV_SOURCE,
     RESOURCE_ATTRS,
@@ -108,16 +109,51 @@ def _validated_id(value: str, pattern: re.Pattern[str], field: str) -> str:
     return normalized
 
 
+#: The JSON-safe integer range (RFC 8785 / I-JSON): a capsule refuses an
+#: integer token outside it.
+_MAX_SAFE_INTEGER = 2**53 - 1
+
+
+def _has_unsafe_integer(value: object) -> bool:
+    if isinstance(value, (list, tuple)):  # nested too: an OTLP array may hold arrays
+        return any(_has_unsafe_integer(item) for item in value)
+    return isinstance(value, int) and not isinstance(value, bool) and abs(value) > _MAX_SAFE_INTEGER
+
+
+def _clear_value(value: SpanAttributeValue) -> SpanAttributeValue | None:
+    """*value* as the block carries it in clear, matching the Go reference
+    (``emit.CanonicalizeForDigest``): a float, also inside a sequence, becomes
+    its RFC 8785 decimal string (``capsule_emit.numbers.float_to_str``),
+    since a capsule refuses JSON floats. ``None`` when the value has no such
+    form (a NaN or infinity, or an integer outside +/-(2^53-1)): the key is
+    omitted and the span still seals (Sherlock2's option B, capsule-emit#519
+    parity)."""
+    if _has_unsafe_integer(value):
+        return None
+    try:
+        return canonicalize_for_digest(value)
+    except ValueError:  # FloatInDigestError: NaN or infinity
+        return None
+
+
+def _digest_only_value(value: SpanAttributeValue) -> str | None:
+    """A ``DIGEST_ONLY`` row's value: SHA-256 of a string value's UTF-8
+    bytes. A non-string value is omitted, as the Go reference does."""
+    return _sha256_hex(value) if isinstance(value, str) else None
+
+
 def _resource_subset(
     resource_attributes: Mapping[str, SpanAttributeValue] | None,
 ) -> dict[str, SpanAttributeValue]:
     if not resource_attributes:
         return {}
-    return {
-        key: value
-        for key, value in resource_attributes.items()
-        if key in RESOURCE_ATTRS and RESOURCE_ATTRS[key] is Tier.CLEAR_SAFE
-    }
+    subset: dict[str, SpanAttributeValue] = {}
+    for key, value in resource_attributes.items():
+        if key in RESOURCE_ATTRS and RESOURCE_ATTRS[key] is Tier.CLEAR_SAFE:
+            clear = _clear_value(value)
+            if clear is not None:
+                subset[key] = clear
+    return subset
 
 
 def _semconv_subset(
@@ -133,9 +169,13 @@ def _semconv_subset(
     for key, value in attributes.items():
         tier = tier_for_semconv_attribute(key, table)
         if tier is Tier.CLEAR_SAFE or (tier is Tier.CLEAR_SAFE_CONDITIONAL and key in admit_conditional):
-            semconv[key] = value
+            clear = _clear_value(value)
+            if clear is not None:
+                semconv[key] = clear
         elif tier is Tier.DIGEST_ONLY:
-            semconv[key] = _sha256_hex(value)
+            digest = _digest_only_value(value)
+            if digest is not None:
+                semconv[key] = digest
         # tier is None (not allow-listed), a CLEAR_SAFE_CONDITIONAL row the
         # caller did not admit, or NEVER_ENTERS (never a value in `table`
         # under normal operation -- see allowlist.NEVER_ENTERS_SEMCONV's
@@ -202,7 +242,12 @@ def build_otel_block(
         block["parent_span_id"] = parent_span_id if clear_trace_context else _sha256_hex(parent_span_id)
 
     if trace_flags:
-        block["trace_flags"] = _validated_hex(trace_flags, TRACE_FLAGS_RE, "trace_flags")
+        flags = _validated_hex(trace_flags, TRACE_FLAGS_RE, "trace_flags")
+        # "00" is carried as absent: OTLP's fixed32 flags cannot tell an
+        # explicit 0 from no field, so the Go reference emits trace_flags
+        # only when they are non-zero, and this port matches it.
+        if flags != "00":
+            block["trace_flags"] = flags
 
     if tracestate:
         # The draft is unconditional here: "tracestate MUST NOT be carried in

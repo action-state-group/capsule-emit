@@ -1,15 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """``CapsuleOTelSpanExporter`` -- the OTel processor/exporter itself.
 
-**Python reference, not a Go collector-distribution build.** capsule-emit is
-a Python package with no Go code anywhere in this repo (the Go CLI,
-`capsulectl`, lives in the separate `capsule-cli` repo).
-This composes at the OpenTelemetry *Python SDK* level -- a
-``SpanExporter`` any Python app's ``TracerProvider`` can register -- the same
-way every other capsule-emit adapter plugs into its host framework's own
-seam, rather than a standalone `otelcol` binary. A Go collector-distribution
-processor is a separate build, out of scope here; say so rather than half-do
-both.
+**The Go Collector component will be the reference.** Span classification,
+the allow-list and the ``org.agentactioncapsule.otel`` block will be owned by
+capsule-emit's Go OpenTelemetry Collector component (capsule-emit#519), with
+this module and :func:`capsule_emit.otel.seal_otlp_file` as its ports. This module composes at the OpenTelemetry *Python SDK*
+level -- a ``SpanExporter`` any Python app's ``TracerProvider`` can register
+-- the same way every other capsule-emit adapter plugs into its host
+framework's own seam.
 
 **Why ``SpanExporter``, not ``SpanProcessor.on_start``.** A capsule can only
 be sealed once the action it describes is fully known -- classification,
@@ -32,16 +30,27 @@ at export time" is not the exported span; under a synchronous
 ``SimpleSpanProcessor`` it is typically the PARENT (the child's context is
 already detached by the time ``on_end`` fires), and under async/batched
 export it is often nothing at all. Setting the attribute there stamps
-``aac.capsule_id`` onto the wrong span with no indication anything went
+a capsule reference onto the wrong span with no indication anything went
 wrong -- a false join, which is worse than no join, so v0 does not attempt
 it. For a guaranteed-correct join on the SAME span, call
-:func:`stamp_reverse_join` directly from application code BEFORE that span's
-own ``span.end()`` -- the one place a live, mutable ``Span`` object is still
-available.
+:func:`stamp_capsule_reference` directly from application code BEFORE that
+span's own ``span.end()`` -- the one place a live, mutable ``Span`` object is
+still available.
+
+**A span sealed inline is not sealed again.** ``seal(...,
+trace_context="current")`` (:mod:`capsule_emit.surface`) seals a capsule that
+carries the active span's block and, once the seal succeeds, records that
+span's ids in an in-process set (:func:`_mark_sealed_inline`).
+:meth:`CapsuleOTelSpanExporter.export` skips a span in that set. Nothing
+else adds to it: a reference stamp alone never makes the exporter skip a
+span.
 """
 from __future__ import annotations
 
+import re
+import threading
 import warnings
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -59,6 +68,7 @@ from .attributes import SpanAttributeValue
 from .block import (
     OTEL_BLOCK_KEY,
     OUTCOME_CONTEXT_KEY,
+    OTelBlock,
     _sha256_hex,
     build_otel_block,
     build_outcome_context_block,
@@ -66,17 +76,34 @@ from .block import (
 from .signal import classify_span_signal_1
 
 __all__ = [
+    "ACTION_VERB_ATTRIBUTE",
+    "DECISION_ATTRIBUTE",
+    "PROFILE_DECISIONS",
+    "RECEIPT_DIGEST_ATTRIBUTE",
     "REVERSE_JOIN_ATTRIBUTE",
     "SpanFacts",
+    "active_span_otel_block",
     "process_span_facts",
+    "stamp_capsule_reference",
     "stamp_reverse_join",
     "CapsuleOTelSpanExporter",
 ]
 
-#: Provisional: ``aac.capsule_id`` is a placeholder until the OpenTelemetry
-#: semantic-conventions registry assigns a name. A single named constant so
-#: the eventual rename is a one-line change here, not a grep-and-replace.
+#: Deprecated placeholder written by :func:`stamp_reverse_join`; replaced by
+#: the telemetry-binding profile's :data:`RECEIPT_DIGEST_ATTRIBUTE`.
 REVERSE_JOIN_ATTRIBUTE = "aac.capsule_id"
+
+#: The AAC telemetry-binding profile's minimum attribute set
+#: (agent-action-capsule ``docs/telemetry-binding-profile.md``): the
+#: referenced capsule's ``capsule_id``, the mediated action's verb and the
+#: guard's decision. The profile carries these under its own names, beside
+#: any ``gen_ai.*`` attributes, never as a ``gen_ai.*``-shaped name.
+RECEIPT_DIGEST_ATTRIBUTE = "receipt.digest"
+ACTION_VERB_ATTRIBUTE = "action.verb"
+DECISION_ATTRIBUTE = "decision"
+#: The profile's five ``decision`` values.
+PROFILE_DECISIONS = frozenset({"ALLOW", "DENY", "MODIFY", "STEP_UP", "DEFER"})
+_CAPSULE_ID_RE = re.compile(r"[0-9a-f]{64}")
 
 
 @dataclass(frozen=True)
@@ -220,14 +247,160 @@ def process_span_facts(
         return None
 
 
-def stamp_reverse_join(span: Any, capsule_id: str) -> None:
-    """Set :data:`REVERSE_JOIN_ATTRIBUTE` on *span* directly -- the ONLY
-    guaranteed-correct path, for application code that seals inline and
-    still holds a live (not yet ended) ``Span`` object. See the module
-    docstring for why :class:`CapsuleOTelSpanExporter` does not attempt this
-    itself.
+def stamp_capsule_reference(
+    span: Any,
+    capsule_id: str | None,
+    *,
+    action_verb: str,
+    decision: str | None = None,
+) -> dict[str, str]:
+    """Stamp a reference to a sealed capsule on a live span, in the AAC
+    telemetry-binding profile's field names (agent-action-capsule
+    ``docs/telemetry-binding-profile.md``, "Minimum attribute set").
+
+    Sets ``receipt.digest`` to *capsule_id*, ``action.verb`` to
+    *action_verb* and, when the caller has one, ``decision`` to *decision*.
+    Without a decision the field is not set at all, never set empty (the
+    profile forbids placeholders). With no *capsule_id* (no capsule was
+    sealed) nothing is set: the profile's conformance rule 1 says to emit no
+    event rather than fabricate a digest.
+
+    The profile lists all three fields as MUST. A span stamped without
+    ``decision`` carries a partial reference: it still finds the capsule,
+    but is not a conforming profile event.
+
+    Call it before ``span.end()``; an ended span ignores new attributes (see
+    the module docstring). Returns the attributes it asked the span to set;
+    a tracer's attribute limits may still drop or truncate them.
+
+    Raises:
+        ValueError: *capsule_id* is not 64 lowercase hex characters,
+            *action_verb* is empty, *decision* is not one of :data:`PROFILE_DECISIONS`, or *span*
+            already carries a different ``receipt.digest``. Nothing is set
+            when it raises.
     """
+    if capsule_id is None or capsule_id == "":
+        return {}
+    if not isinstance(capsule_id, str) or not _CAPSULE_ID_RE.fullmatch(capsule_id):
+        raise ValueError(
+            f"receipt.digest must be a capsule_id: 64 lowercase hex characters (SHA-256), got {capsule_id!r}"
+        )
+    if not isinstance(action_verb, str) or not action_verb.strip():
+        raise ValueError(f"action.verb is required (the profile's MUST), got {action_verb!r}")
+    if decision is not None and decision not in PROFILE_DECISIONS:
+        raise ValueError(f"decision must be one of {sorted(PROFILE_DECISIONS)}, got {decision!r}")
+    existing = getattr(span, "attributes", None)
+    if isinstance(existing, Mapping) and existing.get(RECEIPT_DIGEST_ATTRIBUTE) != capsule_id:
+        # A span attribute cannot be removed, so stamping over another
+        # reference (or a stray verb or decision with no receipt) would leave
+        # its fields beside this capsule's receipt.digest.
+        present = [k for k in (RECEIPT_DIGEST_ATTRIBUTE, ACTION_VERB_ATTRIBUTE, DECISION_ATTRIBUTE) if k in existing]
+        if present:
+            raise ValueError(
+                f"span already carries {present} for another reference; a span carries one capsule reference"
+            )
+    stamped = {RECEIPT_DIGEST_ATTRIBUTE: capsule_id, ACTION_VERB_ATTRIBUTE: action_verb}
+    if decision:
+        stamped[DECISION_ATTRIBUTE] = decision
+    for key, value in stamped.items():
+        span.set_attribute(key, value)
+    return stamped
+
+
+def stamp_reverse_join(span: Any, capsule_id: str) -> None:
+    """Deprecated: use :func:`stamp_capsule_reference`, which writes the
+    telemetry-binding profile's field names. Sets the placeholder attribute
+    :data:`REVERSE_JOIN_ATTRIBUTE` (``aac.capsule_id``); kept for one minor
+    release, then removed.
+    """
+    warnings.warn(
+        "stamp_reverse_join() and the aac.capsule_id attribute are deprecated and will be removed "
+        "one minor release after the release that deprecated them; use stamp_capsule_reference(span, capsule_id, action_verb=..., "
+        "decision=...), which sets the telemetry-binding profile's receipt.digest, action.verb and decision",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     span.set_attribute(REVERSE_JOIN_ATTRIBUTE, capsule_id)
+
+
+#: Spans that ``seal(..., trace_context="current")`` sealed, keyed by their
+#: integer ``(trace_id, span_id)``: the SDK hands the exporter a new
+#: ``ReadableSpan`` object at ``end()``, so the live span object itself cannot
+#: be the key. In-process only, since the exporter that reads it runs in the
+#: same ``TracerProvider``. Keys are kept (several exporters may see one
+#: span) and evicted oldest-first past :data:`_SEALED_INLINE_MAX`, which is
+#: well above the SDK batch processor's default queue (2048 spans); a span
+#: exported after its key was evicted is sealed again by the exporter.
+_SEALED_INLINE: OrderedDict[tuple[int, int], bool] = OrderedDict()
+_SEALED_INLINE_MAX = 16384
+_SEALED_INLINE_LOCK = threading.Lock()
+
+
+def _span_key(span: Any) -> tuple[int, int] | None:
+    ctx = span.get_span_context() if hasattr(span, "get_span_context") else getattr(span, "context", None)
+    if ctx is None or not getattr(ctx, "is_valid", False):
+        return None
+    return (ctx.trace_id, ctx.span_id)
+
+
+def _mark_sealed_inline(span: Any) -> None:
+    """Record that *span* was sealed inline. Only a recording span is marked:
+    nothing else reaches this process's exporter."""
+    if not getattr(span, "is_recording", lambda: False)():
+        return
+    key = _span_key(span)
+    if key is None:
+        return
+    with _SEALED_INLINE_LOCK:
+        _SEALED_INLINE[key] = True
+        _SEALED_INLINE.move_to_end(key)
+        while len(_SEALED_INLINE) > _SEALED_INLINE_MAX:
+            _SEALED_INLINE.popitem(last=False)
+
+
+def _is_sealed_inline(span: Any) -> bool:
+    """Whether *span* was sealed inline. The mark is not consumed: several
+    exporters on one ``TracerProvider`` each receive the same ended span."""
+    key = _span_key(span)
+    if key is None:
+        return False
+    with _SEALED_INLINE_LOCK:
+        return key in _SEALED_INLINE
+
+
+def active_span_otel_block() -> tuple[Any, OTelBlock] | None:
+    """The active OpenTelemetry span and its ``org.agentactioncapsule.otel``
+    block, built exactly as :class:`CapsuleOTelSpanExporter` builds it for
+    that span with its default options (digest-only ids). ``None`` when
+    ``opentelemetry`` is not installed, no span is active, or the span's ids
+    are not valid. The block reflects the span's attributes at call time.
+    """
+    try:
+        from opentelemetry import trace
+    except ImportError:
+        return None
+    span = trace.get_current_span()
+    ctx = span.get_span_context()
+    if not ctx.is_valid:
+        return None
+    if hasattr(span, "attributes") and hasattr(span, "resource"):
+        facts = _facts_from_readable_span(span)
+    else:  # a span without SDK data, e.g. a propagated remote parent: ids only
+        facts = _facts_from_context(ctx)
+    try:
+        block = build_otel_block(
+            facts.name or "unknown",
+            trace_id=facts.trace_id,
+            span_id=facts.span_id,
+            parent_span_id=facts.parent_span_id,
+            trace_flags=facts.trace_flags,
+            tracestate=facts.tracestate,
+            attributes=facts.attributes,
+            resource_attributes=facts.resource_attributes,
+        )
+    except ValueError:
+        return None
+    return span, block
 
 
 def _facts_from_readable_span(span: Any, *, baggage: Mapping[str, str] | None = None) -> SpanFacts:
@@ -254,6 +427,27 @@ def _facts_from_readable_span(span: Any, *, baggage: Mapping[str, str] | None = 
         tracestate=tracestate,
         status_is_error=status_is_error,
         baggage=baggage,
+    )
+
+
+def _facts_from_context(ctx: Any) -> SpanFacts:
+    """Span facts from a bare ``SpanContext``: ids, flags and tracestate, no
+    name, attributes, resource or parent."""
+    from opentelemetry.trace import format_span_id, format_trace_id
+
+    tracestate = None
+    if ctx.trace_state:
+        tracestate = ",".join(f"{k}={v}" for k, v in ctx.trace_state.items())
+    return SpanFacts(
+        name="",
+        attributes={},
+        resource_attributes=None,
+        trace_id=format_trace_id(ctx.trace_id),
+        span_id=format_span_id(ctx.span_id),
+        parent_span_id=None,
+        trace_flags=f"{int(ctx.trace_flags):02x}",
+        tracestate=tracestate,
+        status_is_error=False,
     )
 
 
@@ -309,6 +503,8 @@ class CapsuleOTelSpanExporter:
         baggage = dict(get_current_baggage()) or None
 
         for span in spans:
+            if _is_sealed_inline(span):
+                continue  # seal(..., trace_context="current") already sealed this span
             facts = _facts_from_readable_span(span, baggage=baggage)
             process_span_facts(
                 facts,

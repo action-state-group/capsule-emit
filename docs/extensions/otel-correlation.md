@@ -35,10 +35,21 @@ Every span it sees is classified `observation`/`effect` via the two-signal taxon
 `capsule_emit.otel.classify_span_signal_1`). Only `effect` spans are sealed — the same
 "why reads are not sealed by default" posture every other capsule-emit adapter takes.
 
-**Python reference, not a Go collector-distribution build.** capsule-emit has no Go code;
-this composes at the OpenTelemetry Python SDK level, the same way every other adapter here
-plugs into its host framework's own seam. A standalone `otelcol` processor is a separate
-build (in `capsule-cli` or a new repo), out of scope here.
+**GenAI model calls are not sealed.** A span whose `gen_ai.operation.name` is a model
+inference call (`chat`, `generate_content`, `text_completion` or `embeddings`) is an
+`observation` and seals nothing, even when it also carries `http.request.method: POST`. A
+model call is not an action done. A tool span (`execute_tool`, or any span with a non-empty
+`gen_ai.tool.name`) is classified as before, and a span with no deciding attribute still
+seals as an `effect` by the fail-safe default. `seal_otlp_file` applies the same rule.
+A record sealed from a span still claims `effect.status: confirmed` (`failed` for an error
+span), which the span's status alone does not establish
+([#545](https://github.com/action-state-group/capsule-emit/issues/545)).
+
+**The Go Collector component will be the reference.** Span classification, the allow-list
+and this block will be owned by capsule-emit's Go OpenTelemetry Collector component
+([#519](https://github.com/action-state-group/capsule-emit/issues/519)), with the Python
+exporter and `seal_otlp_file` as its ports. The exporter composes at the OpenTelemetry Python SDK
+level, the same way every other adapter here plugs into its host framework's own seam.
 
 ## The block
 
@@ -51,10 +62,18 @@ draft (see [Why v0 defaults every ID to a digest](#why-v0-defaults-every-id-to-a
 | `span_id` | `SHA-256(span_id)` | raw 16-hex |
 | `parent_span_id` | `SHA-256(parent_span_id)` | raw 16-hex |
 | `span_name` | omitted (the mapping profile defines no digest form for it) | raw string |
-| `trace_flags` | raw 2-hex (no privacy concern named in the draft) | — |
+| `trace_flags` | raw 2-hex (no privacy concern named in the draft); omitted when `00` | — |
 | `tracestate_digest` | always `SHA-256(tracestate)` | never clear — the draft is unconditional here |
 | `resource.*` | only `service.name`/`service.version`/`service.namespace`/`deployment.environment.name`/`telemetry.sdk.{name,version}`, clear | — |
 | `semconv.*` | per-attribute tier (`capsule_emit.otel.allowlist.SEMCONV_ATTRS`); conditional rows omitted | conditional rows: see below |
+
+**Values.** A clear value that is a float, also inside an array, is carried as its RFC 8785
+decimal string (`0.7` as `"0.7"`, `1.0` as `"1"`), because a capsule refuses JSON floats. A
+value with no such form (NaN, an infinity, or an integer outside ±(2^53−1), also inside an
+array) is omitted, and the span still seals. A `digest_only` row digests a string value's
+UTF-8 bytes and omits any other value. `trace_flags` of `00` is omitted, since OTLP cannot tell
+an explicit zero from an absent field. These rules match the Go Collector component
+([#519](https://github.com/action-state-group/capsule-emit/issues/519)).
 
 **Allow-list, default-deny.** Any attribute not in `SEMCONV_ATTRS` — including everything the
 draft marks `never-enters` (prompt/completion content, tool arguments/results, memory/retrieval
@@ -113,8 +132,8 @@ key, `ext.otel.outcome_context`, never nested inside the block above.
 `CapsuleOTelSpanExporter.export()` reads `opentelemetry.baggage.get_all()` once per export call
 and threads it through to `build_outcome_context_block`. This is reliable under synchronous
 export (`SimpleSpanProcessor`, where the originating Context is still attached) and empty under
-async/batched export — the same "current context at export time" limitation the reverse-join
-attribute has, but a missed tag rather than a wrong one, since this function only ever adds
+async/batched export — the same "current context at export time" limitation that keeps the
+exporter from stamping spans, but a missed tag rather than a wrong one, since this function only ever adds
 allow-listed keys, never invents values.
 
 `outcome_context_baggage_keys` is an explicit, caller-supplied allow-list — **empty by
@@ -132,37 +151,90 @@ CapsuleOTelSpanExporter(
 Values are always digested — baggage is unstructured, caller-supplied string data with no
 allow-list of its own, unlike `semconv`.
 
-## The reverse join: `aac.capsule_id` on the span
+## The span reference: `receipt.digest`, `action.verb`, `decision`
 
-`aac.capsule_id` is a placeholder name until the OpenTelemetry semantic-conventions registry
-assigns one; `capsule_emit.otel.REVERSE_JOIN_ATTRIBUTE` is the one place that rename lands.
+A span points at a capsule in the field names of the AAC
+[telemetry-binding profile](https://github.com/action-state-group/agent-action-capsule/blob/main/docs/telemetry-binding-profile.md):
+a reference, never a copy.
 
-**`CapsuleOTelSpanExporter` does not attempt this attribute itself, and that is an
-OpenTelemetry SDK constraint, not a missing feature.** `SpanExporter.export()` receives
-already-ended, immutable `ReadableSpan` objects — the OTel Python SDK's own
-`Span.set_attribute()` silently no-ops once `end()` has been called, on ANY span, including the
-one just exported. There is no supported way for an exporter to amend the very span it is
-exporting. An earlier version called `opentelemetry.trace.get_current_span().set_attribute(...)`
-from inside `export()` as a "best-effort" substitute, but "current span at export time" is not
-the exported span — under a synchronous `SimpleSpanProcessor` it is typically the *parent*, and
-under async/batched export it is often nothing at all. That stamps `aac.capsule_id` onto the
-wrong span with no signal that anything went wrong — a false join, which is worse than no join —
-so v0 does not attempt it.
+| Span attribute | Value | Profile |
+|---|---|---|
+| `receipt.digest` | the capsule's `capsule_id`, 64 lowercase hex | MUST |
+| `action.verb` | the mediated action's verb | MUST |
+| `decision` | the guard's verdict: `ALLOW`, `DENY`, `MODIFY`, `STEP_UP` or `DEFER` | MUST |
 
-The **only guaranteed-correct** join on the same span is `capsule_emit.otel.stamp_reverse_join`,
-called directly from application code, before that span's own `span.end()`:
+`capsule_emit.otel.stamp_capsule_reference` sets them on a live span, before that span's own
+`span.end()`:
 
 ```python
-from capsule_emit.otel import stamp_reverse_join
+from capsule_emit.holds import Action, HoldEngine
+from capsule_emit.otel import stamp_capsule_reference
 
-with tracer.start_as_current_span("write_order") as span:
-    result = seal(order_payload, operator="acme-co", developer="my-agent@v1")
-    stamp_reverse_join(span, result.capsule_id)  # before span.end() (the `with` block's exit)
+engine = HoldEngine(cap_minor={"money.transfer": 10_000_000})
+with tracer.start_as_current_span("execute_tool transfer_funds") as span:
+    action = Action(verb="transfer_funds", operator="acme-co", developer="my-agent@v1",
+                    action_class="money.transfer", amount_minor=500_000)
+    verdict = engine.evaluate_and_reserve(action)  # the guard seals its decision capsule
+    if verdict.capsule is not None:
+        stamp_capsule_reference(
+            span,
+            verdict.capsule["capsule_id"],
+            action_verb=action.verb,
+            decision={"allow": "ALLOW", "deny": "DENY"}[verdict.outcome],
+        )
 ```
 
-The span attribute is advisory either way — the draft is explicit that a verifier MUST
-recompute `capsule_id` from the Capsule itself; a disagreeing span attribute is a defect in the
-span, not in the Capsule.
+`action_verb` is required. `decision` is set only when the caller has one, never as an empty
+or null placeholder. Without a capsule id (no capsule was sealed) it sets nothing, as the
+profile asks, so a span with no reference may mean no capsule was sealed for that decision. It refuses
+a malformed capsule id, an empty verb, a `decision` outside the five values, and a second,
+different capsule on a span that already references one. **A span stamped without `decision`
+carries a partial reference:** it still finds the capsule, but the profile lists `decision` as
+MUST, so the span conforms to the profile only when `decision` is given. Pass it whenever a
+guard decided the action.
+
+The capsule id, verb and decision come from the same guard result; never pass a `decision`
+the guard did not return. A tracer configured with a span attribute limit may drop or truncate
+these attributes like any other (the SDK default allows 128 attributes), so a missing reference
+can also mean the tracer dropped it; the ledger, not the span, says whether a capsule exists.
+
+The attributes are advisory: a verifier recomputes `capsule_id` from the capsule itself, and a
+span that disagrees with the capsule is a defect in the span, not in the capsule.
+
+**Deprecated: `aac.capsule_id`.** `stamp_reverse_join(span, capsule_id)` still sets the old
+placeholder attribute `aac.capsule_id` and now raises a `DeprecationWarning`; both stay for
+one minor release after the release that deprecates them, then are removed. Use `stamp_capsule_reference`.
+
+**`CapsuleOTelSpanExporter` never stamps the span it exports, and that is an OpenTelemetry SDK
+constraint, not a missing feature.** `SpanExporter.export()` receives already-ended, immutable
+`ReadableSpan` objects, and the SDK's `Span.set_attribute()` silently no-ops once `end()` has
+been called. "The current span at export time" is not the exported span: under a synchronous
+`SimpleSpanProcessor` it is typically the *parent*, and under batched export often nothing at
+all. Stamping it would join the wrong span, which is worse than no join.
+
+## Sealing with the active span's trace context
+
+`seal(payload, trace_context="current")` adds the active span's `org.agentactioncapsule.otel`
+block to the capsule: the same block, with the same digest-only defaults, that
+`CapsuleOTelSpanExporter` builds for that span.
+
+```python
+with tracer.start_as_current_span("execute_tool book_flight"):
+    capsule = seal(booking, operator="acme-co", developer="my-agent@v1", trace_context="current")
+```
+
+- With no active span, or without `opentelemetry` installed, the capsule has no block and no
+  error is raised.
+- Once the seal succeeds, `CapsuleOTelSpanExporter` in the same process skips that span, so it
+  is not sealed twice. A seal that fails leaves the span to the exporter. A span-reference stamp
+  alone never makes the exporter skip a span. The mark lives in the process only: a span
+  exported to a file and backfilled later, or sealed by a Collector, is not covered.
+- The block reflects the span's attributes when `seal()` runs; attributes set later are not in
+  it.
+- In the slot form, `seal(can(...), did(...), trace_context="current")`, the block goes on the
+  composition only, never on its members.
+- `seal(received(...), trace_context="current")` is refused, like every other outer option on
+  an already-carried capsule.
 
 ## Verification
 

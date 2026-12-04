@@ -96,6 +96,14 @@ OpenTelemetry Semantic Convention attributes:
 | `rpc.method` naming a known-mutating verb | e.g. `CreateOrder`, `DeleteUser` | e.g. `GetOrder`, `ListUsers` |
 | Span kind `CLIENT` alone, no attribute above present | — | not evidence of a read either way — falls to the fail-safe below |
 
+One row comes before all of these. A GenAI model call, `gen_ai.operation.name`
+`chat`, `generate_content`, `text_completion` or `embeddings`, is a query: it
+seals nothing, even when the same span carries `http.request.method: POST`.
+Calling a model is not an action done. A span that also names a tool
+(non-empty `gen_ai.tool.name`), an `execute_tool` span, and the other GenAI
+operations (`fetch_response`, `retrieval`, agent, workflow, plan and memory
+operations) go through the table above as before.
+
 The same fail-safe applies here as for a raw HTTP call or an MCP hint: none
 of the attributes above present, or present but ambiguous (an `rpc.method`
 name that does not read unambiguously as a verb), classifies as
@@ -113,7 +121,10 @@ can mislabel a span exactly as an MCP server can omit `readOnlyHint`.
    `EFFECT` (no signal present, fail-safe default), even a tool plainly
    named `list_something`. The fix is upstream — the server should ship the
    annotation — not a local override that guesses on the server's behalf.
-3. **OTel span, `db.operation.name = "SELECT"`.** → `OBSERVATION`.
+3. **OTel span, `db.operation.name = "SELECT"`.** → `OBSERVATION`. A
+   GenAI span `chat gpt-4o` with `gen_ai.operation.name = "chat"` →
+   `OBSERVATION` too; its child `execute_tool book_flight` span, with no
+   deciding attribute → `EFFECT` by the fail-safe.
 4. **OTel span, `db.operation.name = "INSERT"`, nested under a parent span
    whose `http.request.method = "GET"`.** The signal on the span that
    actually performs the write governs, not its ancestor: classify
@@ -138,9 +149,12 @@ received()`) that two adapters (`adapters.mcp.MCPCapsuleEmitter`,
 `adapters.langchain_listener.LangChainListenerCore`) now implement
 explicitly.
 
-The reference implementation of *this subsection* — the OTel-span row
-translation (`db.operation.name`, `messaging.operation.type`, `rpc.method`)
-— is `capsule_emit.otel.signal.classify_span_signal_1`. It does not
+The reference implementation of *this subsection* will be the Go
+OpenTelemetry Collector component
+([#519](https://github.com/action-state-group/capsule-emit/issues/519)); the
+Python port of the OTel-span row translation (the GenAI inference row,
+`db.operation.name`, `messaging.operation.type`, `rpc.method`) is
+`capsule_emit.otel.signal.classify_span_signal_1`. It does not
 re-implement the priority order or the fail-safe default: it translates a
 span's attributes into the same `ConnectorEvent` shape above
 (`http_method` when `http.request.method` is present, else
