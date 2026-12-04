@@ -692,6 +692,18 @@ lane_example() {
   repo=$(lane_tree "example-$1") || return 1
   step "example $1" example "$1"
 }
+# otel-collector.yml: the Collector component's one entry, against the
+# Python port installed from this tree.
+otel_collector() {
+  local py
+  py=$(venv otelcol 3.12)
+  "$py/bin/python" -m pip install -q -e "$repo/python"
+  PYTHON="$py/bin/python" bash "$repo/examples/otel-collector/run.sh"
+}
+lane_otel_collector() {
+  repo=$(lane_tree otelcol) || return 1
+  step "otel collector" otel_collector
+}
 lane_ts() {
   repo=$(lane_tree "ts$1") || return 1
   step "typescript (node $1)" ts_test "$1"
@@ -699,7 +711,7 @@ lane_ts() {
 
 snapshot
 
-lanes=(lints go python:3.9 python:3.12 inspect_ai rust interop clean_room interlock ts:22 ts:24)
+lanes=(lints go otel_collector python:3.9 python:3.12 inspect_ai rust interop clean_room interlock ts:22 ts:24)
 while IFS= read -r entry; do lanes+=("example:$entry"); done < <(bash "$repo/.github/scripts/examples.sh" --list)
 if ((full)); then lanes+=(extras); fi
 pids=()

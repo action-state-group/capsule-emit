@@ -229,6 +229,8 @@ go.opentelemetry.io/collector/config/configtls v1.72.0 h1:K9pCPNW5vS07zJhI9jY3fO
 go.opentelemetry.io/collector/config/configtls v1.72.0/go.mod h1:QKzh1QlQhjfy20ay3RoefmL7GUf/I6OQdVOKaouU/kY=
 go.opentelemetry.io/collector/confmap v1.72.0 h1:71rprTIzMklezSGMKl9VY3tuwEXVBCTbDcfiYcPG3jA=
 go.opentelemetry.io/collector/confmap v1.72.0/go.mod h1:YlxLXlOlezglhVUoAkXMZuXMvtVCmE/f8XFFf2KK+WA=
+go.opentelemetry.io/collector/confmap/provider/envprovider v1.72.0 h1:J0MbXJ+SNWzaKvAr6OQwgVn6nAJL+s3ajuXmYUaiQDA=
+go.opentelemetry.io/collector/confmap/provider/envprovider v1.72.0/go.mod h1:hhfWe/Eis/oMALVtDDeSOe/q5UdEgibz39vAEXewKq8=
 go.opentelemetry.io/collector/confmap/provider/fileprovider v1.72.0 h1:bZB10kbRIJFLv8GNsyuwgFYsPZ92mE4FERfBGM+CH6w=
 go.opentelemetry.io/collector/confmap/provider/fileprovider v1.72.0/go.mod h1:G5VqrzRONzw3EZcqt9dZQKHYmIadlFeVO8pGrdbq5ug=
 go.opentelemetry.io/collector/confmap/xconfmap v0.166.0 h1:Y2VdZctiZ4NhmS83zHf9DVEek+F/wpeeO0mC7ANc0Es=

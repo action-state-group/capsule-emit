@@ -1,0 +1,31 @@
+# A Collector that receives OTLP over HTTP and seals each effect span with the
+# `capsule` exporter. Add the exporter to an existing traces pipeline beside
+# your other exporters; it never changes what they receive.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: ${env:OTLP_HTTP_ENDPOINT}
+
+exporters:
+  capsule:
+    operator: example-operator
+    developer: example-agent@v1
+    signing_key_file: ${env:CAPSULE_SIGNING_KEY_FILE}
+    output_path: ${env:CAPSULE_OUTPUT_PATH}
+    # Off by default. Turn on only after the privacy assessment the
+    # aac-otel draft requires for trace, span and parent ids and span names.
+    clear_trace_context: false
+    # Conditional rows to carry in clear, each after checking its condition
+    # (for example gen_ai.workflow.name only when names are fixed, never
+    # user-derived).
+    admit_conditional: []
+
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [capsule]

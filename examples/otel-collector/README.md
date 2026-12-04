@@ -1,0 +1,34 @@
+# OTel Collector example
+
+A Collector that receives OTLP over HTTP and seals each effect span with the
+`capsule` exporter. What the exporter does and how to configure it:
+[docs/extensions/otel-collector.md](../../docs/extensions/otel-collector.md).
+
+Run the whole example, with its checks, from the repository root:
+
+```bash
+python -m pip install -e ./python
+bash examples/otel-collector/run.sh
+```
+
+It builds `otelcol-capsule` from `go/otelcollector`, starts it with
+[`config.yaml`](config.yaml) on a free loopback port, posts
+`test-vectors/otel/fixture.json`, verifies every record with
+`capsule-verify-records`, and compares the records with the Python port's
+over the same fixture. It needs Go, curl, openssl and a Python with
+capsule-emit installed (`PYTHON` picks it; default `python3`).
+
+To run the Collector by hand:
+
+```bash
+openssl genpkey -algorithm ed25519 -out key.pem
+export OTLP_HTTP_ENDPOINT=127.0.0.1:4318
+export CAPSULE_SIGNING_KEY_FILE=$PWD/key.pem
+export CAPSULE_OUTPUT_PATH=$PWD/records.jsonl
+(cd go/otelcollector && go run ./cmd/otelcol-capsule --config ../../examples/otel-collector/config.yaml)
+```
+
+Records are appended to `records.jsonl`, one per effect span. Each says it
+came from the telemetry pipeline (`provenance: "collector"`). The exporter
+logs its sealed, observed, invalid and failed totals when the Collector stops.
+A span the pipeline delivers twice is sealed twice.

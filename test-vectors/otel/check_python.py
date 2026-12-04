@@ -12,6 +12,10 @@ checks, for every config:
   ``model_attestation.compute_attestation["org.agentactioncapsule.otel"]``
   and equals the reference block field by field and value by value.
 
+Both producers' records are also scanned for every never-enters sentinel in
+the fixture (and the one the example sends in an OTLP ``baggage`` header),
+in clear and as its SHA-256: none may appear.
+
 With ``--records FILE`` it also checks a JSON Lines file the Collector wrote
 for the "default" config the same way, matching records by the block's
 ``span_id``. Exit status 0 means every check passed.
@@ -40,6 +44,42 @@ def block_of(record: dict) -> object:
             return None
         value = value[key]
     return value
+
+
+#: The value the example's OTLP request sends in its ``baggage`` header.
+BAGGAGE_SENTINEL = "SENTINEL-baggage"
+
+
+def sentinels(fixture: Path) -> list[str]:
+    found: list[str] = [BAGGAGE_SENTINEL]
+
+    def walk(value: object) -> None:
+        if isinstance(value, dict):
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+        elif isinstance(value, str) and value.startswith("SENTINEL-"):
+            found.append(value)
+
+    doc = json.loads(fixture.read_text(encoding="utf-8"))
+    for rs in doc["resourceSpans"]:
+        walk((rs.get("resource") or {}).get("attributes"))
+        for ss in rs.get("scopeSpans", []):
+            for span in ss.get("spans", []):
+                walk(span.get("attributes"))
+    return found
+
+
+def leaks(label: str, blob: str, marks: list[str]) -> list[str]:
+    problems = []
+    for mark in marks:
+        if mark in blob:
+            problems.append(f"{label}: never-enters value {mark!r} appears in clear")
+        if hashlib.sha256(mark.encode("utf-8")).hexdigest() in blob:
+            problems.append(f"{label}: never-enters value {mark!r} appears as its SHA-256")
+    return problems
 
 
 def expected_effects(config: dict) -> dict[str, dict]:
@@ -73,6 +113,7 @@ def check_python(vectors: dict) -> list[str]:
 
     problems: list[str] = []
     fixture = HERE / vectors["fixture"]
+    marks = sentinels(fixture)
     for config in vectors["configs"]:
         options = dict(config["options"])
         if "admit_conditional" in options:
@@ -86,6 +127,7 @@ def check_python(vectors: dict) -> list[str]:
                 )
             records = list(read_ledger(os.path.join(tmp, "ledger")))
         label = f"python[{config['name']}]"
+        problems += leaks(label, json.dumps(records), marks)
         if report.failed:
             problems.append(f"{label}: {report.failed} effect span(s) failed to seal")
         seen: dict[str, int] = {}
@@ -110,7 +152,9 @@ def check_records(vectors: dict, path: Path) -> list[str]:
     want = {span["block"]["span_id"]: span for span in config["spans"] if span["classification"] == "EFFECT"}
     problems: list[str] = []
     seen: dict[str, int] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    text = path.read_text(encoding="utf-8")
+    problems += leaks("collector", text, sentinels(HERE / vectors["fixture"]))
+    for line in text.splitlines():
         record = json.loads(line)
         if record.get("provenance") != "collector":
             problems.append(f"collector: record {record.get('capsule_id')} has provenance {record.get('provenance')!r}")
