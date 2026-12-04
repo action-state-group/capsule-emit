@@ -62,6 +62,7 @@ from typing import Any
 
 from capsule_emit.ledger import read_ledger
 from capsule_emit.otel.block import OTEL_BLOCK_KEY
+from capsule_emit.otel.signal import GENAI_INFERENCE_OPERATIONS
 
 __all__ = [
     "SOURCE_GRPC",
@@ -86,13 +87,13 @@ SOURCE_GRPC = "grpc_metadata"        # the gateway's guardrail span
 SOURCE_HEADERS = "request_headers"   # the agent's client span
 SOURCE_PLANNED = "planned_record"    # copied from the planned record
 
-#: The generation calls the join counts: ``gen_ai.operation.name`` values
-#: (OpenTelemetry GenAI semantic conventions) of calls that produce model
-#: output and so can choose a tool.  This is narrower than the inference
-#: operations: ``embeddings`` is left out because an embeddings call chooses
-#: nothing, and counting it would turn matched rows into unresolved ones.
-#: ``execute_tool`` and the agent operations are not generation calls either.
-MODEL_OPERATIONS = frozenset({"chat", "text_completion", "generate_content"})
+#: The generation calls the join counts: the OTel inference operations
+#: (:data:`capsule_emit.otel.signal.GENAI_INFERENCE_OPERATIONS`, from the Go
+#: reference's table) minus ``embeddings``.  An embeddings call produces no
+#: model output and so chooses no tool; counting it would turn matched rows
+#: into unresolved ones.  ``execute_tool`` and the agent operations are not
+#: inference operations, so they are not counted either.
+MODEL_OPERATIONS = GENAI_INFERENCE_OPERATIONS - {"embeddings"}
 
 #: The statement every output starts with.
 NOTE = (

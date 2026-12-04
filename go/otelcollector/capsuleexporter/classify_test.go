@@ -43,7 +43,4 @@ func TestClassify(t *testing.T) {
 			assert.Equal(t, test.want, Classify(test.attrs))
 		})
 	}
-	for op := range inferenceOperations {
-		assert.Equal(t, Observation, Classify(map[string]any{"gen_ai.operation.name": op}), op)
-	}
 }

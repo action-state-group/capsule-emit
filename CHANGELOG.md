@@ -6,6 +6,11 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Changed (python): OTel span classification reads the Go reference's table and trims and case-maps as Go does
+
+The OTel span classification sets and the attribute allow-list now live in one table owned by the Go Collector component (`go/otelcollector/capsuleexporter/table.go`). The Python port reads a module generated from it, `capsule_emit/otel/_table.py`, and a drift check in the Collector component's checks fails when the two differ; the public names in `capsule_emit.otel` are unchanged. `CapsuleOTelSpanExporter` and `seal_otlp_file` now trim `db.operation.name` and `messaging.operation.type` exactly as the Go component does, so a value with a leading or trailing U+001C to U+001F (for example `"\x1cSELECT"`) is no longer recognized: that rule decides nothing, so a span no later rule decides seals by the fail-safe default; before, Python trimmed those characters and read `SELECT`, so it did not seal such a span. They also case-map as Go does, so `messaging.operation.type` `receİve` (U+0130) reads as `receive` and is not sealed. The shared vectors in `test-vectors/otel` gain a case for every table entry class. The agentgateway join's generation calls are now the inference operations minus `embeddings`, the same set as before.
+([#534](https://github.com/action-state-group/capsule-emit/issues/534))
+
 ### Changed (python): GenAI model-inference spans are no longer sealed as effects
 
 `CapsuleOTelSpanExporter` and `seal_otlp_file` classify a span whose `gen_ai.operation.name` is `chat`, `generate_content`, `text_completion` or `embeddings` as an observation and seal nothing for it, even when the span also carries `http.request.method: POST`. Before, such a span sealed an effect record by the fail-safe default, so a model call read as an action done. A span with a non-empty `gen_ai.tool.name` (an `execute_tool` span), the other GenAI operations and a span with no deciding attribute seal as before.

@@ -3,7 +3,10 @@
 # .github/workflows/otel-collector.yml alike:
 #
 #   1. go/otelcollector: gofmt, go mod tidy, go vet, go test -race (which
-#      includes the shared vectors in test-vectors/otel and the leak tests);
+#      includes the shared vectors in test-vectors/otel and the leak tests),
+#      then, uncached, the drift check of the generated Python table
+#      (python/capsule_emit/otel/_table.py against capsuleexporter/table.go)
+#      and the shared vectors;
 #   2. builds otelcol-capsule, starts it with config.yaml on a loopback port,
 #      posts test-vectors/otel/fixture.json over OTLP/HTTP (with a baggage
 #      header), and stops it;
@@ -42,6 +45,9 @@ if ! cmp -s go.mod "$tmp/go.mod" || ! cmp -s go.sum "$tmp/go.sum"; then
 fi
 go vet ./...
 go test -race ./...
+# Go's test cache does not recheck files outside the module, so a change to
+# only the generated Python table or the vectors could reuse a cached pass.
+go test -count=1 -run 'TestPythonTable|TestSharedVectors' ./capsuleexporter
 (cd "$repo/test-vectors/otel" && shasum -a 256 -c SHA256SUMS)
 
 echo "==> build"

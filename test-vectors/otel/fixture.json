@@ -723,6 +723,543 @@
          }
         }
        ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000001",
+       "name": "inference op is case-sensitive",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "Chat"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000002",
+       "name": "chat with a separator-only tool name",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.tool.name",
+         "value": {
+          "stringValue": "\u001c\u001f"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000003",
+       "name": "HEAD",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "http.request.method",
+         "value": {
+          "stringValue": "HEAD"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000004",
+       "name": "options lower",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "http.request.method",
+         "value": {
+          "stringValue": "options"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000005",
+       "name": "PROPFIND",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "http.request.method",
+         "value": {
+          "stringValue": "PROPFIND"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000006",
+       "name": "db INSERT over a messaging read",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "db.operation.name",
+         "value": {
+          "stringValue": "INSERT"
+         }
+        },
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "receive"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000007",
+       "name": "db update over a messaging read",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "db.operation.name",
+         "value": {
+          "stringValue": "update"
+         }
+        },
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "receive"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000008",
+       "name": "db DELETE over a messaging read",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "db.operation.name",
+         "value": {
+          "stringValue": "DELETE"
+         }
+        },
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "receive"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000009",
+       "name": "db MERGE over a messaging read",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "db.operation.name",
+         "value": {
+          "stringValue": "MERGE"
+         }
+        },
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "receive"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de00000000000a",
+       "name": "db SELECT over a messaging write",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "db.operation.name",
+         "value": {
+          "stringValue": "SELECT"
+         }
+        },
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "send"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de00000000000b",
+       "name": "db write in Go-trimmed whitespace",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "db.operation.name",
+         "value": {
+          "stringValue": "\t\u0085INSERT\u00a0\u3000"
+         }
+        },
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "receive"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de00000000000c",
+       "name": "db write after U+001C falls through",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "db.operation.name",
+         "value": {
+          "stringValue": "\u001cINSERT"
+         }
+        },
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "receive"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de00000000000d",
+       "name": "db write before U+001F falls through",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "db.operation.name",
+         "value": {
+          "stringValue": "INSERT\u001f"
+         }
+        },
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "receive"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de00000000000e",
+       "name": "db read after U+001C",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "db.operation.name",
+         "value": {
+          "stringValue": "\u001cSELECT"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de00000000000f",
+       "name": "db read before U+001E",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "db.operation.name",
+         "value": {
+          "stringValue": "SELECT\u001e"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000010",
+       "name": "db long s",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "db.operation.name",
+         "value": {
+          "stringValue": "\u017felect"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000011",
+       "name": "db dotless i over a messaging read",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "db.operation.name",
+         "value": {
+          "stringValue": "\u0131nsert"
+         }
+        },
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "receive"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000012",
+       "name": "messaging create over an rpc query",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "create"
+         }
+        },
+        {
+         "key": "rpc.method",
+         "value": {
+          "stringValue": "GetOrder"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000013",
+       "name": "messaging send over an rpc query",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "SEND"
+         }
+        },
+        {
+         "key": "rpc.method",
+         "value": {
+          "stringValue": "GetOrder"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000014",
+       "name": "messaging settle over an rpc query",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "settle"
+         }
+        },
+        {
+         "key": "rpc.method",
+         "value": {
+          "stringValue": "GetOrder"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000015",
+       "name": "messaging PROCESS over an rpc write",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "PROCESS"
+         }
+        },
+        {
+         "key": "rpc.method",
+         "value": {
+          "stringValue": "CreateOrder"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000016",
+       "name": "messaging read in Go-trimmed whitespace",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": " receive\u2003"
+         }
+        },
+        {
+         "key": "rpc.method",
+         "value": {
+          "stringValue": "CreateOrder"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000017",
+       "name": "messaging write after U+001E falls through",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "\u001esend"
+         }
+        },
+        {
+         "key": "rpc.method",
+         "value": {
+          "stringValue": "GetOrder"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000018",
+       "name": "messaging write before U+001F falls through",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "settle\u001f"
+         }
+        },
+        {
+         "key": "rpc.method",
+         "value": {
+          "stringValue": "GetOrder"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000019",
+       "name": "messaging read after U+001C",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "\u001creceive"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de00000000001a",
+       "name": "messaging read before U+001D",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "receive\u001d"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de00000000001b",
+       "name": "messaging capital I with dot",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "messaging.operation.type",
+         "value": {
+          "stringValue": "rece\u0130ve"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de00000000001c",
+       "name": "rpc mutating",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "rpc.method",
+         "value": {
+          "stringValue": "CreateOrder"
+         }
+        }
+       ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de00000000001d",
+       "name": "rpc prefix is case-sensitive",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "rpc.method",
+         "value": {
+          "stringValue": "getOrder"
+         }
+        }
+       ]
       }
      ]
     }

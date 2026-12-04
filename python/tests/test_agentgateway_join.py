@@ -97,7 +97,9 @@ def test_four_states_and_both_no_trace_causes(svc, tmp_path):
     call(s, tool="missing", req=tp("9" * 32, GW_REQ), resp=False)  # its response never came
     t = 100 * SEC
     export = load_export([write(tmp_path, "t.json", doc(
-        span(T1, M1, t - 5, "chat"), span(T1, GW_REQ, t),
+        # T1: an embeddings call before the tool call is not a generation
+        # call, so "one" still counts exactly one model call.
+        span(T1, M1, t - 5, "chat"), span(T1, M3, t - 4, "embeddings"), span(T1, GW_REQ, t),
         span(T2, M1, t - 5, "chat"), span(T2, M2, t - 3, "text_completion"), span(T2, GW_REQ, t),
         # T3: the only model call starts after the tool call, and a tool span
         # (not a model call) comes before it.
