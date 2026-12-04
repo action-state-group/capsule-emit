@@ -138,9 +138,11 @@ jobs:
       # Guards the scanner's own logic, including that matched terms stay
       # redacted by default, that CI output is one constant verdict, and that
       # the scan step below pins NEUTRALITY_REVEAL to "false". Runs on the base
-      # checkout and needs no secret.
+      # checkout and needs no secret. --synthetic leaves out the check of the
+      # base's own dependency manifests, which the dependencies job runs, so a
+      # dependency problem on the base branch never stops the term scan.
       - name: Neutrality scanner self-test (span-based allow-phrase fix)
-        run: python base/.github/neutrality_scan.py --self-test
+        run: python base/.github/neutrality_scan.py --self-test --synthetic
 
       - name: Reserved-vocabulary neutrality scan (term list from secret)
         env:

@@ -40,9 +40,18 @@ trusted scanner as the workflow's header describes (for a pull request, the
 base commit's scanner over the head checked out separately).
 
 Usage: python .github/neutrality_scan.py [ROOT=.]
-       python .github/neutrality_scan.py --self-test
+       python .github/neutrality_scan.py --self-test [--synthetic]
+       python .github/neutrality_scan.py --deps [ROOT] [--base-allowlist PATH] [--permission base|head]
 Exit 0 = clean; 1 = reserved vocabulary found (file:line only with NEUTRALITY_REVEAL
 truthy, on a local run); 2 = misconfig.
+
+--self-test runs every self-test, including the dependency check of this
+checkout's own manifests; --synthetic leaves that one out (the term scan's CI
+job, so a dependency problem never stops the term scan). --deps checks the
+manifests' action-state-group dependencies against
+.github/asg-dependency-allowlist.json and needs no secret; see the "Dependency
+allowlist" section below. Exit 0 = allowed; 1 = a dependency, manifest or
+mapping problem; 2 = a missing or invalid allowlist.
 """
 from __future__ import annotations
 
@@ -297,7 +306,7 @@ def scan(
 SCAN_RUN_LINE = 'run: python base/.github/neutrality_scan.py "$SCAN_ROOT"'
 #: The self-test step's line, one of the two other lines allowed to name this
 #: scanner.
-SELF_TEST_RUN_LINE = "run: python base/.github/neutrality_scan.py --self-test"
+SELF_TEST_RUN_LINE = "run: python base/.github/neutrality_scan.py --self-test --synthetic"
 #: The dependency check's line, the other one. It runs in a job that has no
 #: secret, and ``--deps`` never reads the term list.
 DEPS_RUN_LINE = (
@@ -444,18 +453,18 @@ Decl = tuple
 def _table(container: dict, key: str) -> dict:
     """``container[key]`` when it is a table, {} when absent; a value of another
     type is a malformed manifest, never an empty one."""
-    value = container.get(key)
-    if value is None:
+    if key not in container:
         return {}
+    value = container[key]
     if not isinstance(value, dict):
         raise ValueError(f"{key} must be a table or object")
     return value
 
 
 def _list(container: dict, key: str) -> list:
-    value = container.get(key)
-    if value is None:
+    if key not in container:
         return []
+    value = container[key]
     if not isinstance(value, list):
         raise ValueError(f"{key} must be a list")
     return value
@@ -463,7 +472,7 @@ def _list(container: dict, key: str) -> list:
 
 def _pep508(req: object, where: str) -> list[Decl]:
     if not isinstance(req, str):
-        return []  # a dependency group's {include-group = ...}
+        raise ValueError(f"not a requirement: {req!r}")
     m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", req)
     if not m:
         raise ValueError(f"not a requirement: {req!r}")
@@ -477,16 +486,34 @@ def _pep508(req: object, where: str) -> list[Decl]:
 _GO_TOKEN_RE = re.compile(r'"(?:[^"\\]|\\.)*"|`[^`]*`|\S+')
 
 
+def _go_strip_comment(line: str) -> str:
+    """*line* up to a ``//`` comment that is outside any quoted string; Go
+    starts a comment there even right after a token, as in ``v1.0.0//note``."""
+    quote = None
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c in "\"`":
+            quote = c
+        elif line.startswith("//", i):
+            return line[:i]
+        i += 1
+    return line
+
+
 def _go_tokens(line: str) -> list[str]:
     """The tokens of a go.mod line with its comment removed and quoted strings
     decoded as Go decodes them; raises ValueError on a malformed string."""
     import ast
 
     tokens: list[str] = []
-    for m in _GO_TOKEN_RE.finditer(line):
+    for m in _GO_TOKEN_RE.finditer(_go_strip_comment(line)):
         tok = m.group(0)
-        if tok.startswith("//"):
-            break
         if tok.startswith('"'):
             try:
                 tok = ast.literal_eval(tok)
@@ -612,7 +639,11 @@ def _pyproject_decls(data: dict, where: str) -> list[Decl]:
     reqs += _list(project, "dependencies")
     reqs += _group_items(_table(project, "optional-dependencies"), "optional-dependencies")
     reqs += _list(_table(data, "build-system"), "requires")
-    reqs += _group_items(_table(data, "dependency-groups"), "dependency-groups")
+    for item in _group_items(_table(data, "dependency-groups"), "dependency-groups"):
+        # A group may include another group by name; that names no package.
+        if isinstance(item, dict) and set(item) == {"include-group"} and isinstance(item["include-group"], str):
+            continue
+        reqs.append(item)
     tool = _table(data, "tool")
     uv = _table(tool, "uv")
     for k in ("dev-dependencies", "override-dependencies", "constraint-dependencies"):
@@ -621,8 +652,6 @@ def _pyproject_decls(data: dict, where: str) -> list[Decl]:
     reqs += _group_items(_table(pdm, "dev-dependencies"), "tool.pdm.dev-dependencies")
     decls: list[Decl] = []
     for r in reqs:
-        if not isinstance(r, (str, dict)):
-            raise ValueError(f"not a requirement: {r!r}")
         decls += _pep508(r, where)
     for name, src in _table(uv, "sources").items():
         decls.append(("pypi", name, None, where))
@@ -834,7 +863,9 @@ def _deps_main(argv: list[str]) -> int:
     if problems:
         print(f"DEPENDENCY ALLOWLIST: {len(problems)} problem(s):")
         for p in problems:
-            print(f"  {p}")
+            # A fixed "- " lead, so no line starts with "::" (a workflow
+            # command) whatever a path or name from the pull request holds.
+            print(f"  - {p}")
         print(f"\nA dependency on another {ORG} repository needs that repository in "
               f"allowed_repositories, added by a separate pull request first.")
         return 1
@@ -919,7 +950,7 @@ def _check_workflow_reveal_pin(workflow: Path) -> list[str]:
     return []
 
 
-def _run_self_tests() -> None:
+def _run_self_tests(repo_check: bool = True) -> None:
     """Anton two-occurrence test: span-based allow-phrase exemption.
 
     One occurrence of the term inside the allow-phrase span → exempt.
@@ -1282,7 +1313,7 @@ def _run_self_tests() -> None:
             if missing:
                 errors.append(f"tracked-name test failed: files with these names were not scanned: {missing!r}")
 
-    errors.extend(_deps_self_tests())
+    errors.extend(_deps_self_tests(repo_check))
 
     if errors:
         print("NEUTRALITY SELF-TEST FAILURES:")
@@ -1294,9 +1325,12 @@ def _run_self_tests() -> None:
 
 
 
-def _deps_self_tests() -> list[str]:
+def _deps_self_tests(repo_check: bool) -> list[str]:
     """The dependency allowlist check, on synthetic manifests and allowlists,
-    plus this checkout's own manifests against its own allowlist."""
+    plus, with *repo_check*, this checkout's own manifests against its own
+    allowlist. The term scan's job runs without it (--synthetic), so a
+    dependency problem on the base branch never stops that scan; the
+    dependencies job and scripts/check.sh check the manifests."""
     import contextlib
     import io
 
@@ -1454,6 +1488,16 @@ def _deps_self_tests() -> list[str]:
         # A dependency field of the wrong type is a malformed manifest.
         ("package.json dependencies as a list", npm(dependencies=[f"@{org}/lib-other"]), {}, 1),
         ("Cargo.toml target as a string", {"Cargo.toml": 'target = "x"\n'}, {}, 1),
+        ("package.json dependencies as null", {"package.json": '{"dependencies": null}'}, {}, 1),
+        ("pyproject include-group outside dependency-groups",
+         {"pyproject.toml": '[project]\nname = "x"\ndependencies = [{include-group = "dev"}]\n'}, {}, 1),
+        ("pyproject include-group inside dependency-groups",
+         {"pyproject.toml": '[dependency-groups]\ndev = ["pycose"]\nall = [{include-group = "dev"}]\n'},
+         {}, 0),
+        ("go.mod comment right after a version",
+         gomod('require example.org/lib v1.0.0//note "open'), {}, 0),
+        ("go.mod comment after a quoted path",
+         gomod(f'require "{gh}/lib-other" v1.0.0 // "x"'), {}, 1),
         ("pyproject optional-dependencies group as a string",
          {"pyproject.toml": '[project]\nname = "x"\n[project.optional-dependencies]\ne = "lib-other"\n'},
          {}, 1),
@@ -1548,8 +1592,27 @@ def _deps_self_tests() -> list[str]:
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 code = _deps_main([str(root)])
             text = out.getvalue()
-            if code != 1 or "\n::" in text or "\\x0a::warning::injected" not in text:
+            if code != 1 or "\\x0a::warning::injected" not in text:
                 errors.append(f"deps test 'control characters in output': got {code}: {text!r}")
+            for line in text.splitlines():
+                if line.lstrip().startswith("::"):
+                    errors.append(f"deps test 'workflow command in output': {line!r}")
+        # The same without a newline: a path that itself starts with "::".
+        cmd = root / "::warning::injected"
+        try:
+            cmd.mkdir()
+        except OSError:
+            cmd = None
+        if cmd is not None:
+            (cmd / "package.json").write_text(json.dumps({"dependencies": {"lib-stub": "1"}}),
+                                              encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = _deps_main([str(root)])
+            for line in out.getvalue().splitlines():
+                if line.lstrip().startswith("::"):
+                    errors.append(f"deps test 'workflow command in output': {line!r}")
+            if code != 1:
+                errors.append(f"deps test 'a path starting with ::': expected exit 1, got {code}")
 
     # A manifest that cannot be read safely or parsed fails rather than being skipped.
     code, out = run({"Cargo.toml": "[dependencies\n"})
@@ -1567,6 +1630,8 @@ def _deps_self_tests() -> list[str]:
             if code != 1:
                 errors.append(f"deps test 'a symlinked manifest': expected exit 1, got {code}")
 
+    if not repo_check:
+        return errors
     # This checkout's own manifests pass against its own allowlist.
     repo = Path(__file__).resolve().parents[1]
     with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -1580,7 +1645,10 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
 
     if argv and argv[0] == "--self-test":
-        _run_self_tests()
+        if argv[1:] not in ([], ["--synthetic"]):
+            print("usage: neutrality_scan.py --self-test [--synthetic]", file=sys.stderr)
+            return 2
+        _run_self_tests(repo_check=argv[1:] != ["--synthetic"])
         return 0
     if argv and argv[0] == "--deps":
         return _deps_main(argv[1:])
