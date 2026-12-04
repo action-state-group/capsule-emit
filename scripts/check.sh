@@ -11,15 +11,17 @@
 #                             artifact store interlock (jsonl, sqlite, mysql),
 #                             every example in .github/scripts/examples.sh, the
 #                             hostname lint, the messaging guard, the OTel
-#                             options page and agent guide check, and DCO.
+#                             options page and agent guide check, the
+#                             neutrality scanner's self-test and dependency
+#                             allowlist check, and DCO.
 #   scripts/check.sh --full   Also what only main and the nightly ran: the A2A
 #                             controls against the live anchor (network GETs;
 #                             their offline tests run without --full too) and
 #                             the Python tests that need an optional SDK
 #                             (python.yml extras; one SDK per entry).
 #
-# It cannot run the leak lint and neutrality scan (their vocabulary is a
-# repository secret) or the Rust tests on Linux; CI runs those.
+# It cannot run the leak lint and the neutrality term scan (their vocabulary
+# is a repository secret) or the Rust tests on Linux; CI runs those.
 #
 # Needs: a running Docker daemon (a MySQL 8.4 and a Postgres 17 container, an
 # interlock MySQL started with its lane, and the TypeScript MySQL tests' own
@@ -559,6 +561,30 @@ hostname_lint() {
   "$py/bin/python" .github/hostname_lint.py .
 }
 
+# neutrality.yml's scanner self-test, then the dependency allowlist check on
+# this head: permission by the head's own list, and no used name's mapping
+# dropped or re-pointed against origin/main's list (the pull request's CI run
+# also needs the base list's permission). CHECKOUT, the git repository, gives
+# origin/main's list; the scan reads this lane's copy of the snapshot, which
+# go_quality's `go mod tidy` in the repository does not touch.
+neutrality_deps() {
+  local checkout=$1 py base=.github/neutrality-dependencies.json
+  py=$(venv neutrality 3.12)
+  git -C "$checkout" rev-parse -q --verify 'origin/main^{commit}' > /dev/null || {
+    echo "check.sh: no origin/main to read the base dependency allowlist from; run git fetch origin" >&2
+    return 1
+  }
+  if git -C "$checkout" cat-file -e "origin/main:$base" 2> /dev/null; then
+    git -C "$checkout" show "origin/main:$base" > "$tmp/neutrality-dependencies.base.json"
+    base="$tmp/neutrality-dependencies.base.json"
+  else
+    echo "origin/main has no $base yet: checking the head allowlist against itself"
+  fi
+  cd "$repo"
+  "$py/bin/python" .github/neutrality_scan.py --self-test
+  "$py/bin/python" .github/neutrality_scan.py --deps . --base-allowlist "$base" --permission head
+}
+
 messaging_guard() {
   local py
   py=$(venv guard 3.12)
@@ -646,9 +672,11 @@ step() {
 lane_lints() {
   # dco and the hostname lint read git; the messaging guard scans every *.md
   # file, so it runs on a copy that has no build output, as CI's checkout.
+  local checkout=$repo
   step "dco" dco
   step "hostname lint" hostname_lint
   repo=$(lane_tree lints) || return 1
+  step "neutrality dependencies" neutrality_deps "$checkout"
   step "messaging guard" messaging_guard
   step "otel docs" otel_docs
   step "a2a controls" a2a_controls

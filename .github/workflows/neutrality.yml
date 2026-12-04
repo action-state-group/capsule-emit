@@ -64,6 +64,24 @@
 #
 # To make this a required pre-merge gate, enable branch protection on `main`
 # and require the "neutrality" status check (repo Settings → Branches).
+#
+# ---------------------------------------------------------------------------
+# DEPENDENCIES job
+# ---------------------------------------------------------------------------
+# The second job, "dependencies", reads no secret, so it also runs on fork and
+# Dependabot pull requests. It runs the base commit's scanner with --deps over
+# the PR head's manifests, read as data, and needs each action-state-group
+# repository they use in allowed_repositories of both the base commit's and
+# the head's .github/neutrality-dependencies.json: a pull request cannot add a
+# dependency and widen the allowlist in one step (the allowlist change merges
+# first, in its own pull request), nor drop a permission still in use. On a
+# push it checks the commit against its own list and compares its package map
+# with the previous commit's, which catches two pull requests that each passed
+# alone but conflict once both are merged; a manual run compares the commit
+# with itself. When the base commit has no allowlist yet (only the pull
+# request that adds it), the check step is skipped and a step says why; a push
+# never skips it. The TRUST MODEL above applies to this job too: a pull
+# request can edit this file.
 name: Neutrality
 
 on:
@@ -120,9 +138,11 @@ jobs:
       # Guards the scanner's own logic, including that matched terms stay
       # redacted by default, that CI output is one constant verdict, and that
       # the scan step below pins NEUTRALITY_REVEAL to "false". Runs on the base
-      # checkout and needs no secret.
+      # checkout and needs no secret. --synthetic leaves out the check of the
+      # base's own dependency manifests, which the dependencies job runs, so a
+      # dependency problem on the base branch never stops the term scan.
       - name: Neutrality scanner self-test (span-based allow-phrase fix)
-        run: python base/.github/neutrality_scan.py --self-test
+        run: python base/.github/neutrality_scan.py --self-test --synthetic
 
       - name: Reserved-vocabulary neutrality scan (term list from secret)
         env:
@@ -140,3 +160,57 @@ jobs:
         # checkout directory works unmodified. Only base's copy of the script is
         # ever invoked.
         run: python base/.github/neutrality_scan.py "$SCAN_ROOT"
+
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout base (provides the scanner and the trusted allowlist)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: base
+          persist-credentials: false
+
+      - name: Checkout pull request head into ./pr (data only — never executed)
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      # On a push, the previous commit's allowlist is the one to compare with.
+      - name: Choose the allowlist to compare with
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=base/.github/neutrality-dependencies.json
+          if [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            git -C base fetch -q --depth=1 origin "$BEFORE"
+            if git -C base cat-file -e "$BEFORE:.github/neutrality-dependencies.json" 2> /dev/null; then
+              git -C base show "$BEFORE:.github/neutrality-dependencies.json" > previous-allowlist.json
+              base=previous-allowlist.json
+            else
+              echo "The previous commit has no dependency allowlist; comparing this commit with itself."
+            fi
+          fi
+          echo "DEPS_BASE=$base" >> "$GITHUB_ENV"
+
+      - name: Base commit has no dependency allowlist yet
+        if: github.event_name == 'pull_request' && hashFiles('base/.github/neutrality-dependencies.json') == ''
+        run: echo "The base commit has no .github/neutrality-dependencies.json (this pull request adds it); the dependency check runs from the next one."
+
+      # Permission comes from both the base and the head list on a pull
+      # request, and from the commit's own list on a push or manual run.
+      - name: Dependency allowlist check
+        if: github.event_name != 'pull_request' || hashFiles('base/.github/neutrality-dependencies.json') != ''
+        env:
+          DEPS_ROOT: ${{ github.event_name == 'pull_request' && 'pr' || 'base' }}
+          DEPS_PERMISSION: ${{ github.event_name == 'pull_request' && 'base' || 'head' }}
+        run: python base/.github/neutrality_scan.py --deps "$DEPS_ROOT" --base-allowlist "$DEPS_BASE" --permission "$DEPS_PERMISSION"
