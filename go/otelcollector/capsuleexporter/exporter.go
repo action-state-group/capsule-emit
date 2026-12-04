@@ -44,15 +44,17 @@ type capsuleExporter struct {
 	maxBytes int64
 	openSink func(path string) (io.WriteCloser, error)
 
-	// queueMu guards queue and closed: ConsumeTraces sends under the read
-	// lock, shutdown closes the queue under the write lock. Nothing that
-	// waits on I/O ever holds it.
+	// queueMu guards queue and closed, and is held only to admit one record
+	// (a non-blocking send) or to close the queue: never across conversion,
+	// signing, I/O or logging.
 	queueMu sync.RWMutex
 	queue   chan []byte
 	closed  bool
 	queued  atomic.Int64 // bytes in the queue
-	done    chan struct{}
-	dropLog sync.Once
+	// done is closed when the writer has closed the output; closeErr, set
+	// before, is the close's result.
+	done     chan struct{}
+	closeErr error
 
 	counts counters
 }
@@ -128,8 +130,8 @@ func openOutput(path string) (*os.File, error) {
 }
 
 // shutdown stops intake and waits, until ctx ends, for the writer to write
-// what is queued and close the output. If ctx ends first it returns at once;
-// the writer finishes on its own.
+// what is queued, close the output and log the totals. If ctx ends first it
+// returns at once; the writer finishes on its own.
 func (e *capsuleExporter) shutdown(ctx context.Context) error {
 	e.queueMu.Lock()
 	started := e.queue != nil && !e.closed
@@ -138,20 +140,15 @@ func (e *capsuleExporter) shutdown(ctx context.Context) error {
 		close(e.queue)
 	}
 	e.queueMu.Unlock()
-	var err error
-	if started {
-		select {
-		case <-e.done:
-		case <-ctx.Done():
-			err = ctx.Err()
-		}
+	if !started {
+		return nil
 	}
-	c := e.Counts()
-	e.logger.Info("capsule exporter totals",
-		zap.Int64("sealed", c.Sealed), zap.Int64("observed", c.Observed),
-		zap.Int64("invalid", c.Invalid), zap.Int64("failed", c.Failed),
-		zap.Int64("dropped", c.Dropped))
-	return err
+	select {
+	case <-e.done:
+		return e.closeErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // consumeTraces classifies each span and seals each effect, then queues the
@@ -160,8 +157,6 @@ func (e *capsuleExporter) shutdown(ctx context.Context) error {
 // observes the pipeline and must not cause a retry or a refusal. Logs name a
 // problem's kind only, never a span name, id or attribute.
 func (e *capsuleExporter) consumeTraces(_ context.Context, traces ptrace.Traces) error {
-	e.queueMu.RLock()
-	defer e.queueMu.RUnlock()
 	resourceSpans := traces.ResourceSpans()
 	for i := 0; i < resourceSpans.Len(); i++ {
 		rs := resourceSpans.At(i)
@@ -177,14 +172,15 @@ func (e *capsuleExporter) consumeTraces(_ context.Context, traces ptrace.Traces)
 	return nil
 }
 
-// handle runs under queueMu's read lock.
+// handle runs on the request path: it only computes, counts and admits, and
+// never logs or waits. Problems surface in the totals the writer logs.
 func (e *capsuleExporter) handle(facts SpanFacts) {
 	if Classify(facts.Attributes) != Effect {
 		e.counts.observed.Add(1)
 		return
 	}
-	if e.queue == nil || e.closed {
-		e.drop()
+	if e.sealer == nil { // not started
+		e.counts.dropped.Add(1)
 		return
 	}
 	line, err := e.sealer.Seal(facts)
@@ -192,30 +188,36 @@ func (e *capsuleExporter) handle(facts SpanFacts) {
 		var invalid *invalidSpanError
 		if errors.As(err, &invalid) {
 			e.counts.invalid.Add(1)
-			return
+		} else {
+			e.counts.failed.Add(1)
 		}
-		e.counts.failed.Add(1)
-		e.logger.Warn("capsule seal failed")
 		return
 	}
-	line = append(line, '\n')
-	size := int64(len(line))
-	if e.queued.Add(size) > e.maxBytes {
-		e.queued.Add(-size)
-		e.drop()
-		return
-	}
-	select {
-	case e.queue <- line:
-	default:
-		e.queued.Add(-size)
-		e.drop()
+	if !e.admit(append(line, '\n')) {
+		e.counts.dropped.Add(1)
 	}
 }
 
-func (e *capsuleExporter) drop() {
-	e.counts.dropped.Add(1)
-	e.dropLog.Do(func() { e.logger.Warn("capsule queue full; effect spans are dropped and counted") })
+// admit queues one record if it fits the entry and byte budgets.
+func (e *capsuleExporter) admit(line []byte) bool {
+	size := int64(len(line))
+	if e.queued.Add(size) > e.maxBytes {
+		e.queued.Add(-size)
+		return false
+	}
+	e.queueMu.RLock()
+	defer e.queueMu.RUnlock()
+	if e.closed {
+		e.queued.Add(-size)
+		return false
+	}
+	select {
+	case e.queue <- line:
+		return true
+	default:
+		e.queued.Add(-size)
+		return false
+	}
 }
 
 // run is the writer: the only goroutine that touches the output. After a
@@ -240,8 +242,13 @@ func (e *capsuleExporter) run(sink io.WriteCloser) {
 		e.counts.sealed.Add(1)
 	}
 	if err := sink.Close(); err != nil {
-		e.logger.Error("capsule output close failed", zap.Error(err))
+		e.closeErr = fmt.Errorf("close output_path: %w", err)
 	}
+	c := e.Counts()
+	e.logger.Info("capsule exporter totals",
+		zap.Int64("sealed", c.Sealed), zap.Int64("observed", c.Observed),
+		zap.Int64("invalid", c.Invalid), zap.Int64("failed", c.Failed),
+		zap.Int64("dropped", c.Dropped))
 }
 
 // FactsFromSpan reads the facts the block and classifier need from one span

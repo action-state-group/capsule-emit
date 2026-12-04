@@ -27,6 +27,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 func writeKey(t *testing.T, dir string) (string, ed25519.PublicKey) {
@@ -215,6 +216,54 @@ func TestExporterStalledSinkNeverBlocksThePipeline(t *testing.T) {
 	<-exp.done
 	assert.True(t, writer.closed.Load())
 	assert.Equal(t, int64(3), exp.Counts().Sealed)
+}
+
+// stalledLog stands for a log destination that never accepts a write.
+type stalledLog struct{ release chan struct{} }
+
+func (l stalledLog) Write(p []byte) (int, error) { <-l.release; return len(p), nil }
+
+func TestExporterStalledLogNeverBlocksThePipeline(t *testing.T) {
+	cfg, _ := testConfig(t)
+	logs := stalledLog{release: make(chan struct{})}
+	logger := zap.New(zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(logs), zap.DebugLevel))
+	exp := newExporter(cfg, logger)
+	exp.entries = 1
+	writer := &blockingWriter{release: make(chan struct{}), writes: make(chan struct{}, 100)}
+	withSink(exp, writer)
+	require.NoError(t, exp.start(context.Background(), componenttest.NewNopHost()))
+	consumeWithin(t, exp, fixtureTraces(t)) // fills the queue and drops
+	consumeWithin(t, exp, fixtureTraces(t))
+	assert.Positive(t, exp.Counts().Dropped)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- exp.shutdown(ctx) }()
+	select {
+	case err := <-stopped:
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	case <-time.After(10 * time.Second):
+		t.Fatal("shutdown waited past its deadline")
+	}
+	close(writer.release)
+	close(logs.release)
+	<-exp.done
+}
+
+type closeFailingWriter struct{}
+
+func (closeFailingWriter) Write(p []byte) (int, error) { return len(p), nil }
+func (closeFailingWriter) Close() error                { return errors.New("close failed") }
+
+func TestExporterShutdownReturnsCloseError(t *testing.T) {
+	cfg, _ := testConfig(t)
+	exp := newExporter(cfg, zap.NewNop())
+	withSink(exp, closeFailingWriter{})
+	require.NoError(t, exp.start(context.Background(), componenttest.NewNopHost()))
+	require.NoError(t, exp.consumeTraces(context.Background(), fixtureTraces(t)))
+	require.ErrorContains(t, exp.shutdown(context.Background()), "close failed")
+	assert.Equal(t, int64(10), exp.Counts().Sealed)
 }
 
 func TestExporterQueueByteBudget(t *testing.T) {
