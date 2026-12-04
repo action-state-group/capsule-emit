@@ -2,7 +2,10 @@
 
 package capsuleexporter
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
 
 // Classification is the two-signal rule's verdict for one span. Signal 2
 // (resource sensitivity) can only add a reason to capture an observation and
@@ -61,7 +64,7 @@ var (
 // (python/capsule_emit/otel/signal.py); test-vectors/otel pins both.
 func Classify(attributes map[string]any) Classification {
 	if op, ok := attributes["gen_ai.operation.name"].(string); ok && inferenceOperations[op] {
-		if tool, named := attributes["gen_ai.tool.name"].(string); !named || tool == "" {
+		if tool, named := attributes["gen_ai.tool.name"].(string); !named || strings.TrimFunc(tool, isPythonSpace) == "" {
 			return Observation
 		}
 	}
@@ -117,4 +120,11 @@ func hasAnyPrefix(value string, prefixes []string) bool {
 		}
 	}
 	return false
+}
+
+// isPythonSpace is Python's str.isspace for one rune: what the Python port's
+// str.strip() removes when it decides a gen_ai.tool.name is blank. It is
+// Go's unicode.IsSpace plus the separators U+001C to U+001F.
+func isPythonSpace(r rune) bool {
+	return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f)
 }

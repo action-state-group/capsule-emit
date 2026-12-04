@@ -150,7 +150,7 @@ func TestExporterNeverFailsThePipelineAndStopsAfterWriteError(t *testing.T) {
 	require.NoError(t, exp.consumeTraces(context.Background(), fixtureTraces(t)))
 	require.NoError(t, exp.shutdown(context.Background()))
 	assert.True(t, writer.closed.Load())
-	assert.Equal(t, Counts{Observed: 11, Invalid: 1, Failed: 10}, exp.Counts())
+	assert.Equal(t, Counts{Observed: 12, Invalid: 1, Failed: 11}, exp.Counts())
 }
 
 // blockingWriter stands for a stalled disk: every write waits for release.
@@ -194,9 +194,9 @@ func TestExporterStalledSinkNeverBlocksThePipeline(t *testing.T) {
 	// Second batch, observations and effects, while the write is stalled.
 	consumeWithin(t, exp, fixtureTraces(t))
 	c := exp.Counts()
-	assert.Equal(t, int64(22), c.Observed, "observations are counted while the sink is stalled")
+	assert.Equal(t, int64(24), c.Observed, "observations are counted while the sink is stalled")
 	assert.Equal(t, int64(2), c.Invalid)
-	assert.Equal(t, int64(20-3), c.Dropped, "one in the write, two queued, the rest dropped")
+	assert.Equal(t, int64(22-3), c.Dropped, "one in the write, two queued, the rest dropped")
 
 	// Shutdown returns at its deadline while the write is still stalled.
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
@@ -305,7 +305,7 @@ func TestExporterShutdownReturnsCloseError(t *testing.T) {
 	require.NoError(t, exp.start(context.Background(), componenttest.NewNopHost()))
 	require.NoError(t, exp.consumeTraces(context.Background(), fixtureTraces(t)))
 	require.ErrorContains(t, exp.shutdown(context.Background()), "close failed")
-	assert.Equal(t, int64(10), exp.Counts().Sealed)
+	assert.Equal(t, int64(11), exp.Counts().Sealed)
 }
 
 func TestExporterQueueByteBudget(t *testing.T) {
@@ -316,7 +316,7 @@ func TestExporterQueueByteBudget(t *testing.T) {
 	withSink(exp, writer)
 	require.NoError(t, exp.start(context.Background(), componenttest.NewNopHost()))
 	consumeWithin(t, exp, fixtureTraces(t))
-	assert.Equal(t, int64(10), exp.Counts().Dropped, "no record fits a 1-byte budget")
+	assert.Equal(t, int64(11), exp.Counts().Dropped, "no record fits a 1-byte budget")
 	assert.Equal(t, int64(0), exp.queued.Load())
 	close(writer.release)
 	require.NoError(t, exp.shutdown(context.Background()))
@@ -352,7 +352,7 @@ func TestExporterShutdownWithoutStart(t *testing.T) {
 	exp := newExporter(cfg, zap.NewNop())
 	require.NoError(t, exp.consumeTraces(context.Background(), fixtureTraces(t)))
 	require.NoError(t, exp.shutdown(context.Background()))
-	assert.Equal(t, Counts{Observed: 11, Dropped: 11}, exp.Counts())
+	assert.Equal(t, Counts{Observed: 12, Dropped: 12}, exp.Counts())
 }
 
 func TestFactsFromSpanStatus(t *testing.T) {
