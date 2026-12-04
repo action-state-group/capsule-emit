@@ -182,7 +182,7 @@ with tracer.start_as_current_span("execute_tool transfer_funds") as span:
 
 `action_verb` is required. `decision` is set only when the caller has one, never as an empty
 or null placeholder. Without a capsule id (no capsule was sealed) it sets nothing, as the
-profile asks: a gap in the telemetry means no capsule was sealed for that decision. It refuses
+profile asks, so a span with no reference may mean no capsule was sealed for that decision. It refuses
 a malformed capsule id, an empty verb, a `decision` outside the five values, and a second,
 different capsule on a span that already references one. **A span stamped without `decision`
 carries a partial reference:** it still finds the capsule, but the profile lists `decision` as
@@ -191,8 +191,8 @@ guard decided the action.
 
 The capsule id, verb and decision come from the same guard result; never pass a `decision`
 the guard did not return. A tracer configured with a span attribute limit may drop or truncate
-these attributes like any other, so a missing reference means no capsule was sealed only when
-the deployment's limits leave room for it (the SDK default allows 128 attributes).
+these attributes like any other (the SDK default allows 128 attributes), so a missing reference
+can also mean the tracer dropped it; the ledger, not the span, says whether a capsule exists.
 
 The attributes are advisory: a verifier recomputes `capsule_id` from the capsule itself, and a
 span that disagrees with the capsule is a defect in the span, not in the capsule.

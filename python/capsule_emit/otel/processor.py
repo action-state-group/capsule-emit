@@ -271,7 +271,8 @@ def stamp_capsule_reference(
     but is not a conforming profile event.
 
     Call it before ``span.end()``; an ended span ignores new attributes (see
-    the module docstring). Returns the attributes it set.
+    the module docstring). Returns the attributes it asked the span to set;
+    a tracer's attribute limits may still drop or truncate them.
 
     Raises:
         ValueError: *capsule_id* is not 64 lowercase hex characters,
@@ -279,7 +280,7 @@ def stamp_capsule_reference(
             already carries a different ``receipt.digest``. Nothing is set
             when it raises.
     """
-    if not capsule_id:
+    if capsule_id is None or capsule_id == "":
         return {}
     if not isinstance(capsule_id, str) or not _CAPSULE_ID_RE.fullmatch(capsule_id):
         raise ValueError(

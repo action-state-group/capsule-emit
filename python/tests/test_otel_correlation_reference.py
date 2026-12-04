@@ -104,7 +104,7 @@ def test_no_capsule_sealed_stamps_nothing(capsule_id):
 
 
 @pytest.mark.parametrize(
-    "capsule_id", ["AB" * 32, "ab" * 31, "sha256:" + "ab" * 32, "zz" * 32, "ab" * 32 + "\n", 12345]
+    "capsule_id", ["AB" * 32, "ab" * 31, "sha256:" + "ab" * 32, "zz" * 32, "ab" * 32 + "\n", 12345, 0]
 )
 def test_malformed_capsule_id_is_refused_and_nothing_is_stamped(capsule_id):
     span = _LiveSpan()
