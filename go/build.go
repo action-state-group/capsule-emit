@@ -63,7 +63,11 @@ func Build(input Input) (BuiltPayload, error) {
 			"relation":          string(input.Chain.Relation),
 		}
 	}
-	if attestation := modelAttestationMap(input); attestation != nil {
+	attestation, err := modelAttestationMap(input)
+	if err != nil {
+		return BuiltPayload{}, err
+	}
+	if attestation != nil {
 		payload["model_attestation"] = attestation
 	}
 	if input.References != nil {
@@ -111,7 +115,7 @@ func Build(input Input) (BuiltPayload, error) {
 	return BuiltPayload{CapsuleID: capsuleID, Value: payload, JSON: encoded}, nil
 }
 
-func modelAttestationMap(input Input) map[string]any {
+func modelAttestationMap(input Input) (map[string]any, error) {
 	result := make(map[string]any)
 	if input.Model != nil {
 		if input.Model.ModelID != "" {
@@ -122,13 +126,22 @@ func modelAttestationMap(input Input) map[string]any {
 		}
 	}
 	compute := computeAttestationMap(input.Compute, input.compute)
+	if input.Compute != nil {
+		for _, member := range input.Compute.Members {
+			value, err := computeMemberValue(member, compute)
+			if err != nil {
+				return nil, err
+			}
+			compute[member.Name] = value
+		}
+	}
 	if len(compute) > 0 {
 		result["compute_attestation"] = compute
 	}
 	if len(result) == 0 {
-		return nil
+		return nil, nil
 	}
-	return result
+	return result, nil
 }
 
 func computeAttestationMap(attestation *ComputeAttestation, binding *computeAttestation) map[string]any {

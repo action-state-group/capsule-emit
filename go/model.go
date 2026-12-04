@@ -74,6 +74,13 @@ type ComputeAttestation struct {
 	AgentInputDigest  string
 	AgentOutputDigest string
 	Runtime           string
+	// Members are additional compute_attestation members a companion
+	// document defines, such as the `org.agentactioncapsule.otel` block or an
+	// `ext.*` key. Each Value is JSON and participates in capsule_id. Build
+	// checks only the name and that the value is well-formed, float-free,
+	// non-null JSON; what a member means is the caller's to check. Members
+	// alone do not make an attestation: a digest or Runtime is still required.
+	Members []Extension
 }
 
 // SealInput is the application-facing one-call producer API. For a regular
@@ -90,7 +97,10 @@ type SealInput struct {
 	Model       *Model
 	Runtime     string
 	Members     []SlotMember
-	Identity    SigningIdentity
+	// ComputeMembers become ComputeAttestation.Members of a regular
+	// (non-composition) Capsule.
+	ComputeMembers []Extension
+	Identity       SigningIdentity
 }
 
 type digestReference struct {
