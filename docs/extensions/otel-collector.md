@@ -9,8 +9,12 @@ pipeline can seal without changing applications.
 
 It is the reference implementation of the span classification, the
 default-deny allow-list and the block. The Python `CapsuleOTelSpanExporter`
-and `seal_otlp_file` are ports: both pass the shared vectors in
-[`test-vectors/otel`](../../test-vectors/otel).
+and `seal_otlp_file` are ports of those three: both pass the shared vectors in
+[`test-vectors/otel`](../../test-vectors/otel), which compare the block. The
+rest of their records still differs: they carry an `effect` member with status
+`confirmed` (or `failed`) and `runtime: "otel"`, and do not say the record came
+from telemetry; [#545](https://github.com/action-state-group/capsule-emit/issues/545)
+tracks bringing them in line.
 
 Not released yet. The block must be defined in the aac-otel -01 draft first.
 
@@ -28,11 +32,14 @@ Not released yet. The block must be defined in the aac-otel -01 draft first.
   `gen_ai.tool.name`) is an observation; then `http.request.method`
   (`GET`, `HEAD`, `OPTIONS` are reads); then `db.operation.name`,
   `messaging.operation.type` and `rpc.method`; a span none of these decides is
-  an effect. Only effects are sealed.
+  an effect, the fail-safe default. Only effects are sealed.
 - **Default-deny.** Only allow-listed attributes reach the block. Trace, span
   and parent ids are SHA-256 digests unless `clear_trace_context` is set;
-  `tracestate` is only ever a digest; the span name is carried only with
-  `clear_trace_context`. A float value is carried as its RFC 8785 decimal
+  `tracestate` is only ever a digest; the span name is carried in clear only
+  with `clear_trace_context`. The digests are unsalted SHA-256, so they hide
+  only values that cannot be guessed: anyone can test a guess such as the span
+  name `POST /refunds` against the record's `action_id` and
+  `agent_input_digest`. A float value is carried as its RFC 8785 decimal
   string (`0.7` becomes `"0.7"`); a value with no such form (NaN, an infinity,
   an integer beyond ±(2^53−1)), a map or bytes is left out. Prompt and
   completion content, tool arguments and results, baggage and end-user ids
@@ -47,9 +54,9 @@ Not released yet. The block must be defined in the aac-otel -01 draft first.
 
 ## Record
 
-One JSON object per line in `output_path`: the Capsule's members plus
-`signature` (the Producer Envelope, hex) and `key_id` (the Ed25519 public key,
-hex), the same record form the Python ledger writes. The block is at
+One JSON object per line in `output_path`, a flat records file rather than a
+ledger store: the Capsule's members plus `signature` (the Producer Envelope,
+hex) and `key_id` (the Ed25519 public key, hex). The block is at
 `model_attestation.compute_attestation["org.agentactioncapsule.otel"]`, the
 same path as the Python producer's.
 
@@ -77,7 +84,9 @@ exporters:
     semconv_source: ""                 # default: the pinned semconv commit
 ```
 
-The keys match the Python exporter's parameters. `admit_conditional` accepts
+`operator`, `developer`, `clear_trace_context`, `admit_conditional` and
+`semconv_source` match the Python exporter's parameters of the same names;
+`signing_key_file` and `output_path` are the Collector's own. `admit_conditional` accepts
 only the allow-list's conditional rows (`gen_ai.workflow.name`,
 `gen_ai.tool.call.id`, `gen_ai.data_source.id`, `gen_ai.memory.store.id`,
 `gen_ai.prompt.name`, `gen_ai.prompt.version`); name one only after checking

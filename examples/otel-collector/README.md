@@ -14,8 +14,8 @@ bash examples/otel-collector/run.sh
 It builds `otelcol-capsule` from `go/otelcollector`, starts it with
 [`config.yaml`](config.yaml) on a free loopback port, posts
 `test-vectors/otel/fixture.json`, verifies every record with
-`capsule-verify-records`, and compares the records with the Python port's
-over the same fixture. It needs Go, curl, openssl and a Python with
+`capsule-verify-records`, and compares the blocks with both Python ports'
+(`seal_otlp_file` and `CapsuleOTelSpanExporter`) over the same fixture. It needs Go, curl, openssl and a Python with
 capsule-emit installed (`PYTHON` picks it; default `python3`).
 
 To run the Collector by hand:
