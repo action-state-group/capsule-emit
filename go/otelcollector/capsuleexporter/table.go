@@ -5,7 +5,7 @@ package capsuleexporter
 // This file is the one OTel table: every value the span classification
 // (classify.go) and the default-deny allow-list (allowlist.go, block.go)
 // read. The Python port does not keep its own copy: TestPythonTable
-// generates python/capsule_emit/otel/_table.py from these values and fails
+// generates python/capsule_emit/_otel_table.py from these values and fails
 // when the committed file differs. After a change here, run
 //
 //	go test ./capsuleexporter -run TestPythonTable -update
@@ -36,9 +36,9 @@ var inferenceOperations = map[string]bool{
 
 // readOnlyHTTPMethods are the http.request.method values this classifier
 // treats as reads (RFC 9110 section 9.2.1 also names TRACE safe; it is not
-// here, so a TRACE span keeps the effect verdict). The Python port reads them from capsule_emit.connector, which classifies HTTP
-// calls outside OTel too, so they are not generated; the shared vectors check
-// that the two agree.
+// here, so a TRACE span keeps the effect verdict). They are generated into the
+// Python port with the rest of this table; capsule_emit.connector reads them
+// there, since it classifies HTTP calls outside OTel too.
 var readOnlyHTTPMethods = map[string]bool{"GET": true, "HEAD": true, "OPTIONS": true}
 
 // The db.operation.name values (compared upper-cased) and

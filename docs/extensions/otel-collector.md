@@ -35,7 +35,7 @@ Not released yet. The block must be defined in the aac-otel -01 draft first.
   an effect, the fail-safe default. Only effects are sealed. The
   attribute names, the values each rule recognizes and the allow-list are one
   table, `capsuleexporter/table.go`; the Python port's
-  `python/capsule_emit/otel/_table.py` is generated from it (in
+  `python/capsule_emit/_otel_table.py` is generated from it (in
   `go/otelcollector`: `go test ./capsuleexporter -run TestPythonTable -update`)
   and `TestPythonTable` fails when the two differ.
 - **Default-deny.** Only allow-listed attributes reach the block. Trace, span

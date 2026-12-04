@@ -5,7 +5,7 @@
 #   1. go/otelcollector: gofmt, go mod tidy, go vet, go test -race (which
 #      includes the shared vectors in test-vectors/otel and the leak tests),
 #      then, uncached, the drift check of the generated Python table
-#      (python/capsule_emit/otel/_table.py against capsuleexporter/table.go)
+#      (python/capsule_emit/_otel_table.py against capsuleexporter/table.go)
 #      and the shared vectors;
 #   2. builds otelcol-capsule, starts it with config.yaml on a loopback port,
 #      posts test-vectors/otel/fixture.json over OTLP/HTTP (with a baggage

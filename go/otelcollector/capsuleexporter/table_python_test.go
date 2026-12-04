@@ -15,8 +15,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// pythonTablePath is the Python port's generated copy of table.go.
-var pythonTablePath = filepath.Join("..", "..", "..", "python", "capsule_emit", "otel", "_table.py")
+// pythonTablePath is the Python port's generated copy of table.go. It sits
+// outside the capsule_emit.otel package so capsule_emit.connector, which
+// capsule_emit.otel imports, can read the HTTP methods from it without a
+// circular import; capsule_emit/otel/_table.py re-exports it.
+var pythonTablePath = filepath.Join("..", "..", "..", "python", "capsule_emit", "_otel_table.py")
 
 // TestPythonTable is the drift check: the committed Python module must be
 // exactly what renderPythonTable makes from table.go. With -update it
@@ -29,7 +32,7 @@ func TestPythonTable(t *testing.T) {
 	committed, err := os.ReadFile(pythonTablePath)
 	require.NoError(t, err)
 	assert.Equal(t, rendered, string(committed),
-		"python/capsule_emit/otel/_table.py differs from table.go: run go test ./capsuleexporter -run TestPythonTable -update in go/otelcollector")
+		"python/capsule_emit/_otel_table.py differs from table.go: run go test ./capsuleexporter -run TestPythonTable -update in go/otelcollector")
 }
 
 // TestTableValuesAreASCII guards the case maps: Python matches a value
@@ -58,57 +61,88 @@ func TestTableValuesAreASCII(t *testing.T) {
 }
 
 func renderPythonTable() string {
+	var body strings.Builder
+	var names []string
+	assign := func(name, value string) {
+		names = append(names, name)
+		body.WriteString(name + " = " + value + "\n")
+	}
+	comment := func(text string) { body.WriteString("#: " + text + "\n") }
+	blank := func() { body.WriteString("\n") }
+
+	comment("The span attributes the classification reads, in its rule order.")
+	assign("OPERATION_NAME_ATTRIBUTE", pyString(operationNameAttribute))
+	assign("TOOL_NAME_ATTRIBUTE", pyString(toolNameAttribute))
+	assign("HTTP_METHOD_ATTRIBUTE", pyString(httpMethodAttribute))
+	assign("DB_OPERATION_ATTRIBUTE", pyString(dbOperationAttribute))
+	assign("MESSAGING_OPERATION_ATTRIBUTE", pyString(messagingOperationAttribute))
+	assign("RPC_METHOD_ATTRIBUTE", pyString(rpcMethodAttribute))
+	blank()
+	comment("gen_ai.operation.name values of a model inference call (an observation).")
+	assign("INFERENCE_OPERATIONS", pyFrozenset(sortedKeys(inferenceOperations)))
+	blank()
+	comment("HTTP methods that read, compared upper-cased: when the HTTP method is the")
+	comment("deciding signal, these give an observation and any other method an effect.")
+	comment("capsule_emit.connector applies them to any HTTP call, not only OTel spans.")
+	assign("READ_ONLY_HTTP_METHODS", pyFrozenset(sortedKeys(readOnlyHTTPMethods)))
+	blank()
+	comment("db.operation.name values, compared after TRIM_CHARACTERS and UPPER_CASE.")
+	assign("WRITE_DB_OPERATIONS", pyFrozenset(sortedKeys(writeDBOps)))
+	assign("READ_DB_OPERATIONS", pyFrozenset(sortedKeys(readDBOps)))
+	blank()
+	comment("messaging.operation.type values, compared after TRIM_CHARACTERS and LOWER_CASE.")
+	assign("WRITE_MESSAGING_OPERATIONS", pyFrozenset(sortedKeys(writeMessagingOps)))
+	assign("READ_MESSAGING_OPERATIONS", pyFrozenset(sortedKeys(readMessagingOps)))
+	blank()
+	comment("rpc.method prefixes, compared case-sensitively.")
+	assign("MUTATING_RPC_PREFIXES", pyTuple(mutatingRPCPrefixes))
+	assign("QUERY_RPC_PREFIXES", pyTuple(queryRPCPrefixes))
+	blank()
+	comment("The characters Go's strings.TrimSpace removes (unicode.IsSpace).")
+	assign("TRIM_CHARACTERS", pyString(runesWhere(unicode.IsSpace)))
+	blank()
+	comment("str.translate tables giving Go's strings.ToUpper and strings.ToLower for")
+	comment("every character whose Go mapping is an ASCII letter. Python's own")
+	comment("str.upper and str.lower differ (U+0130 lowercases to two characters).")
+	assign("UPPER_CASE", pyCaseMap(unicode.ToUpper))
+	assign("LOWER_CASE", pyCaseMap(unicode.ToLower))
+	blank()
+	comment("The GenAI semantic-conventions commit the allow-lists were transcribed against.")
+	assign("DEFAULT_SEMCONV_SOURCE", pyString(DefaultSemconvSource))
+	blank()
+	comment("Resource attribute allow-list: key to tier. Absent keys never leave the process.")
+	assign("RESOURCE_ATTRIBUTES", pyTierMap(ResourceAttributes))
+	blank()
+	comment("Span attribute allow-list: key to tier. Absent keys never leave the process.")
+	assign("SEMCONV_ATTRIBUTES", pyTierMap(SemconvAttributes))
+	blank()
+	comment("The draft's never-enters keys, for leak tests; absence above already denies them.")
+	never := append([]string(nil), NeverEnters...)
+	sort.Strings(never)
+	assign("NEVER_ENTERS", pyFrozenset(never))
+	assign("NEVER_ENTERS_PREFIXES", pyTuple(NeverEntersPrefixes))
+
 	var b strings.Builder
 	b.WriteString(`# SPDX-License-Identifier: Apache-2.0
 # Code generated from go/otelcollector/capsuleexporter/table.go by TestPythonTable. DO NOT EDIT.
 # Regenerate: (cd go/otelcollector && go test ./capsuleexporter -run TestPythonTable -update)
 """The OTel span classification and attribute allow-list table, generated from
 the Go reference (go/otelcollector/capsuleexporter/table.go), which owns it.
-capsule_emit.otel.signal and capsule_emit.otel.allowlist read it, and
-test-vectors/otel checks that both ports give the same results.
+capsule_emit.connector, capsule_emit.otel.signal and capsule_emit.otel.allowlist
+read it, and test-vectors/otel checks that both ports give the same results.
 
-The read-only HTTP methods are not here: capsule_emit.connector classifies
-HTTP calls outside OTel too and keeps them.
+This module imports nothing and sits outside the capsule_emit.otel package, so
+capsule_emit.connector reads it without loading any OTel code;
+capsule_emit.otel._table re-exports it.
 """
-from __future__ import annotations
 
 `)
-	b.WriteString("#: The span attributes the classification reads, in its rule order.\n")
-	b.WriteString("OPERATION_NAME_ATTRIBUTE = " + pyString(operationNameAttribute) + "\n")
-	b.WriteString("TOOL_NAME_ATTRIBUTE = " + pyString(toolNameAttribute) + "\n")
-	b.WriteString("HTTP_METHOD_ATTRIBUTE = " + pyString(httpMethodAttribute) + "\n")
-	b.WriteString("DB_OPERATION_ATTRIBUTE = " + pyString(dbOperationAttribute) + "\n")
-	b.WriteString("MESSAGING_OPERATION_ATTRIBUTE = " + pyString(messagingOperationAttribute) + "\n")
-	b.WriteString("RPC_METHOD_ATTRIBUTE = " + pyString(rpcMethodAttribute) + "\n\n")
-	b.WriteString("#: gen_ai.operation.name values of a model inference call (an observation).\n")
-	b.WriteString("INFERENCE_OPERATIONS = " + pyFrozenset(sortedKeys(inferenceOperations)) + "\n\n")
-	b.WriteString("#: db.operation.name values, compared after TRIM_CHARACTERS and UPPER_CASE.\n")
-	b.WriteString("WRITE_DB_OPERATIONS = " + pyFrozenset(sortedKeys(writeDBOps)) + "\n")
-	b.WriteString("READ_DB_OPERATIONS = " + pyFrozenset(sortedKeys(readDBOps)) + "\n\n")
-	b.WriteString("#: messaging.operation.type values, compared after TRIM_CHARACTERS and LOWER_CASE.\n")
-	b.WriteString("WRITE_MESSAGING_OPERATIONS = " + pyFrozenset(sortedKeys(writeMessagingOps)) + "\n")
-	b.WriteString("READ_MESSAGING_OPERATIONS = " + pyFrozenset(sortedKeys(readMessagingOps)) + "\n\n")
-	b.WriteString("#: rpc.method prefixes, compared case-sensitively.\n")
-	b.WriteString("MUTATING_RPC_PREFIXES = " + pyTuple(mutatingRPCPrefixes) + "\n")
-	b.WriteString("QUERY_RPC_PREFIXES = " + pyTuple(queryRPCPrefixes) + "\n\n")
-	b.WriteString("#: The characters Go's strings.TrimSpace removes (unicode.IsSpace).\n")
-	b.WriteString("TRIM_CHARACTERS = " + pyString(runesWhere(unicode.IsSpace)) + "\n\n")
-	b.WriteString("#: str.translate tables giving Go's strings.ToUpper and strings.ToLower for\n")
-	b.WriteString("#: every character whose Go mapping is an ASCII letter. Python's own\n")
-	b.WriteString("#: str.upper and str.lower differ (U+0130 lowercases to two characters).\n")
-	b.WriteString("UPPER_CASE = " + pyCaseMap(unicode.ToUpper) + "\n")
-	b.WriteString("LOWER_CASE = " + pyCaseMap(unicode.ToLower) + "\n\n")
-	b.WriteString("#: The GenAI semantic-conventions commit the allow-lists were transcribed against.\n")
-	b.WriteString("DEFAULT_SEMCONV_SOURCE = " + pyString(DefaultSemconvSource) + "\n\n")
-	b.WriteString("#: Resource attribute allow-list: key to tier. Absent keys never leave the process.\n")
-	b.WriteString("RESOURCE_ATTRIBUTES = " + pyTierMap(ResourceAttributes) + "\n\n")
-	b.WriteString("#: Span attribute allow-list: key to tier. Absent keys never leave the process.\n")
-	b.WriteString("SEMCONV_ATTRIBUTES = " + pyTierMap(SemconvAttributes) + "\n\n")
-	b.WriteString("#: The draft's never-enters keys, for leak tests; absence above already denies them.\n")
-	never := append([]string(nil), NeverEnters...)
-	sort.Strings(never)
-	b.WriteString("NEVER_ENTERS = " + pyFrozenset(never) + "\n")
-	b.WriteString("NEVER_ENTERS_PREFIXES = " + pyTuple(NeverEntersPrefixes) + "\n")
+	b.WriteString("__all__ = [\n")
+	for _, name := range names {
+		b.WriteString("    " + pyString(name) + ",\n")
+	}
+	b.WriteString("]\n\n")
+	b.WriteString(body.String())
 	return b.String()
 }
 
