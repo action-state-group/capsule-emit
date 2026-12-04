@@ -57,6 +57,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import NamedTuple
 
@@ -292,8 +293,21 @@ def _relative(href: str) -> bool:
 FRONT_MATTER_LINE = re.compile(r"[A-Za-z0-9_-]+:.*|[ \t].*|")
 #: A code span on one line (CommonMark: a backtick string, closed by one of the same length).
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
-#: A link or image attribute in raw HTML (not data-href and the like).
-HTML_TARGET = re.compile(r"(?<![\w-])(?:src|href|srcset)\s*=", re.IGNORECASE)
+#: The HTML attributes that hold a link or image target.
+HTML_TARGETS = {"src", "href", "srcset"}
+
+
+class _AttributeNames(HTMLParser):
+    """The attribute names of every tag in a piece of HTML, as HTML reads them."""
+
+    def __init__(self, html: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.names: set[str] = set()
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.names.update(name.lower() for name, _ in attrs)
 
 
 def _shape(tokens: list[Token], rewrite=None) -> list[tuple]:
@@ -402,7 +416,10 @@ def render_guide(source: str, sha: str, repo: str = GUIDE_REPO, path: str = GUID
         for html in [token] + list(token.children or []):
             # Raw HTML is passed through as it is, so a target in it cannot be
             # rewritten: refuse any, rather than parse HTML attributes here.
-            if html.type in ("html_block", "html_inline") and HTML_TARGET.search(html.content):
+            if (
+                html.type in ("html_block", "html_inline")
+                and HTML_TARGETS & _AttributeNames(html.content).names
+            ):
                 line = token.map[0] + 1 if token.map else 0
                 raise ValueError(f"{label}: line {line}: raw HTML with a link or image; write it in Markdown")
     want = _shape(tokens, absolute)

@@ -413,6 +413,8 @@ class GuideTest(unittest.TestCase):
             '<span data-href="x.md">x</span>',
             check_otel_docs.render_guide('# T\n\n<span data-href="x.md">x</span>\n', self.sha),
         )
+        title = '<span title="Use href= to set a link">x</span>'
+        self.assertIn(title, check_otel_docs.render_guide(f"# T\n\n{title}\n", self.sha))
         with self.assertRaisesRegex(ValueError, "without changing anything else"):
             check_otel_docs.render_guide("# T\n\n[a](<a b.md>)\n", self.sha)
         with self.assertRaisesRegex(ValueError, "leaves evidencebook-skills"):
