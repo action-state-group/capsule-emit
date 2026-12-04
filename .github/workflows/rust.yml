@@ -9,9 +9,9 @@ name: Rust CI
 on:
   push:
     branches: [main]
-    paths: ["rust/**", ".github/workflows/rust.yml", ".github/scripts/check_crate_metadata.py", "python/**", "test-vectors/artifact-store/**", "go/artifact/*/schema.sql", "go/testdata/capsule-emit/format4-interop-v05/**", "go/testdata/produce-cross-check/**", "test-vectors/settlement-records/**", "test-vectors/store-backed-ledger/**"]
+    paths: ["rust/**", ".github/workflows/rust.yml", "scripts/check.sh", ".github/scripts/check_crate_metadata.py", "python/**", "test-vectors/artifact-store/**", "go/artifact/*/schema.sql", "go/testdata/capsule-emit/format4-interop-v05/**", "go/testdata/produce-cross-check/**", "test-vectors/settlement-records/**", "test-vectors/store-backed-ledger/**"]
   pull_request:
-    paths: ["rust/**", ".github/workflows/rust.yml", ".github/scripts/check_crate_metadata.py", "python/**", "test-vectors/artifact-store/**", "go/artifact/*/schema.sql", "go/testdata/capsule-emit/format4-interop-v05/**", "go/testdata/produce-cross-check/**", "test-vectors/settlement-records/**", "test-vectors/store-backed-ledger/**"]
+    paths: ["rust/**", ".github/workflows/rust.yml", "scripts/check.sh", ".github/scripts/check_crate_metadata.py", "python/**", "test-vectors/artifact-store/**", "go/artifact/*/schema.sql", "go/testdata/capsule-emit/format4-interop-v05/**", "go/testdata/produce-cross-check/**", "test-vectors/settlement-records/**", "test-vectors/store-backed-ledger/**"]
   # The macOS test leg runs on main (when the inputs above change), nightly
   # and on dispatch, not on pull requests; the Linux leg runs on both.
   schedule:
@@ -155,25 +155,46 @@ jobs:
           python-version: "3.12"
 
       # The Go COSE verifier (scitt-cose-go-verify) and the capsule-anchor
-      # server the cross-language and anchor tests run against, at pinned
-      # commits. capsule-anchor 0aabd442 carries its opentelemetry-api<1.46
-      # bound (capsule-anchor#151): with 1.46 the server answers every request
-      # 500 (capsule-emit#559). scripts/check.sh reads both `ref:` lines; a
-      # stopgap until the anchor tests resolve capsule-anchor main at run time
-      # (capsule-emit#560).
+      # server the cross-language and anchor tests run against: internal test
+      # dependencies, so each run takes their main (asg-rules standing rule 3,
+      # capsule-emit#560), resolved once here by the resolver scripts/check.sh
+      # uses itself, and records the commits it used. A main that cannot be
+      # resolved or checked out fails the step that names it: there is no pin
+      # to fall back to.
+      - name: Resolve scitt-cose and capsule-anchor main once for the run
+        id: resolve
+        run: |
+          scripts/check.sh --resolve-main scitt-cose capsule-anchor >> "$GITHUB_OUTPUT" ||
+            { echo "::error::Resolve scitt-cose and capsule-anchor main once for the run: no commit for one of them (see the check.sh line above)"; exit 1; }
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: action-state-group/scitt-cose
-          ref: c6c6df627cfaf48d1d55902c76cad9639d6418f8
+          ref: ${{ steps.resolve.outputs.scitt_cose }}
           path: ext/scitt-cose
           persist-credentials: false
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: action-state-group/capsule-anchor
-          ref: 0aabd4424c86a52df18693a7093647a9cd76c5c6
+          ref: ${{ steps.resolve.outputs.capsule_anchor }}
           path: ext/capsule-anchor
           persist-credentials: false
+
+      - name: Record the scitt-cose and capsule-anchor commits this run used
+        env:
+          SCITT_COSE_SHA: ${{ steps.resolve.outputs.scitt_cose }}
+          CAPSULE_ANCHOR_SHA: ${{ steps.resolve.outputs.capsule_anchor }}
+        run: |
+          used() {
+            local got
+            got=$(git -C "ext/$1" rev-parse HEAD) || got=
+            [[ "$2" =~ ^[0-9a-f]{40}$ && "$got" == "$2" ]] || { echo "::error::Record the scitt-cose and capsule-anchor commits this run used: ext/$1 is at '${got}', not the resolved main '$2'"; return 1; }
+            echo "action-state-group/$1 main at $got"
+            echo "- action-state-group/$1 main at \`$got\`" >> "$GITHUB_STEP_SUMMARY"
+          }
+          used scitt-cose "$SCITT_COSE_SHA"
+          used capsule-anchor "$CAPSULE_ANCHOR_SHA"
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
