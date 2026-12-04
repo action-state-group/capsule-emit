@@ -332,7 +332,9 @@ python -m capsule_emit.adapters.agentgateway_join \
 Add `--json` for machine-readable output, and repeat `--traces` for several files.
 
 It is a best-effort, trace-level join. Each tools/call is one row, with its
-outcome record folded in, in one of four states:
+outcome record folded in, in one of four states (an outcome with no planned
+record in the ledger, or one naming a different trace from the planned record
+it is chained to, is a row of its own):
 
 - **matched**: the provided export holds exactly one model call earlier in the
   same trace;

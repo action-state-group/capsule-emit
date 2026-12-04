@@ -181,11 +181,12 @@ def _nonzero(hex_id: str, where: str, what: str) -> str:
 def _nanos(value: Any, where: str) -> int:
     if isinstance(value, bool):
         raise InputError(f"{where}: startTimeUnixNano is not an integer")
-    if isinstance(value, int) and value >= 0:
+    # fixed64 in the OTLP proto: 0 <= value < 2**64.
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,20}", value):
+        value = int(value)
+    if isinstance(value, int) and 0 <= value < 2**64:
         return value
-    if isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
-        return int(value)
-    raise InputError(f"{where}: startTimeUnixNano missing or not a non-negative integer")
+    raise InputError(f"{where}: startTimeUnixNano missing or not an unsigned 64-bit integer")
 
 
 def _operation(attributes: Any, where: str) -> str | None:
@@ -193,15 +194,18 @@ def _operation(attributes: Any, where: str) -> str | None:
         return None
     if not isinstance(attributes, list):
         raise InputError(f"{where}: span attributes is not a list")
+    operation: str | None = None
     for attr in attributes:
         if not isinstance(attr, dict) or not isinstance(attr.get("key"), str):
             raise InputError(f"{where}: span attribute is not a {{key, value}} object")
         if attr["key"] == "gen_ai.operation.name":
+            if operation is not None:
+                raise InputError(f"{where}: gen_ai.operation.name appears more than once")
             value = attr.get("value")
             if not isinstance(value, dict) or not isinstance(value.get("stringValue"), str):
                 raise InputError(f"{where}: gen_ai.operation.name is not a stringValue")
-            return value["stringValue"]
-    return None
+            operation = value["stringValue"]
+    return operation
 
 
 def _list(container: dict[str, Any], key: str, where: str) -> list[Any]:
@@ -365,6 +369,17 @@ def _state(
     return state, None, basis, earlier
 
 
+def _traces_conflict(planned: dict[str, Any], outcome: dict[str, Any]) -> bool:
+    """Both records name a trace and the traces differ.
+
+    Order pairing can chain a late response to the next call's plan
+    (capsule-emit#542); a response that names another trace is then shown as
+    its own row rather than folded into a call it does not belong to.
+    """
+    a, b = _block(planned), _block(outcome)
+    return a is not None and b is not None and a["trace_id"] != b["trace_id"]
+
+
 def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
     """Join agentgateway records (in ledger order) to *export*."""
     ag = [r for r in records if _compute(r).get("runtime") == "agentgateway"]
@@ -380,7 +395,12 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
             continue
         chain = r.get("chain") if isinstance(r.get("chain"), dict) else {}
         parent = chain.get("parent_capsule_id")
-        if chain.get("relation") == "confirms" and parent in planned and parent not in outcome_of:
+        if (
+            chain.get("relation") == "confirms"
+            and parent in planned
+            and parent not in outcome_of
+            and not _traces_conflict(planned[parent], r)
+        ):
             outcome_of[parent] = r
         else:
             standalone.append(r)
@@ -426,13 +446,13 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
 # -- output ---------------------------------------------------------------
 
 
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 
 def _printable(value: str) -> str:
     """Ledger text made safe for a terminal: control characters escaped, so
     a tool name can neither add a line nor move the cursor."""
-    return _CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", value)
+    return _CONTROL.sub(lambda m: f"\\u{ord(m.group()):04x}", value)
 
 
 def _detail(row: JoinRow) -> str:

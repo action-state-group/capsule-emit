@@ -301,6 +301,15 @@ def test_conflicting_duplicate_spans_are_an_error_in_either_order(tmp_path, orde
     ({"startTimeUnixNano": "²"}, "startTimeUnixNano"),
     ({"startTimeUnixNano": -1}, "startTimeUnixNano"),
     ({"spanId": "0" * 16}, "all zeros"),
+    ({"startTimeUnixNano": "9" * 4500}, "startTimeUnixNano"),
+    ({"startTimeUnixNano": 2**64}, "startTimeUnixNano"),
+    ({"attributes": [
+        {"key": "gen_ai.operation.name", "value": {"stringValue": "chat"}},
+        {"key": "gen_ai.operation.name", "value": {"stringValue": "execute_tool"}},
+    ]}, "more than once"),
+    ({"attributes": [
+        {"key": "gen_ai.operation.name", "value": {"stringValue": "chat"}}, None,
+    ]}, "key, value"),
     ({"traceId": "0" * 32}, "all zeros"),
 ])
 def test_malformed_span_fields_are_errors(tmp_path, bad, where, capsys, svc):
@@ -315,14 +324,15 @@ def test_malformed_span_fields_are_errors(tmp_path, bad, where, capsys, svc):
 
 def test_control_characters_in_a_tool_name_stay_on_one_line(svc, tmp_path, capsys):
     s, ledger = svc
-    call(s, tool="evil\nmatched     fake  [confirmed]\x1b[2J", req=tp(T1, GW_REQ))
+    call(s, tool="evil\nmatched     fake  [confirmed]\x1b[2J\u2028matched x", req=tp(T1, GW_REQ))
     traces = write(tmp_path, "t.json", doc(span(T1, GW_REQ, 5)))
     assert main(["--ledger", str(ledger), "--traces", str(traces)]) == 0
     out = capsys.readouterr().out
     rows = [ln for ln in out.splitlines() if ln.startswith(("matched", "unmatched", "unresolved", "no trace"))]
     assert len(rows) == 1
     assert "\x1b" not in out
-    assert "\\x0a" in rows[0] and "\\x1b" in rows[0]
+    assert out.splitlines() == out.rstrip("\n").split("\n")
+    assert "\\u000a" in rows[0] and "\\u001b" in rows[0] and "\\u2028" in rows[0]
 
 
 def test_unchained_outcome_with_copied_context_uses_the_request_span(tmp_path):
@@ -359,3 +369,27 @@ def test_join_imports_and_runs_without_grpc():
         stdin=subprocess.DEVNULL, timeout=120, env={"CAPSULE_PORT": "not-a-port", "PATH": ""},
     )
     assert out.returncode == 0, out.stderr
+
+
+def test_outcome_naming_another_trace_is_not_folded(tmp_path):
+    """A late response chained to the next call's plan (capsule-emit#542)."""
+    def rec(cid, status, trace, span_id, parent=None):
+        r = {
+            "capsule_id": cid, "timestamp": "2026-01-01T00:00:00Z",
+            "effect": {"type": cid, "status": status},
+            "model_attestation": {"compute_attestation": {
+                "runtime": "agentgateway",
+                "org.agentactioncapsule.otel": {"trace_id": trace, "span_id": span_id},
+            }},
+        }
+        if parent:
+            r["chain"] = {"parent_capsule_id": parent, "relation": "confirms"}
+        return r
+    planned_b = rec("B", "planned", T2, GW_REQ)
+    late_a = rec("A", "confirmed", T1, GW_RESP, parent="B")
+    export = load_export([write(tmp_path, "t.json", doc(
+        span(T1, M1, 1, "chat"), span(T1, GW_RESP, 2), span(T2, GW_REQ, 2),
+    ))])
+    rows = join([planned_b, late_a], export)
+    assert [(r.capsule_id, r.outcome) for r in rows] == [("B", None), ("A", "confirmed")]
+    assert rows[1].state == "matched"

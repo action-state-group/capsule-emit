@@ -285,7 +285,11 @@ def _valid_tracestate(value: str) -> bool:
     by commas with optional spaces or tabs; empty members are allowed."""
     members = [m.strip(" \t") for m in value.split(",")]
     present = [m for m in members if m]
-    return 0 < len(present) <= 32 and all(_TS_MEMBER.fullmatch(m) for m in present)
+    return (
+        0 < len(present)
+        and len(members) <= 32
+        and all(_TS_MEMBER.fullmatch(m) for m in present)
+    )
 
 
 def _one(values: list[str]) -> str | None:

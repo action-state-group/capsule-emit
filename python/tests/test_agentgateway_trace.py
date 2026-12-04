@@ -301,6 +301,8 @@ def test_parse_traceparent(value, expected):
     (b"a=1,,b=2", True),           # empty members are allowed
     (b"A=1", False),               # keys are lowercase
     (b"t@sys=v", True),            # multi-tenant key
+    (b"a=1" + b"," * 31, True),    # 32 members, 31 of them empty
+    (b"a=1" + b"," * 32, False),   # 33 members
 ])
 def test_tracestate_grammar(servicer, state, kept):
     svc, ledger = servicer
