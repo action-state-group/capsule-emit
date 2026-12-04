@@ -33,7 +33,7 @@ its records prove and what they do not; this page follows them.
 | Span and capsule | A capsule carries SHA-256 digests of the trace id, span id and parent span id (the `org.agentactioncapsule.otel` block, [otel-correlation.md](../extensions/otel-correlation.md)). A span may carry a reference to its capsule. Neither copies the other's content. | Telemetry is sampled, redacted and controlled by its operator; a capsule must not depend on it. A copy in either direction would let one system contradict the other. A reference lets each be found from the other. |
 | Where sealing runs | As close to the action as possible. Each step away from it (the SDK exporter, the Collector, an export file) narrows what the record can show, as each option below says. | Only the code at the action sees the real inputs and the outcome before anything samples, redacts or reorders them. |
 | Content | An allow-list decides which span attributes enter a record. Prompts, completions, tool arguments and results, baggage and end-user ids never enter the correlation block. Payloads are committed by digest. One opt-in sits beside the block: option 1's exporter can add `ext.otel.outcome_context`, with the baggage keys you list, by name, and the SHA-256 digest of each value (no keys are listed by default). | OpenTelemetry keeps content capture off by default. A record that copied content would be a second, signed copy of personal data. A digest lets a holder show the content later without publishing it. |
-| Telemetry and evidence | A record sealed from telemetry says how it was made (`runtime: "otel"` from option 1's exporter, a `backfilled` provenance mode from option 2, `provenance: "collector"` from option 4), and is never presented as equal to one sealed at the action. | A reader must be able to tell an observation of a span from a record made where the action ran. |
+| Telemetry and evidence | A record sealed from telemetry says how it was made (`runtime: "otel"` from option 1's exporter, a `backfilled` provenance mode from option 2, `provenance: "collector"`, the lowest dedup rank, from option 4). Options 1 and 2 carry no `provenance` member, so under AAC's rule they rank as `runtime`, the same as a native record, until [#545](https://github.com/action-state-group/capsule-emit/issues/545) lands. | A reader must be able to tell an observation of a span from a record made where the action ran. |
 | What and how | Capsules record what was done. An Outcome Pack judges it, and its verdicts are separate records that cite the capsules. | The record of an action must not change when the rules that judge it change. A new rule version judges the same records again. |
 
 ## 2. What the OpenTelemetry GenAI semantic conventions standardise
@@ -115,7 +115,7 @@ replaces a tracing tool, and nothing here makes telemetry the evidence.
 
 ## 3. The options
 
-| Option | Where sealing runs | Available | What the record shows | Provenance |
+| Option | Where sealing runs | Available | What the record shows | How the record says it was made |
 |---|---|---|---|---|
 | [N: native `seal()`](#option-n-native-seal-with-trace-correlation) | in your code, at the action | latest release (Python) | this decision or effect, with its inputs by digest, tied to its span | runtime |
 | [1: span exporter](#option-1-in-process-span-exporter) | in your app's OpenTelemetry SDK | latest release (Python) | an effect span's allow-listed attributes and whether it ended in error | `runtime: "otel"`, live |
@@ -561,8 +561,9 @@ says how it is judged: one `pack-source.yaml` whose criteria are either
 `recomputed` from the records or `judged` by a pinned judge. Each criterion's
 result has a verdict, `met`, `not_met`, `not_evaluable` or `out_of_scope`
 ([evidence-result-v0.md](https://github.com/action-state-group/agent-action-capsule/blob/cbae43d97ea7855ada67fafb6869db3d4d827a25/spec/evidence-result-v0.md)).
-No claims pack exists yet; this example is from a shipped pack that judges
-airline customer-support conversations. Its scope and outcome:
+No claims pack exists yet; this example is from an example pack (labelled
+`example` in the pack catalog) that judges airline customer-support
+conversations. Its scope and outcome:
 
 ```yaml
 scope:
@@ -622,7 +623,8 @@ technical brief with a claims quickstart
 1. **Span-sealed Python records claim a confirmed effect.** Options 1 and 2
    record `effect.status: confirmed` for any span that did not end in `ERROR`,
    from the span status alone; the Collector's records (option 4) carry no
-   `effect` member
+   `effect` member. Options 1 and 2 also carry no `provenance` member, so
+   they rank as `runtime` on dedup, the same as a native record
    ([#545](https://github.com/action-state-group/capsule-emit/issues/545)).
 2. **The Collector exporter is unreleased.** Its first release waits on its
    design review
