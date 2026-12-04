@@ -295,8 +295,465 @@ def scan(
 #: scanner over the scan root. It must be exactly this, so a pull request's own
 #: copy (``pr/...``) never receives the term list.
 SCAN_RUN_LINE = 'run: python base/.github/neutrality_scan.py "$SCAN_ROOT"'
-#: The self-test step's line, the only other line allowed to name this scanner.
+#: The self-test step's line, one of the two other lines allowed to name this
+#: scanner.
 SELF_TEST_RUN_LINE = "run: python base/.github/neutrality_scan.py --self-test"
+#: The dependency check's line, the other one. It runs in a job that has no
+#: secret, and ``--deps`` never reads the term list.
+DEPS_RUN_LINE = (
+    'run: python base/.github/neutrality_scan.py --deps "$DEPS_ROOT" '
+    '--base-allowlist base/.github/asg-dependency-allowlist.json '
+    '--permission "$DEPS_PERMISSION"'
+)
+
+
+# ---------------------------------------------------------------------------
+# Dependency allowlist (--deps)
+# ---------------------------------------------------------------------------
+#
+# The manifests' dependency declarations may name action-state-group
+# repositories only as `.github/asg-dependency-allowlist.json` allows. The
+# check reads no secret: package names and repository names are public.
+#
+# Ownership (is a dependency an action-state-group one, and of which
+# repository) comes from the source URL, the Go module path or npm scope, or
+# the allowlist's `packages` map, taken as the union of the trusted base map
+# and the head map, so removing a mapping never turns a used name into a
+# third-party one. Permission comes from `allowed_repositories`: the base list
+# on a pull request (`--permission base`, so a pull request cannot widen the
+# list and use it at once) and the head list on the final head
+# (`--permission head`). In both modes the head map may not drop or re-point
+# a base mapping whose name the head manifests still use.
+
+ALLOWLIST_PATH = Path(".github") / "asg-dependency-allowlist.json"
+ORG = "action-state-group"
+ECOSYSTEMS = ("go", "npm", "pypi", "crates")
+MANIFEST_KINDS = {
+    "go.mod": "go",
+    "Cargo.toml": "crates",
+    "pyproject.toml": "pypi",
+    "package.json": "npm",
+}
+_REPO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+class AllowlistError(Exception):
+    """The allowlist is missing or malformed: a configuration error (exit 2)."""
+
+
+def _norm_name(eco: str, name: str) -> str:
+    """A package name as its registry compares names."""
+    name = name.strip()
+    if eco == "pypi":  # PEP 503
+        return re.sub(r"[-_.]+", "-", name).lower()
+    if eco == "crates":  # crates.io treats - and _ alike, ignoring case
+        return name.replace("_", "-").lower()
+    if eco == "npm":
+        return name.lower()
+    return name  # Go module paths are case-sensitive
+
+
+def _parse_allowlist(text: str | None, label: str) -> dict:
+    """The validated allowlist: ``{"allowed": set, "packages": {eco: {name: repo}}}``."""
+    if text is None:
+        raise AllowlistError(f"{label}: allowlist is missing or cannot be read safely")
+
+    def no_duplicates(pairs: list[tuple[str, object]]) -> dict:
+        seen: dict = {}
+        for k, v in pairs:
+            if k in seen:
+                raise AllowlistError(f"{label}: duplicate key {k!r}")
+            seen[k] = v
+        return seen
+
+    try:
+        data = json.loads(text, object_pairs_hook=no_duplicates)
+    except json.JSONDecodeError as exc:
+        raise AllowlistError(f"{label}: not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise AllowlistError(f"{label}: must be a JSON object")
+    extra = set(data) - {"note", "allowed_repositories", "packages"}
+    if extra:
+        raise AllowlistError(f"{label}: unknown keys {sorted(extra)!r}")
+    allowed = data.get("allowed_repositories")
+    if not isinstance(allowed, list) or not all(
+        isinstance(r, str) and _REPO_NAME_RE.match(r) for r in allowed
+    ):
+        raise AllowlistError(f"{label}: allowed_repositories must be a list of repository names")
+    if len(set(allowed)) != len(allowed):
+        raise AllowlistError(f"{label}: allowed_repositories repeats a name")
+    packages = data.get("packages")
+    if not isinstance(packages, dict) or set(packages) != set(ECOSYSTEMS):
+        raise AllowlistError(f"{label}: packages must be an object with exactly the keys {list(ECOSYSTEMS)!r}")
+    out: dict[str, dict[str, str]] = {}
+    for eco in ECOSYSTEMS:
+        table = packages[eco]
+        if not isinstance(table, dict):
+            raise AllowlistError(f"{label}: packages.{eco} must be an object")
+        out[eco] = {}
+        for name, repo in table.items():
+            if not name.strip() or not isinstance(repo, str) or not _REPO_NAME_RE.match(repo):
+                raise AllowlistError(f"{label}: packages.{eco}.{name!r} must map to a repository name")
+            key = _norm_name(eco, name)
+            if key in out[eco]:
+                raise AllowlistError(f"{label}: packages.{eco} lists {name!r} twice after normalization")
+            out[eco][key] = repo
+    return {"allowed": set(allowed), "packages": out}
+
+
+# A GitHub URL or shorthand naming the organization: https, git, ssh and scp
+# forms, with or without a git+ prefix, a user, a .git suffix or a ref. The host
+# must be exactly github.com (or www.github.com), so a look-alike host passes.
+_GITHUB_URL_RE = re.compile(
+    r"^(?:git\+)?(?:(?:https?|git|ssh)://(?:[^@/]+@)?(?:www\.)?github\.com(?::\d+)?/"
+    r"|(?:[^@/:]+@)?github\.com:"
+    r"|github:)"
+    r"(?P<org>[^/#@?\s]+)/(?P<repo>[^/#@?\s]+)",
+    re.IGNORECASE,
+)
+
+
+def _url_repo(spec: str) -> str | None:
+    """The action-state-group repository a source URL or shorthand names, else None."""
+    m = _GITHUB_URL_RE.match(spec.strip())
+    if not m or m.group("org").lower() != ORG:
+        return None
+    repo = m.group("repo")
+    return repo[:-4] if repo.lower().endswith(".git") else repo
+
+
+def _go_module_repo(path: str) -> str | None:
+    parts = path.split("/")
+    if len(parts) >= 3 and parts[0] == "github.com" and parts[1].lower() == ORG:
+        return parts[2]
+    return None
+
+
+#: One dependency declaration: (ecosystem, package name or None, source URL or
+#: None, manifest path).
+Decl = tuple
+
+
+def _pep508(req: str, where: str) -> list[Decl]:
+    m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", req)
+    if not m:
+        return []
+    url = None
+    rest = req[m.end():].split(";", 1)[0]
+    if "@" in rest:
+        url = rest.split("@", 1)[1].strip()
+    return [("pypi", m.group(1), url, where)]
+
+
+def _go_decls(text: str, where: str) -> list[Decl]:
+    decls: list[Decl] = []
+    block = None
+    for raw in text.splitlines():
+        line = raw.split("//", 1)[0].strip()
+        if not line:
+            continue
+        if block:
+            if line == ")":
+                block = None
+            else:
+                decls += _go_line(block, line, where)
+            continue
+        m = re.match(r"(require|replace|tool)\b\s*(.*)$", line)
+        if not m:
+            continue
+        kind, body = m.groups()
+        if body.startswith("("):
+            block, body = kind, body[1:].strip()
+            if not body:
+                continue
+        decls += _go_line(kind, body, where)
+    return decls
+
+
+def _go_line(kind: str, body: str, where: str) -> list[Decl]:
+    def strip_quotes(s: str) -> str:
+        return s.strip().strip('"`')
+
+    if kind == "replace":
+        left, _, right = body.partition("=>")
+        paths = [strip_quotes(left.split()[0])] if left.split() else []
+        target = right.split()
+        if target and not target[0].startswith((".", "/")):
+            paths.append(strip_quotes(target[0]))
+    else:
+        paths = [strip_quotes(body.split()[0])] if body.split() else []
+    return [("go", p, None, where) for p in paths if p]
+
+
+_CARGO_DEP_TABLES = ("dependencies", "dev-dependencies", "dev_dependencies",
+                     "build-dependencies", "build_dependencies")
+
+
+def _cargo_entries(table: object, where: str, strip_version: bool = False) -> list[Decl]:
+    decls: list[Decl] = []
+    if not isinstance(table, dict):
+        return decls
+    for key, spec in table.items():
+        name = key.split(":", 1)[0] if strip_version else key
+        decls.append(("crates", name, None, where))
+        if isinstance(spec, dict):
+            if isinstance(spec.get("package"), str):
+                decls.append(("crates", spec["package"], None, where))
+            if isinstance(spec.get("git"), str):
+                decls.append(("crates", None, spec["git"], where))
+    return decls
+
+
+def _cargo_decls(data: dict, where: str) -> list[Decl]:
+    decls: list[Decl] = []
+    for t in _CARGO_DEP_TABLES:
+        decls += _cargo_entries(data.get(t), where)
+    for cfg in (data.get("target") or {}).values():
+        if isinstance(cfg, dict):
+            for t in _CARGO_DEP_TABLES:
+                decls += _cargo_entries(cfg.get(t), where)
+    workspace = data.get("workspace") or {}
+    if isinstance(workspace, dict):
+        decls += _cargo_entries(workspace.get("dependencies"), where)
+    for source, table in (data.get("patch") or {}).items():
+        decls.append(("crates", None, source, where))
+        decls += _cargo_entries(table, where)
+    decls += _cargo_entries(data.get("replace"), where, strip_version=True)
+    return decls
+
+
+def _pyproject_decls(data: dict, where: str) -> list[Decl]:
+    reqs: list[str] = []
+
+    def add_list(v: object) -> None:
+        if isinstance(v, list):
+            reqs.extend(x for x in v if isinstance(x, str))
+
+    project = data.get("project") or {}
+    add_list(project.get("dependencies"))
+    for v in (project.get("optional-dependencies") or {}).values():
+        add_list(v)
+    add_list((data.get("build-system") or {}).get("requires"))
+    for v in (data.get("dependency-groups") or {}).values():
+        add_list(v)  # {include-group = ...} items are not strings and are skipped
+    tool = data.get("tool") or {}
+    uv = tool.get("uv") or {}
+    for k in ("dev-dependencies", "override-dependencies", "constraint-dependencies"):
+        add_list(uv.get(k))
+    for v in ((tool.get("pdm") or {}).get("dev-dependencies") or {}).values():
+        add_list(v)
+    decls: list[Decl] = []
+    for r in reqs:
+        decls += _pep508(r, where)
+    for name, src in (uv.get("sources") or {}).items():
+        decls.append(("pypi", name, None, where))
+        for s in src if isinstance(src, list) else [src]:
+            if isinstance(s, dict):
+                for k in ("git", "url"):
+                    if isinstance(s.get(k), str):
+                        decls.append(("pypi", None, s[k], where))
+    poetry = tool.get("poetry") or {}
+    tables = [poetry.get("dependencies"), poetry.get("dev-dependencies")]
+    tables += [g.get("dependencies") for g in (poetry.get("group") or {}).values() if isinstance(g, dict)]
+    for table in tables:
+        if not isinstance(table, dict):
+            continue
+        for name, spec in table.items():
+            if name.lower() == "python":
+                continue
+            decls.append(("pypi", name, None, where))
+            for s in spec if isinstance(spec, list) else [spec]:
+                if isinstance(s, dict):
+                    for k in ("git", "url"):
+                        if isinstance(s.get(k), str):
+                            decls.append(("pypi", None, s[k], where))
+    return decls
+
+
+def _npm_names_in_selector(selector: str) -> list[str]:
+    """Package names in an overrides or resolutions key: ``a@1``, ``@s/a``,
+    ``**/a``, ``a/b`` or a pnpm ``a>b``."""
+    names: list[str] = []
+    for part in re.split(r"[>]", selector):
+        tokens = [t for t in part.split("/") if t and t != "**"]
+        i = 0
+        while i < len(tokens):
+            t = tokens[i]
+            if t.startswith("@") and i + 1 < len(tokens):
+                t = t + "/" + tokens[i + 1]
+                i += 1
+            at = t.find("@", 1)
+            names.append(t[:at] if at > 0 else t)
+            i += 1
+    return [n for n in names if n and n != "."]
+
+
+def _npm_spec(spec: str, where: str) -> list[Decl]:
+    spec = spec.strip()
+    if spec.startswith("npm:"):
+        target = spec[4:]
+        at = target.find("@", 1)
+        return [("npm", target[:at] if at > 0 else target, None, where)]
+    if _url_repo(spec) is not None or re.match(r"^(?:git\+|git:|github:|https?://|ssh://|git@)", spec):
+        return [("npm", None, spec, where)]
+    # GitHub shorthand: owner/repo with an optional #ref.
+    if re.match(r"^[^@./:][^/:\s]*/[^/:\s]+$", spec):
+        return [("npm", None, "github:" + spec, where)]
+    return []
+
+
+def _npm_decls(data: dict, where: str) -> list[Decl]:
+    decls: list[Decl] = []
+    for t in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
+        table = data.get(t)
+        if isinstance(table, dict):
+            for name, spec in table.items():
+                decls.append(("npm", name, None, where))
+                if isinstance(spec, str):
+                    decls += _npm_spec(spec, where)
+    for t in ("bundleDependencies", "bundledDependencies"):
+        if isinstance(data.get(t), list):
+            decls += [("npm", n, None, where) for n in data[t] if isinstance(n, str)]
+
+    def walk_overrides(node: object) -> None:
+        if not isinstance(node, dict):
+            return
+        for key, value in node.items():
+            decls.extend(("npm", n, None, where) for n in _npm_names_in_selector(key))
+            if isinstance(value, str):
+                decls.extend(_npm_spec(value, where))
+            else:
+                walk_overrides(value)
+
+    walk_overrides(data.get("overrides"))
+    walk_overrides(data.get("resolutions"))
+    walk_overrides((data.get("pnpm") or {}).get("overrides") if isinstance(data.get("pnpm"), dict) else None)
+    return decls
+
+
+def _manifest_decls(kind: str, text: str, where: str) -> list[Decl]:
+    """The dependency declarations of one manifest. Raises ValueError when it
+    cannot be parsed."""
+    if kind == "go.mod":
+        return _go_decls(text, where)
+    if kind == "package.json":
+        data = json.loads(text)
+        if not isinstance(data, dict):
+            raise ValueError("not a JSON object")
+        return _npm_decls(data, where)
+    try:
+        import tomllib
+    except ImportError as exc:  # Python < 3.11
+        raise ValueError("reading TOML needs Python 3.11 or later (tomllib)") from exc
+    data = tomllib.loads(text)
+    return _cargo_decls(data, where) if kind == "Cargo.toml" else _pyproject_decls(data, where)
+
+
+def _manifest_paths(root: Path) -> list[Path]:
+    tracked = _git_tracked_files(root)
+    if tracked is None:
+        tracked = [p for p in sorted(root.rglob("*"))
+                   if not {".git", "node_modules", "target"} & set(p.relative_to(root).parts)]
+    return [p for p in tracked if p.name in MANIFEST_KINDS]
+
+
+def check_dependencies(root: Path, base: dict, head: dict, permission: str) -> list[str]:
+    """Problems with the action-state-group dependencies of the manifests under
+    *root*; empty when every one is allowed.
+
+    *base* and *head* are parsed allowlists; *permission* is ``"base"`` or
+    ``"head"`` and names the list whose ``allowed_repositories`` apply.
+    """
+    allowed = (base if permission == "base" else head)["allowed"]
+    problems: list[str] = []
+    decls: list[Decl] = []
+    for path in _manifest_paths(root):
+        rel = path.relative_to(root).as_posix()
+        text = _read_regular_file(root, path)
+        if text is None:
+            problems.append(f"{rel}: a dependency manifest that cannot be read safely "
+                            "(a symbolic link, or not a regular file); it must be checked")
+            continue
+        try:
+            decls += _manifest_decls(path.name, text, rel)
+        except ValueError as exc:  # json and tomllib errors subclass ValueError
+            problems.append(f"{rel}: cannot parse the manifest: {exc}")
+
+    used: set[tuple[str, str]] = set()
+    for eco, name, url, where in decls:
+        owners: set[str] = set()
+        label = name or url
+        if url is not None:
+            repo = _url_repo(url)
+            if repo:
+                owners.add(repo)
+        if name is not None:
+            key = _norm_name(eco, name)
+            used.add((eco, key))
+            for allow in (base, head):
+                if key in allow["packages"][eco]:
+                    owners.add(allow["packages"][eco][key])
+            if eco == "go":
+                repo = _go_module_repo(name)
+                if repo:
+                    owners.add(repo)
+            elif eco == "npm" and key.startswith(f"@{ORG}/"):
+                # A scoped name needs a mapping the trusted list vouches for: in a
+                # pull request a head mapping alone could point it anywhere.
+                vouched = base if permission == "base" else head
+                if key not in vouched["packages"]["npm"]:
+                    problems.append(f"{where}: {name} is an @{ORG} package with no entry in the "
+                                    f"{permission} allowlist's packages.npm")
+                    continue
+        for repo in sorted(owners - allowed):
+            problems.append(f"{where}: {label} belongs to {ORG}/{repo}, which is not in "
+                            f"the {permission} allowlist's allowed_repositories")
+
+    for eco, key in sorted(used):
+        before = base["packages"][eco].get(key)
+        after = head["packages"][eco].get(key)
+        if before is not None and after != before:
+            change = "removes" if after is None else f"re-points to {after}"
+            problems.append(f"{ALLOWLIST_PATH.as_posix()}: packages.{eco} {change} {key} "
+                            f"(was {before}), which the manifests still use")
+    return problems
+
+
+def _deps_main(argv: list[str]) -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(prog="neutrality_scan.py --deps")
+    ap.add_argument("root", nargs="?", default=".")
+    ap.add_argument("--base-allowlist", help="the trusted base allowlist (default: the head's own)")
+    ap.add_argument("--permission", choices=("base", "head"), default="head")
+    args = ap.parse_args(argv)
+    root = Path(args.root)
+    try:
+        head = _parse_allowlist(_read_regular_file(root, root / ALLOWLIST_PATH),
+                                f"head {ALLOWLIST_PATH.as_posix()}")
+        if args.base_allowlist:
+            try:
+                base_text = Path(args.base_allowlist).read_text(encoding="utf-8")
+            except OSError:
+                base_text = None
+            base = _parse_allowlist(base_text, f"base allowlist {args.base_allowlist}")
+        elif args.permission == "base":
+            raise AllowlistError("--permission base needs --base-allowlist")
+        else:
+            base = head
+    except AllowlistError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    problems = check_dependencies(root, base, head, args.permission)
+    if problems:
+        print(f"DEPENDENCY ALLOWLIST: {len(problems)} problem(s):")
+        for p in problems:
+            print(f"  {p}")
+        print(f"\nA dependency on another {ORG} repository needs that repository in "
+              f"allowed_repositories, added by a separate pull request first.")
+        return 1
+    print(f"OK: every {ORG} dependency is allowed ({args.permission} list).")
+    return 0
 
 
 def _indent(line: str) -> int:
@@ -362,7 +819,7 @@ def _check_workflow_reveal_pin(workflow: Path) -> list[str]:
     # same indent as its `env:`, not text inside a block script.
     scan_runs = [j for j in range(len(lines)) if code(j)
                  and "neutrality_scan.py" in lines[j]
-                 and bare(j) != SELF_TEST_RUN_LINE]
+                 and bare(j) not in (SELF_TEST_RUN_LINE, DEPS_RUN_LINE)]
     if len(scan_runs) != 1:
         return [(f"workflow-pin check: expected exactly one line that runs the "
                  f"scan, found {len(scan_runs)}")]
@@ -636,6 +1093,11 @@ def _run_self_tests() -> None:
          + "        run: python base/.github/neutrality_scan.py --self-test\n"
          + scan_step, False),
         ("a second scan step", good + scan_step, False),
+        ("the dependency check step beside the scan",
+         good + f"      - name: Dependencies\n        {DEPS_RUN_LINE}\n", True),
+        ("the dependency check run from the pull request's own checkout",
+         good + f"      - name: Dependencies\n        {DEPS_RUN_LINE.replace('python base/', 'python pr/')}\n",
+         False),
         # Shapes the line scan cannot judge fail closed rather than pass.
         ("a quoted key", good.replace(pin, pin.replace(
             "NEUTRALITY_REVEAL", '"NEUTRALITY_REVEAL"')), False),
@@ -734,13 +1196,246 @@ def _run_self_tests() -> None:
             if missing:
                 errors.append(f"tracked-name test failed: files with these names were not scanned: {missing!r}")
 
+    errors.extend(_deps_self_tests())
+
     if errors:
         print("NEUTRALITY SELF-TEST FAILURES:")
         for e in errors:
             print(f"  {e}")
         raise SystemExit(1)
 
-    print("neutrality self-test: OK (span-based allow-phrase exemption; no links followed; every tracked name scanned; redacted by default; constant CI output; workflow pins reveal off)")
+    print("neutrality self-test: OK (span-based allow-phrase exemption; no links followed; every tracked name scanned; redacted by default; constant CI output; workflow pins reveal off; dependency allowlist)")
+
+
+
+def _deps_self_tests() -> list[str]:
+    """The dependency allowlist check, on synthetic manifests and allowlists,
+    plus this checkout's own manifests against its own allowlist."""
+    import contextlib
+    import io
+
+    errors: list[str] = []
+    org = ORG
+    base_allow = {
+        "note": "synthetic",
+        "allowed_repositories": ["lib-allowed", "lib-allowed-2"],
+        "packages": {
+            "go": {},
+            "npm": {f"@{org}/lib-allowed": "lib-allowed", f"@{org}/lib-other": "lib-other",
+                    "lib-stub": "lib-other"},
+            "pypi": {"lib-allowed": "lib-allowed", "lib-other": "lib-other"},
+            "crates": {"lib-allowed": "lib-allowed", "lib-other": "lib-other",
+                       "la": "lib-allowed"},
+        },
+    }
+
+    def variant(**changes: object) -> dict:
+        """A copy of base_allow with each ``a__b=value`` set (None removes it)."""
+        d = json.loads(json.dumps(base_allow))
+        for path, value in changes.items():
+            node = d
+            keys = path.split("__")
+            for k in keys[:-1]:
+                node = node[k]
+            if value is None:
+                node.pop(keys[-1], None)
+            else:
+                node[keys[-1]] = value
+        return d
+
+    def run(files: dict[str, str], head: object = base_allow, base: object = base_allow,
+            permission: str = "head") -> tuple[int, str]:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "root"
+            (root / ".github").mkdir(parents=True)
+            for rel, text in files.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(text, encoding="utf-8")
+            if head is not None:
+                (root / ALLOWLIST_PATH).write_text(
+                    head if isinstance(head, str) else json.dumps(head), encoding="utf-8")
+            base_path = Path(td) / "base.json"
+            if base is not None:
+                base_path.write_text(base if isinstance(base, str) else json.dumps(base),
+                                     encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                try:
+                    code = _deps_main([str(root), "--base-allowlist", str(base_path),
+                                       "--permission", permission])
+                except SystemExit as exc:  # argparse
+                    code = int(exc.code or 0)
+            return code, out.getvalue() + err.getvalue()
+
+    def pyproject(*deps: str, extra: str = "") -> dict[str, str]:
+        listed = ", ".join(json.dumps(d) for d in deps)
+        return {"pyproject.toml": f'[project]\nname = "x"\ndependencies = [{listed}]\n{extra}'}
+
+    def cargo(body: str) -> dict[str, str]:
+        return {"Cargo.toml": f'[package]\nname = "x"\nversion = "0.1.0"\n{body}'}
+
+    def npm(**tables: object) -> dict[str, str]:
+        return {"package.json": json.dumps({"name": "x", **tables})}
+
+    def gomod(body: str) -> dict[str, str]:
+        return {"go.mod": f"module example.com/x\n\ngo 1.22\n\n{body}\n"}
+
+    gh = f"github.com/{org}"
+    cases: list[tuple[str, dict[str, str], dict, int]] = [
+        # Passes.
+        ("allowed dependencies in all four manifest kinds",
+         {**pyproject("lib-allowed>=1"), **cargo('[dependencies]\nla = { package = "lib-allowed", version = "1" }\n'),
+          **npm(dependencies={f"@{org}/lib-allowed": "1.0.0"}),
+          **gomod(f"require {gh}/lib-allowed/go v1.0.0")}, {}, 0),
+        ("third-party bare names (pycose, serde, testify, left-pad)",
+         {**pyproject("pycose>=1.0", "requests"), **cargo('[dependencies]\nserde = "1"\n'),
+          **npm(dependencies={"left-pad": "1"}),
+          **gomod("require github.com/stretchr/testify v1.9.0")}, {}, 0),
+        ("project metadata that names the organization",
+         {**pyproject(extra=f'[project.urls]\nSource = "https://{gh}/lib-other"\n'),
+          **cargo(f'repository = "https://{gh}/lib-other"\n'),
+          **npm(repository={"url": f"git+https://{gh}/lib-other.git"},
+                homepage=f"https://{gh}/lib-other", bugs={"url": f"https://{gh}/lib-other/issues"}),
+          "go.mod": f"module {gh}/lib-other\n\ngo 1.22\n"}, {}, 0),
+        ("a look-alike host",
+         {**pyproject(f"x @ https://github.com.example.org/{org}/lib-other"),
+          **npm(dependencies={"y": f"git+https://github.com.example.org/{org}/lib-other.git"})}, {}, 0),
+        ("a third-party PyPI name that matches only an npm entry",
+         pyproject("lib-stub"), {}, 0),
+        # Failures: an unlisted dependency in each manifest kind.
+        ("go.mod require", gomod(f"require (\n\t{gh}/lib-other/go v1.0.0 // indirect\n)"), {}, 1),
+        ("go.mod replace target", gomod(f"replace example.com/y => {gh}/lib-other v1.0.0"), {}, 1),
+        ("go.mod tool", gomod(f"tool {gh}/lib-other/cmd/t"), {}, 1),
+        ("Cargo.toml dependency", cargo('[dependencies]\nlib-other = "1"\n'), {}, 1),
+        ("Cargo.toml target dev-dependency",
+         cargo("[target.'cfg(unix)'.dev-dependencies]\nlib_other = \"1\"\n"), {}, 1),
+        ("Cargo.toml workspace dependency", {"Cargo.toml": '[workspace.dependencies]\nlib-other = "1"\n'}, {}, 1),
+        ("Cargo.toml git source", cargo(f'[dependencies]\nz = {{ git = "ssh://git@{gh}/lib-other" }}\n'), {}, 1),
+        ("Cargo.toml patch source", cargo(f'[patch."https://{gh}/lib-other"]\nz = {{ path = "z" }}\n'), {}, 1),
+        ("Cargo.toml replace", cargo('[replace]\n"lib-other:1.0.0" = { path = "z" }\n'), {}, 1),
+        ("pyproject dependency", pyproject("lib-other>=1"), {}, 1),
+        ("pyproject normalized name", pyproject("Lib_Other"), {}, 1),
+        ("pyproject optional dependency",
+         {"pyproject.toml": '[project]\nname = "x"\n[project.optional-dependencies]\ne = ["lib-other"]\n'}, {}, 1),
+        ("pyproject direct reference",
+         pyproject(f"z @ git+https://{gh}/lib-other.git@v1"), {}, 1),
+        ("pyproject build requirement", {"pyproject.toml": '[build-system]\nrequires = ["lib-other"]\n'}, {}, 1),
+        ("pyproject dependency group", {"pyproject.toml": '[dependency-groups]\ndev = ["lib-other"]\n'}, {}, 1),
+        ("pyproject uv override", {"pyproject.toml": '[tool.uv]\noverride-dependencies = ["lib-other"]\n'}, {}, 1),
+        ("pyproject uv source",
+         pyproject("z", extra=f'[tool.uv.sources]\nz = {{ git = "https://{gh}/lib-other" }}\n'), {}, 1),
+        ("pyproject poetry dependency",
+         {"pyproject.toml": '[tool.poetry.group.dev.dependencies]\nlib-other = "^1"\n'}, {}, 1),
+        ("package.json dependency", npm(dependencies={f"@{org}/lib-other": "1"}), {}, 1),
+        ("package.json known bare name", npm(devDependencies={"lib-stub": "1"}), {}, 1),
+        ("package.json github: spec", npm(dependencies={"z": f"github:{org}/lib-other#v1"}), {}, 1),
+        ("package.json shorthand", npm(dependencies={"z": f"{org}/lib-other"}), {}, 1),
+        ("package.json scp-style ssh", npm(dependencies={"z": f"git@github.com:{org}/lib-other.git"}), {}, 1),
+        ("package.json nested override",
+         npm(overrides={"parent": {"child": f"github:{org}/lib-other"}}), {}, 1),
+        ("package.json override selector", npm(overrides={f"@{org}/lib-other@1": "1.0.1"}), {}, 1),
+        ("package.json resolutions", npm(resolutions={"**/lib-stub": "1"}), {}, 1),
+        ("package.json pnpm override", npm(pnpm={"overrides": {"a>lib-stub": "1"}}), {}, 1),
+        ("package.json bundled dependency", npm(bundleDependencies=["lib-stub"]), {}, 1),
+        # Renamed aliases.
+        ("Cargo.toml renamed alias", cargo('[dependencies]\nok = { package = "lib-other", version = "1" }\n'), {}, 1),
+        ("package.json npm: alias", npm(dependencies={"ok": f"npm:@{org}/lib-other@1"}), {}, 1),
+        # An @org package that no list maps.
+        ("package.json unmapped scoped name", npm(dependencies={f"@{org}/unknown": "1"}), {}, 1),
+    ]
+    for name, files, kwargs, want in cases:
+        code, out = run(files, **kwargs)
+        if code != want:
+            errors.append(f"deps test '{name}': expected exit {want}, got {code}: {out!r}")
+
+    # Allowlist changes, with the manifests unchanged.
+    uses_allowed = pyproject("lib-allowed")
+    for name, files, head, permission, want in (
+        ("removing a used name's mapping and its permission in one change", uses_allowed,
+         variant(allowed_repositories=["lib-allowed-2"], packages__pypi={"lib-other": "lib-other"}),
+         "head", 1),
+        ("removing only a used name's mapping (head list)", uses_allowed,
+         variant(packages__pypi={"lib-other": "lib-other"}), "head", 1),
+        ("removing only a used name's mapping (base list)", uses_allowed,
+         variant(packages__pypi={"lib-other": "lib-other"}), "base", 1),
+        ("removing only a used repository's permission (final head)", uses_allowed,
+         variant(allowed_repositories=["lib-allowed-2"]), "head", 1),
+        ("re-pointing a used name between two allowed repositories", uses_allowed,
+         variant(packages__pypi={"lib-allowed": "lib-allowed-2", "lib-other": "lib-other"}), "head", 1),
+        ("a pull request adding a dependency and its permission together",
+         pyproject("lib-other"),
+         variant(allowed_repositories=["lib-allowed", "lib-allowed-2", "lib-other"]), "base", 1),
+        ("the same change judged by its own list on the final head",
+         pyproject("lib-other"),
+         variant(allowed_repositories=["lib-allowed", "lib-allowed-2", "lib-other"]), "head", 0),
+        ("a head-only mapping of a bare name to a repository not allowed (base list)",
+         pyproject("newname"),
+         variant(packages__pypi={"lib-allowed": "lib-allowed", "lib-other": "lib-other",
+                                 "newname": "lib-other"}), "base", 1),
+        ("a head-only mapping of a bare name to a repository not allowed (head list)",
+         pyproject("newname"),
+         variant(packages__pypi={"lib-allowed": "lib-allowed", "lib-other": "lib-other",
+                                 "newname": "lib-other"}), "head", 1),
+        ("a head-only mapping that vouches for a new @org package (base list)",
+         npm(dependencies={f"@{org}/new": "1"}),
+         variant(packages__npm={f"@{org}/lib-allowed": "lib-allowed", f"@{org}/new": "lib-allowed"}),
+         "base", 1),
+        ("removing an unused mapping and permission", pyproject("pycose"),
+         variant(allowed_repositories=["lib-allowed"], packages__pypi={"lib-allowed": "lib-allowed"}),
+         "head", 0),
+    ):
+        code, out = run(files, head=head, permission=permission)
+        if code != want:
+            errors.append(f"deps test '{name}': expected exit {want}, got {code}: {out!r}")
+
+    # Ownership takes the union of the maps: with the mapping and the permission
+    # both gone, the name still belongs to its repository, so the permission
+    # problem is reported, not only the removed mapping.
+    code, out = run(uses_allowed, head=variant(allowed_repositories=["lib-allowed-2"],
+                                               packages__pypi={"lib-other": "lib-other"}))
+    if code != 1 or "lib-allowed belongs to" not in out:
+        errors.append(f"deps test 'union ownership': expected the permission problem, got {code}: {out!r}")
+
+    # A missing or invalid allowlist is a configuration error (exit 2).
+    dup = json.dumps(base_allow)[:-1] + ', "allowed_repositories": []}'
+    norm_dup = variant(packages__pypi={"lib-other": "lib-other", "Lib_Other": "lib-other"})
+    for name, kwargs in (
+        ("a missing head allowlist", {"head": None}),
+        ("a missing base allowlist", {"base": None}),
+        ("an allowlist that is not JSON", {"head": "{not json"}),
+        ("an allowlist with a duplicate key", {"head": dup}),
+        ("an allowlist with a name listed twice after normalization", {"head": norm_dup}),
+        ("an allowlist without allowed_repositories", {"head": variant(allowed_repositories=None)}),
+        ("an allowlist missing a registry", {"base": variant(packages__go=None)}),
+        ("an allowlist with an unknown key", {"head": variant(extra=[])}),
+    ):
+        code, out = run(pyproject("pycose"), **kwargs)
+        if code != 2:
+            errors.append(f"deps test '{name}': expected exit 2, got {code}: {out!r}")
+
+    # A manifest that cannot be read safely or parsed fails rather than being skipped.
+    code, out = run({"Cargo.toml": "[dependencies\n"})
+    if code != 1:
+        errors.append(f"deps test 'an unparseable manifest': expected exit 1, got {code}: {out!r}")
+    if hasattr(os, "symlink"):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / ".github").mkdir()
+            (root / ALLOWLIST_PATH).write_text(json.dumps(base_allow), encoding="utf-8")
+            (root / "data.toml").write_text('[dependencies]\nlib-other = "1"\n', encoding="utf-8")
+            os.symlink("data.toml", root / "Cargo.toml")
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = _deps_main([str(root)])
+            if code != 1:
+                errors.append(f"deps test 'a symlinked manifest': expected exit 1, got {code}")
+
+    # This checkout's own manifests pass against its own allowlist.
+    repo = Path(__file__).resolve().parents[1]
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        code = _deps_main([str(repo)])
+    if code != 0:
+        errors.append(f"deps test 'this repository's manifests': expected exit 0, got {code}: {out.getvalue()!r}")
+    return errors
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -749,6 +1444,8 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "--self-test":
         _run_self_tests()
         return 0
+    if argv and argv[0] == "--deps":
+        return _deps_main(argv[1:])
 
     root = Path(argv[0]) if argv else Path(".")
     pattern, allow = _load_config()
