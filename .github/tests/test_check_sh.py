@@ -43,7 +43,8 @@ def _function(script: str, name: str) -> str:
 
 
 def _git(*args, cwd=None):
-    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+    # The fixtures ignore the maintainer's git configuration (commit signing, hooks).
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
     return subprocess.run([GIT, *args], cwd=cwd, env=env, check=True, capture_output=True, text=True).stdout.strip()
 
@@ -59,6 +60,12 @@ def _step(job: str, name: str) -> str:
     if marker not in job:
         raise AssertionError(f"rust.yml conformance has no step {name!r}")
     return job.split(marker, 1)[1].split("\n      - ", 1)[0]
+
+
+def _step_env(step: str) -> dict:
+    """A step's `env:` map, as written (expressions unevaluated)."""
+    block = step.split("env:\n", 1)[1].split("run: |", 1)[0]
+    return dict(re.findall(r"(?m)^\s+([A-Z_]+): (.+)$", block))
 
 
 def _run_block(step: str) -> str:
@@ -221,9 +228,14 @@ step "rust conformance" rust_conformance
         self.assertIn("scripts/check.sh --resolve-main scitt-cose capsule-anchor >> \"$GITHUB_OUTPUT\"", resolve)
         self.assertIn("::error::Resolve scitt-cose and capsule-anchor main once for the run", resolve)
         self.assertEqual(job.count("--resolve-main"), 1)
+        record_env = _step_env(_step(job, "Record the scitt-cose and capsule-anchor commits this run used"))
         for name in DEPS:
             out = name.replace("-", "_")
-            self.assertRegex(job, rf"repository: action-state-group/{name}\n\s+ref: \$\{{\{{ steps\.resolve\.outputs\.{out} \}}\}}\n\s+path: ext/{name}\n")
+            # each named checkout, and the record step's variable for it, take that repository's own output
+            checkout = _step(job, f"Check out {name} at the resolved main")
+            self.assertRegex(checkout, rf"repository: action-state-group/{name}\n\s+ref: \$\{{\{{ steps\.resolve\.outputs\.{out} \}}\}}\n\s+path: ext/{name}\n")
+            self.assertEqual(record_env[f"{out.upper()}_SHA"], f"${{{{ steps.resolve.outputs.{out} }}}}")
+        self.assertEqual(len(record_env), len(DEPS))
         self.assertNotRegex(job, r"\bref: [0-9a-f]{40}\b", "the conformance job pins a commit")
         # the record step comes after both checkouts and before anything uses them
         order = [job.index(s) for s in ("id: resolve", "path: ext/scitt-cose", "path: ext/capsule-anchor",
@@ -254,7 +266,8 @@ step "rust conformance" rust_conformance
             _git("fetch", "-q", "--depth", "1", (self.base / f"{name}.git").as_uri(), outputs[name.replace("-", "_")], cwd=dest)
             _git("checkout", "-q", "FETCH_HEAD", cwd=dest)
         record = _step(job, "Record the scitt-cose and capsule-anchor commits this run used")
-        env.update({"SCITT_COSE_SHA": outputs["scitt_cose"], "CAPSULE_ANCHOR_SHA": outputs["capsule_anchor"]})
+        for var, expr in _step_env(record).items():
+            env[var] = outputs[re.fullmatch(r"\$\{\{ steps\.resolve\.outputs\.(\w+) \}\}", expr).group(1)]
         p = subprocess.run([BASH, "-e", "-c", _run_block(record)], cwd=workdir, env=env, capture_output=True,
                            text=True, stdin=subprocess.DEVNULL)
         return p, summary.read_text()

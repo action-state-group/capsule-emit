@@ -129,9 +129,9 @@ docker info > /dev/null 2>&1 || { echo "check.sh: needs a running Docker daemon"
 # so each one returns non-zero itself on any failure; the caller's assignment
 # then fails the step.
 
-# checkout NAME URL SHA: a cached checkout of one commit. The .done marker is
-# written only after the fetch and checkout succeeded, and HEAD is checked on
-# every call, a cached one too, so the directory returned is at SHA.
+# checkout NAME URL SHA: a cached checkout of one commit. HEAD is checked on
+# every call, a cached one too, so the directory returned is at SHA; the .done
+# marker is written only after a new checkout passed that check.
 checkout() {
   local dir="$cache/$1-$3"
   if [[ ! -e "$dir/.done" ]]; then
@@ -139,9 +139,9 @@ checkout() {
     git init -q "$dir" >&2 || return 1
     git -C "$dir" fetch -q --depth 1 "$2" "$3" >&2 || { echo "check.sh: cannot fetch $3 from $2" >&2; return 1; }
     git -C "$dir" checkout -q FETCH_HEAD >&2 || return 1
-    touch "$dir/.done" || return 1
   fi
   [[ "$(git -C "$dir" rev-parse HEAD)" == "$3" ]] || { echo "check.sh: $dir is not at $3" >&2; return 1; }
+  touch "$dir/.done" || return 1
   echo "$dir"
 }
 

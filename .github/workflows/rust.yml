@@ -167,14 +167,16 @@ jobs:
           scripts/check.sh --resolve-main scitt-cose capsule-anchor >> "$GITHUB_OUTPUT" ||
             { echo "::error::Resolve scitt-cose and capsule-anchor main once for the run: no commit for one of them (see the check.sh line above)"; exit 1; }
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out scitt-cose at the resolved main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: action-state-group/scitt-cose
           ref: ${{ steps.resolve.outputs.scitt_cose }}
           path: ext/scitt-cose
           persist-credentials: false
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out capsule-anchor at the resolved main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: action-state-group/capsule-anchor
           ref: ${{ steps.resolve.outputs.capsule_anchor }}
