@@ -91,7 +91,7 @@ completeness, tamper-evidence, witnessing) but no producer-authorship claim
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from .core import _DEFAULT_LEDGER, EmitResult, LogEntry, ReferenceEntry, _emit_capsule, _emit_log_entry
@@ -240,6 +240,16 @@ def seal(*args: Any, action: Any = _ACTION_UNSET, **kwargs: Any) -> Capsule:
     :func:`who`/:func:`can`/:func:`did`/:func:`audit`. Mixing a plain
     payload with slot wrappers in one call is refused: wrap every member,
     including a single one, in its own slot.
+
+    **Trace context.** ``seal(payload, trace_context="current")`` adds the
+    active OpenTelemetry span's ``org.agentactioncapsule.otel`` block (trace
+    and span ids as SHA-256 digests, the same block
+    :class:`capsule_emit.otel.CapsuleOTelSpanExporter` builds for that span)
+    under ``model_attestation.compute_attestation``. With no active span, or
+    without ``opentelemetry`` installed, the capsule has no block and no error
+    is raised. Once the seal succeeds the exporter skips that span, so it is
+    not sealed twice. In the slot form the block goes on the composition
+    only, never on its members.
     """
     if not args:
         raise TypeError(
@@ -291,7 +301,62 @@ def seal(*args: Any, action: Any = _ACTION_UNSET, **kwargs: Any) -> Capsule:
             )
         return payload
     resolved_action = "seal" if action is _ACTION_UNSET else action
-    return _emit_capsule(resolved_action, agent_input=payload, **kwargs)
+    span = _attach_trace_context(kwargs)
+    return _sealed_for_span(span, lambda: _emit_capsule(resolved_action, agent_input=payload, **kwargs))
+
+
+def _attach_trace_context(kwargs: dict[str, Any]) -> Any:
+    """Handle seal()'s ``trace_context`` option in place on *kwargs*.
+
+    ``trace_context="current"`` adds the active OpenTelemetry span's
+    ``org.agentactioncapsule.otel`` block (built by
+    :func:`capsule_emit.otel.processor.active_span_otel_block`, the
+    exporter's own builder) to ``extra_compute`` and returns that span, so
+    the caller can mark it once the seal succeeds. With no active span or no
+    ``opentelemetry`` installed it adds nothing and returns ``None``.
+    """
+    trace_context = kwargs.pop("trace_context", None)
+    if trace_context is None:
+        return None
+    if trace_context != "current":
+        raise ValueError(f'seal() trace_context must be "current" or None, got {trace_context!r}')
+    from .otel.block import OTEL_BLOCK_KEY
+    from .otel.processor import active_span_otel_block
+
+    extra_compute = dict(kwargs.get("extra_compute") or {})
+    if OTEL_BLOCK_KEY in extra_compute:
+        raise ValueError(
+            f"seal() got trace_context='current' and an extra_compute that already holds {OTEL_BLOCK_KEY!r}; "
+            "pass one or the other"
+        )
+    found = active_span_otel_block()
+    if found is None:
+        return None
+    span, block = found
+    extra_compute[OTEL_BLOCK_KEY] = block
+    kwargs["extra_compute"] = extra_compute
+    return span
+
+
+def _sealed_for_span(span: Any, emit: Callable[[], Capsule]) -> Capsule:
+    """Run *emit* and, once its record is in the ledger, tell
+    :class:`capsule_emit.otel.CapsuleOTelSpanExporter` that *span* is
+    sealed so it does not seal it again. A seal that fails before the append
+    leaves the span to the exporter. ``require_witness=True`` raises
+    ``WitnessRequiredError`` after the append, so that case marks the span
+    and re-raises."""
+    if span is None:
+        return emit()
+    from .otel.processor import _mark_sealed_inline
+    from .witness import WitnessRequiredError
+
+    try:
+        capsule = emit()
+    except WitnessRequiredError:
+        _mark_sealed_inline(span)
+        raise
+    _mark_sealed_inline(span)
+    return capsule
 
 
 def _resolve_slot_member(member: _SlotMember, **kwargs: Any) -> Capsule:
@@ -315,6 +380,11 @@ def _seal_slots(members: list[_SlotMember], **kwargs: Any) -> Capsule:
     # _emit_capsule() call directly — adds references[] to a capsule; payload
     # content is never inspected for references, and no implicit promotion occurs.
     composition_references = kwargs.pop("references", None)
+    # trace_context, like references, belongs on the composition only: the
+    # block names the action the composition records, not each member.
+    composition_kwargs = dict(kwargs)
+    span = _attach_trace_context(composition_kwargs)
+    kwargs.pop("trace_context", None)
     resolved: list[Capsule] = []
     slots: dict[str, str] = {}
     for member in members:
@@ -327,7 +397,10 @@ def _seal_slots(members: list[_SlotMember], **kwargs: Any) -> Capsule:
     # positional args (cross-language conformance with Go's fixed
     # struct order).
     resolved.sort(key=lambda c: _SLOTS.index(slots[c.capsule_id]))
-    return _compose(resolved, slots=slots, references=composition_references, **kwargs)
+    return _sealed_for_span(
+        span,
+        lambda: _compose(resolved, slots=slots, references=composition_references, **composition_kwargs),
+    )
 
 
 def _coerce_artifact_bytes(value: Any, *, caller: str) -> bytes:

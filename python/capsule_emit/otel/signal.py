@@ -21,7 +21,17 @@ from collections.abc import Mapping
 from ..connector import Classification, ConnectorEvent, classify_signal_1
 from .attributes import SpanAttributeValue
 
-__all__ = ["classify_span_signal_1"]
+__all__ = ["GENAI_INFERENCE_OPERATIONS", "classify_span_signal_1"]
+
+#: ``gen_ai.operation.name`` values that name a model inference call, from the
+#: pinned GenAI semconv (``allowlist.DEFAULT_SEMCONV_SOURCE``,
+#: ``model/gen-ai/registry.yaml``). Steven's ruling on capsule-emit#516
+#: (option B, 2026-12-03): such a span is an observation and is not sealed by
+#: default. Deliberately absent, so they keep the fail-safe default:
+#: ``fetch_response`` (the registry: "without performing inference"),
+#: ``retrieval`` (a vector-store search, not a model call), ``execute_tool``,
+#: and the agent, workflow, plan and memory operations.
+GENAI_INFERENCE_OPERATIONS = frozenset({"chat", "generate_content", "text_completion", "embeddings"})
 
 _WRITE_DB_OPS = frozenset({"INSERT", "UPDATE", "DELETE", "MERGE"})
 _READ_DB_OPS = frozenset({"SELECT"})
@@ -97,6 +107,11 @@ def _span_commit_step_signal(attributes: Mapping[str, SpanAttributeValue]) -> bo
     return None
 
 
+def _names_a_tool(attributes: Mapping[str, SpanAttributeValue]) -> bool:
+    tool = attributes.get("gen_ai.tool.name")
+    return isinstance(tool, str) and bool(tool.strip())
+
+
 def classify_span_signal_1(name: str, attributes: Mapping[str, SpanAttributeValue]) -> Classification:
     """Classify one span's own attributes -- never a parent's (worked example
     4: "classify per-span, not per-request" -- a caller that wants
@@ -108,7 +123,19 @@ def classify_span_signal_1(name: str, attributes: Mapping[str, SpanAttributeValu
     already models directly via ``http_method``); everything else resolves to
     ``commit_step_present`` and shares that rule's priority + fail-safe
     default.
+
+    A GenAI model-inference span (``gen_ai.operation.name`` in
+    :data:`GENAI_INFERENCE_OPERATIONS`) classifies ``OBSERVATION`` before any
+    of that, unless it also names a tool (``gen_ai.tool.name``): a model call
+    is not an action done, and a tool span keeps the rules above.
     """
+    operation = attributes.get("gen_ai.operation.name")
+    if (
+        isinstance(operation, str)
+        and operation in GENAI_INFERENCE_OPERATIONS
+        and not _names_a_tool(attributes)
+    ):
+        return Classification.OBSERVATION
     http_method = attributes.get("http.request.method")
     if isinstance(http_method, str) and http_method:
         event = ConnectorEvent(name=name, http_method=http_method)

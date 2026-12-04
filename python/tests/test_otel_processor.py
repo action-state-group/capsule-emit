@@ -6,7 +6,7 @@ leaks one attribute goes red"), Signal 1 read off a
 span (the taxonomy reference implementation this package adds), the
 ``org.agentactioncapsule.otel`` block builder, outcome-context tagging (unit
 level, hand-built facts), the ``process_span_facts`` pipeline,
-``stamp_reverse_join``, and -- gated on ``opentelemetry.sdk.trace`` being
+and -- gated on ``opentelemetry.sdk.trace`` being
 installed -- real OpenTelemetry SDK round-trips through
 ``CapsuleOTelSpanExporter``: sealing, observation-skip, the literal
 "zero content bytes" ledger scan (both prompt AND
@@ -38,13 +38,11 @@ from capsule_emit.otel.block import (
     build_outcome_context_block,
 )
 from capsule_emit.otel.processor import (
-    REVERSE_JOIN_ATTRIBUTE,
     CapsuleOTelSpanExporter,
     SpanFacts,
     process_span_facts,
-    stamp_reverse_join,
 )
-from capsule_emit.otel.signal import classify_span_signal_1
+from capsule_emit.otel.signal import GENAI_INFERENCE_OPERATIONS, classify_span_signal_1
 from capsule_emit.verification import verify_capsule
 
 TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -146,6 +144,52 @@ def test_rpc_method_unambiguous_verbs():
 
 def test_rpc_method_ambiguous_name_falls_to_fail_safe():
     assert classify_span_signal_1("r", {"rpc.method": "Frobnicate"}) is Classification.EFFECT
+
+
+def test_genai_chat_span_is_observation():
+    """capsule-emit#516, Steven's option B: the issue's own example."""
+    assert classify_span_signal_1("chat gpt-4o", {"gen_ai.operation.name": "chat"}) is Classification.OBSERVATION
+
+
+@pytest.mark.parametrize("operation", ["chat", "generate_content", "text_completion", "embeddings"])
+def test_each_genai_inference_operation_is_observation(operation):
+    assert classify_span_signal_1(operation, {"gen_ai.operation.name": operation}) is Classification.OBSERVATION
+
+
+def test_inference_operation_set_is_exactly_the_four_model_calls():
+    assert frozenset({"chat", "generate_content", "text_completion", "embeddings"}) == GENAI_INFERENCE_OPERATIONS
+
+
+def test_inference_wins_over_the_http_post_that_carries_it():
+    attrs = {"gen_ai.operation.name": "chat", "http.request.method": "POST"}
+    assert classify_span_signal_1("chat gpt-4o", attrs) is Classification.OBSERVATION
+
+
+def test_execute_tool_span_keeps_the_fail_safe_effect():
+    attrs = {"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "book_flight"}
+    assert classify_span_signal_1("execute_tool book_flight", attrs) is Classification.EFFECT
+
+
+def test_inference_span_that_names_a_tool_keeps_todays_rules():
+    attrs = {"gen_ai.operation.name": "chat", "gen_ai.tool.name": "book_flight"}
+    assert classify_span_signal_1("chat", attrs) is Classification.EFFECT
+
+
+@pytest.mark.parametrize(
+    "operation", ["fetch_response", "retrieval", "invoke_agent", "create_agent", "plan", "create_memory"]
+)
+def test_non_inference_genai_operations_keep_todays_rules(operation):
+    assert classify_span_signal_1(operation, {"gen_ai.operation.name": operation}) is Classification.EFFECT
+
+
+@pytest.mark.parametrize("tool", ["", "  ", 7])
+def test_an_empty_or_non_string_tool_name_does_not_exempt_an_inference_span(tool):
+    attrs = {"gen_ai.operation.name": "chat", "gen_ai.tool.name": tool}
+    assert classify_span_signal_1("chat", attrs) is Classification.OBSERVATION
+
+
+def test_a_non_string_operation_name_is_not_an_inference_span():
+    assert classify_span_signal_1("chat", {"gen_ai.operation.name": ["chat"]}) is Classification.EFFECT
 
 
 def test_no_recognized_attribute_present_is_fail_safe_effect():
@@ -443,26 +487,6 @@ def test_outcome_context_baggage_key_round_trips_through_a_sealed_capsule(tmp_pa
 
 
 # ---------------------------------------------------------------------------
-# processor.stamp_reverse_join
-# ---------------------------------------------------------------------------
-
-
-class _FakeLiveSpan:
-    def __init__(self):
-        self.attributes: dict[str, str] = {}
-
-    def set_attribute(self, key, value):
-        self.attributes[key] = value
-
-
-def test_stamp_reverse_join_sets_the_provisional_attribute_name():
-    span = _FakeLiveSpan()
-    stamp_reverse_join(span, "a" * 64)
-    assert span.attributes[REVERSE_JOIN_ATTRIBUTE] == "a" * 64
-    assert REVERSE_JOIN_ATTRIBUTE == "aac.capsule_id"
-
-
-# ---------------------------------------------------------------------------
 # CapsuleOTelSpanExporter -- real OpenTelemetry SDK round-trip
 # ---------------------------------------------------------------------------
 
@@ -611,3 +635,56 @@ def test_REGRESSION_exporter_fills_outcome_context_from_real_baggage(tmp_path):
     assert len(entries) == 1
     tagged = entries[0]["model_attestation"]["compute_attestation"][OUTCOME_CONTEXT_KEY]
     assert tagged == {"exchange.state": hashlib.sha256(b"MATCHED").hexdigest()}
+
+
+# ---------------------------------------------------------------------------
+# Parity with the Go reference (capsule-emit#519): numbers, flags, digest rows
+# ---------------------------------------------------------------------------
+
+
+def _semconv(attributes):
+    return build_otel_block("s", trace_id=TRACE_ID, span_id=SPAN_ID, attributes=attributes).get("semconv", {})
+
+
+def test_float_attribute_is_carried_as_its_rfc8785_decimal_string():
+    assert _semconv({"gen_ai.request.temperature": 0.7})["gen_ai.request.temperature"] == "0.7"
+    assert _semconv({"gen_ai.request.temperature": 1.0})["gen_ai.request.temperature"] == "1"
+
+
+def test_floats_inside_an_array_attribute_become_decimal_strings():
+    assert _semconv({"gen_ai.request.stop_sequences": [0.5, 2.0]})["gen_ai.request.stop_sequences"] == ["0.5", "2"]
+
+
+@pytest.mark.parametrize(
+    "value", [float("nan"), float("inf"), -float("inf"), 2**53, -(2**53), [1.5, float("nan")], [1, 2**60]]
+)
+def test_a_value_with_no_canonical_form_omits_the_attribute(value):
+    assert "gen_ai.request.temperature" not in _semconv({"gen_ai.request.temperature": value})
+
+
+def test_integers_inside_the_safe_range_stay_integers():
+    semconv = _semconv({"gen_ai.usage.input_tokens": 2**53 - 1, "gen_ai.request.max_tokens": 256})
+    assert semconv["gen_ai.usage.input_tokens"] == 2**53 - 1
+    assert semconv["gen_ai.request.max_tokens"] == 256
+
+
+def test_a_span_with_a_float_attribute_still_seals(tmp_path):
+    facts = _facts(attributes={"http.request.method": "POST", "gen_ai.request.temperature": 0.7})
+    result = process_span_facts(facts, operator="acme", developer="agent@v1", ledger=str(tmp_path / "l"))
+    assert result is not None
+    semconv = result.capsule["model_attestation"]["compute_attestation"][OTEL_BLOCK_KEY]["semconv"]
+    assert semconv["gen_ai.request.temperature"] == "0.7"
+
+
+def test_zero_trace_flags_are_carried_as_absent():
+    assert "trace_flags" not in build_otel_block("s", trace_id=TRACE_ID, span_id=SPAN_ID, trace_flags="00")
+    assert build_otel_block("s", trace_id=TRACE_ID, span_id=SPAN_ID, trace_flags="01")["trace_flags"] == "01"
+
+
+def test_digest_only_rows_digest_strings_and_omit_other_values():
+    digest_rows = [k for k, tier in SEMCONV_ATTRS.items() if tier is Tier.DIGEST_ONLY]
+    assert "gen_ai.response.id" in digest_rows
+    semconv = _semconv({"gen_ai.response.id": "resp_123"})
+    assert semconv["gen_ai.response.id"] == hashlib.sha256(b"resp_123").hexdigest()
+    for value in (123, 1.5, True, ["resp_123"]):
+        assert "gen_ai.response.id" not in _semconv({"gen_ai.response.id": value})

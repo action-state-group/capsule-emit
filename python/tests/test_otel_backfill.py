@@ -302,3 +302,37 @@ def test_null_resource_is_accepted(tmp_path):
     path = tmp_path / "t.json"
     path.write_text(json.dumps(doc))
     assert len(_seal(path, tmp_path / "l.jsonl").sealed) == 1
+
+
+def test_fixture_with_one_chat_span_and_one_tool_span_seals_exactly_the_tool_span(tmp_path):
+    """capsule-emit#516 acceptance 3: the chat span is an observation."""
+    from pathlib import Path
+
+    fixture = Path(__file__).parent / "fixtures" / "otel" / "chat_and_tool.json"
+    ledger = tmp_path / "l.jsonl"
+    report = _seal(fixture, ledger)
+    assert len(report.sealed) == 1
+    assert report.skipped_observation == 1
+    entries = list(read_ledger(ledger))
+    assert len(entries) == 1
+    semconv = entries[0]["model_attestation"]["compute_attestation"][OTEL_BLOCK_KEY]["semconv"]
+    assert semconv["gen_ai.operation.name"] == "execute_tool"
+
+
+def test_float_attribute_span_seals_with_a_decimal_string(tmp_path):
+    span = _effect()
+    span["attributes"].append({"key": "gen_ai.request.temperature", "value": {"doubleValue": 0.7}})
+    ledger = tmp_path / "l.jsonl"
+    report = _seal(_write(tmp_path, span), ledger)
+    assert report.failed == 0 and len(report.sealed) == 1
+    semconv = list(read_ledger(ledger))[0]["model_attestation"]["compute_attestation"][OTEL_BLOCK_KEY]["semconv"]
+    assert semconv["gen_ai.request.temperature"] == "0.7"
+
+
+@pytest.mark.parametrize("flags, expected", [(0, None), (1, "01"), (256, None), (257, "01")])
+def test_explicit_zero_flags_are_carried_as_absent(tmp_path, flags, expected):
+    span = dict(_effect(), flags=flags)
+    ledger = tmp_path / "l.jsonl"
+    _seal(_write(tmp_path, span), ledger)
+    block = list(read_ledger(ledger))[0]["model_attestation"]["compute_attestation"][OTEL_BLOCK_KEY]
+    assert block.get("trace_flags") == expected

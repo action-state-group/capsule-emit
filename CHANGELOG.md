@@ -6,6 +6,21 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Changed (python): GenAI model-inference spans are no longer sealed as effects
+
+`CapsuleOTelSpanExporter` and `seal_otlp_file` classify a span whose `gen_ai.operation.name` is `chat`, `generate_content`, `text_completion` or `embeddings` as an observation and seal nothing for it, even when the span also carries `http.request.method: POST`. Before, such a span sealed an effect record by the fail-safe default, so a model call read as an action done. A span with a non-empty `gen_ai.tool.name` (an `execute_tool` span), the other GenAI operations and a span with no deciding attribute seal as before. Steven's ruling, option B. A float attribute in the `org.agentactioncapsule.otel` block is now carried as its RFC 8785 decimal string, so a span with `gen_ai.request.temperature` seals instead of failing; NaN, infinities and integers outside ±(2^53−1) omit the attribute. `trace_flags` of `00` is omitted, and a `digest_only` row with a non-string value is omitted rather than digested as text. These match the Go Collector component, which is now the reference; the Python exporter and `seal_otlp_file` are its ports.
+([#516](https://github.com/action-state-group/capsule-emit/issues/516), [#519](https://github.com/action-state-group/capsule-emit/issues/519))
+
+### Added (python): span references in the telemetry-binding profile's field names; `stamp_reverse_join` deprecated
+
+`capsule_emit.otel.stamp_capsule_reference(span, capsule_id, action_verb=..., decision=...)` sets `receipt.digest`, `action.verb` and `decision` on a live span, as the AAC telemetry-binding profile names them. `action_verb` is required; `decision` is set only when given, and nothing is set when no capsule was sealed. A reference without `decision` is partial: the profile lists it as MUST, so such a span does not conform. `stamp_reverse_join` and its `aac.capsule_id` attribute are deprecated (`DeprecationWarning`) and are removed one minor release after this one.
+([#517](https://github.com/action-state-group/capsule-emit/issues/517))
+
+### Added (python): `seal(..., trace_context="current")` carries the active span's trace context
+
+The capsule gets the active OpenTelemetry span's `org.agentactioncapsule.otel` block, the same digest-only block `CapsuleOTelSpanExporter` builds for that span. With no active span or without `opentelemetry` installed it seals without the block and raises nothing. Once the seal succeeds, the exporter in the same process does not seal that span again. In the slot form the block goes on the composition only.
+([#518](https://github.com/action-state-group/capsule-emit/issues/518))
+
 ### Fixed (python): the MCP and Goose tests pass on mcp 1.x and 2.x and run in CI
 
 The FastMCP tests imported `mcp.server.fastmcp`, which mcp 2.x renamed to `mcp.server.mcpserver`, so 10 of them failed on a fresh `capsule-emit[mcp]` install; they now import either, as the server already did. On mcp 2.x, `MCPCapsuleEmitter` dropped the client's name and version from a tool's `Context`, because 2.x names the field `client_info`; it now reads either. The `mcp` extra is now `mcp>=1.0,<3`, the range the tests run on. The Goose `CAPSULE_ANCHOR=true` test now names an anchor endpoint, which core needs before it anchors (the server passes `anchor=True`; core's own `CAPSULE_ANCHOR` switch takes only `legacy-on`). The extras CI job (main, nightly, dispatch) gains `mcp`, `mcp-1` and `adk` entries, so these tests no longer skip there. `examples/goose-capsule/demo.py --help` prints usage and exits; before, it ran the demo, which anchors live by default. `docs/adapters/goose.md` and `docs/adapters/openai-agents.md` no longer pin mcp below 2.
