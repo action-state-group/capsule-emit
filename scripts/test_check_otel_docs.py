@@ -149,11 +149,18 @@ class CheckOtelDocsTest(unittest.TestCase):
 
     def test_block_at_end_without_link_fails(self) -> None:
         problems = self.run_check("```python\nfrom capsule_emit import seal\n```\n")
-        self.assertIn("no source link", problems[0])
+        self.assertIn("'(end of page)'", problems[0])
 
     def test_unclosed_block_fails(self) -> None:
+        # An unclosed fence runs to the end of the page, the link inside it.
         problems = self.run_check(f"```python\nfrom capsule_emit import seal\n{self.link(1, 1)}\n")
-        self.assertIn("no source link", problems[0])
+        self.assertIn("'(end of page)'", problems[0])
+
+    def test_tab_indented_closing_fence_does_not_close(self) -> None:
+        # CommonMark reads a tab as four columns: this does not close the
+        # fence, so the link renders inside the block.
+        problems = self.run_check(f"```python\nfrom capsule_emit import seal\n\t```\n{self.link(1, 1)}\n")
+        self.assertIn("'(end of page)'", problems[0])
 
     def test_branch_link_fails(self) -> None:
         page = (
@@ -209,7 +216,7 @@ class CheckOtelDocsTest(unittest.TestCase):
             with self.subTest(bad=bad):
                 problems = self.run_check(good + bad)
                 self.assertTrue(problems, bad)
-                self.assertIn("a code fence inside a list, a quote or indented", problems[0])
+                self.assertRegex(problems[0], "a code fence inside a list or a quote|an indented code fence")
 
     def test_source_line_must_be_exactly_a_link(self) -> None:
         url = self.link(1, 1)[len("From [`otel/quickstart.py`](") : -2]
@@ -218,6 +225,7 @@ class CheckOtelDocsTest(unittest.TestCase):
             f"From [x]({url}junk).",
             f"From [x]({url}) and more.",
             f"See [x]({url}).",
+            f"From [x\\]({url}).",
         ):
             with self.subTest(bad=bad):
                 problems = self.run_check(f"```python\nfrom capsule_emit import seal\n```\n{bad}\n")

@@ -573,6 +573,7 @@ otel_docs() {
   local py
   py=$(venv otel-docs 3.12)
   cd "$repo"
+  "$py/bin/python" -m pip install -q "markdown-it-py==3.0.0"
   "$py/bin/python" -m unittest discover -s scripts -p "test_check_otel_docs.py" -v
   "$py/bin/python" scripts/check_otel_docs.py
 }

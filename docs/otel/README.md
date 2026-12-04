@@ -32,7 +32,7 @@ its records prove and what they do not; this page follows them.
 |---|---|---|
 | Span and capsule | A capsule carries SHA-256 digests of the trace id, span id and parent span id (the `org.agentactioncapsule.otel` block, [otel-correlation.md](../extensions/otel-correlation.md)). A span may carry a reference to its capsule. Neither copies the other's content. | Telemetry is sampled, redacted and controlled by its operator; a capsule must not depend on it. A copy in either direction would let one system contradict the other. A reference lets each be found from the other. |
 | Where sealing runs | As close to the action as possible. Each step away from it (the SDK exporter, the Collector, an export file) narrows what the record can show, as each option below says. | Only the code at the action sees the real inputs and the outcome before anything samples, redacts or reorders them. |
-| Content | An allow-list decides which span attributes enter a record. Prompts, completions, tool arguments and results, baggage and end-user ids never enter the correlation block. Payloads are committed by digest. The one exception is opt-in: option 1's exporter can add the digests of baggage values whose keys you list (`ext.otel.outcome_context`, empty by default). | OpenTelemetry keeps content capture off by default. A record that copied content would be a second, signed copy of personal data. A digest lets a holder show the content later without publishing it. |
+| Content | An allow-list decides which span attributes enter a record. Prompts, completions, tool arguments and results, baggage and end-user ids never enter the correlation block. Payloads are committed by digest. One opt-in sits beside the block: option 1's exporter can add `ext.otel.outcome_context`, with the baggage keys you list, by name, and the SHA-256 digest of each value (no keys are listed by default). | OpenTelemetry keeps content capture off by default. A record that copied content would be a second, signed copy of personal data. A digest lets a holder show the content later without publishing it. |
 | Telemetry and evidence | A record sealed from telemetry says how it was made (`runtime: "otel"` from option 1's exporter, a `backfilled` provenance mode from option 2, `provenance: "collector"` from option 4), and is never presented as equal to one sealed at the action. | A reader must be able to tell an observation of a span from a record made where the action ran. |
 | What and how | Capsules record what was done. An Outcome Pack judges it, and its verdicts are separate records that cite the capsules. | The record of an action must not change when the rules that judge it change. A new rule version judges the same records again. |
 
@@ -418,8 +418,10 @@ capsule-emit's service ([agentgateway.md](../adapters/agentgateway.md)). It
 seals a `planned` record when the gateway shows it the call and an outcome
 record when the response returns, chained to the plan when the service can
 pair the two unambiguously (otherwise the outcome is recorded unchained).
-Both carry the trace context the agent propagated in its `traceparent`
-header. Afterwards, a join reads the records and your OTLP trace export as it
+The planned record carries the trace context the agent propagated in its
+`traceparent` header; the outcome carries the response's own trace context,
+or the plan's when the pairing is unambiguous, and an unchained outcome
+without its own carries none. Afterwards, a join reads the records and your OTLP trace export as it
 is (no backfill needed), and counts the model calls in the same trace that
 started earlier:
 
@@ -442,13 +444,15 @@ calls (`CheckRequest`, then `CheckResponse`) on the service's own class.
 Each join row is `matched` (one earlier model call), `unresolved` (more than
 one), `unmatched` (none) or `no trace`. "Earlier" means started before the
 start of the span the planned record names, or the planned record's own time
-when that span is not in the export. An outcome with no planned record is
-its own row and is compared from the response side, which is later than the
-call, so it can count a model call made while the tool ran.
+when that span is not in the export. An outcome with no planned record in
+the ledger is its own row. When its trace context is the response's own, it
+is compared from the response side, which is later than the call, so it can
+count a model call made while the tool ran; the row's `basis` says which
+(`response_span` or `response_record_time`).
 
 - **What the records show:** the call was planned, and, when the pairing was
-  unambiguous, the outcome record is chained to the plan; both carry the
-  propagated trace, by digest. A `matched` join row shows only that the
+  unambiguous, the outcome record is chained to the plan; a record that
+  carries trace context names the trace, by digest. A `matched` join row shows only that the
   export holds exactly one model call earlier in the same trace.
 - **What they do not show:** that the model call caused the tool call (a
   trace can hold several of each); that the trace context is genuine (the

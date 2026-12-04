@@ -23,10 +23,14 @@ after fetching the commit) and fails when:
   a higher level) quotes another option's quickstart, or an option quotes
   none of its own.
 
+The page is read as CommonMark renders it (markdown-it-py), so what counts as
+a block, where it ends and which link follows it are the renderer's answers.
+
     python scripts/check_otel_docs.py [PAGE] [--source REPO=DIR ...]
 
 ``--source`` reads REPO from a local git repository instead of fetching it
-from GitHub; the commit must be in that repository.
+from GitHub; the commit must be in that repository. Needs markdown-it-py
+(``pip install markdown-it-py==3.0.0``).
 """
 
 from __future__ import annotations
@@ -39,18 +43,17 @@ import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
+from markdown_it import MarkdownIt
+from markdown_it.token import Token
+
 ORG_URL = "https://github.com/action-state-group/"
 PINNED_REPO = "capsule-examples"
 DEFAULT_PAGE = Path(__file__).resolve().parent.parent / "docs" / "otel" / "README.md"
 
-#: The one fence form the page uses: at the start of the line.
-FENCE = re.compile(r"^(?P<fence>`{3,}|~{3,})")
-#: A fence anywhere else: after indentation, block-quote markers or a list marker.
-OTHER_FENCE = re.compile(r"^(?:[ \t]|>|[-*+][ \t]|\d+[.)][ \t])+[ \t>]*(?:`{3,}|~{3,})")
-HEADING = re.compile(r"^(?P<level>#{1,6})[ \t]")
-SOURCE_LINE = re.compile(
-    r"^From \[[^\]\n]+\]\(https://github\.com/action-state-group/(?P<repo>[A-Za-z0-9_.-]+)/blob/"
-    r"(?P<sha>[0-9a-f]{40})/(?P<path>[^\s()#]+)#L(?P<start>\d+)-L(?P<end>\d+)\)\.$"
+#: The link after a block: the whole href of the paragraph's one link.
+SOURCE_URL = re.compile(
+    r"https://github\.com/action-state-group/(?P<repo>[A-Za-z0-9_.-]+)/blob/"
+    r"(?P<sha>[0-9a-f]{40})/(?P<path>[^\s()#]+)#L(?P<start>\d+)-L(?P<end>\d+)"
 )
 REPO_REF = re.compile(
     r"https://github\.com/action-state-group/"
@@ -72,7 +75,8 @@ OPTION_SECTIONS = {
 class Block(NamedTuple):
     line: int  # 1-based line of the opening fence
     lines: list[str]
-    source: str | None  # the first non-blank line after the block
+    source: str | None  # the href of the source link after the block, if there is one
+    source_text: str  # what follows the block, for messages
     option: str | None  # the option heading the block sits under, if any
 
 
@@ -81,62 +85,60 @@ class Page(NamedTuple):
     problems: list[str]
 
 
+def _source_link(tokens: list[Token], i: int) -> tuple[str | None, str]:
+    """The href of the paragraph at *tokens[i]* when it is exactly
+    ``From [label](href).``, else None; and the paragraph's text."""
+    if i + 2 >= len(tokens) or tokens[i].type != "paragraph_open" or tokens[i].level != 0:
+        return None, tokens[i].content if i < len(tokens) else "(end of page)"
+    inline = tokens[i + 1]
+    children = inline.children or []
+    text = inline.content
+    if (
+        len(children) >= 4
+        and children[0].type == "text"
+        and children[0].content == "From "
+        and children[1].type == "link_open"
+        and children[-2].type == "link_close"
+        and children[-1].type == "text"
+        and children[-1].content == "."
+        and sum(1 for c in children if c.type == "link_open") == 1
+    ):
+        return str(children[1].attrs.get("href", "")), text
+    return None, text
+
+
 def parse_page(text: str, options: dict[str, str]) -> Page:
-    """The page's fenced code blocks, and every line that would render as
-    code in a form this check does not read."""
-    lines = text.split("\n")
+    """The page's fenced code blocks, read as CommonMark renders them, and
+    every code block in a form this check does not read: an indented code
+    block, or a fence inside a list item or a block quote."""
+    tokens = MarkdownIt("commonmark").enable("table").parse(text)
     blocks: list[Block] = []
     problems: list[str] = []
     option: str | None = None
     option_level = 0
-    previous_blank = True
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        heading = HEADING.match(line)
-        if heading:
-            level = len(heading.group("level"))
+    for i, token in enumerate(tokens):
+        line = (token.map[0] + 1) if token.map else 0
+        if token.type == "heading_open":
+            level = int(token.tag[1])
             if option is not None and level <= option_level:
                 option = None
-            match = next((h for h in options if line.startswith(h)), None)
+            title = "#" * level + " " + tokens[i + 1].content
+            match = next((h for h in options if title.startswith(h)), None)
             if match is not None:
                 option, option_level = match, level
-        if OTHER_FENCE.match(line):
-            problems.append(
-                f"line {i + 1}: a code fence inside a list, a quote or indented; start it at the line start"
-            )
-        elif previous_blank and line.strip() and (line.startswith("    ") or line.startswith("\t")):
-            problems.append(f"line {i + 1}: an indented code block; use a fenced block with a source link")
-        opening = FENCE.match(line)
-        if not opening:
-            previous_blank = not line.strip()
-            i += 1
-            continue
-        fence = opening.group("fence")
-        start = i
-        i += 1
-        content: list[str] = []
-        closed = False
-        while i < len(lines):
-            # A closing fence, as CommonMark reads one: up to three spaces of
-            # indentation, then only fence characters, at least as many.
-            bare = lines[i].strip(" \t")
-            indent = len(lines[i]) - len(lines[i].lstrip(" "))
-            if indent <= 3 and bare and bare == fence[0] * len(bare) and len(bare) >= len(fence):
-                closed = True
-                i += 1
-                break
-            content.append(lines[i])
-            i += 1
-        if not closed:
-            blocks.append(Block(start + 1, content, None, option))
-            break
-        j = i
-        while j < len(lines) and not lines[j].strip():
-            j += 1
-        source = lines[j] if j < len(lines) else None
-        blocks.append(Block(start + 1, content, source, option))
-        previous_blank = False
+        elif token.type == "code_block":
+            problems.append(f"line {line}: an indented code block; use a fenced block with a source link")
+        elif token.type == "fence" and token.level != 0:
+            problems.append(f"line {line}: a code fence inside a list or a quote; start it at the line start")
+        elif token.type == "fence":
+            if token.map is None or not text.split("\n")[token.map[0]].startswith(token.markup):
+                problems.append(f"line {line}: an indented code fence; start it at the line start")
+                continue
+            href, after = _source_link(tokens, i + 1)
+            lines = token.content.split("\n")
+            if lines and lines[-1] == "":
+                lines.pop()
+            blocks.append(Block(line, lines, href, after, option))
     return Page(blocks, problems)
 
 
@@ -210,14 +212,11 @@ def check_page(text: str, sources: Sources, options: dict[str, str] | None = Non
     quoted: set[str] = set()
     for block in page.blocks:
         where = f"code block at line {block.line}"
-        if block.source is None:
-            problems.append(f"{where}: no source link after the block (or the block is not closed)")
-            continue
-        found = SOURCE_LINE.match(block.source)
+        found = SOURCE_URL.fullmatch(block.source or "")
         if not found:
             problems.append(
-                f"{where}: the first line after the block is not 'From [...](<pinned line range>).': "
-                f"{block.source.strip()!r}"
+                f"{where}: the paragraph after the block is not 'From [...](<pinned line range>).': "
+                f"{block.source_text.strip()!r}"
             )
             continue
         repo, sha, path = found.group("repo"), found.group("sha"), found.group("path")
