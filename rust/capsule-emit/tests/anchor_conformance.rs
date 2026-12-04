@@ -13,18 +13,24 @@
 //! as a real HTTP server via `uvicorn`, so this exercises the actual wire
 //! protocol, not an in-process test client.
 //!
-//! `#[ignore]`d and gated on env vars:
+//! The end-to-end test is `#[ignore]`d and gated on env vars:
 //!
 //!   AAC_PYTHON=python3 \
 //!   AAC_VERIFY_ANCHOR_RECEIPT_SCRIPT=$PWD/tests/scripts/verify_anchor_receipt.py \
 //!   CAPSULE_ANCHOR_DIR=/path/to/capsule-anchor/packages \
 //!     cargo test --test anchor_conformance -- --ignored --nocapture --test-threads=1
+//!
+//! The harness's own test (a server that never becomes ready is killed and
+//! reaped) needs none of that and runs on Unix in a plain `cargo test`.
 
 use capsule_emit::anchor::AnchorClient;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+
+/// How long `AnchorServer::start` waits for capsule-anchor to answer.
+const READY_TIMEOUT: Duration = Duration::from_secs(20);
 
 struct Env {
     python: String,
@@ -74,18 +80,35 @@ impl AnchorServer {
             .expect("spawn capsule-anchor uvicorn server");
 
         let client = AnchorClient::new(base_url.clone());
-        let deadline = Instant::now() + Duration::from_secs(20);
+        Self::adopt(child, base_url, READY_TIMEOUT, |_| {
+            client.authority_pubkey().is_ok()
+        })
+    }
+
+    /// Takes ownership of `child` before the first readiness probe, so that a
+    /// readiness timeout panics with the child already inside `Self` and the
+    /// unwind runs `Drop`, which kills and reaps it. `ready` is called until
+    /// it returns true or `timeout` has passed.
+    fn adopt(
+        child: Child,
+        base_url: String,
+        timeout: Duration,
+        mut ready: impl FnMut(&mut Self) -> bool,
+    ) -> Self {
+        let mut server = Self { child, base_url };
+        let deadline = Instant::now() + timeout;
         loop {
-            if client.authority_pubkey().is_ok() {
-                break;
+            if ready(&mut server) {
+                return server;
             }
             if Instant::now() > deadline {
-                panic!("capsule-anchor server did not become ready within 20s");
+                panic!(
+                    "capsule-anchor server did not become ready within {}s",
+                    timeout.as_secs_f64()
+                );
             }
             std::thread::sleep(Duration::from_millis(200));
         }
-
-        Self { child, base_url }
     }
 }
 
@@ -94,6 +117,100 @@ impl Drop for AnchorServer {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// A server that stays up but never becomes ready must not outlive the
+/// readiness timeout (#561): when the timeout panic returns control, the
+/// child has been killed and reaped.
+#[cfg(unix)]
+#[test]
+fn readiness_timeout_kills_and_reaps_the_child() {
+    use std::sync::mpsc;
+
+    // `cat` on a piped stdin stays alive and never answers, like a server that
+    // never becomes ready, and exits once its stdin closes.
+    let mut child = Command::new("cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn cat");
+    let pid = libc::pid_t::try_from(child.id()).expect("pid fits pid_t");
+
+    // A guard thread owns the stdin writer. If the harness under test waits
+    // on the child without killing it, that wait never returns; the guard
+    // closes stdin after a deadline so `cat` exits, and the test fails on it
+    // instead of hanging. Otherwise it closes stdin when told to, after the
+    // checks below, so a leaked child also ends.
+    let stdin = child.stdin.take().expect("cat stdin");
+    let (release, released) = mpsc::channel::<()>();
+    let guard = std::thread::spawn(move || {
+        let forced = released.recv_timeout(Duration::from_secs(30)).is_err();
+        drop(stdin);
+        forced
+    });
+
+    let timeout = Duration::from_millis(600);
+    let mut running_at_last_probe = false;
+    let started = Instant::now();
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        AnchorServer::adopt(child, "http://unused".into(), timeout, |server| {
+            running_at_last_probe = matches!(server.child.try_wait(), Ok(None));
+            false
+        })
+    }));
+    let elapsed = started.elapsed();
+
+    // waitpid(WNOHANG) on our own child returns -1 with ECHILD only once the
+    // child has been reaped; while it still runs or is still dying from a
+    // kill nobody waited on, it returns 0, and as an un-waited zombie its pid
+    // (this call then reaps it). Read it before any cleanup.
+    let mut status = 0;
+    // SAFETY: plain syscall on a pid this test spawned; `status` is a valid out pointer.
+    let waited = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+    let wait_errno = std::io::Error::last_os_error().raw_os_error();
+
+    // Clean up a leaked child before asserting: close its stdin, then reap it.
+    let _ = release.send(());
+    let guard_forced = guard.join().expect("stdin guard thread");
+    if waited == 0 {
+        loop {
+            // SAFETY: as above; `cat` exits on EOF, so this returns.
+            let r = unsafe { libc::waitpid(pid, &mut status, 0) };
+            if r != -1 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+                break;
+            }
+        }
+    }
+
+    assert!(
+        !guard_forced,
+        "the harness waited on a child it never killed; stdin was closed to end it"
+    );
+    let payload = outcome
+        .err()
+        .expect("adopt must panic on the readiness timeout");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .unwrap_or_default();
+    assert!(
+        message.contains("did not become ready"),
+        "unexpected panic: {message:?}"
+    );
+    assert!(
+        elapsed >= timeout,
+        "panicked after {elapsed:?}, before the timeout"
+    );
+    assert!(
+        running_at_last_probe,
+        "the child exited before the readiness timeout fired"
+    );
+    assert!(
+        waited == -1 && wait_errno == Some(libc::ECHILD),
+        "child not reaped when the readiness timeout returned control: waitpid returned \
+         {waited} (0: running or dying, its pid: an un-waited zombie)"
+    );
 }
 
 fn run_receipt_verifier(

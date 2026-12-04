@@ -149,6 +149,7 @@ dependencies = [
  "coset",
  "ed25519-dalek",
  "hex",
+ "libc",
  "pkcs8",
  "rand_core",
  "rusqlite",
