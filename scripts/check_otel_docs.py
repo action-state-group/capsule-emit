@@ -119,7 +119,7 @@ def parse_page(text: str, options: dict[str, str]) -> Page:
     option_level = 0
     for i, token in enumerate(tokens):
         line = (token.map[0] + 1) if token.map else 0
-        if token.type == "html_block":
+        if token.type == "html_block" or any(c.type == "html_inline" for c in token.children or []):
             problems.append(
                 f"line {line}: raw HTML; the page is Markdown only, so every code block is checked"
             )

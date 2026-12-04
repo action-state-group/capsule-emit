@@ -444,8 +444,9 @@ calls (`CheckRequest`, then `CheckResponse`) on the service's own class.
 
 Each join row is `matched` (one earlier model call), `unresolved` (more than
 one), `unmatched` (none) or `no trace` (the record carries no trace context,
-or its trace is not in the export). Each row's `basis` names the point
-"earlier" was measured from, a span's start or a record's time; for an
+or its trace is not in the export). A row that was compared has a `basis`
+naming the point "earlier" was measured from, a span's start or a record's
+time; for an
 outcome with no planned record it can be a point after the call, so a model
 call made while the tool ran can count.
 
