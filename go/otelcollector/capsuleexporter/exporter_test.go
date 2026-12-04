@@ -218,15 +218,31 @@ func TestExporterStalledSinkNeverBlocksThePipeline(t *testing.T) {
 	assert.Equal(t, int64(3), exp.Counts().Sealed)
 }
 
-// stalledLog stands for a log destination that never accepts a write.
-type stalledLog struct{ release chan struct{} }
+// stalledLog stands for a log destination that never accepts a write; entered
+// reports each write that has started.
+type stalledLog struct {
+	release chan struct{}
+	entered chan struct{}
+}
 
-func (l stalledLog) Write(p []byte) (int, error) { <-l.release; return len(p), nil }
+func (l stalledLog) Write(p []byte) (int, error) {
+	l.entered <- struct{}{}
+	<-l.release
+	return len(p), nil
+}
 
-func TestExporterStalledLogNeverBlocksThePipeline(t *testing.T) {
+func stalledLogger() (*zap.Logger, stalledLog) {
+	logs := stalledLog{release: make(chan struct{}), entered: make(chan struct{}, 100)}
+	core := zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(logs), zap.DebugLevel)
+	return zap.New(core), logs
+}
+
+// With the log stalled, intake never waits, a failed write is still
+// counted, and the writer still finishes and closes the output: it never
+// logs, so its completion cannot hang on the log.
+func TestExporterStalledLogNeverBlocksThePipelineOrTheWriter(t *testing.T) {
 	cfg, _ := testConfig(t)
-	logs := stalledLog{release: make(chan struct{})}
-	logger := zap.New(zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(logs), zap.DebugLevel))
+	logger, logs := stalledLogger()
 	exp := newExporter(cfg, logger)
 	exp.entries = 1
 	writer := &blockingWriter{release: make(chan struct{}), writes: make(chan struct{}, 100)}
@@ -236,6 +252,31 @@ func TestExporterStalledLogNeverBlocksThePipeline(t *testing.T) {
 	consumeWithin(t, exp, fixtureTraces(t))
 	assert.Positive(t, exp.Counts().Dropped)
 
+	// Shutdown with no deadline, as on SIGTERM: the writer drains, closes the
+	// output and finishes without logging; shutdown's own totals line is the
+	// first log write.
+	stopped := make(chan error, 1)
+	go func() { stopped <- exp.shutdown(context.Background()) }()
+	close(writer.release)
+	select {
+	case <-logs.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the writer did not finish")
+	}
+	assert.True(t, writer.closed.Load())
+	close(logs.release)
+	require.NoError(t, <-stopped)
+}
+
+func TestExporterShutdownReturnsAtDeadlineWhileWriteStalls(t *testing.T) {
+	cfg, _ := testConfig(t)
+	logger, logs := stalledLogger()
+	exp := newExporter(cfg, logger)
+	writer := &blockingWriter{release: make(chan struct{}), writes: make(chan struct{}, 100)}
+	withSink(exp, writer)
+	require.NoError(t, exp.start(context.Background(), componenttest.NewNopHost()))
+	consumeWithin(t, exp, fixtureTraces(t))
+	<-writer.writes
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	stopped := make(chan error, 1)
@@ -246,9 +287,10 @@ func TestExporterStalledLogNeverBlocksThePipeline(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("shutdown waited past its deadline")
 	}
+	assert.Empty(t, logs.entered, "shutdown logs nothing at its deadline")
 	close(writer.release)
-	close(logs.release)
 	<-exp.done
+	close(logs.release)
 }
 
 type closeFailingWriter struct{}

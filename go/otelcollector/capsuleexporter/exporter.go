@@ -51,9 +51,11 @@ type capsuleExporter struct {
 	queue   chan []byte
 	closed  bool
 	queued  atomic.Int64 // bytes in the queue
-	// done is closed when the writer has closed the output; closeErr, set
-	// before, is the close's result.
+	// done is closed when the writer has closed the output. writeErr and
+	// closeErr, set before, are its first write error and the close's result.
+	// The writer never logs: only shutdown does, after done.
 	done     chan struct{}
+	writeErr error
 	closeErr error
 
 	counts counters
@@ -130,8 +132,9 @@ func openOutput(path string) (*os.File, error) {
 }
 
 // shutdown stops intake and waits, until ctx ends, for the writer to write
-// what is queued, close the output and log the totals. If ctx ends first it
-// returns at once; the writer finishes on its own.
+// what is queued and close the output, then logs the totals and returns the
+// close error. If ctx ends first it returns at once without logging; the
+// writer finishes on its own.
 func (e *capsuleExporter) shutdown(ctx context.Context) error {
 	e.queueMu.Lock()
 	started := e.queue != nil && !e.closed
@@ -145,10 +148,18 @@ func (e *capsuleExporter) shutdown(ctx context.Context) error {
 	}
 	select {
 	case <-e.done:
-		return e.closeErr
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	if e.writeErr != nil {
+		e.logger.Error("capsule output write failed; no record was written after it", zap.Error(e.writeErr))
+	}
+	c := e.Counts()
+	e.logger.Info("capsule exporter totals",
+		zap.Int64("sealed", c.Sealed), zap.Int64("observed", c.Observed),
+		zap.Int64("invalid", c.Invalid), zap.Int64("failed", c.Failed),
+		zap.Int64("dropped", c.Dropped))
+	return e.closeErr
 }
 
 // consumeTraces classifies each span and seals each effect, then queues the
@@ -173,7 +184,7 @@ func (e *capsuleExporter) consumeTraces(_ context.Context, traces ptrace.Traces)
 }
 
 // handle runs on the request path: it only computes, counts and admits, and
-// never logs or waits. Problems surface in the totals the writer logs.
+// never logs or waits. Problems surface in the totals shutdown logs.
 func (e *capsuleExporter) handle(facts SpanFacts) {
 	if Classify(facts.Attributes) != Effect {
 		e.counts.observed.Add(1)
@@ -235,8 +246,8 @@ func (e *capsuleExporter) run(sink io.WriteCloser) {
 		}
 		if _, err := sink.Write(line); err != nil {
 			broken = true
+			e.writeErr = err
 			e.counts.failed.Add(1)
-			e.logger.Error("capsule output write failed; no further records are written", zap.Error(err))
 			continue
 		}
 		e.counts.sealed.Add(1)
@@ -244,11 +255,6 @@ func (e *capsuleExporter) run(sink io.WriteCloser) {
 	if err := sink.Close(); err != nil {
 		e.closeErr = fmt.Errorf("close output_path: %w", err)
 	}
-	c := e.Counts()
-	e.logger.Info("capsule exporter totals",
-		zap.Int64("sealed", c.Sealed), zap.Int64("observed", c.Observed),
-		zap.Int64("invalid", c.Invalid), zap.Int64("failed", c.Failed),
-		zap.Int64("dropped", c.Dropped))
 }
 
 // FactsFromSpan reads the facts the block and classifier need from one span
