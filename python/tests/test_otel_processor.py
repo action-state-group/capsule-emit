@@ -656,7 +656,8 @@ def test_floats_inside_an_array_attribute_become_decimal_strings():
 
 
 @pytest.mark.parametrize(
-    "value", [float("nan"), float("inf"), -float("inf"), 2**53, -(2**53), [1.5, float("nan")], [1, 2**60]]
+    "value",
+    [float("nan"), float("inf"), -float("inf"), 2**53, -(2**53), [1.5, float("nan")], [1, 2**60], [[2**53]]],
 )
 def test_a_value_with_no_canonical_form_omits_the_attribute(value):
     assert "gen_ai.request.temperature" not in _semconv({"gen_ai.request.temperature": value})

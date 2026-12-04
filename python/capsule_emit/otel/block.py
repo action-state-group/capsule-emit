@@ -114,6 +114,12 @@ def _validated_id(value: str, pattern: re.Pattern[str], field: str) -> str:
 _MAX_SAFE_INTEGER = 2**53 - 1
 
 
+def _has_unsafe_integer(value: object) -> bool:
+    if isinstance(value, (list, tuple)):  # nested too: an OTLP array may hold arrays
+        return any(_has_unsafe_integer(item) for item in value)
+    return isinstance(value, int) and not isinstance(value, bool) and abs(value) > _MAX_SAFE_INTEGER
+
+
 def _clear_value(value: SpanAttributeValue) -> SpanAttributeValue | None:
     """*value* as the block carries it in clear, matching the Go reference
     (``emit.CanonicalizeForDigest``): a float, also inside a sequence, becomes
@@ -122,10 +128,8 @@ def _clear_value(value: SpanAttributeValue) -> SpanAttributeValue | None:
     form (a NaN or infinity, or an integer outside +/-(2^53-1)): the key is
     omitted and the span still seals (Sherlock2's option B, capsule-emit#519
     parity)."""
-    items = value if isinstance(value, (list, tuple)) else (value,)
-    for item in items:
-        if isinstance(item, int) and not isinstance(item, bool) and abs(item) > _MAX_SAFE_INTEGER:
-            return None
+    if _has_unsafe_integer(value):
+        return None
     try:
         return canonicalize_for_digest(value)
     except ValueError:  # FloatInDigestError: NaN or infinity

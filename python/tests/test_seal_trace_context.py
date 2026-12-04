@@ -44,7 +44,9 @@ def test_option_on_an_already_received_capsule_keeps_the_refusal(tmp_path, monke
         seal(carried, trace_context="current")
 
 
-otel_sdk = pytest.importorskip("opentelemetry.sdk.trace")
+@pytest.fixture(autouse=False)
+def otel_sdk():
+    return pytest.importorskip("opentelemetry.sdk.trace")
 
 
 def _provider(*exporters):
@@ -66,7 +68,7 @@ def _tool_span(tracer, parent=None):
     return span
 
 
-def test_block_digests_equal_the_exporters_for_the_same_span(tmp_path, monkeypatch):
+def test_block_digests_equal_the_exporters_for_the_same_span(tmp_path, monkeypatch, otel_sdk):
     from opentelemetry import trace
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
@@ -91,7 +93,7 @@ def test_block_digests_equal_the_exporters_for_the_same_span(tmp_path, monkeypat
     assert sealed_block == exporter_block
 
 
-def test_exporter_skips_a_span_sealed_this_way(tmp_path, monkeypatch):
+def test_exporter_skips_a_span_sealed_this_way(tmp_path, monkeypatch, otel_sdk):
     from opentelemetry import trace
 
     monkeypatch.chdir(tmp_path)
@@ -107,7 +109,7 @@ def test_exporter_skips_a_span_sealed_this_way(tmp_path, monkeypatch):
     assert not exporter_ledger.exists() or list(read_ledger(exporter_ledger)) == []
 
 
-def test_a_failed_seal_leaves_the_span_to_the_exporter(tmp_path, monkeypatch):
+def test_a_failed_seal_leaves_the_span_to_the_exporter(tmp_path, monkeypatch, otel_sdk):
     from opentelemetry import trace
 
     monkeypatch.chdir(tmp_path)
@@ -128,7 +130,7 @@ def test_a_failed_seal_leaves_the_span_to_the_exporter(tmp_path, monkeypatch):
     assert len(list(read_ledger(exporter_ledger))) == 1
 
 
-def test_a_plain_reference_stamp_never_makes_the_exporter_skip_a_tool_span(tmp_path, monkeypatch):
+def test_a_plain_reference_stamp_never_makes_the_exporter_skip_a_tool_span(tmp_path, monkeypatch, otel_sdk):
     from opentelemetry import trace
 
     monkeypatch.chdir(tmp_path)
@@ -145,7 +147,7 @@ def test_a_plain_reference_stamp_never_makes_the_exporter_skip_a_tool_span(tmp_p
     assert len(entries) == 1
 
 
-def test_slot_composition_carries_the_block_on_the_composition_only(tmp_path, monkeypatch):
+def test_slot_composition_carries_the_block_on_the_composition_only(tmp_path, monkeypatch, otel_sdk):
     from opentelemetry import trace
 
     monkeypatch.chdir(tmp_path)
@@ -171,7 +173,7 @@ def test_slot_composition_carries_the_block_on_the_composition_only(tmp_path, mo
     assert all(_block(m) is None for m in minted_members)
 
 
-def test_extra_compute_that_already_holds_the_block_is_refused(tmp_path, monkeypatch):
+def test_extra_compute_that_already_holds_the_block_is_refused(tmp_path, monkeypatch, otel_sdk):
     from opentelemetry import trace
 
     monkeypatch.chdir(tmp_path)
@@ -181,7 +183,7 @@ def test_extra_compute_that_already_holds_the_block_is_refused(tmp_path, monkeyp
             seal({"a": 1}, trace_context="current", extra_compute={OTEL_BLOCK_KEY: {}}, anchor=False)
 
 
-def test_remote_parent_context_gives_an_ids_only_block(tmp_path, monkeypatch):
+def test_remote_parent_context_gives_an_ids_only_block(tmp_path, monkeypatch, otel_sdk):
     from opentelemetry import trace
     from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
 
@@ -196,3 +198,31 @@ def test_remote_parent_context_gives_an_ids_only_block(tmp_path, monkeypatch):
         capsule = seal({"a": 1}, trace_context="current", anchor=False)
     block = _block(capsule)
     assert set(block) == {"trace_id", "span_id", "trace_flags"}
+
+
+def test_two_exporters_on_one_provider_both_skip_a_span_sealed_this_way(tmp_path, monkeypatch, otel_sdk):
+    from opentelemetry import trace
+
+    monkeypatch.chdir(tmp_path)
+    ledgers = [tmp_path / "first.jsonl", tmp_path / "second.jsonl"]
+    provider = _provider(
+        *(CapsuleOTelSpanExporter(operator="acme", developer="agent@v1", ledger=str(ledger)) for ledger in ledgers)
+    )
+    span = _tool_span(provider.get_tracer("t"))
+    with trace.use_span(span, end_on_exit=True):
+        seal({"flight": "UA1"}, trace_context="current", anchor=False)
+    provider.shutdown()
+
+    for ledger in ledgers:
+        assert not ledger.exists() or list(read_ledger(ledger)) == []
+
+
+def test_model_metadata_that_holds_the_block_key_is_refused(tmp_path, monkeypatch, otel_sdk):
+    from opentelemetry import trace
+
+    monkeypatch.chdir(tmp_path)
+    span = _tool_span(_provider().get_tracer("t"))
+    with trace.use_span(span, end_on_exit=True):
+        with pytest.raises(ValueError, match="model"):
+            seal({"a": 1}, trace_context="current", model={OTEL_BLOCK_KEY: "custom"}, anchor=False)
+    assert not (tmp_path / "capsule-ledger").exists() or not list(read_ledger(tmp_path / "capsule-ledger"))

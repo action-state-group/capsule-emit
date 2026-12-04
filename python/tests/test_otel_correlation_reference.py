@@ -103,7 +103,9 @@ def test_no_capsule_sealed_stamps_nothing(capsule_id):
     assert span.attributes == {}
 
 
-@pytest.mark.parametrize("capsule_id", ["AB" * 32, "ab" * 31, "sha256:" + "ab" * 32, "zz" * 32])
+@pytest.mark.parametrize(
+    "capsule_id", ["AB" * 32, "ab" * 31, "sha256:" + "ab" * 32, "zz" * 32, "ab" * 32 + "\n", 12345]
+)
 def test_malformed_capsule_id_is_refused_and_nothing_is_stamped(capsule_id):
     span = _LiveSpan()
     with pytest.raises(ValueError, match="receipt.digest"):
@@ -148,3 +150,12 @@ def test_restamping_the_same_capsule_adds_the_decision():
     stamp_capsule_reference(span, CAPSULE_ID, action_verb="book_flight")
     stamp_capsule_reference(span, CAPSULE_ID, action_verb="book_flight", decision="DENY")
     assert span.attributes == {"receipt.digest": CAPSULE_ID, "action.verb": "book_flight", "decision": "DENY"}
+
+
+@pytest.mark.parametrize("stray", [{"decision": "ALLOW"}, {"action.verb": "cancel_flight"}])
+def test_stray_profile_fields_without_this_receipt_are_refused(stray):
+    span = _LiveSpan()
+    span.attributes.update(stray)
+    with pytest.raises(ValueError, match="one capsule reference"):
+        stamp_capsule_reference(span, CAPSULE_ID, action_verb="book_flight")
+    assert span.attributes == stray

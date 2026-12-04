@@ -163,12 +163,21 @@ a reference, never a copy.
 `span.end()`:
 
 ```python
-from capsule_emit import seal
+from capsule_emit.holds import Action, HoldEngine
 from capsule_emit.otel import stamp_capsule_reference
 
+engine = HoldEngine(cap_minor={"money.transfer": 10_000_000})
 with tracer.start_as_current_span("execute_tool transfer_funds") as span:
-    capsule = seal(order_payload, operator="acme-co", developer="my-agent@v1")
-    stamp_capsule_reference(span, capsule.capsule_id, action_verb="transfer_funds", decision="ALLOW")
+    action = Action(verb="transfer_funds", operator="acme-co", developer="my-agent@v1",
+                    action_class="money.transfer", amount_minor=500_000)
+    verdict = engine.evaluate_and_reserve(action)  # the guard seals its decision capsule
+    if verdict.capsule is not None:
+        stamp_capsule_reference(
+            span,
+            verdict.capsule["capsule_id"],
+            action_verb=action.verb,
+            decision={"allow": "ALLOW", "deny": "DENY"}[verdict.outcome],
+        )
 ```
 
 `action_verb` is required. `decision` is set only when the caller has one, never as an empty
@@ -179,6 +188,11 @@ different capsule on a span that already references one. **A span stamped withou
 carries a partial reference:** it still finds the capsule, but the profile lists `decision` as
 MUST, so the span conforms to the profile only when `decision` is given. Pass it whenever a
 guard decided the action.
+
+The capsule id, verb and decision come from the same guard result; never pass a `decision`
+the guard did not return. A tracer configured with a span attribute limit may drop or truncate
+these attributes like any other, so a missing reference means no capsule was sealed only when
+the deployment's limits leave room for it (the SDK default allows 128 attributes).
 
 The attributes are advisory: a verifier recomputes `capsule_id` from the capsule itself, and a
 span that disagrees with the capsule is a defect in the span, not in the capsule.

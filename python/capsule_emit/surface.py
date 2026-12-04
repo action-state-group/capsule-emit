@@ -324,11 +324,13 @@ def _attach_trace_context(kwargs: dict[str, Any]) -> Any:
     from .otel.processor import active_span_otel_block
 
     extra_compute = dict(kwargs.get("extra_compute") or {})
-    if OTEL_BLOCK_KEY in extra_compute:
-        raise ValueError(
-            f"seal() got trace_context='current' and an extra_compute that already holds {OTEL_BLOCK_KEY!r}; "
-            "pass one or the other"
-        )
+    # core merges model= keys over extra_compute, so both could replace the block.
+    for option in ("extra_compute", "model"):
+        if OTEL_BLOCK_KEY in (kwargs.get(option) or {}):
+            raise ValueError(
+                f"seal() got trace_context='current' and a {option} that already holds {OTEL_BLOCK_KEY!r}; "
+                "pass one or the other"
+            )
     found = active_span_otel_block()
     if found is None:
         return None

@@ -104,7 +104,7 @@ ACTION_VERB_ATTRIBUTE = "action.verb"
 DECISION_ATTRIBUTE = "decision"
 #: The profile's five ``decision`` values.
 PROFILE_DECISIONS = frozenset({"ALLOW", "DENY", "MODIFY", "STEP_UP", "DEFER"})
-_CAPSULE_ID_RE = re.compile(r"^[0-9a-f]{64}$")
+_CAPSULE_ID_RE = re.compile(r"[0-9a-f]{64}")
 
 
 @dataclass(frozen=True)
@@ -281,7 +281,7 @@ def stamp_capsule_reference(
     """
     if not capsule_id:
         return {}
-    if not _CAPSULE_ID_RE.match(capsule_id):
+    if not isinstance(capsule_id, str) or not _CAPSULE_ID_RE.fullmatch(capsule_id):
         raise ValueError(
             f"receipt.digest must be a capsule_id: 64 lowercase hex characters (SHA-256), got {capsule_id!r}"
         )
@@ -290,14 +290,15 @@ def stamp_capsule_reference(
     if decision is not None and decision not in PROFILE_DECISIONS:
         raise ValueError(f"decision must be one of {sorted(PROFILE_DECISIONS)}, got {decision!r}")
     existing = getattr(span, "attributes", None)
-    previous = existing.get(RECEIPT_DIGEST_ATTRIBUTE) if isinstance(existing, Mapping) else None
-    if previous is not None and previous != capsule_id:
-        # A span attribute cannot be removed, so re-stamping another capsule
-        # would leave the first one's action.verb or decision beside the
-        # second's receipt.digest.
-        raise ValueError(
-            f"span already references capsule {previous!r}; a span carries one capsule reference"
-        )
+    if isinstance(existing, Mapping) and existing.get(RECEIPT_DIGEST_ATTRIBUTE) != capsule_id:
+        # A span attribute cannot be removed, so stamping over another
+        # reference (or a stray verb or decision with no receipt) would leave
+        # its fields beside this capsule's receipt.digest.
+        present = [k for k in (RECEIPT_DIGEST_ATTRIBUTE, ACTION_VERB_ATTRIBUTE, DECISION_ATTRIBUTE) if k in existing]
+        if present:
+            raise ValueError(
+                f"span already carries {present} for another reference; a span carries one capsule reference"
+            )
     stamped = {RECEIPT_DIGEST_ATTRIBUTE: capsule_id, ACTION_VERB_ATTRIBUTE: action_verb}
     if decision:
         stamped[DECISION_ATTRIBUTE] = decision
@@ -326,10 +327,10 @@ def stamp_reverse_join(span: Any, capsule_id: str) -> None:
 #: integer ``(trace_id, span_id)``: the SDK hands the exporter a new
 #: ``ReadableSpan`` object at ``end()``, so the live span object itself cannot
 #: be the key. In-process only, since the exporter that reads it runs in the
-#: same ``TracerProvider``. The exporter drops a key once it has seen the
-#: span; a span that never reaches an exporter is evicted oldest-first past
-#: :data:`_SEALED_INLINE_MAX`, which is above the SDK batch processor's
-#: default queue (2048 spans).
+#: same ``TracerProvider``. Keys are kept (several exporters may see one
+#: span) and evicted oldest-first past :data:`_SEALED_INLINE_MAX`, which is
+#: well above the SDK batch processor's default queue (2048 spans); a span
+#: exported after its key was evicted is sealed again by the exporter.
 _SEALED_INLINE: OrderedDict[tuple[int, int], bool] = OrderedDict()
 _SEALED_INLINE_MAX = 16384
 _SEALED_INLINE_LOCK = threading.Lock()
@@ -357,14 +358,14 @@ def _mark_sealed_inline(span: Any) -> None:
             _SEALED_INLINE.popitem(last=False)
 
 
-def _take_sealed_inline(span: Any) -> bool:
-    """Whether *span* was sealed inline; forgets it, since each span is
-    exported once."""
+def _is_sealed_inline(span: Any) -> bool:
+    """Whether *span* was sealed inline. The mark is not consumed: several
+    exporters on one ``TracerProvider`` each receive the same ended span."""
     key = _span_key(span)
     if key is None:
         return False
     with _SEALED_INLINE_LOCK:
-        return _SEALED_INLINE.pop(key, False)
+        return key in _SEALED_INLINE
 
 
 def active_span_otel_block() -> tuple[Any, OTelBlock] | None:
@@ -502,7 +503,7 @@ class CapsuleOTelSpanExporter:
         baggage = dict(get_current_baggage()) or None
 
         for span in spans:
-            if _take_sealed_inline(span):
+            if _is_sealed_inline(span):
                 continue  # seal(..., trace_context="current") already sealed this span
             facts = _facts_from_readable_span(span, baggage=baggage)
             process_span_facts(
