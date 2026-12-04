@@ -25,7 +25,7 @@ walks it through choosing one of these options with you, applying it and
 verifying what it seals.
 
 Every code block below is quoted from a runnable quickstart in
-[action-state-group/capsule-examples](https://github.com/action-state-group/capsule-examples/tree/068fd74f25a5199cac20f4d51169f2f076989141/otel),
+[action-state-group/capsule-examples](https://github.com/action-state-group/capsule-examples/tree/ffa5c94d19cdde26df417cf9cd2efed96c3713f1/otel),
 at the commit each link names. All six quickstarts run one scenario: a claims
 agent decides claim C-1042 from a fictitious claims dataset (approve, payout
 1250.00) and then calls a payments tool. Each quickstart's README says what
@@ -99,7 +99,7 @@ members, each cited by digest. From option N's quickstart:
 ```python
     composition = seal(
         who({"agent": DEVELOPER, "operator": OPERATOR}),
-        can({"authority": "approve and pay claims within the policy coverage limit",
+        can({"authority": "approve and pay within the stated limit",
              "policy_id": run.claim["policy_id"]}),
         did(sealed["decision"]),
         audit({"check": "the decision matches the dataset's expected decision, reason and payout",
@@ -108,7 +108,7 @@ members, each cited by digest. From option N's quickstart:
     )
 ```
 
-From [`otel/N-native/quickstart.py`, lines 105-113](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/N-native/quickstart.py#L105-L113).
+From [`otel/N-native/quickstart.py`, lines 105-113](https://github.com/action-state-group/capsule-examples/blob/ffa5c94d19cdde26df417cf9cd2efed96c3713f1/otel/N-native/quickstart.py#L105-L113).
 
 In this quickstart the `can` and `audit` members are the agent's own
 statements, signed with the same key; the composition records what was
@@ -154,7 +154,7 @@ def otel_block(span: Any, name: str) -> dict[str, Any]:
     )
 ```
 
-From [`otel/N-native/quickstart.py`, lines 38-47](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/N-native/quickstart.py#L38-L47).
+From [`otel/N-native/quickstart.py`, lines 38-47](https://github.com/action-state-group/capsule-examples/blob/ffa5c94d19cdde26df417cf9cd2efed96c3713f1/otel/N-native/quickstart.py#L38-L47).
 
 and seals the decision with it:
 
@@ -168,7 +168,7 @@ and seals the decision with it:
         stamp_reverse_join(span, capsule.capsule_id)
 ```
 
-From [`otel/N-native/quickstart.py`, lines 69-75](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/N-native/quickstart.py#L69-L75).
+From [`otel/N-native/quickstart.py`, lines 69-75](https://github.com/action-state-group/capsule-examples/blob/ffa5c94d19cdde26df417cf9cd2efed96c3713f1/otel/N-native/quickstart.py#L69-L75).
 
 It seals the payment the same way, as a confirmed effect over the payments
 tool's response, inside its own span, then the composition shown in section 2.
@@ -179,7 +179,7 @@ float (`FloatInDigestError`). Run it from a capsule-examples checkout:
 sh otel/run.sh N
 ```
 
-From [`otel/N-native/README.md`, line 10](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/N-native/README.md#L10-L10).
+From [`otel/N-native/README.md`, line 10](https://github.com/action-state-group/capsule-examples/blob/ffa5c94d19cdde26df417cf9cd2efed96c3713f1/otel/N-native/README.md#L10-L10).
 
 On capsule-emit `main`, `seal(..., trace_context="current")` adds the same
 block from the active span in one argument
@@ -220,7 +220,7 @@ No change to the agent's code: add one span exporter to its `TracerProvider`.
     )
 ```
 
-From [`otel/1-span-exporter/quickstart.py`, lines 32-35](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/1-span-exporter/quickstart.py#L32-L35).
+From [`otel/1-span-exporter/quickstart.py`, lines 32-35](https://github.com/action-state-group/capsule-examples/blob/ffa5c94d19cdde26df417cf9cd2efed96c3713f1/otel/1-span-exporter/quickstart.py#L32-L35).
 
 (`memory` is an in-memory exporter the quickstart uses only to check the
 records against the spans.)
@@ -229,7 +229,7 @@ records against the spans.)
 sh otel/run.sh 1
 ```
 
-From [`otel/1-span-exporter/README.md`, line 11](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/1-span-exporter/README.md#L11-L11).
+From [`otel/1-span-exporter/README.md`, line 11](https://github.com/action-state-group/capsule-examples/blob/ffa5c94d19cdde26df417cf9cd2efed96c3713f1/otel/1-span-exporter/README.md#L11-L11).
 
 The exporter classifies each ended span by its own attributes and seals one
 record per effect span. In the quickstart, `policy.lookup` is a read and is
@@ -271,7 +271,7 @@ service:
       exporters: [file]
 ```
 
-From [`otel/2-otlp-backfill/README.md`, lines 28-35](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/2-otlp-backfill/README.md#L28-L35).
+From [`otel/2-otlp-backfill/README.md`, lines 28-35](https://github.com/action-state-group/capsule-examples/blob/ffa5c94d19cdde26df417cf9cd2efed96c3713f1/otel/2-otlp-backfill/README.md#L28-L35).
 
 then seal the file, on a schedule or once:
 
@@ -282,13 +282,13 @@ report = seal_otlp_file("traces.jsonl", operator="your-org", developer="your-age
 print(report.sealed, report.skipped_observation, report.failed)
 ```
 
-From [`otel/2-otlp-backfill/README.md`, lines 42-45](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/2-otlp-backfill/README.md#L42-L45).
+From [`otel/2-otlp-backfill/README.md`, lines 42-45](https://github.com/action-state-group/capsule-examples/blob/ffa5c94d19cdde26df417cf9cd2efed96c3713f1/otel/2-otlp-backfill/README.md#L42-L45).
 
 ```sh
 sh otel/run.sh 2
 ```
 
-From [`otel/2-otlp-backfill/README.md`, line 12](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/2-otlp-backfill/README.md#L12-L12).
+From [`otel/2-otlp-backfill/README.md`, line 12](https://github.com/action-state-group/capsule-examples/blob/ffa5c94d19cdde26df417cf9cd2efed96c3713f1/otel/2-otlp-backfill/README.md#L12-L12).
 
 `seal_otlp_file` classifies spans as option 1 does. Each record is marked
 `backfilled` with `time_rung: "self_attested"`, and names the file's SHA-256
@@ -318,7 +318,7 @@ def export_statement(name: str, data: bytes) -> dict[str, str]:
     return {"export": name, "sha256": hashlib.sha256(data).hexdigest()}
 ```
 
-From [`otel/3-export-digest/quickstart.py`, lines 29-33](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/3-export-digest/quickstart.py#L29-L33).
+From [`otel/3-export-digest/quickstart.py`, lines 29-33](https://github.com/action-state-group/capsule-examples/blob/ffa5c94d19cdde26df417cf9cd2efed96c3713f1/otel/3-export-digest/quickstart.py#L29-L33).
 
 ```python
     statement = export_statement(export.name, export.read_bytes())
@@ -326,13 +326,13 @@ From [`otel/3-export-digest/quickstart.py`, lines 29-33](https://github.com/acti
     capsule = seal(statement, action="seal_trace_export", operator=OPERATOR, developer=DEVELOPER, ledger=ledger)
 ```
 
-From [`otel/3-export-digest/quickstart.py`, lines 42-44](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/3-export-digest/quickstart.py#L42-L44).
+From [`otel/3-export-digest/quickstart.py`, lines 42-44](https://github.com/action-state-group/capsule-examples/blob/ffa5c94d19cdde26df417cf9cd2efed96c3713f1/otel/3-export-digest/quickstart.py#L42-L44).
 
 ```sh
 sh otel/run.sh 3
 ```
 
-From [`otel/3-export-digest/README.md`, line 11](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/3-export-digest/README.md#L11-L11).
+From [`otel/3-export-digest/README.md`, line 11](https://github.com/action-state-group/capsule-examples/blob/ffa5c94d19cdde26df417cf9cd2efed96c3713f1/otel/3-export-digest/README.md#L11-L11).
 
 - **What the record shows:** the file's bytes are the ones sealed, for every
   span in it, reads included.
@@ -364,7 +364,7 @@ receivers:
 
 exporters:
   capsule:
-    operator: example-mutual-claims
+    operator: example-operator
     developer: claims-agent@v1
     signing_key_file: ${env:CAPSULE_SIGNING_KEY_FILE}
     output_path: ${env:CAPSULE_OUTPUT_PATH}
@@ -383,7 +383,7 @@ service:
       exporters: [capsule]
 ```
 
-From [`otel/4-collector/config.yaml`, lines 6-30](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/4-collector/config.yaml#L6-L30).
+From [`otel/4-collector/config.yaml`, lines 6-30](https://github.com/action-state-group/capsule-examples/blob/ffa5c94d19cdde26df417cf9cd2efed96c3713f1/otel/4-collector/config.yaml#L6-L30).
 
 The quickstart sets the three environment values: the receiver's address, a
 fresh Ed25519 signing key and the records file.
@@ -392,7 +392,7 @@ fresh Ed25519 signing key and the records file.
 sh otel/run.sh 4
 ```
 
-From [`otel/4-collector/README.md`, line 17](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/4-collector/README.md#L17-L17).
+From [`otel/4-collector/README.md`, line 17](https://github.com/action-state-group/capsule-examples/blob/ffa5c94d19cdde26df417cf9cd2efed96c3713f1/otel/4-collector/README.md#L17-L17).
 
 In your own Collector, put `capsule` in a traces pipeline beside your other
 exporters: it observes only and never changes what they receive. The
@@ -437,13 +437,13 @@ earlier:
        --ledger ./capsule-ledger --traces traces.jsonl --json
 ```
 
-From [`otel/5-agentgateway-join/README.md`, lines 56-57](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/5-agentgateway-join/README.md#L56-L57).
+From [`otel/5-agentgateway-join/README.md`, lines 56-57](https://github.com/action-state-group/capsule-examples/blob/ffa5c94d19cdde26df417cf9cd2efed96c3713f1/otel/5-agentgateway-join/README.md#L56-L57).
 
 ```sh
 sh otel/run.sh 5
 ```
 
-From [`otel/5-agentgateway-join/README.md`, line 21](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/5-agentgateway-join/README.md#L21-L21).
+From [`otel/5-agentgateway-join/README.md`, line 21](https://github.com/action-state-group/capsule-examples/blob/ffa5c94d19cdde26df417cf9cd2efed96c3713f1/otel/5-agentgateway-join/README.md#L21-L21).
 
 No gateway binary runs in the quickstart: it makes the gateway's two ExtMcp
 calls (`CheckRequest`, then `CheckResponse`) on the service's own class.

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # docs/otel/README.md quotes the capsule-examples quickstarts: every code block
-# must match its pinned source lines exactly (scripts/check_otel_docs.py).
+# must match its pinned source lines exactly. docs/otel/agent-guide.md must equal
+# what its pinned otel-capsules skill generates (scripts/check_otel_docs.py).
 name: OTel options page
 
 on:
