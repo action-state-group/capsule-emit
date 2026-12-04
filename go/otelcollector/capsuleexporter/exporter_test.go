@@ -10,10 +10,12 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -128,31 +130,33 @@ func TestExporterStartFailsOnBadConfig(t *testing.T) {
 	require.ErrorContains(t, exp.Start(context.Background(), componenttest.NewNopHost()), "output_path")
 }
 
-type failingWriter struct{ closed bool }
+type failingWriter struct{ closed atomic.Bool }
 
 func (w *failingWriter) Write([]byte) (int, error) { return 3, errors.New("disk full") }
-func (w *failingWriter) Close() error              { w.closed = true; return nil }
+func (w *failingWriter) Close() error              { w.closed.Store(true); return nil }
+
+// withSink makes the exporter write to sink instead of opening output_path.
+func withSink(exp *capsuleExporter, sink io.WriteCloser) {
+	exp.openSink = func(string) (io.WriteCloser, error) { return sink, nil }
+}
 
 func TestExporterNeverFailsThePipelineAndStopsAfterWriteError(t *testing.T) {
 	cfg, _ := testConfig(t)
 	exp := newExporter(cfg, zap.NewNop())
-	require.NoError(t, exp.start(context.Background(), componenttest.NewNopHost()))
-	require.NoError(t, exp.out.Close())
 	writer := &failingWriter{}
-	exp.mu.Lock()
-	exp.out = writer
-	exp.mu.Unlock()
+	withSink(exp, writer)
+	require.NoError(t, exp.start(context.Background(), componenttest.NewNopHost()))
 	require.NoError(t, exp.consumeTraces(context.Background(), fixtureTraces(t)))
 	require.NoError(t, exp.shutdown(context.Background()))
-	assert.True(t, exp.broken)
-	assert.True(t, writer.closed)
-	assert.Equal(t, Counts{Observed: 11, Invalid: 1, Failed: 10}, exp.counts)
+	assert.True(t, writer.closed.Load())
+	assert.Equal(t, Counts{Observed: 11, Invalid: 1, Failed: 10}, exp.Counts())
 }
 
 // blockingWriter stands for a stalled disk: every write waits for release.
 type blockingWriter struct {
 	release chan struct{}
 	writes  chan struct{}
+	closed  atomic.Bool
 }
 
 func (w *blockingWriter) Write(p []byte) (int, error) {
@@ -160,37 +164,72 @@ func (w *blockingWriter) Write(p []byte) (int, error) {
 	<-w.release
 	return len(p), nil
 }
-func (w *blockingWriter) Close() error { return nil }
+func (w *blockingWriter) Close() error { w.closed.Store(true); return nil }
 
-func TestExporterStalledSinkNeverBlocksThePipeline(t *testing.T) {
-	cfg, _ := testConfig(t)
-	exp := newExporter(cfg, zap.NewNop())
-	exp.queueSize = 2
-	require.NoError(t, exp.start(context.Background(), componenttest.NewNopHost()))
-	require.NoError(t, exp.out.Close())
-	writer := &blockingWriter{release: make(chan struct{}), writes: make(chan struct{}, 100)}
-	exp.mu.Lock()
-	exp.out = writer
-	exp.mu.Unlock()
-
+func consumeWithin(t *testing.T, exp *capsuleExporter, traces ptrace.Traces) {
+	t.Helper()
 	consumed := make(chan error, 1)
-	go func() { consumed <- exp.consumeTraces(context.Background(), fixtureTraces(t)) }()
+	go func() { consumed <- exp.consumeTraces(context.Background(), traces) }()
 	select {
 	case err := <-consumed:
 		require.NoError(t, err)
 	case <-time.After(10 * time.Second):
 		t.Fatal("ConsumeTraces waited on a stalled sink")
 	}
-	<-writer.writes // the writer goroutine is stuck in its first write
+}
+
+func TestExporterStalledSinkNeverBlocksThePipeline(t *testing.T) {
+	cfg, _ := testConfig(t)
+	exp := newExporter(cfg, zap.NewNop())
+	exp.entries = 2
+	writer := &blockingWriter{release: make(chan struct{}), writes: make(chan struct{}, 100)}
+	withSink(exp, writer)
+	require.NoError(t, exp.start(context.Background(), componenttest.NewNopHost()))
+
+	// First batch: once the writer is stuck in its first write, the queue
+	// holds at most two records.
+	consumeWithin(t, exp, fixtureTraces(t))
+	<-writer.writes
+	// Second batch, observations and effects, while the write is stalled.
+	consumeWithin(t, exp, fixtureTraces(t))
+	c := exp.Counts()
+	assert.Equal(t, int64(22), c.Observed, "observations are counted while the sink is stalled")
+	assert.Equal(t, int64(2), c.Invalid)
+	assert.Equal(t, int64(20-3), c.Dropped, "one in the write, two queued, the rest dropped")
+
+	// Shutdown returns at its deadline while the write is still stalled.
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- exp.shutdown(ctx) }()
+	select {
+	case err := <-stopped:
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	case <-time.After(10 * time.Second):
+		t.Fatal("shutdown waited past its deadline")
+	}
+	assert.False(t, writer.closed.Load())
+
+	// Released, the writer finishes the queue and closes the sink itself.
+	close(writer.release)
+	<-exp.done
+	assert.True(t, writer.closed.Load())
+	assert.Equal(t, int64(3), exp.Counts().Sealed)
+}
+
+func TestExporterQueueByteBudget(t *testing.T) {
+	cfg, _ := testConfig(t)
+	exp := newExporter(cfg, zap.NewNop())
+	exp.maxBytes = 1
+	writer := &blockingWriter{release: make(chan struct{}), writes: make(chan struct{}, 100)}
+	withSink(exp, writer)
+	require.NoError(t, exp.start(context.Background(), componenttest.NewNopHost()))
+	consumeWithin(t, exp, fixtureTraces(t))
+	assert.Equal(t, int64(10), exp.Counts().Dropped, "no record fits a 1-byte budget")
+	assert.Equal(t, int64(0), exp.queued.Load())
 	close(writer.release)
 	require.NoError(t, exp.shutdown(context.Background()))
-	// 11 effect-classified spans: at most one taken by the stuck writer and
-	// two queued; the rest were dropped rather than waited for.
-	handled := exp.counts.Sealed + exp.counts.Invalid
-	assert.Equal(t, 11, handled+exp.counts.Dropped)
-	assert.LessOrEqual(t, handled, 3)
-	assert.GreaterOrEqual(t, exp.counts.Dropped, 8)
-	assert.Equal(t, 11, exp.counts.Observed)
+	assert.Equal(t, int64(0), exp.Counts().Sealed)
 }
 
 func TestExporterRefusesUnsafeOutputFile(t *testing.T) {
@@ -222,7 +261,7 @@ func TestExporterShutdownWithoutStart(t *testing.T) {
 	exp := newExporter(cfg, zap.NewNop())
 	require.NoError(t, exp.consumeTraces(context.Background(), fixtureTraces(t)))
 	require.NoError(t, exp.shutdown(context.Background()))
-	assert.Equal(t, 11, exp.counts.Dropped)
+	assert.Equal(t, Counts{Observed: 11, Dropped: 11}, exp.Counts())
 }
 
 func TestFactsFromSpanStatus(t *testing.T) {

@@ -17,10 +17,10 @@ Not released yet. The block must be defined in the aac-otel -01 draft first.
 ## What it does
 
 - **Observes only.** It is an exporter: it reads the spans the pipeline hands
-  it and cannot change what any other component receives. It queues effect
-  spans and seals them on its own goroutine, so a slow disk never delays the
-  exporters after it or the OTLP response, and it never returns an error to
-  the pipeline, so a failed seal never causes a retry or a refused request
+  it and cannot change what any other component receives. It seals each
+  effect span as it arrives and hands the signed record to its own writer, so
+  a slow disk never delays the exporters after it or the OTLP response, and
+  it never returns an error to the pipeline, so a failed seal never causes a retry or a refused request
   upstream.
 - **Seals effects, not reads.** Each span is classified from its own
   attributes: a model inference span (`gen_ai.operation.name` `chat`,
@@ -109,9 +109,10 @@ put `capsule` in a traces pipeline beside your other exporters.
 
 ## Operating notes
 
-- Effect spans wait in a queue of 4096; when it is full, further effect spans
-  are dropped and counted, never waited for. There is no retry. At shutdown
-  the exporter seals what is queued and logs its totals: `sealed`, `observed`,
+- Signed records wait for the writer in a queue of at most 4096 records and
+  64 MiB; a record that does not fit is dropped and counted, never waited for.
+  There is no retry. At shutdown the exporter writes what is queued, until the
+  Collector's shutdown deadline, and logs its totals: `sealed`, `observed`,
   `invalid` (spans with malformed or all-zero ids), `failed` and `dropped`.
   Its logs never include a span name, id or attribute.
 - After a failed write the file may end in a partial line, so the exporter
