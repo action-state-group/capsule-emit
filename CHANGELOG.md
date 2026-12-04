@@ -8,8 +8,13 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ### Changed (python): GenAI model-inference spans are no longer sealed as effects
 
-`CapsuleOTelSpanExporter` and `seal_otlp_file` classify a span whose `gen_ai.operation.name` is `chat`, `generate_content`, `text_completion` or `embeddings` as an observation and seal nothing for it, even when the span also carries `http.request.method: POST`. Before, such a span sealed an effect record by the fail-safe default, so a model call read as an action done. A span with a non-empty `gen_ai.tool.name` (an `execute_tool` span), the other GenAI operations and a span with no deciding attribute seal as before. Steven's ruling, option B. A float attribute in the `org.agentactioncapsule.otel` block is now carried as its RFC 8785 decimal string, so a span with `gen_ai.request.temperature` seals instead of failing; NaN, infinities and integers outside ±(2^53−1) omit the attribute. `trace_flags` of `00` is omitted, and a `digest_only` row with a non-string value is omitted rather than digested as text. These match the Go Collector component, which is now the reference; the Python exporter and `seal_otlp_file` are its ports.
-([#516](https://github.com/action-state-group/capsule-emit/issues/516), [#519](https://github.com/action-state-group/capsule-emit/issues/519))
+`CapsuleOTelSpanExporter` and `seal_otlp_file` classify a span whose `gen_ai.operation.name` is `chat`, `generate_content`, `text_completion` or `embeddings` as an observation and seal nothing for it, even when the span also carries `http.request.method: POST`. Before, such a span sealed an effect record by the fail-safe default, so a model call read as an action done. A span with a non-empty `gen_ai.tool.name` (an `execute_tool` span), the other GenAI operations and a span with no deciding attribute seal as before.
+([#516](https://github.com/action-state-group/capsule-emit/issues/516))
+
+### Fixed (python): an OTel span with a float attribute seals instead of failing
+
+A float attribute in the `org.agentactioncapsule.otel` block, also inside an array, is now carried as its RFC 8785 decimal string, so a span with `gen_ai.request.temperature` seals; before, the exporter and `seal_otlp_file` failed to seal it. NaN, infinities and integers outside ±(2^53−1) omit the attribute and the span still seals. `trace_flags` of `00` is omitted, and a `digest_only` row with a non-string value is omitted rather than digested as text. These rules match the Go Collector component, which will be the reference, with the Python exporter and `seal_otlp_file` as its ports.
+([#519](https://github.com/action-state-group/capsule-emit/issues/519))
 
 ### Added (python): span references in the telemetry-binding profile's field names; `stamp_reverse_join` deprecated
 

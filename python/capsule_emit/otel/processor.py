@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """``CapsuleOTelSpanExporter`` -- the OTel processor/exporter itself.
 
-**A Python port; the Go Collector component is the reference.** Span
-classification, the allow-list and the ``org.agentactioncapsule.otel`` block
-are owned by capsule-emit's Go OpenTelemetry Collector component
-(capsule-emit#519); this module and :func:`capsule_emit.otel.seal_otlp_file`
-are ports of it. This module composes at the OpenTelemetry *Python SDK*
+**The Go Collector component will be the reference.** Span classification,
+the allow-list and the ``org.agentactioncapsule.otel`` block will be owned by
+capsule-emit's Go OpenTelemetry Collector component (capsule-emit#519), with
+this module and :func:`capsule_emit.otel.seal_otlp_file` as its ports. This module composes at the OpenTelemetry *Python SDK*
 level -- a ``SpanExporter`` any Python app's ``TracerProvider`` can register
 -- the same way every other capsule-emit adapter plugs into its host
 framework's own seam.

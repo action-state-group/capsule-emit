@@ -41,11 +41,14 @@ inference call (`chat`, `generate_content`, `text_completion` or `embeddings`) i
 model call is not an action done. A tool span (`execute_tool`, or any span with a non-empty
 `gen_ai.tool.name`) is classified as before, and a span with no deciding attribute still
 seals as an `effect` by the fail-safe default. `seal_otlp_file` applies the same rule.
+A record sealed from a span still claims `effect.status: confirmed` (`failed` for an error
+span), which the span's status alone does not establish
+([#545](https://github.com/action-state-group/capsule-emit/issues/545)).
 
-**A Python port; the Go Collector component is the reference.** Span classification, the
-allow-list and this block are owned by capsule-emit's Go OpenTelemetry Collector component
-([#519](https://github.com/action-state-group/capsule-emit/issues/519)); the Python exporter
-and `seal_otlp_file` are ports of it. The exporter composes at the OpenTelemetry Python SDK
+**The Go Collector component will be the reference.** Span classification, the allow-list
+and this block will be owned by capsule-emit's Go OpenTelemetry Collector component
+([#519](https://github.com/action-state-group/capsule-emit/issues/519)), with the Python
+exporter and `seal_otlp_file` as its ports. The exporter composes at the OpenTelemetry Python SDK
 level, the same way every other adapter here plugs into its host framework's own seam.
 
 ## The block
@@ -69,7 +72,8 @@ decimal string (`0.7` as `"0.7"`, `1.0` as `"1"`), because a capsule refuses JSO
 value with no such form (NaN, an infinity, or an integer outside ±(2^53−1), also inside an
 array) is omitted, and the span still seals. A `digest_only` row digests a string value's
 UTF-8 bytes and omits any other value. `trace_flags` of `00` is omitted, since OTLP cannot tell
-an explicit zero from an absent field. These rules match the Go reference.
+an explicit zero from an absent field. These rules match the Go Collector component
+([#519](https://github.com/action-state-group/capsule-emit/issues/519)).
 
 **Allow-list, default-deny.** Any attribute not in `SEMCONV_ATTRS` — including everything the
 draft marks `never-enters` (prompt/completion content, tool arguments/results, memory/retrieval
