@@ -47,8 +47,9 @@ RPC_METHOD_ATTRIBUTE = "rpc.method"
 #: gen_ai.operation.name values of a model inference call (an observation).
 INFERENCE_OPERATIONS = frozenset({"chat", "embeddings", "generate_content", "text_completion"})
 
-#: HTTP methods that read (an observation), compared upper-cased. Every other
-#: method is an effect. capsule_emit.connector applies them to any HTTP call.
+#: HTTP methods that read, compared upper-cased: when the HTTP method is the
+#: deciding signal, these give an observation and any other method an effect.
+#: capsule_emit.connector applies them to any HTTP call, not only OTel spans.
 READ_ONLY_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 #: db.operation.name values, compared after TRIM_CHARACTERS and UPPER_CASE.

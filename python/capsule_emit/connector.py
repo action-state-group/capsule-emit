@@ -114,7 +114,8 @@ class ConnectorEvent:
             (``event.foreign`` is ``False``). Ignored for a foreign carry.
         tool_output: The call's output, when this event will be ``seal()``-ed.
         http_method: The HTTP verb, when the runtime is HTTP-shaped
-            (``"GET"``/``"HEAD"``/``"OPTIONS"`` read; others write).
+            (the methods in the generated table's ``READ_ONLY_HTTP_METHODS``
+            read; others write).
         mcp_read_only_hint: MCP's ``readOnlyHint`` tool annotation, when
             present. A hint, not enforcement — see the module-level note on
             fail-safe defaults below.
