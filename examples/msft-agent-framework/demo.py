@@ -35,8 +35,12 @@ seals, and always calls ``call_next()``. Runs 3 and 4 show it *recording* a refu
 some other middleware performed.
 
 Run:
-    pip install "capsule-emit[msft-agent-framework]"
+    pip install "capsule-emit[msft-agent-framework]" "opentelemetry-api<1.46"
     python examples/msft-agent-framework/demo.py
+
+The opentelemetry-api bound is needed while agent-framework-core fails at
+import with opentelemetry-api 1.46.0 (``get_logger() takes 1 positional
+argument``); drop it once an agent-framework-core release imports with 1.46.
 """
 from __future__ import annotations
 

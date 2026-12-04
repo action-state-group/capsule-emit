@@ -7,8 +7,10 @@
     agent = Agent(client, "you are helpful", tools=[...],
                   middleware=capsule_middleware(operator="acme-co", developer="my-agent@v1"))
 
-Requires ``pip install "capsule-emit[msft-agent-framework]"`` (alias:
-``capsule-emit[agent-framework]``).
+Requires ``pip install "capsule-emit[msft-agent-framework]" "opentelemetry-api<1.46"``
+(alias: ``capsule-emit[agent-framework]``). The opentelemetry-api bound is needed while
+agent-framework-core fails at import with opentelemetry-api 1.46.0; drop it once an
+agent-framework-core release imports with 1.46.
 
 Fifth sibling in the listener family (``crewai_listener`` / ``langchain_listener`` /
 ``agno_listener`` / ``strands_listener``), with the same core/shell split and the same
@@ -494,7 +496,10 @@ def _require_sdk(what: str) -> None:
     if not _HAVE_AGENT_FRAMEWORK:
         raise ImportError(
             f"{what} needs the Microsoft Agent Framework. "
-            'Install with: pip install "capsule-emit[msft-agent-framework]"'
+            "Install with:\n"
+            'pip install "capsule-emit[msft-agent-framework]" "opentelemetry-api<1.46"\n'
+            "The opentelemetry-api bound stays until agent-framework-core imports with "
+            "opentelemetry-api 1.46."
         )
 
 

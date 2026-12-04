@@ -11,6 +11,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import os
 
 import httpx
 from a2a.client import ClientConfig, create_client
@@ -22,7 +23,9 @@ from scitt_cose.merkle import verify_inclusion
 from scitt_cose.receipt import verify_receipt
 
 ENDPOINT = "http://127.0.0.1:8080"
-ANCHOR = "https://anchor.agentactioncapsule.org"
+# The anchor the server registered with: the same AAC_ANCHOR_URL
+# serve_boundary_agent.py reads, default the public transparency log.
+ANCHOR = os.environ.get("AAC_ANCHOR_URL", "https://anchor.agentactioncapsule.org").rstrip("/")
 
 
 def _sep(t):

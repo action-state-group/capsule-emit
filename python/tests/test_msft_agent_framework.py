@@ -425,3 +425,17 @@ def test_missing_sdk_points_at_the_extra(monkeypatch):
         mod.CapsuleFunctionMiddleware(operator="o", developer="d")
     with pytest.raises(ImportError, match=r"capsule-emit\[msft-agent-framework\]"):
         mod.capsule_middleware(operator="o", developer="d")
+
+
+def test_missing_sdk_install_hint_carries_the_otel_bound(monkeypatch):
+    # agent-framework-core fails at import with opentelemetry-api 1.46.0
+    # (capsule-emit#563), so the hint a reader copies must carry the bound.
+    import capsule_emit.adapters.msft_agent_framework as mod
+
+    monkeypatch.setattr(mod, "_HAVE_AGENT_FRAMEWORK", False)
+    with pytest.raises(ImportError) as err:
+        mod.capsule_middleware(operator="o", developer="d")
+    # The command is a line of its own, so a reader can copy it whole.
+    assert 'pip install "capsule-emit[msft-agent-framework]" "opentelemetry-api<1.46"' in str(
+        err.value
+    ).splitlines()

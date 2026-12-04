@@ -18,11 +18,41 @@ cross-network bilateral close.
   reference OFFLINE via `scitt-cose` (`verify_receipt` + RFC6962 `verify_inclusion`).
 
 ## Run
+From the `boundary-seal` directory:
 ```bash
-pip install "capsule-emit" "a2a-sdk==1.1.1" "scitt-cose" uvicorn fastapi
-python server/serve_boundary_agent.py --host 127.0.0.1 --port 8080 &
-python server/rehearse_loopback.py
+pip install "capsule-emit" "a2a-sdk[fastapi]==1.1.1" "scitt-cose" uvicorn fastapi "opentelemetry-api<1.46"
+(
+  if curl -sf --max-time 2 http://127.0.0.1:8080/healthz >/dev/null; then
+    echo "something already serves port 8080: stop it first" >&2; exit 1
+  fi
+  python server/serve_boundary_agent.py --host 127.0.0.1 --port 8080 &
+  server=$!
+  trap 'kill "$server" 2>/dev/null; wait "$server" 2>/dev/null' EXIT
+  tries=0
+  until curl -sf --max-time 2 http://127.0.0.1:8080/healthz >/dev/null; do
+    kill -0 "$server" 2>/dev/null || { echo "the server exited" >&2; exit 1; }
+    tries=$((tries + 1))
+    [ "$tries" -lt 60 ] || { echo "the server is not ready after 60 tries" >&2; exit 1; }
+    sleep 1
+  done
+  python server/rehearse_loopback.py
+)
 ```
+
+The parentheses run the rehearsal in a subshell that refuses a port another
+server already holds, waits for this server, and stops it at the end.
+
+- `a2a-sdk[fastapi]` brings `sse-starlette`, which a2a-sdk's server routes
+  import.
+- The `opentelemetry-api<1.46` bound is needed for now: fastapi 0.165.1's
+  telemetry fails every request with opentelemetry-api 1.46.0
+  (`TypeError: get_logger() takes 1 positional argument`). Drop it once a
+  fastapi release works with opentelemetry-api 1.46.
+- Both scripts anchor on the public transparency log by default. To rehearse
+  against another capsule-anchor, such as a local one, run
+  `export AAC_ANCHOR_URL=http://127.0.0.1:<port>` (its base URL) before the
+  block, so both scripts use it: the server registers there and the client
+  fetches the receipt, key and inclusion proof from there.
 
 Expected: task `TASK_STATE_COMPLETED`; `verify_receipt ok=True`;
 `verify_inclusion True`; the rehearsal prints its coordinates (record these
