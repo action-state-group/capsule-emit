@@ -164,8 +164,8 @@ jobs:
       - name: Resolve scitt-cose and capsule-anchor main once for the run
         id: resolve
         run: |
-          scripts/check.sh --resolve-main scitt-cose capsule-anchor >> "$GITHUB_OUTPUT" ||
-            { echo "::error::Resolve scitt-cose and capsule-anchor main once for the run: no commit for one of them (see the check.sh line above)"; exit 1; }
+          "$GITHUB_WORKSPACE/scripts/check.sh" --resolve-main scitt-cose capsule-anchor >> "$GITHUB_OUTPUT" ||
+            { echo "::error::Resolve scitt-cose and capsule-anchor main once for the run: check.sh --resolve-main failed (its message is above)"; exit 1; }
 
       - name: Check out scitt-cose at the resolved main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -190,7 +190,7 @@ jobs:
         run: |
           used() {
             local got
-            got=$(git -C "ext/$1" rev-parse HEAD) || got=
+            got=$(git -C "$GITHUB_WORKSPACE/ext/$1" rev-parse HEAD) || got=
             [[ "$2" =~ ^[0-9a-f]{40}$ && "$got" == "$2" ]] || { echo "::error::Record the scitt-cose and capsule-anchor commits this run used: ext/$1 is at '${got}', not the resolved main '$2'"; return 1; }
             echo "action-state-group/$1 main at $got"
             echo "- action-state-group/$1 main at \`$got\`" >> "$GITHUB_STEP_SUMMARY"

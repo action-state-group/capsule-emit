@@ -54,6 +54,11 @@ def _conformance_job() -> str:
     return re.split(r"\n  [a-z-]+:\n", job, maxsplit=1)[0]
 
 
+def _workdir() -> str:
+    """The workflow's default working directory for `run:` steps, relative to the workspace."""
+    return re.search(r"(?m)^defaults:\n  run:\n(?:    .*\n)*?    working-directory: (\S+)\n", RUST_YML.read_text()).group(1)
+
+
 def _step(job: str, name: str) -> str:
     """The text of the conformance step called `name`, up to the next step."""
     marker = f"      - name: {name}\n"
@@ -225,9 +230,9 @@ step "rust conformance" rust_conformance
         job = _conformance_job()
         resolve = _step(job, "Resolve scitt-cose and capsule-anchor main once for the run")
         self.assertIn("id: resolve", resolve)
-        self.assertIn("scripts/check.sh --resolve-main scitt-cose capsule-anchor >> \"$GITHUB_OUTPUT\"", resolve)
+        self.assertIn('"$GITHUB_WORKSPACE/scripts/check.sh" --resolve-main scitt-cose capsule-anchor >> "$GITHUB_OUTPUT"', resolve)
         self.assertIn("::error::Resolve scitt-cose and capsule-anchor main once for the run", resolve)
-        self.assertEqual(job.count("--resolve-main"), 1)
+        self.assertEqual(job.count("--resolve-main scitt-cose capsule-anchor"), 1, "the job resolves more than once")
         record_env = _step_env(_step(job, "Record the scitt-cose and capsule-anchor commits this run used"))
         for name in DEPS:
             out = name.replace("-", "_")
@@ -252,9 +257,11 @@ step "rust conformance" rust_conformance
         out, summary = self.dir / "output", self.dir / "summary"
         out.write_text("")
         summary.write_text("")
-        env = {**self._env(), "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summary)}
+        # Each step runs as Actions runs it: in the workflow's default working
+        # directory, with GITHUB_WORKSPACE at the checkout.
+        env = {**self._env(), "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_WORKSPACE": str(ROOT)}
         resolve = _run_block(_step(job, "Resolve scitt-cose and capsule-anchor main once for the run"))
-        p = subprocess.run([BASH, "-e", "-c", resolve], cwd=ROOT, env=env, capture_output=True, text=True,
+        p = subprocess.run([BASH, "-e", "-c", resolve], cwd=ROOT / _workdir(), env=env, capture_output=True, text=True,
                            stdin=subprocess.DEVNULL)
         self.assertEqual(p.returncode, 0, p.stderr)
         outputs = dict(line.split("=", 1) for line in out.read_text().splitlines())
@@ -266,9 +273,11 @@ step "rust conformance" rust_conformance
             _git("fetch", "-q", "--depth", "1", (self.base / f"{name}.git").as_uri(), outputs[name.replace("-", "_")], cwd=dest)
             _git("checkout", "-q", "FETCH_HEAD", cwd=dest)
         record = _step(job, "Record the scitt-cose and capsule-anchor commits this run used")
+        env["GITHUB_WORKSPACE"] = str(workdir)
+        (workdir / _workdir()).mkdir(parents=True, exist_ok=True)
         for var, expr in _step_env(record).items():
             env[var] = outputs[re.fullmatch(r"\$\{\{ steps\.resolve\.outputs\.(\w+) \}\}", expr).group(1)]
-        p = subprocess.run([BASH, "-e", "-c", _run_block(record)], cwd=workdir, env=env, capture_output=True,
+        p = subprocess.run([BASH, "-e", "-c", _run_block(record)], cwd=workdir / _workdir(), env=env, capture_output=True,
                            text=True, stdin=subprocess.DEVNULL)
         return p, summary.read_text()
 
@@ -289,7 +298,8 @@ step "rust conformance" rust_conformance
         _git("branch", "-q", "-m", "main", "trunk", cwd=self.base / "capsule-anchor.git")
         resolve = _run_block(_step(_conformance_job(), "Resolve scitt-cose and capsule-anchor main once for the run"))
         out = self.dir / "output"
-        p = subprocess.run([BASH, "-e", "-c", resolve], cwd=ROOT, env={**self._env(), "GITHUB_OUTPUT": str(out)},
+        p = subprocess.run([BASH, "-e", "-c", resolve], cwd=ROOT / _workdir(),
+                           env={**self._env(), "GITHUB_OUTPUT": str(out), "GITHUB_WORKSPACE": str(ROOT)},
                            capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(p.returncode, 1)
         self.assertIn("::error::Resolve scitt-cose and capsule-anchor main once for the run", p.stdout)
@@ -300,15 +310,15 @@ step "rust conformance" rust_conformance
         work = self.dir / "work"
         self._ci_run(work)
         summary = self.dir / "summary"
-        env = {**os.environ, "GITHUB_STEP_SUMMARY": str(summary),
+        env = {**os.environ, "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_WORKSPACE": str(work),
                "SCITT_COSE_SHA": self._main("scitt-cose"), "CAPSULE_ANCHOR_SHA": "0" * 40}
-        p = subprocess.run([BASH, "-e", "-c", record], cwd=work, env=env, capture_output=True, text=True,
+        p = subprocess.run([BASH, "-e", "-c", record], cwd=work / _workdir(), env=env, capture_output=True, text=True,
                            stdin=subprocess.DEVNULL)
         self.assertEqual(p.returncode, 1)
         self.assertIn("::error::Record the scitt-cose and capsule-anchor commits this run used: ext/capsule-anchor", p.stdout)
         # an empty output (resolve skipped) fails the same way
         env["CAPSULE_ANCHOR_SHA"] = ""
-        p = subprocess.run([BASH, "-e", "-c", record], cwd=work, env=env, capture_output=True, text=True,
+        p = subprocess.run([BASH, "-e", "-c", record], cwd=work / _workdir(), env=env, capture_output=True, text=True,
                            stdin=subprocess.DEVNULL)
         self.assertEqual(p.returncode, 1)
 
