@@ -32,8 +32,8 @@ its records prove and what they do not; this page follows them.
 |---|---|---|
 | Span and capsule | A capsule carries SHA-256 digests of the trace id, span id and parent span id (the `org.agentactioncapsule.otel` block, [otel-correlation.md](../extensions/otel-correlation.md)). A span may carry a reference to its capsule. Neither copies the other's content. | Telemetry is sampled, redacted and controlled by its operator; a capsule must not depend on it. A copy in either direction would let one system contradict the other. A reference lets each be found from the other. |
 | Where sealing runs | As close to the action as possible. Each step away from it (the SDK exporter, the Collector, an export file) narrows what the record can show, as each option below says. | Only the code at the action sees the real inputs and the outcome before anything samples, redacts or reorders them. |
-| Content | An allow-list decides which span attributes enter a record. Prompts, completions, tool arguments and results, baggage and end-user ids never do. Payloads are committed by digest. | OpenTelemetry keeps content capture off by default. A record that copied content would be a second, signed copy of personal data. A digest lets a holder show the content later without publishing it. |
-| Telemetry and evidence | A record sealed from telemetry says so (`provenance: "collector"`, or a `backfilled` provenance mode), and is never presented as equal to one sealed at the action. | A reader must be able to tell an observation of a span from a record made where the action ran. |
+| Content | An allow-list decides which span attributes enter a record. Prompts, completions, tool arguments and results, baggage and end-user ids never enter the correlation block. Payloads are committed by digest. The one exception is opt-in: option 1's exporter can add the digests of baggage values whose keys you list (`ext.otel.outcome_context`, empty by default). | OpenTelemetry keeps content capture off by default. A record that copied content would be a second, signed copy of personal data. A digest lets a holder show the content later without publishing it. |
+| Telemetry and evidence | A record sealed from telemetry says how it was made (`runtime: "otel"` from option 1's exporter, a `backfilled` provenance mode from option 2, `provenance: "collector"` from option 4), and is never presented as equal to one sealed at the action. | A reader must be able to tell an observation of a span from a record made where the action ran. |
 | What and how | Capsules record what was done. An Outcome Pack judges it, and its verdicts are separate records that cite the capsules. | The record of an action must not change when the rules that judge it change. A new rule version judges the same records again. |
 
 ## 2. What the OpenTelemetry GenAI semantic conventions standardise
@@ -52,6 +52,15 @@ all at `Development` status. The pages that matter here:
   [#406](https://github.com/open-telemetry/semantic-conventions-genai/issues/406) (correlating GenAI spans with execution-environment attestation) and
   [#239](https://github.com/open-telemetry/semantic-conventions-genai/issues/239) (opaque governance references at agent decision points).
 
+They standardise how telemetry describes GenAI work: span names and an
+operation name (`gen_ai.operation.name`: `chat`, `execute_tool`,
+`invoke_agent` and others), and attributes such as the provider and model
+(`gen_ai.provider.name`, `gen_ai.request.model`), token usage, the tool
+(`gen_ai.tool.name`, `gen_ai.tool.call.id`), the agent (`gen_ai.agent.id`,
+`gen_ai.agent.name`, `gen_ai.agent.version`), and for MCP the method
+(`mcp.method.name`) and session. These are identifiers an application reports
+about itself, for its operator's tooling; none is signed or checked.
+
 capsule-emit classifies spans and chooses which attributes enter a record from
 these conventions, pinned to `open-telemetry/semantic-conventions-genai@8c1b98a`
 ([otel-correlation.md](../extensions/otel-correlation.md)).
@@ -67,7 +76,7 @@ someone else.
 | Unit | one timed operation: a model call, a tool execution | one consequential action, and each of its stages (planned, then confirmed or failed) as chained records |
 | Integrity | none: the pipeline can sample, redact, drop or rewrite it | signed and content-addressed: any change to the record changes its id |
 | Content | off by default, or copied in clear when on | committed by digest; disclosed field by field later |
-| Who acted | `service.name` and resource attributes the operator chose | the `who` member of a composition |
+| Who acted | `gen_ai.agent.*`, `service.name` and resource attributes, as the application reports them | the `who` member of a composition, signed |
 | Authority | not modelled | the `can` member: the authority the action ran under, which can be a grant someone else signed |
 | Outcome | span status `OK`, `ERROR` or `UNSET` | the effect status, in a record chained to the plan |
 | Checked by | not modelled | the `audit` member; plus log inclusion and witnessing |
@@ -109,10 +118,10 @@ replaces a tracing tool, and nothing here makes telemetry the evidence.
 | Option | Where sealing runs | Available | What the record shows | Provenance |
 |---|---|---|---|---|
 | [N: native `seal()`](#option-n-native-seal-with-trace-correlation) | in your code, at the action | latest release (Python) | this decision or effect, with its inputs by digest, tied to its span | runtime |
-| [1: span exporter](#option-1-in-process-span-exporter) | in your app's OpenTelemetry SDK | latest release (Python) | an effect span's allow-listed attributes and whether it ended in error | telemetry, live |
+| [1: span exporter](#option-1-in-process-span-exporter) | in your app's OpenTelemetry SDK | latest release (Python) | an effect span's allow-listed attributes and whether it ended in error | `runtime: "otel"`, live |
 | [2: OTLP backfill](#option-2-backfill-an-otlp-export) | anywhere, over a Collector `file` export | latest release (Python) | an effect span as it was in a given file | `backfilled`, `self_attested` |
 | [3: export digest](#option-3-seal-the-export-file) | anywhere, one record per file | latest release | that a file's bytes are unchanged | the file's digest only |
-| [4: Collector exporter](#option-4-collector-exporter) | in your OpenTelemetry Collector | capsule-emit `main` only | as option 1, for any language that exports OTLP | `collector` |
+| [4: Collector exporter](#option-4-collector-exporter) | in your OpenTelemetry Collector | capsule-emit `main` only | as option 1, for any language that exports OTLP | `provenance: "collector"` |
 | [5: gateway trace-id join](#option-5-gateway-records-joined-by-trace-id) | at an MCP gateway, then a join over your export | capsule-emit `main` only | a tool call planned and its outcome, grouped with earlier model calls in the same trace | runtime at the gateway, joined by trace |
 
 "Latest release" means the latest published capsule-emit release (Python
@@ -241,8 +250,10 @@ default.
 
 ### Option 2: backfill an OTLP export
 
-No change to the app or the pipeline. Add a `file` exporter to your
-Collector's traces pipeline:
+No change to the app. `seal_otlp_file` reads OTLP/JSON Lines, the form a
+Collector's `file` exporter writes with its default JSON encoding and no
+compression. If your pipeline already writes such a file, seal it; if not,
+add a `file` exporter to your Collector's traces pipeline:
 
 ```yaml
 exporters:
@@ -336,9 +347,15 @@ first release waits on a design review
 ([#549](https://github.com/action-state-group/capsule-emit/issues/549)) and
 on the correlation block's definition in the next aac-otel draft. The
 quickstart builds a minimal Collector with it from capsule-emit's source, at
-one commit of `main`, and needs Go. The Collector configuration:
+one commit of `main`, and needs Go. Its Collector configuration:
 
 ```yaml
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: ${env:OTLP_HTTP_ENDPOINT}
+
 exporters:
   capsule:
     operator: example-mutual-claims
@@ -360,7 +377,10 @@ service:
       exporters: [capsule]
 ```
 
-From [`otel/4-collector/config.yaml`, lines 12-30](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/4-collector/config.yaml#L12-L30).
+From [`otel/4-collector/config.yaml`, lines 6-30](https://github.com/action-state-group/capsule-examples/blob/068fd74f25a5199cac20f4d51169f2f076989141/otel/4-collector/config.yaml#L6-L30).
+
+The quickstart sets the three environment values: the receiver's address, a
+fresh Ed25519 signing key and the records file.
 
 ```sh
 sh otel/run.sh 4
@@ -396,10 +416,12 @@ Python exporter and `seal_otlp_file` read a module generated from it.
 gateway, [agentgateway](https://agentgateway.dev), whose ExtMcp processor is
 capsule-emit's service ([agentgateway.md](../adapters/agentgateway.md)). It
 seals a `planned` record when the gateway shows it the call and an outcome
-record, chained to it, when the response returns. Both carry the trace
-context the agent propagated in its `traceparent` header. Afterwards, a join
-reads the records and your trace export and looks in the same trace for a
-model call that started earlier:
+record when the response returns, chained to the plan when the service can
+pair the two unambiguously (otherwise the outcome is recorded unchained).
+Both carry the trace context the agent propagated in its `traceparent`
+header. Afterwards, a join reads the records and your OTLP trace export as it
+is (no backfill needed), and counts the model calls in the same trace that
+started earlier:
 
 ```sh
    python -m capsule_emit.adapters.agentgateway_join \
@@ -417,18 +439,25 @@ From [`otel/5-agentgateway-join/README.md`, line 21](https://github.com/action-s
 No gateway binary runs in the quickstart: it makes the gateway's two ExtMcp
 calls (`CheckRequest`, then `CheckResponse`) on the service's own class.
 
-- **What the records show:** the call was planned, and the outcome record is
-  chained to the plan; both carry the propagated trace, by digest. A
-  `matched` join row shows only that the export holds exactly one model call
-  earlier in the same trace.
+Each join row is `matched` (one earlier model call), `unresolved` (more than
+one), `unmatched` (none) or `no trace`. "Earlier" means started before the
+start of the span the planned record names, or the planned record's own time
+when that span is not in the export. An outcome with no planned record is
+its own row and is compared from the response side, which is later than the
+call, so it can count a model call made while the tool ran.
+
+- **What the records show:** the call was planned, and, when the pairing was
+  unambiguous, the outcome record is chained to the plan; both carry the
+  propagated trace, by digest. A `matched` join row shows only that the
+  export holds exactly one model call earlier in the same trace.
 - **What they do not show:** that the model call caused the tool call (a
   trace can hold several of each); that the trace context is genuine (the
   `traceparent` is whatever the caller sent); what was decided; that the
   payment happened; for an `unmatched` call, that no decision preceded it;
   that a gateway sealed them; when.
 - **Pros:** decision and effect grouped at trace level without changing the
-  agent's code; effects sealed live at the gateway; pairs with option 2 over
-  the model-call spans.
+  agent's code; effects sealed live at the gateway; the join reads the trace
+  export you already write.
 - **Cons:** same trace is not same call; needs the agent to propagate
   `traceparent` on both model and tool calls; only calls that carry trace
   context are joined.
@@ -441,22 +470,25 @@ previous one:
 1. **Start with option 2 or 3** on existing exports: no code, and it shows
    what would be sealed.
 2. **Then option 1 or 4**, by language mix and by who owns tracing: live,
-   broad coverage, telemetry-grade records.
+   broad coverage, telemetry-grade records. Keep option 3 on the export if
+   you like, but stop backfilling (option 2) the spans now sealed live, or
+   backfill only exports from before the switch: a span sealed live and
+   backfilled becomes two records.
 3. **Then native (N)** on the actions that matter, such as decisions,
    payments and approvals: `seal()` at those call sites, with the trace
    context. The exporter or Collector keeps sealing the rest.
 
 A span sealed natively can be sealed again from telemetry. On capsule-emit
 `main`, once `seal(..., trace_context="current")` succeeds, option 1's
-exporter in the same process skips that span; nothing else does. The
-latest release's hand-built block (option N's quickstart) marks no span, a
-span backfilled later (option 2) or sealed by a Collector (option 4) is not
-recognised, and the result is two records for one span: one sealed at the
-action and one from telemetry, each saying which it is
+exporter in the same process skips that span; nothing else does. A block
+built by hand, as option N's quickstart does on the latest release, marks no
+span, and a span backfilled later (option 2) or sealed by a Collector
+(option 4) is never recognised. The result is two records for one span: one
+sealed at the action and one from telemetry, each saying which it is
 ([otel-correlation.md](../extensions/otel-correlation.md#sealing-with-the-active-spans-trace-context)).
 
-A native record is the only one of the six made where the action runs, with
-its real inputs: sampling and pipeline changes do not touch it, and a
+A native record is the only one of the six that your application makes at
+the action, with its real inputs: sampling and pipeline changes do not touch it, and a
 counterparty or auditor can check it without trusting your telemetry
 pipeline. It needs code at each call site, a decision about which actions
 count, a library per language and a signing key in the app.
@@ -466,7 +498,7 @@ count, a library per language and a signing key in the app.
 A single capsule records one act. Real questions are about many: every payout
 decision on a policy last month, with nothing left out. The Evidence Layer
 ([draft-mih-agent-evidence-layer](https://datatracker.ietf.org/doc/draft-mih-agent-evidence-layer/);
-[the evidence-layer page](https://agentactioncapsule.org/docs/evidence-layer)) is
+[the evidence-layer page](https://agentactioncapsule.org/docs/evidence-layer.html)) is
 the layer for a store that holds a set of records and answers such
 questions.
 
@@ -560,7 +592,7 @@ From [`packs/airline-support-outcomes/pack-source.yaml`, lines 76-83](https://gi
 | `met` | the evidence was sufficient and the criterion holds |
 | `not_met` | the evidence was sufficient and the criterion does not hold: a finding, not a failure of the system |
 | `not_evaluable` | the evidence was not sufficient to judge; never counted as met or as not met |
-| `out_of_scope` | the criterion does not apply, where the pack allows it; never counted as met |
+| `out_of_scope` | the evidence was sufficient to show the criterion does not apply, and the pack allows `out_of_scope` for it; never counted as met |
 
 For the claims scenario, an illustration only (no claims pack exists, and no
 run produced these): a pack with three criteria, "the policy was active on
@@ -573,7 +605,7 @@ applied" (`judged`), run over four sealed decisions, might give:
 | approve, payout 1250.00 | `met` | `met` | `out_of_scope` (not a denial) |
 | approve, payout above the limit | `met` | `not_met` | `out_of_scope` |
 | deny, flood exclusion | `met` | `out_of_scope` (no payout) | `met` |
-| approve, policy record not disclosed | `not_evaluable` | `not_evaluable` | `out_of_scope` |
+| approve, policy record withheld (the decision disclosed) | `not_evaluable` | `not_evaluable` | `out_of_scope` |
 
 Verdicts are separate records that cite the capsules they judged, so a new
 pack version judges the same records again without changing them. The full

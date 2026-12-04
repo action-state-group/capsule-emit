@@ -5,17 +5,23 @@
 docs/otel/README.md shows no example code of its own: each fenced code block
 is a contiguous range of lines from a file in a public action-state-group
 repository, at a full commit SHA, and the first non-blank line after the
-block links that range:
+block is exactly a link to that range:
 
-    https://github.com/action-state-group/<repo>/blob/<40-hex sha>/<path>#L<a>-L<b>
+    From [<text>](https://github.com/action-state-group/<repo>/blob/<sha>/<path>#L<a>-L<b>).
 
 This check reads each linked file at that commit (``git show <sha>:<path>``
-after fetching the commit) and fails when a block differs from its lines by
-even one character, when a block has no such link, when the page links
-capsule-examples at a branch or at more than one commit (the quickstarts are
-pinned once, so the page moves to a new commit in one edit), when an option's
-section quotes another option's quickstart or none, or when the page has an
-indented code block (four spaces), which this check does not read.
+after fetching the commit) and fails when:
+
+- a block differs from its lines by even one character, or has no such link;
+- a code fence is anywhere but the start of a line (inside a list item, a
+  block quote or indented), or the page has an indented code block: the page
+  keeps to the one block form this check reads;
+- the page links capsule-examples at a branch, or at more than one commit
+  (the quickstarts are pinned once, so the page moves to a new commit in one
+  edit);
+- a block under an option's heading (down to the next heading of the same or
+  a higher level) quotes another option's quickstart, or an option quotes
+  none of its own.
 
     python scripts/check_otel_docs.py [PAGE] [--source REPO=DIR ...]
 
@@ -37,13 +43,22 @@ ORG_URL = "https://github.com/action-state-group/"
 PINNED_REPO = "capsule-examples"
 DEFAULT_PAGE = Path(__file__).resolve().parent.parent / "docs" / "otel" / "README.md"
 
-FENCE = re.compile(r"^(?P<indent> {0,3})(?P<fence>`{3,}|~{3,})")
-SOURCE_LINK = re.compile(
-    r"https://github\.com/action-state-group/(?P<repo>[A-Za-z0-9_.-]+)/blob/"
-    r"(?P<sha>[0-9a-f]{40})/(?P<path>[^\s)#]+)#L(?P<start>\d+)(?:-L(?P<end>\d+))?"
+#: The one fence form the page uses: at the start of the line.
+FENCE = re.compile(r"^(?P<fence>`{3,}|~{3,})")
+#: A fence anywhere else: after indentation, block-quote markers or a list marker.
+OTHER_FENCE = re.compile(r"^(?:[ \t]|>|[-*+][ \t]|\d+[.)][ \t])+[ \t>]*(?:`{3,}|~{3,})")
+HEADING = re.compile(r"^(?P<level>#{1,6})[ \t]")
+SOURCE_LINE = re.compile(
+    r"^From \[[^\]\n]+\]\(https://github\.com/action-state-group/(?P<repo>[A-Za-z0-9_.-]+)/blob/"
+    r"(?P<sha>[0-9a-f]{40})/(?P<path>[^\s()#]+)#L(?P<start>\d+)-L(?P<end>\d+)\)\.$"
 )
-#: Each option's section heading, and the capsule-examples directory its code
-#: blocks must come from. Every option section must quote its own quickstart.
+REPO_REF = re.compile(
+    r"https://github\.com/action-state-group/"
+    + re.escape(PINNED_REPO)
+    + r"/(?:blob|tree|raw)/(?P<ref>[^/\s)#]+)"
+)
+#: Each option's heading (level 3), and the capsule-examples directory its
+#: code blocks must come from. Every option must quote its own quickstart.
 OPTION_SECTIONS = {
     "### Option N:": "otel/N-native/",
     "### Option 1:": "otel/1-span-exporter/",
@@ -52,40 +67,49 @@ OPTION_SECTIONS = {
     "### Option 4:": "otel/4-collector/",
     "### Option 5:": "otel/5-agentgateway-join/",
 }
-REPO_REF = re.compile(
-    r"https://github\.com/action-state-group/"
-    + re.escape(PINNED_REPO)
-    + r"/(?:blob|tree|raw)/(?P<ref>[^/\s)#]+)"
-)
 
 
 class Block(NamedTuple):
     line: int  # 1-based line of the opening fence
     lines: list[str]
-    source: str | None  # the line after the block that should hold the link
-    heading: str | None  # the nearest heading above the block
+    source: str | None  # the first non-blank line after the block
+    option: str | None  # the option heading the block sits under, if any
 
 
-class Quote(NamedTuple):
-    repo: str
-    sha: str
-    path: str
-    start: int
-    end: int
+class Page(NamedTuple):
+    blocks: list[Block]
+    problems: list[str]
 
 
-def parse_blocks(text: str) -> list[Block]:
-    """Fenced code blocks (CommonMark backtick and tilde fences) with their
-    content and the first non-blank line after the closing fence."""
+def parse_page(text: str, options: dict[str, str]) -> Page:
+    """The page's fenced code blocks, and every line that would render as
+    code in a form this check does not read."""
     lines = text.split("\n")
     blocks: list[Block] = []
-    heading: str | None = None
+    problems: list[str] = []
+    option: str | None = None
+    option_level = 0
+    previous_blank = True
     i = 0
     while i < len(lines):
-        opening = FENCE.match(lines[i])
+        line = lines[i]
+        heading = HEADING.match(line)
+        if heading:
+            level = len(heading.group("level"))
+            if option is not None and level <= option_level:
+                option = None
+            match = next((h for h in options if line.startswith(h)), None)
+            if match is not None:
+                option, option_level = match, level
+        if OTHER_FENCE.match(line):
+            problems.append(
+                f"line {i + 1}: a code fence inside a list, a quote or indented; start it at the line start"
+            )
+        elif previous_blank and line.strip() and (line.startswith("    ") or line.startswith("\t")):
+            problems.append(f"line {i + 1}: an indented code block; use a fenced block with a source link")
+        opening = FENCE.match(line)
         if not opening:
-            if lines[i].startswith("#"):
-                heading = lines[i].strip()
+            previous_blank = not line.strip()
             i += 1
             continue
         fence = opening.group("fence")
@@ -94,65 +118,36 @@ def parse_blocks(text: str) -> list[Block]:
         content: list[str] = []
         closed = False
         while i < len(lines):
-            closing = FENCE.match(lines[i])
-            if (
-                closing
-                and closing.group("fence")[0] == fence[0]
-                and len(closing.group("fence")) >= len(fence)
-                and lines[i].strip() == closing.group("fence")
-            ):
+            # A closing fence, as CommonMark reads one: up to three spaces of
+            # indentation, then only fence characters, at least as many.
+            bare = lines[i].strip(" \t")
+            indent = len(lines[i]) - len(lines[i].lstrip(" "))
+            if indent <= 3 and bare and bare == fence[0] * len(bare) and len(bare) >= len(fence):
                 closed = True
                 i += 1
                 break
             content.append(lines[i])
             i += 1
         if not closed:
-            blocks.append(Block(start + 1, content, None, heading))
+            blocks.append(Block(start + 1, content, None, option))
             break
         j = i
         while j < len(lines) and not lines[j].strip():
             j += 1
-        source = lines[j] if j < len(lines) and not FENCE.match(lines[j]) else None
-        blocks.append(Block(start + 1, content, source, heading))
-    return blocks
-
-
-def indented_code_lines(text: str) -> list[int]:
-    """Lines that start an indented code block: four or more spaces, or a tab,
-    after a blank line, outside a fenced block. List continuations on this
-    page indent by two spaces, so any such line is a code block."""
-    found: list[int] = []
-    fence: str | None = None
-    previous_blank = True
-    for n, line in enumerate(text.split("\n"), 1):
-        match = FENCE.match(line)
-        if fence is None and match:
-            fence = match.group("fence")
-        elif (
-            fence is not None
-            and match
-            and match.group("fence")[0] == fence[0]
-            and len(match.group("fence")) >= len(fence)
-            and line.strip() == match.group("fence")
-        ):
-            fence = None
-        elif (
-            fence is None
-            and previous_blank
-            and line.strip()
-            and (line.startswith("    ") or line.startswith("\t"))
-        ):
-            found.append(n)
-        previous_blank = not line.strip()
-    return found
+        source = lines[j] if j < len(lines) else None
+        blocks.append(Block(start + 1, content, source, option))
+        previous_blank = False
+    return Page(blocks, problems)
 
 
 class Sources:
-    """Reads files at commits, from local repositories or fetched ones."""
+    """Reads files at commits, from local repositories or fetched ones. Each
+    repository and commit is fetched once per run, a failure included."""
 
-    def __init__(self, local: dict[str, Path]) -> None:
+    def __init__(self, local: dict[str, Path], base_url: str = ORG_URL) -> None:
         self.local = local
-        self.fetched: dict[tuple[str, str], Path] = {}
+        self.base_url = base_url
+        self.fetched: dict[tuple[str, str], Path | str] = {}
         self.tmp: tempfile.TemporaryDirectory | None = None
 
     def _repo(self, repo: str, sha: str) -> Path:
@@ -163,20 +158,26 @@ class Sources:
             if self.tmp is None:
                 self.tmp = tempfile.TemporaryDirectory(prefix="check-otel-docs-")
             where = Path(self.tmp.name) / f"{repo}-{sha}"
-            subprocess.run(["git", "init", "--quiet", str(where)], check=True)
-            subprocess.run(
-                ["git", "-C", str(where), "fetch", "--quiet", "--depth", "1", ORG_URL + repo, sha],
-                check=True,
+            subprocess.run(["git", "init", "--quiet", str(where)], check=True, capture_output=True)
+            done = subprocess.run(
+                ["git", "-C", str(where), "fetch", "--quiet", "--depth", "1", self.base_url + repo, sha],
+                capture_output=True,
+                check=False,
             )
-            self.fetched[key] = where
-        return self.fetched[key]
+            if done.returncode != 0:
+                error = done.stderr.decode("utf-8", "replace").strip()
+                self.fetched[key] = f"cannot fetch {repo} at {sha}: {error or 'git fetch failed'}"
+            else:
+                self.fetched[key] = where
+        got = self.fetched[key]
+        if isinstance(got, str):
+            raise LookupError(got)
+        return got
 
     def read(self, repo: str, sha: str, path: str) -> str:
         where = self._repo(repo, sha)
         done = subprocess.run(
-            ["git", "-C", str(where), "show", f"{sha}:{path}"],
-            capture_output=True,
-            check=False,
+            ["git", "-C", str(where), "show", f"{sha}:{path}"], capture_output=True, check=False
         )
         if done.returncode != 0:
             raise LookupError(done.stderr.decode("utf-8", "replace").strip() or f"{path} not found at {sha}")
@@ -202,43 +203,38 @@ def check_page(text: str, sources: Sources, options: dict[str, str] | None = Non
     if len(shas) > 1:
         problems.append(f"{PINNED_REPO} is linked at more than one commit: {', '.join(shas)}")
 
-    for n in indented_code_lines(text):
-        problems.append(f"line {n}: an indented code block; use a fenced block with a source link")
-
-    blocks = parse_blocks(text)
-    if not blocks:
+    page = parse_page(text, options)
+    problems.extend(page.problems)
+    if not page.blocks:
         problems.append("the page has no code blocks")
-    quoted_by_section: dict[str, int] = {}
-    for block in blocks:
+    quoted: set[str] = set()
+    for block in page.blocks:
         where = f"code block at line {block.line}"
         if block.source is None:
             problems.append(f"{where}: no source link after the block (or the block is not closed)")
             continue
-        found = SOURCE_LINK.search(block.source)
+        found = SOURCE_LINE.match(block.source)
         if not found:
             problems.append(
-                f"{where}: the first line after the block does not link a line range at a full commit SHA: "
+                f"{where}: the first line after the block is not 'From [...](<pinned line range>).': "
                 f"{block.source.strip()!r}"
             )
             continue
-        start = int(found.group("start"))
-        end = int(found.group("end") or start)
-        quote = Quote(found.group("repo"), found.group("sha"), found.group("path"), start, end)
-        label = f"{quote.repo}/{quote.path}#L{start}-L{end} at {quote.sha[:12]}"
-        section = next((h for h in options if block.heading and block.heading.startswith(h)), None)
-        if section is not None:
-            directory = options[section]
-            if quote.repo != PINNED_REPO or not quote.path.startswith(directory):
-                problems.append(
-                    f"{where}: under {block.heading!r} it quotes {label}, not {PINNED_REPO}/{directory}"
-                )
-            else:
-                quoted_by_section[section] = quoted_by_section.get(section, 0) + 1
-        if end < start:
-            problems.append(f"{where}: {label}: the range ends before it starts")
+        repo, sha, path = found.group("repo"), found.group("sha"), found.group("path")
+        start, end = int(found.group("start")), int(found.group("end"))
+        label = f"{repo}/{path}#L{start}-L{end} at {sha[:12]}"
+        if not 1 <= start <= end:
+            problems.append(f"{where}: {label}: not a line range")
             continue
+        if block.option is not None:
+            directory = options[block.option]
+            if repo != PINNED_REPO or not path.startswith(directory):
+                problems.append(
+                    f"{where}: under {block.option!r} it quotes {label}, not {PINNED_REPO}/{directory}"
+                )
+                continue
         try:
-            source_lines = sources.read(quote.repo, quote.sha, quote.path).split("\n")
+            source_lines = sources.read(repo, sha, path).split("\n")
         except (LookupError, subprocess.CalledProcessError) as exc:
             problems.append(f"{where}: {label}: cannot read the source: {exc}")
             continue
@@ -250,9 +246,11 @@ def check_page(text: str, sources: Sources, options: dict[str, str] | None = Non
         want = source_lines[start - 1 : end]
         if block.lines != want:
             problems.append(f"{where}: differs from {label}{first_difference(block.lines, want)}")
-    for section, directory in options.items():
-        if not quoted_by_section.get(section):
-            problems.append(f"no code block under a {section!r} heading quotes {PINNED_REPO}/{directory}")
+        elif block.option is not None:
+            quoted.add(block.option)
+    for option, directory in options.items():
+        if option not in quoted:
+            problems.append(f"no code block under a {option!r} heading quotes {PINNED_REPO}/{directory}")
     return problems
 
 
