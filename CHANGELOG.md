@@ -13,7 +13,7 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ### Fixed (python): an OTel span with a float attribute seals instead of failing
 
-A float attribute in the `org.agentactioncapsule.otel` block, also inside an array, is now carried as its RFC 8785 decimal string, so a span with `gen_ai.request.temperature` seals; before, the exporter and `seal_otlp_file` failed to seal it. NaN, infinities and integers outside ±(2^53−1) omit the attribute and the span still seals. `trace_flags` of `00` is omitted, and a `digest_only` row with a non-string value is omitted rather than digested as text. These rules match the Go Collector component, which will be the reference, with the Python exporter and `seal_otlp_file` as its ports.
+A float attribute in the `org.agentactioncapsule.otel` block, also inside an array, is now carried as its RFC 8785 decimal string, so a span with `gen_ai.request.temperature` seals; before, the exporter and `seal_otlp_file` failed to seal it. NaN, infinities and integers outside ±(2^53−1) omit the attribute and the span still seals. `trace_flags` of `00` is omitted, and a `digest_only` row with a non-string value is omitted rather than digested as text. These rules match the Go Collector component, which is the reference, with the Python exporter and `seal_otlp_file` as its ports.
 ([#519](https://github.com/action-state-group/capsule-emit/issues/519))
 
 ### Added (python): span references in the telemetry-binding profile's field names; `stamp_reverse_join` deprecated

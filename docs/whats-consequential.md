@@ -149,7 +149,7 @@ received()`) that two adapters (`adapters.mcp.MCPCapsuleEmitter`,
 `adapters.langchain_listener.LangChainListenerCore`) now implement
 explicitly.
 
-The reference implementation of *this subsection* will be the Go
+The reference implementation of *this subsection* is the Go
 OpenTelemetry Collector component
 ([#519](https://github.com/action-state-group/capsule-emit/issues/519)); the
 Python port of the OTel-span row translation (the GenAI inference row,
