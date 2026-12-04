@@ -441,8 +441,11 @@ def _go_module_repo(path: str) -> str | None:
 
 def _safe(text: str) -> str:
     """*text* with control characters escaped, so a name or path taken from a
-    pull request prints on one line and cannot start a workflow command."""
-    return re.sub(r"[\x00-\x1f\x7f]", lambda m: f"\\x{ord(m.group()):02x}", text)
+    pull request prints on one line, and with the runner's legacy ``##[``
+    command marker (matched anywhere in a line) broken up, so it cannot form
+    a workflow command. Lines also never start with ``::`` (see _deps_main)."""
+    text = re.sub(r"[\x00-\x1f\x7f]", lambda m: f"\\x{ord(m.group()):02x}", text)
+    return text.replace("##[", "#\\x23[")
 
 
 #: One dependency declaration: (ecosystem, package name or None, source URL or
@@ -856,8 +859,8 @@ def _deps_main(argv: list[str]) -> int:
             raise AllowlistError("--permission base needs --base-allowlist")
         else:
             base = head
-    except AllowlistError as exc:
-        print(f"error: {exc}", file=sys.stderr)
+    except AllowlistError as exc:  # may quote keys from the pull request's allowlist
+        print(f"error: {_safe(str(exc))}", file=sys.stderr)
         return 2
     problems = check_dependencies(root, base, head, args.permission)
     if problems:
@@ -1597,6 +1600,20 @@ def _deps_self_tests(repo_check: bool) -> list[str]:
             for line in text.splitlines():
                 if line.lstrip().startswith("::"):
                     errors.append(f"deps test 'workflow command in output': {line!r}")
+        # The legacy "##[" marker, which the runner finds anywhere in a line.
+        legacy = root / "##[warning]probe"
+        try:
+            legacy.mkdir()
+        except OSError:
+            legacy = None
+        if legacy is not None:
+            (legacy / "package.json").write_text(
+                json.dumps({"dependencies": {"##[error]x": "github:" + org + "/lib-other"}}),
+                encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = _deps_main([str(root)])
+            if code != 1 or "##[" in out.getvalue():
+                errors.append(f"deps test 'legacy workflow command marker': got {code}: {out.getvalue()!r}")
         # The same without a newline: a path that itself starts with "::".
         cmd = root / "::warning::injected"
         try:
