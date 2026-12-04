@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -315,6 +316,197 @@ class CheckOtelDocsTest(unittest.TestCase):
 
     def test_page_without_blocks_fails(self) -> None:
         self.assertEqual(self.run_check("# Page\n"), ["the page has no code blocks"])
+
+
+SKILL = """---
+name: otel-capsules
+description: A test skill.
+---
+# Add capsules
+
+See [the sibling](AGENTS.md), [a parent file](../README.md#top), ![a picture](img/x.png),
+[a query](notes/q.md?plain=1#L2), [this file](?plain=1#L2), `[code](AGENTS.md)`,
+[the options page](https://github.com/action-state-group/capsule-emit/blob/main/docs/otel/README.md),
+[a section](#add-capsules), [root](/docs/a.md) and [a reference][ref].
+
+```markdown
+[not a link](inside-a-fence.md)
+```
+
+[ref]: https://example.com/ref
+"""
+
+
+class GuideTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.repo = root / "evidencebook-skills"
+        (self.repo / "skills" / "otel-capsules").mkdir(parents=True)
+        git(self.repo, "init", "--quiet")
+        (self.repo / check_otel_docs.GUIDE_PATH).write_text(SKILL, encoding="utf-8")
+        self.sha = commit(self.repo, "skill")
+        self.base = f"https://github.com/action-state-group/evidencebook-skills/blob/{self.sha}/"
+
+    def test_render_drops_front_matter_and_makes_links_absolute(self) -> None:
+        page = check_otel_docs.render_guide(SKILL, self.sha)
+        self.assertNotIn("name: otel-capsules", page)
+        self.assertTrue(page.startswith("> This page is generated from the agent skill"))
+        self.assertIn(f"commit `{self.sha[:12]}`", page)
+        self.assertIn("--write-guide", page)
+        self.assertIn(f"[the sibling]({self.base}skills/otel-capsules/AGENTS.md)", page)
+        self.assertIn(f"[a parent file]({self.base}skills/README.md#top)", page)
+        raw = f"https://raw.githubusercontent.com/action-state-group/evidencebook-skills/{self.sha}/"
+        self.assertIn(f"![a picture]({raw}skills/otel-capsules/img/x.png)", page)
+        self.assertIn(f"[a query]({self.base}skills/otel-capsules/notes/q.md?plain=1#L2)", page)
+        self.assertIn("`[code](AGENTS.md)`", page)
+        self.assertIn(f"[root]({self.base}docs/a.md)", page)
+        self.assertIn(f"[this file]({self.base}skills/otel-capsules/SKILL.md?plain=1#L2)", page)
+        self.assertIn("[ref]: https://example.com/ref", page)
+        self.assertIn("[a section](#add-capsules)", page)
+        self.assertIn(
+            "(https://github.com/action-state-group/capsule-emit/blob/main/docs/otel/README.md)", page
+        )
+        self.assertIn("[not a link](inside-a-fence.md)", page)
+        # Apart from the header and the rewritten targets, the body is the skill's, byte for byte.
+        body = page.split("\n\n", 1)[1]
+        want = SKILL.split("---\n", 2)[2]
+        for target, url in (
+            ("(AGENTS.md)", f"({self.base}skills/otel-capsules/AGENTS.md)"),
+            ("(../README.md#top)", f"({self.base}skills/README.md#top)"),
+            ("(img/x.png)", f"({raw}skills/otel-capsules/img/x.png)"),
+            ("(notes/q.md?plain=1#L2)", f"({self.base}skills/otel-capsules/notes/q.md?plain=1#L2)"),
+            ("(?plain=1#L2)", f"({self.base}skills/otel-capsules/SKILL.md?plain=1#L2)"),
+            ("(/docs/a.md)", f"({self.base}docs/a.md)"),
+        ):
+            want = want.replace(target, url, 1)
+        self.assertEqual(body, want)
+        # Blank lines after the front matter are the body's own and stay.
+        page = check_otel_docs.render_guide("---\nname: x\n---\n\n# T\n", self.sha)
+        self.assertTrue(page.endswith("`).\n\n\n# T\n"), page)
+
+    def test_render_refuses_what_it_cannot_rewrite(self) -> None:
+        with self.assertRaisesRegex(ValueError, "front matter is not closed"):
+            check_otel_docs.render_guide("---\nname: x\n# Title\n", self.sha)
+        # A missing closing line does not end the front matter at a later rule.
+        with self.assertRaisesRegex(ValueError, "line 3 is not front matter: '# Title'"):
+            check_otel_docs.render_guide("---\nname: x\n# Title\n\ntext\n\n---\n\nmore\n", self.sha)
+        with self.assertRaisesRegex(ValueError, "CRLF"):
+            check_otel_docs.render_guide("---\r\nname: x\r\n---\r\n# T\r\n", self.sha)
+        # A relative target in a form the rewrite does not read fails, never half rewritten.
+        for text, error in (
+            ("[a][r]\n\n[r]: notes/r.md\n", r"reference \[R\] has a relative target"),
+            ("![a][d]\n\n[d]: d.png\n", r"reference \[D\] has a relative target"),
+            (
+                "[r]: https://example.com/a\n[r]: local.md\n\n[a][r]\n",
+                r"reference \[R\] has a relative target",
+            ),
+            ('<picture><img src="d.png"></picture>\n', "line 3: raw HTML with a link or image"),
+            ('Text <a href=" x.md">x</a>.\n', "line 3: raw HTML with a link or image"),
+            ('<img SRCSET="https://example.com/1x.png 1x, local.png 2x">\n', "raw HTML with a link or image"),
+            ('<img src="https://example.com/d.png">\n', "raw HTML with a link or image"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, error):
+                check_otel_docs.render_guide("# T\n\n" + text, self.sha)
+        self.assertIn(
+            '<span data-href="x.md">x</span>',
+            check_otel_docs.render_guide('# T\n\n<span data-href="x.md">x</span>\n', self.sha),
+        )
+        title = '<span title="Use href= to set a link">x</span>'
+        self.assertIn(title, check_otel_docs.render_guide(f"# T\n\n{title}\n", self.sha))
+        with self.assertRaisesRegex(ValueError, "without changing anything else"):
+            check_otel_docs.render_guide("# T\n\n[a](<a b.md>)\n", self.sha)
+        with self.assertRaisesRegex(ValueError, "leaves evidencebook-skills"):
+            check_otel_docs.render_guide("# T\n\n[out](../../../x.md)\n", self.sha)
+
+    def test_check_guide(self) -> None:
+        sources = check_otel_docs.Sources({"evidencebook-skills": self.repo})
+        self.addCleanup(sources.close)
+        good = check_otel_docs.render_guide(SKILL, self.sha)
+        self.assertEqual(check_otel_docs.check_guide(good, sources, self.sha), [])
+        problems = check_otel_docs.check_guide(
+            good.replace("Add capsules", "Add capsu1es", 1), sources, self.sha
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("line 8 is '# Add capsu1es'", problems[0])
+        problems = check_otel_docs.check_guide(good.replace("\n", "\r\n", 1), sources, self.sha)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("\\r", problems[0])
+        problems = check_otel_docs.check_guide(good + "\n", sources, self.sha)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("lines", problems[0])
+        problems = check_otel_docs.check_guide(good, sources, "0" * 40)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("cannot generate the agent guide", problems[0])
+
+    def test_default_invocation_checks_both_pages(self) -> None:
+        examples = Path(self.tmp.name) / "capsule-examples"
+        examples.mkdir()
+        git(examples, "init", "--quiet")
+        for directory in check_otel_docs.OPTION_SECTIONS.values():
+            (examples / directory).mkdir(parents=True, exist_ok=True)
+            (examples / directory / "quickstart.py").write_text(QUICKSTART, encoding="utf-8")
+        examples_sha = commit(examples, "quickstarts")
+        options = Path(self.tmp.name) / "README.md"
+        options.write_text(
+            "".join(
+                f"{heading} x\n\n```python\nfrom capsule_emit import seal\n```\n"
+                f"From [`q`](https://github.com/action-state-group/capsule-examples/blob/{examples_sha}/"
+                f"{directory}quickstart.py#L1-L1).\n\n"
+                for heading, directory in check_otel_docs.OPTION_SECTIONS.items()
+            ),
+            encoding="utf-8",
+        )
+        guide = Path(self.tmp.name) / "agent-guide.md"
+        # The skill's working tree is ahead of the pin: generation reads the pinned commit.
+        (self.repo / check_otel_docs.GUIDE_PATH).write_text(
+            SKILL.replace("sibling", "unpinned"), encoding="utf-8"
+        )
+        sources = ["--source", f"capsule-examples={examples}", "--source", f"evidencebook-skills={self.repo}"]
+        patches = (
+            mock.patch.object(check_otel_docs, "DEFAULT_PAGE", options),
+            mock.patch.object(check_otel_docs, "GUIDE_PAGE", guide),
+            mock.patch.object(check_otel_docs, "GUIDE_SHA", self.sha),
+        )
+        with contextlib.ExitStack() as stack:
+            for patch in patches:
+                stack.enter_context(patch)
+            out = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            err = stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            self.assertEqual(check_otel_docs.main(sources), 1)  # the guide is missing
+            self.assertIn("agent-guide.md: missing", err.getvalue())
+            self.assertEqual(check_otel_docs.main(["--write-guide", *sources]), 0)
+            self.assertEqual(guide.read_text(encoding="utf-8"), check_otel_docs.render_guide(SKILL, self.sha))
+            self.assertEqual(check_otel_docs.main(sources), 0, err.getvalue())
+            # A one-character change to the generated page fails the default invocation.
+            guide.write_text(
+                guide.read_text(encoding="utf-8").replace("sibling", "sib1ing", 1), encoding="utf-8"
+            )
+            err.truncate(0)
+            self.assertEqual(check_otel_docs.main(sources), 1)
+            self.assertIn("agent-guide.md: differs from what evidencebook-skills/", err.getvalue())
+            self.assertIn("sib1ing", err.getvalue())
+            # An explicit PAGE checks only that page, as an options page, even when it is the default one.
+            guide.unlink()
+            self.assertEqual(check_otel_docs.main([str(options), *sources]), 0)
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                check_otel_docs.main(["--write-guide", str(options)])
+            # The default invocation still fails on the options page when the guide is right.
+            self.assertEqual(check_otel_docs.main(["--write-guide", *sources]), 0)
+            options.write_text(
+                options.read_text(encoding="utf-8").replace("seal\n", "sea1\n", 1), encoding="utf-8"
+            )
+            err.truncate(0)
+            self.assertEqual(check_otel_docs.main(sources), 1)
+            self.assertIn("sea1", err.getvalue())
+            self.assertNotIn("agent-guide.md:", err.getvalue())
+            del out
+
+    def test_the_pin_is_a_full_sha_and_the_committed_header_names_it(self) -> None:
+        page = check_otel_docs.GUIDE_PAGE.read_text(encoding="utf-8")
+        self.assertIn(f"/blob/{check_otel_docs.GUIDE_SHA}/{check_otel_docs.GUIDE_PATH})", page)
+        self.assertRegex(check_otel_docs.GUIDE_SHA, r"^[0-9a-f]{40}$")
 
 
 if __name__ == "__main__":

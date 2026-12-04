@@ -27,20 +27,37 @@ after fetching the commit) and fails when:
 The page is read as CommonMark renders it (markdown-it-py), so what counts as
 a block, where it ends and which link follows it are the renderer's answers.
 
-    python scripts/check_otel_docs.py [PAGE] [--source REPO=DIR ...]
+docs/otel/agent-guide.md, the agent guide, is generated from the otel-capsules
+agent skill, evidencebook-skills ``skills/otel-capsules/SKILL.md`` at the
+commit ``GUIDE_SHA`` names: the skill's front matter is dropped, its relative
+links are made absolute at that commit, and a header naming the source goes
+on top. Nothing else changes, and nobody edits the page by hand. The check
+fails when the page differs from what that commit generates.
 
-``--source`` reads REPO from a local git repository instead of fetching it
-from GitHub; the commit must be in that repository. Needs markdown-it-py
-(``pip install markdown-it-py==3.0.0``).
+Re-pinning: the skill's text is maintained in evidencebook-skills. After a
+change to it merges there, a capsule-emit pull request sets ``GUIDE_SHA`` to
+the merged commit and regenerates the page with ``--write-guide``; the
+check fails until both are done together.
+
+    python scripts/check_otel_docs.py [PAGE] [--source REPO=DIR ...]
+    python scripts/check_otel_docs.py --write-guide [--source REPO=DIR ...]
+
+With no PAGE the check reads both the options page and the agent guide; with
+PAGE it checks that file as an options page only. ``--write-guide``
+regenerates the agent guide. ``--source`` reads REPO from a local git
+repository instead of fetching it from GitHub; the commit must be in that
+repository. Needs markdown-it-py (``pip install markdown-it-py==3.0.0``).
 """
 
 from __future__ import annotations
 
 import argparse
+import posixpath
 import re
 import subprocess
 import sys
 import tempfile
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import NamedTuple
 
@@ -50,6 +67,14 @@ from markdown_it.token import Token
 ORG_URL = "https://github.com/action-state-group/"
 PINNED_REPO = "capsule-examples"
 DEFAULT_PAGE = Path(__file__).resolve().parent.parent / "docs" / "otel" / "README.md"
+
+#: The agent guide: generated from GUIDE_PATH in GUIDE_REPO at GUIDE_SHA.
+GUIDE_PAGE = DEFAULT_PAGE.parent / "agent-guide.md"
+GUIDE_REPO = "evidencebook-skills"
+GUIDE_PATH = "skills/otel-capsules/SKILL.md"
+GUIDE_SHA = "5eb33dea9dbc93c257d7cdc554585f17bdc6e40c"
+#: A link target with a scheme (https:, mailto:) is absolute.
+URL_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 
 #: The link after a block: the whole href of the paragraph's one link.
 SOURCE_URL = re.compile(
@@ -260,6 +285,192 @@ def check_page(text: str, sources: Sources, options: dict[str, str] | None = Non
     return problems
 
 
+def _relative(href: str) -> bool:
+    return bool(href) and not (href.startswith(("#", "//")) or URL_SCHEME.match(href))
+
+
+#: A front matter line: a key, or an indented continuation of the one before.
+FRONT_MATTER_LINE = re.compile(r"[A-Za-z0-9_-]+:.*|[ \t].*|")
+#: A code span on one line (CommonMark: a backtick string, closed by one of the same length).
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
+#: The HTML attributes that hold a link or image target.
+HTML_TARGETS = {"src", "href", "srcset"}
+
+
+class _AttributeNames(HTMLParser):
+    """The attribute names of every tag in a piece of HTML, as HTML reads them."""
+
+    def __init__(self, html: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.names: set[str] = set()
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.names.update(name.lower() for name, _ in attrs)
+
+
+def _shape(tokens: list[Token], rewrite=None) -> list[tuple]:
+    """What *tokens* render, flattened; with *rewrite*, each relative link or
+    image target replaced by ``rewrite(target, is_image)``. Two texts whose
+    shapes are equal render the same page."""
+    shape: list[tuple] = []
+    for token in tokens:
+        if token.type == "inline":
+            shape.extend(_shape(token.children or [], rewrite))
+            continue
+        attrs = {key: str(value) for key, value in token.attrs.items()}
+        for key in ("href", "src"):
+            if rewrite is not None and key in attrs and _relative(attrs[key]):
+                attrs[key] = rewrite(attrs[key], token.type == "image")
+        shape.append((token.type, token.tag, token.content, token.info, sorted(attrs.items())))
+    return shape
+
+
+def _strip_front_matter(source: str, label: str) -> str:
+    """*source* after its front matter's closing line, byte for byte."""
+    if source.startswith("---\r\n"):
+        raise ValueError(f"{label}: front matter with CRLF line ends")
+    if not source.startswith("---\n"):
+        return source
+    lines = source.split("\n")
+    end = next((n for n in range(1, len(lines)) if lines[n] == "---"), None)
+    if end is None:
+        raise ValueError(f"{label}: the front matter is not closed")
+    for n in range(1, end):
+        if not FRONT_MATTER_LINE.fullmatch(lines[n]):
+            raise ValueError(f"{label}: line {n + 1} is not front matter: {lines[n]!r}")
+    return source[sum(len(line) + 1 for line in lines[: end + 1]) :]
+
+
+def _rewrite_inline(text: str, relative: list[str], absolute) -> str:
+    """*text* with each target in *relative* made absolute where it is an
+    inline link's or image's target, outside code spans."""
+    out, at = [], 0
+    pieces = []
+    for span in CODE_SPAN.finditer(text):
+        pieces += [(text[at : span.start()], False), (span.group(), True)]
+        at = span.end()
+    pieces.append((text[at:], False))
+    for piece, code in pieces:
+        if not code:
+            for href in relative:
+                end = r"(?=[>\s)])"
+                image, link = absolute(href, True), absolute(href, False)
+                piece = re.sub(
+                    r"(!\[[^\]]*\]\(\s*<?)" + re.escape(href) + end,
+                    lambda m, url=image: m.group(1) + url,
+                    piece,
+                )
+                piece = re.sub(
+                    r"(\]\(\s*<?)" + re.escape(href) + end, lambda m, url=link: m.group(1) + url, piece
+                )
+        out.append(piece)
+    return "".join(out)
+
+
+def render_guide(source: str, sha: str, repo: str = GUIDE_REPO, path: str = GUIDE_PATH) -> str:
+    """The agent guide page for *source*, the text of *path* in *repo* at
+    *sha*: the front matter dropped, each relative inline link or image
+    target made absolute at *sha* (a link to its GitHub page, an image to
+    its raw file), and a header naming the source on top. Nothing else
+    changes. Raises ValueError, so nothing is written, when the front matter
+    is malformed, a target leaves the repository, a relative target is in a
+    form this does not rewrite (a reference definition), raw HTML has a
+    link or image attribute, or the
+    result would render anything but those targets differently."""
+    label = f"{repo}/{path} at {sha[:12]}"
+    body = _strip_front_matter(source, label)
+    directory = posixpath.dirname(path)
+
+    def absolute(href: str, image: bool) -> str:
+        target, hash_mark, fragment = href.partition("#")
+        target, question, query = target.partition("?")
+        if not target:
+            resolved = path  # only a query or fragment: the source file itself
+        elif target.startswith("/"):
+            resolved = posixpath.normpath(target.lstrip("/") or ".")  # GitHub reads / as the repository root
+        else:
+            resolved = posixpath.normpath(posixpath.join(directory, target))
+        if resolved == ".." or resolved.startswith("../"):
+            raise ValueError(f"{label}: the link {href!r} leaves {repo}")
+        base = (
+            f"https://raw.githubusercontent.com/action-state-group/{repo}/{sha}/"
+            if image
+            else f"{ORG_URL}{repo}/blob/{sha}/"
+        )
+        return base + resolved + question + query + hash_mark + fragment
+
+    parser = MarkdownIt("commonmark").enable("table")
+    env: dict = {}
+    tokens = parser.parse(body, env)
+    references = list(env.get("references", {}).items()) + [
+        (duplicate.get("label", ""), duplicate) for duplicate in env.get("duplicate_refs", [])
+    ]
+    for name, reference in references:
+        if _relative(str(reference.get("href", ""))):
+            raise ValueError(
+                f"{label}: the reference [{name}] has a relative target; write it as an inline link"
+            )
+    for token in tokens:
+        for html in [token] + list(token.children or []):
+            # Raw HTML is passed through as it is, so a target in it cannot be
+            # rewritten: refuse any, rather than parse HTML attributes here.
+            if (
+                html.type in ("html_block", "html_inline")
+                and HTML_TARGETS & _AttributeNames(html.content).names
+            ):
+                line = token.map[0] + 1 if token.map else 0
+                raise ValueError(f"{label}: line {line}: raw HTML with a link or image; write it in Markdown")
+    want = _shape(tokens, absolute)
+    if want != _shape(tokens):
+        code: set[int] = set()
+        for token in tokens:
+            if token.type in ("fence", "code_block", "html_block") and token.map:
+                code.update(range(*token.map))
+        targets = {str(c.attrs.get(k, "")) for t in tokens for c in t.children or [] for k in ("href", "src")}
+        relative = sorted((t for t in targets if _relative(t)), key=len, reverse=True)
+        lines = body.split("\n")
+        body = "\n".join(
+            line if n in code else _rewrite_inline(line, relative, absolute) for n, line in enumerate(lines)
+        )
+        if _shape(parser.parse(body)) != want:
+            raise ValueError(
+                f"{label}: cannot make its relative link targets absolute without changing anything else"
+            )
+
+    source_url = f"{ORG_URL}{repo}/blob/{sha}/{path}"
+    header = (
+        f"> This page is generated from the agent skill [`{path}`]({source_url})\n"
+        f"> in {repo}, at commit `{sha[:12]}`. Do not edit it here: change the\n"
+        f"> skill in {repo}. Once that change merges, a capsule-emit pull request\n"
+        "> sets `GUIDE_SHA` in `scripts/check_otel_docs.py` to the merged commit and\n"
+        "> regenerates this page with `python scripts/check_otel_docs.py --write-guide`\n"
+        "> (it needs `pip install markdown-it-py==3.0.0`).\n"
+    )
+    return header + "\n" + body
+
+
+def check_guide(text: str, sources: Sources, sha: str | None = None) -> list[str]:
+    """Every problem with the agent guide page *text*: empty when it is what
+    the skill at *sha* (default: :data:`GUIDE_SHA`) generates."""
+    sha = GUIDE_SHA if sha is None else sha
+    label = f"{GUIDE_REPO}/{GUIDE_PATH} at {sha[:12]}"
+    try:
+        want = render_guide(sources.read(GUIDE_REPO, sha, GUIDE_PATH), sha)
+    except (LookupError, ValueError, subprocess.CalledProcessError) as exc:
+        return [f"cannot generate the agent guide from {label}: {exc}"]
+    if text == want:
+        return []
+    got_lines, want_lines = text.split("\n"), want.split("\n")
+    n = next((i for i, (a, b) in enumerate(zip(got_lines, want_lines)) if a != b), None)
+    if n is None:
+        where = f"the page has {len(got_lines)} lines, the generated page {len(want_lines)}"
+    else:
+        where = f"line {n + 1} is {got_lines[n]!r}, the generated page has {want_lines[n]!r}"
+    return [f"differs from what {label} generates: {where}; regenerate it with --write-guide, never by hand"]
+
+
 def first_difference(got: list[str], want: list[str]) -> str:
     for n, (a, b) in enumerate(zip(got, want), 1):
         if a != b:
@@ -268,8 +479,25 @@ def first_difference(got: list[str], want: list[str]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("page", nargs="?", type=Path, default=DEFAULT_PAGE)
+    parser = argparse.ArgumentParser(
+        description=__doc__.split("\n\n")[0],
+        epilog=(
+            f"The agent guide is generated from {GUIDE_REPO} {GUIDE_PATH} at GUIDE_SHA. "
+            f"After a change to that file merges in {GUIDE_REPO}, a capsule-emit pull request "
+            "sets GUIDE_SHA in this script to the merged commit and runs --write-guide."
+        ),
+    )
+    parser.add_argument(
+        "page",
+        nargs="?",
+        type=Path,
+        help="check this file as an options page only (default: the options page and the agent guide)",
+    )
+    parser.add_argument(
+        "--write-guide",
+        action="store_true",
+        help=f"regenerate {GUIDE_PAGE.name} from {GUIDE_REPO} {GUIDE_PATH} at GUIDE_SHA",
+    )
     parser.add_argument(
         "--source",
         action="append",
@@ -278,6 +506,8 @@ def main(argv: list[str] | None = None) -> int:
         help="read REPO from the local git repository DIR instead of fetching it",
     )
     args = parser.parse_args(argv)
+    if args.write_guide and args.page is not None:
+        parser.error("--write-guide takes no PAGE")
     local: dict[str, Path] = {}
     for item in args.source:
         repo, sep, directory = item.partition("=")
@@ -287,15 +517,39 @@ def main(argv: list[str] | None = None) -> int:
 
     sources = Sources(local)
     try:
-        problems = check_page(args.page.read_text(encoding="utf-8"), sources)
+        if args.write_guide:
+            try:
+                text = render_guide(sources.read(GUIDE_REPO, GUIDE_SHA, GUIDE_PATH), GUIDE_SHA)
+            except (LookupError, ValueError) as exc:
+                print(f"cannot generate {GUIDE_PAGE}: {exc}", file=sys.stderr)
+                return 1
+            GUIDE_PAGE.write_bytes(text.encode("utf-8"))  # bytes: no newline translation
+            print(f"{GUIDE_PAGE}: generated from {GUIDE_REPO}/{GUIDE_PATH} at {GUIDE_SHA}")
+            return 0
+        page = DEFAULT_PAGE if args.page is None else args.page
+        failed = report(
+            page,
+            check_page(page.read_text(encoding="utf-8"), sources),
+            "every code block matches its pinned source",
+        )
+        if args.page is None:
+            if GUIDE_PAGE.exists():
+                problems = check_guide(GUIDE_PAGE.read_bytes().decode("utf-8"), sources)
+            else:
+                problems = ["missing; generate it with --write-guide"]
+            failed |= report(GUIDE_PAGE, problems, f"matches {GUIDE_REPO}/{GUIDE_PATH} at {GUIDE_SHA[:12]}")
     finally:
         sources.close()
-    if problems:
-        for problem in problems:
-            print(f"{args.page}: {problem}", file=sys.stderr)
-        return 1
-    print(f"{args.page}: every code block matches its pinned source")
-    return 0
+    return 1 if failed else 0
+
+
+def report(page: Path, problems: list[str], ok: str) -> bool:
+    """Print *problems* for *page*, or *ok* when there are none; True when any."""
+    for problem in problems:
+        print(f"{page}: {problem}", file=sys.stderr)
+    if not problems:
+        print(f"{page}: {ok}")
+    return bool(problems)
 
 
 if __name__ == "__main__":

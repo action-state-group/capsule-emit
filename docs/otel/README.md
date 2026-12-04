@@ -19,6 +19,11 @@ already run OpenTelemetry and want capsules next to it. It covers:
 
 Then [the open gaps](#open-gaps).
 
+To have a coding agent add capsules to your app, give it the
+[agent guide](agent-guide.md): the otel-capsules agent skill as a page, which
+walks it through choosing one of these options with you, applying it and
+verifying what it seals.
+
 Every code block below is quoted from a runnable quickstart in
 [action-state-group/capsule-examples](https://github.com/action-state-group/capsule-examples/tree/068fd74f25a5199cac20f4d51169f2f076989141/otel),
 at the commit each link names. All six quickstarts run one scenario: a claims
