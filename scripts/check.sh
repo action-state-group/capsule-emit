@@ -11,7 +11,7 @@
 #                             artifact store interlock (jsonl, sqlite, mysql),
 #                             every example in .github/scripts/examples.sh, the
 #                             hostname lint, the messaging guard, the OTel
-#                             options page check and DCO.
+#                             options page and agent guide check, and DCO.
 #   scripts/check.sh --full   Also what only main and the nightly ran: the A2A
 #                             controls against the live anchor (network GETs;
 #                             their offline tests run without --full too) and
@@ -568,7 +568,8 @@ messaging_guard() {
   "$py/bin/python" .github/messaging_guard.py .
 }
 
-# otel-docs.yml: the OpenTelemetry options page quotes its pinned sources exactly.
+# otel-docs.yml: the OpenTelemetry options page quotes its pinned sources exactly,
+# and the agent guide equals what its pinned skill generates.
 otel_docs() {
   local py
   py=$(venv otel-docs 3.12)
