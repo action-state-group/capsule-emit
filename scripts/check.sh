@@ -141,7 +141,7 @@ checkout() {
     git -C "$dir" checkout -q FETCH_HEAD >&2 || return 1
   fi
   [[ "$(git -C "$dir" rev-parse HEAD)" == "$3" ]] || { echo "check.sh: $dir is not at $3" >&2; return 1; }
-  touch "$dir/.done" || return 1
+  [[ -e "$dir/.done" ]] || touch "$dir/.done" || return 1
   echo "$dir"
 }
 
