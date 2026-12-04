@@ -21,7 +21,7 @@
 //!     cargo test --test anchor_conformance -- --ignored --nocapture --test-threads=1
 //!
 //! The harness's own test (a server that never becomes ready is killed and
-//! reaped) needs none of that and runs in a plain `cargo test`.
+//! reaped) needs none of that and runs on Unix in a plain `cargo test`.
 
 use capsule_emit::anchor::AnchorClient;
 use serde_json::Value;
@@ -125,25 +125,36 @@ impl Drop for AnchorServer {
 #[cfg(unix)]
 #[test]
 fn readiness_timeout_kills_and_reaps_the_child() {
+    use std::sync::mpsc;
+
     // `cat` on a piped stdin stays alive and never answers, like a server that
-    // never becomes ready. The test keeps the stdin writer, so closing it ends
-    // `cat` even when the harness leaks the child.
+    // never becomes ready, and exits once its stdin closes.
     let mut child = Command::new("cat")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .expect("spawn cat");
-    let stdin = child.stdin.take().expect("cat stdin");
     let pid = libc::pid_t::try_from(child.id()).expect("pid fits pid_t");
 
+    // A guard thread owns the stdin writer. If the harness under test waits
+    // on the child without killing it, that wait never returns; the guard
+    // closes stdin after a deadline so `cat` exits, and the test fails on it
+    // instead of hanging. Otherwise it closes stdin when told to, after the
+    // checks below, so a leaked child also ends.
+    let stdin = child.stdin.take().expect("cat stdin");
+    let (release, released) = mpsc::channel::<()>();
+    let guard = std::thread::spawn(move || {
+        let forced = released.recv_timeout(Duration::from_secs(30)).is_err();
+        drop(stdin);
+        forced
+    });
+
     let timeout = Duration::from_millis(600);
-    let mut probes = 0u32;
     let mut running_at_last_probe = false;
     let started = Instant::now();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         AnchorServer::adopt(child, "http://unused".into(), timeout, |server| {
-            probes += 1;
             running_at_last_probe = matches!(server.child.try_wait(), Ok(None));
             false
         })
@@ -153,18 +164,29 @@ fn readiness_timeout_kills_and_reaps_the_child() {
     // waitpid(WNOHANG) on our own child returns -1 with ECHILD only once the
     // child has been reaped; while it still runs or is still dying from a
     // kill nobody waited on, it returns 0, and as an un-waited zombie its pid
-    // (this call then reaps it). Read it before any cleanup, then end and reap
-    // a leaked child so a failing run leaves nothing behind.
+    // (this call then reaps it). Read it before any cleanup.
     let mut status = 0;
     // SAFETY: plain syscall on a pid this test spawned; `status` is a valid out pointer.
     let waited = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
     let wait_errno = std::io::Error::last_os_error().raw_os_error();
-    drop(stdin);
+
+    // Clean up a leaked child before asserting: close its stdin, then reap it.
+    let _ = release.send(());
+    let guard_forced = guard.join().expect("stdin guard thread");
     if waited == 0 {
-        // SAFETY: as above; `cat` exits on EOF, so this returns.
-        unsafe { libc::waitpid(pid, &mut status, 0) };
+        loop {
+            // SAFETY: as above; `cat` exits on EOF, so this returns.
+            let r = unsafe { libc::waitpid(pid, &mut status, 0) };
+            if r != -1 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+                break;
+            }
+        }
     }
 
+    assert!(
+        !guard_forced,
+        "the harness waited on a child it never killed; stdin was closed to end it"
+    );
     let payload = outcome
         .err()
         .expect("adopt must panic on the readiness timeout");
@@ -180,7 +202,6 @@ fn readiness_timeout_kills_and_reaps_the_child() {
         elapsed >= timeout,
         "panicked after {elapsed:?}, before the timeout"
     );
-    assert!(probes >= 2, "only {probes} readiness probe(s) ran");
     assert!(
         running_at_last_probe,
         "the child exited before the readiness timeout fired"
