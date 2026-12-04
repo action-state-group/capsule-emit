@@ -9,11 +9,13 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -126,19 +128,111 @@ func TestExporterStartFailsOnBadConfig(t *testing.T) {
 	require.ErrorContains(t, exp.Start(context.Background(), componenttest.NewNopHost()), "output_path")
 }
 
+type failingWriter struct{ closed bool }
+
+func (w *failingWriter) Write([]byte) (int, error) { return 3, errors.New("disk full") }
+func (w *failingWriter) Close() error              { w.closed = true; return nil }
+
 func TestExporterNeverFailsThePipelineAndStopsAfterWriteError(t *testing.T) {
 	cfg, _ := testConfig(t)
 	exp := newExporter(cfg, zap.NewNop())
 	require.NoError(t, exp.start(context.Background(), componenttest.NewNopHost()))
-	require.NoError(t, exp.file.Close()) // every later write fails
+	require.NoError(t, exp.out.Close())
+	writer := &failingWriter{}
+	exp.mu.Lock()
+	exp.out = writer
+	exp.mu.Unlock()
 	require.NoError(t, exp.consumeTraces(context.Background(), fixtureTraces(t)))
-	assert.True(t, exp.broken)
-	assert.Zero(t, exp.counts.Sealed)
-	assert.Equal(t, 9, exp.counts.Failed)
-	assert.Equal(t, 1, exp.counts.Invalid)
-	assert.Equal(t, 11, exp.counts.Observed)
-	exp.file = nil
 	require.NoError(t, exp.shutdown(context.Background()))
+	assert.True(t, exp.broken)
+	assert.True(t, writer.closed)
+	assert.Equal(t, Counts{Observed: 11, Invalid: 1, Failed: 10}, exp.counts)
+}
+
+// blockingWriter stands for a stalled disk: every write waits for release.
+type blockingWriter struct {
+	release chan struct{}
+	writes  chan struct{}
+}
+
+func (w *blockingWriter) Write(p []byte) (int, error) {
+	w.writes <- struct{}{}
+	<-w.release
+	return len(p), nil
+}
+func (w *blockingWriter) Close() error { return nil }
+
+func TestExporterStalledSinkNeverBlocksThePipeline(t *testing.T) {
+	cfg, _ := testConfig(t)
+	exp := newExporter(cfg, zap.NewNop())
+	exp.queueSize = 2
+	require.NoError(t, exp.start(context.Background(), componenttest.NewNopHost()))
+	require.NoError(t, exp.out.Close())
+	writer := &blockingWriter{release: make(chan struct{}), writes: make(chan struct{}, 100)}
+	exp.mu.Lock()
+	exp.out = writer
+	exp.mu.Unlock()
+
+	consumed := make(chan error, 1)
+	go func() { consumed <- exp.consumeTraces(context.Background(), fixtureTraces(t)) }()
+	select {
+	case err := <-consumed:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("ConsumeTraces waited on a stalled sink")
+	}
+	<-writer.writes // the writer goroutine is stuck in its first write
+	close(writer.release)
+	require.NoError(t, exp.shutdown(context.Background()))
+	// 11 effect-classified spans: at most one taken by the stuck writer and
+	// two queued; the rest were dropped rather than waited for.
+	handled := exp.counts.Sealed + exp.counts.Invalid
+	assert.Equal(t, 11, handled+exp.counts.Dropped)
+	assert.LessOrEqual(t, handled, 3)
+	assert.GreaterOrEqual(t, exp.counts.Dropped, 8)
+	assert.Equal(t, 11, exp.counts.Observed)
+}
+
+func TestExporterRefusesUnsafeOutputFile(t *testing.T) {
+	cfg, _ := testConfig(t)
+	require.NoError(t, os.WriteFile(cfg.OutputPath, []byte("{}\n{\"partial"), 0o600))
+	_, err := openOutput(cfg.OutputPath)
+	require.ErrorContains(t, err, "partial line")
+
+	require.NoError(t, os.WriteFile(cfg.OutputPath, []byte("{}\n"), 0o600))
+	file, err := openOutput(cfg.OutputPath)
+	require.NoError(t, err, "a complete file is appended to")
+	require.NoError(t, file.Close())
+
+	require.NoError(t, os.Chmod(cfg.OutputPath, 0o644))
+	_, err = openOutput(cfg.OutputPath)
+	require.ErrorContains(t, err, "accessible to group or others")
+
+	empty := filepath.Join(t.TempDir(), "new.jsonl")
+	file, err = openOutput(empty)
+	require.NoError(t, err)
+	info, err := file.Stat()
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	require.NoError(t, file.Close())
+}
+
+func TestExporterShutdownWithoutStart(t *testing.T) {
+	cfg, _ := testConfig(t)
+	exp := newExporter(cfg, zap.NewNop())
+	require.NoError(t, exp.consumeTraces(context.Background(), fixtureTraces(t)))
+	require.NoError(t, exp.shutdown(context.Background()))
+	assert.Equal(t, 11, exp.counts.Dropped)
+}
+
+func TestFactsFromSpanStatus(t *testing.T) {
+	for code, isError := range map[ptrace.StatusCode]bool{
+		ptrace.StatusCodeUnset: false, ptrace.StatusCodeOk: false, ptrace.StatusCodeError: true,
+	} {
+		span := ptrace.NewSpan()
+		span.Status().SetCode(code)
+		assert.Equal(t, isError, FactsFromSpan(span, nil).StatusError, code.String())
+	}
 }
 
 func TestExporterDoesNotMutateSpans(t *testing.T) {

@@ -16,12 +16,17 @@ Both producers' records are also scanned for every never-enters sentinel in
 the fixture (and the one the example sends in an OTLP ``baggage`` header),
 in clear and as its SHA-256: none may appear.
 
+The live ``CapsuleOTelSpanExporter`` is run too, over SDK spans built from
+the same fixture (attributes an SDK span cannot hold, maps and bytes, are
+left out; the reference drops them as well), and checked the same way.
+
 With ``--records FILE`` it also checks a JSON Lines file the Collector wrote
 for the "default" config the same way, matching records by the block's
 ``span_id``. Exit status 0 means every check passed.
 
 Usage: python test-vectors/otel/check_python.py [--records collector.jsonl]
 """
+
 from __future__ import annotations
 
 import argparse
@@ -93,18 +98,41 @@ def expected_effects(config: dict) -> dict[str, dict]:
     return out
 
 
+def canonical(value: object) -> str:
+    """Type-exact form for comparison: Python's ``==`` treats ``True`` as
+    ``1`` and ``.get()`` a missing key as ``None``; canonical JSON does not."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+_MISSING = object()
+
+
 def diff_block(name: str, got: object, want: dict) -> list[str]:
     if got is None:
         return [f"{name}: no block at {'.'.join(BLOCK_PATH)}"]
-    if got == want:
-        return []
-    problems = []
     if not isinstance(got, dict):
         return [f"{name}: block is {type(got).__name__}, not an object"]
+    if canonical(got) == canonical(want):
+        return []
+    problems = []
     for key in sorted(set(got) | set(want)):
-        if got.get(key) != want.get(key):
-            problems.append(f"{name}: block[{key!r}] = {json.dumps(got.get(key))}, reference {json.dumps(want.get(key))}")
-    return problems
+        mine, theirs = got.get(key, _MISSING), want.get(key, _MISSING)
+        if mine is _MISSING or theirs is _MISSING or canonical(mine) != canonical(theirs):
+            show = lambda v: "absent" if v is _MISSING else canonical(v)  # noqa: E731
+            problems.append(f"{name}: block[{key!r}] = {show(mine)}, reference {show(theirs)}")
+    return problems or [f"{name}: block differs from the reference"]
+
+
+def self_test() -> None:
+    """The comparator tells apart what Python equality conflates."""
+    assert diff_block("t", {"a": True}, {"a": 1}), "true vs 1"
+    assert diff_block("t", {"s": {"n": 1}}, {"s": {"n": True}}), "nested true vs 1"
+    assert diff_block("t", {"a": None}, {}), "null vs absent"
+    assert diff_block("t", {}, {"a": None}), "absent vs null"
+    assert diff_block("t", {"a": "1"}, {"a": 1}), "string vs number"
+    assert not diff_block("t", {"a": [1, "x"], "b": {"c": False}}, {"b": {"c": False}, "a": [1, "x"]})
+    assert leaks("t", "x " + hashlib.sha256(b"SENTINEL-a").hexdigest(), ["SENTINEL-a"]), "digest leak"
+    assert leaks("t", "SENTINEL-a", ["SENTINEL-a"]), "clear leak"
 
 
 def check_python(vectors: dict) -> list[str]:
@@ -123,7 +151,11 @@ def check_python(vectors: dict) -> list[str]:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 report = seal_otlp_file(
-                    fixture, operator="vectors", developer="vectors", ledger=os.path.join(tmp, "ledger"), **options
+                    fixture,
+                    operator="vectors",
+                    developer="vectors",
+                    ledger=os.path.join(tmp, "ledger"),
+                    **options,
                 )
             records = list(read_ledger(os.path.join(tmp, "ledger")))
         label = f"python[{config['name']}]"
@@ -145,42 +177,158 @@ def check_python(vectors: dict) -> list[str]:
     return problems
 
 
-def check_records(vectors: dict, path: Path) -> list[str]:
-    """Collector output for the "default" config: one record per reference
-    EFFECT span, matched by the block's (digested) span_id."""
-    config = next(c for c in vectors["configs"] if c["name"] == "default")
-    want = {span["block"]["span_id"]: span for span in config["spans"] if span["classification"] == "EFFECT"}
+def _sdk_value(value: dict) -> object:
+    """An OTLP/JSON AnyValue as an SDK attribute value; ``_MISSING`` for one
+    the SDK cannot hold (a map, bytes, or an array holding either)."""
+    if "stringValue" in value:
+        return value["stringValue"]
+    if "boolValue" in value:
+        return value["boolValue"]
+    if "intValue" in value:
+        return int(value["intValue"])
+    if "doubleValue" in value:
+        return float(value["doubleValue"])
+    if "arrayValue" in value:
+        items = [_sdk_value(item) for item in value["arrayValue"].get("values", [])]
+        return _MISSING if any(item is _MISSING for item in items) else tuple(items)
+    return _MISSING
+
+
+def _sdk_attributes(items: list | None) -> dict:
+    out = {}
+    for item in items or []:
+        value = _sdk_value(item.get("value", {}))
+        if value is not _MISSING:
+            out[item["key"]] = value
+    return out
+
+
+def sdk_spans(fixture: Path) -> list:
+    """The fixture as OpenTelemetry SDK ``ReadableSpan``s."""
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import ReadableSpan
+    from opentelemetry.trace import SpanContext, Status, StatusCode, TraceFlags, TraceState
+
+    doc = json.loads(fixture.read_text(encoding="utf-8"))
+    spans = []
+    for rs in doc["resourceSpans"]:
+        resource = Resource(_sdk_attributes((rs.get("resource") or {}).get("attributes")))
+        for ss in rs.get("scopeSpans", []):
+            for span in ss.get("spans", []):
+                trace_id = int(span["traceId"], 16)
+                state = TraceState.from_header([span["traceState"]]) if span.get("traceState") else None
+                context = SpanContext(
+                    trace_id,
+                    int(span["spanId"], 16),
+                    is_remote=False,
+                    trace_flags=TraceFlags(int(span.get("flags", 0)) & 0xFF),
+                    trace_state=state,
+                )
+                parent = None
+                if int(span.get("parentSpanId") or "0", 16):
+                    parent = SpanContext(trace_id, int(span["parentSpanId"], 16), is_remote=False)
+                code = (span.get("status") or {}).get("code", 0)
+                spans.append(
+                    ReadableSpan(
+                        name=span["name"],
+                        context=context,
+                        parent=parent,
+                        resource=resource,
+                        attributes=_sdk_attributes(span.get("attributes")),
+                        status=Status(
+                            StatusCode.ERROR
+                            if code == 2
+                            else StatusCode.OK
+                            if code == 1
+                            else StatusCode.UNSET
+                        ),
+                        start_time=int(span["startTimeUnixNano"]),
+                        end_time=int(span["endTimeUnixNano"]),
+                    )
+                )
+    return spans
+
+
+def check_live(vectors: dict) -> list[str]:
+    from capsule_emit.ledger import read_ledger
+    from capsule_emit.otel import CapsuleOTelSpanExporter
+
     problems: list[str] = []
-    seen: dict[str, int] = {}
-    text = path.read_text(encoding="utf-8")
-    problems += leaks("collector", text, sentinels(HERE / vectors["fixture"]))
-    for line in text.splitlines():
-        record = json.loads(line)
-        if record.get("provenance") != "collector":
-            problems.append(f"collector: record {record.get('capsule_id')} has provenance {record.get('provenance')!r}")
+    fixture = HERE / vectors["fixture"]
+    spans = sdk_spans(fixture)
+    for config in vectors["configs"]:
+        options = dict(config["options"])
+        if "admit_conditional" in options:
+            options["admit_conditional"] = frozenset(options["admit_conditional"])
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = os.path.join(tmp, "ledger")
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                CapsuleOTelSpanExporter(
+                    operator="vectors", developer="vectors", ledger=ledger, **options
+                ).export(spans)
+            records = list(read_ledger(ledger)) if os.path.exists(ledger) else []
+        problems += match_records(f"python-live[{config['name']}]", config, records, sentinels(fixture))
+    return problems
+
+
+def match_records(label: str, config: dict, records: list, marks: list[str]) -> list[str]:
+    """Records matched to the reference EFFECT spans by the block's trace_id
+    and span_id (digested or clear, as the config writes them)."""
+    want = {
+        (span["block"]["trace_id"], span["block"]["span_id"]): span
+        for span in config["spans"]
+        if span["classification"] == "EFFECT"
+    }
+    problems = leaks(label, json.dumps(records), marks)
+    seen: dict[object, int] = {}
+    for record in records:
         block = block_of(record)
-        key = block.get("span_id") if isinstance(block, dict) else None
+        key = (block.get("trace_id"), block.get("span_id")) if isinstance(block, dict) else None
         seen[key] = seen.get(key, 0) + 1
         span = want.get(key)
         if span is None:
-            problems.append(f"collector: sealed a span the reference does not (block span_id {key})")
+            problems.append(f"{label}: sealed a span the reference does not (block ids {key})")
             continue
-        problems += diff_block(f"collector {span['name']!r}", block, span["block"])
+        problems += diff_block(f"{label} {span['name']!r}", block, span["block"])
     for key, span in want.items():
         if seen.get(key, 0) != 1:
-            problems.append(f"collector: {span['name']!r} sealed {seen.get(key, 0)} times, reference 1")
+            problems.append(f"{label}: {span['name']!r} sealed {seen.get(key, 0)} times, reference 1")
     return problems
+
+
+def check_records(vectors: dict, path: Path) -> list[str]:
+    """Collector output for the "default" config, which must also say it came
+    from the telemetry pipeline."""
+    config = next(c for c in vectors["configs"] if c["name"] == "default")
+    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    problems = [
+        f"collector: record {r.get('capsule_id')} has provenance {r.get('provenance')!r}"
+        for r in records
+        if r.get("provenance") != "collector"
+    ]
+    return problems + match_records("collector", config, records, sentinels(HERE / vectors["fixture"]))
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--records", type=Path, help="Collector JSON Lines output to check against the reference")
+    parser.add_argument(
+        "--records", type=Path, help="Collector JSON Lines output to check against the reference"
+    )
     parser.add_argument("--skip-python", action="store_true", help="check only --records")
+    parser.add_argument(
+        "--self-test", action="store_true", help="test this runner's comparator and leak scan, then exit"
+    )
     args = parser.parse_args()
+    if args.self_test:
+        self_test()
+        print("check_python self-test: OK")
+        return 0
     vectors = json.loads((HERE / "expected.json").read_text(encoding="utf-8"))
     problems: list[str] = []
     if not args.skip_python:
         problems += check_python(vectors)
+        problems += check_live(vectors)
     if args.records is not None:
         problems += check_records(vectors, args.records)
     for problem in problems:

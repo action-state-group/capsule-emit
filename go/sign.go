@@ -118,7 +118,7 @@ func Seal(input SealInput) (Result, error) {
 		if !isAbsentJSONValue(input.Payload) || !isAbsentJSONValue(input.AgentOutput) {
 			return Result{}, fmt.Errorf("composition Seal must not include payload or agent output")
 		}
-		if input.ComputeMembers != nil {
+		if input.Capsule.ComputeMembers != nil {
 			return Result{}, fmt.Errorf("composition Seal must not include compute members")
 		}
 		if input.Runtime != "" {
@@ -128,7 +128,6 @@ func Seal(input SealInput) (Result, error) {
 	} else {
 		compute := &ComputeAttestation{
 			Runtime: input.Runtime,
-			Members: input.ComputeMembers,
 		}
 		var digestErr error
 		if !isAbsentJSONValue(input.Payload) {
@@ -143,7 +142,7 @@ func Seal(input SealInput) (Result, error) {
 				return Result{}, fmt.Errorf("digest agent output: %w", digestErr)
 			}
 		}
-		if hasComputeAttestation(compute) || len(compute.Members) > 0 {
+		if hasComputeAttestation(compute) {
 			capsule.Compute = compute
 		}
 		built, err = Build(capsule)

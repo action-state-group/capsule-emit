@@ -138,12 +138,10 @@ func TestBuildMapsExplicitModelAndComputeAttestation(t *testing.T) {
 
 func TestBuildPlacesComputeMembersInComputeAttestation(t *testing.T) {
 	input := validInput()
-	input.Compute = &ComputeAttestation{
-		Runtime: "otel-collector",
-		Members: []Extension{
-			{Name: "org.agentactioncapsule.otel", Value: json.RawMessage(`{"span_id":"ab","semconv":{"gen_ai.request.max_tokens":100}}`)},
-			{Name: "ext.otel.span_time", Value: json.RawMessage(`{"start":"2026-01-01T00:00:00Z"}`)},
-		},
+	input.Compute = &ComputeAttestation{Runtime: "otel-collector"}
+	input.ComputeMembers = []Extension{
+		{Name: "org.agentactioncapsule.otel", Value: json.RawMessage(`{"span_id":"ab","semconv":{"gen_ai.request.max_tokens":100}}`)},
+		{Name: "ext.otel.span_time", Value: json.RawMessage(`{"start":"2026-01-01T00:00:00Z"}`)},
 	}
 	built, err := Build(input)
 	require.NoError(t, err)
@@ -180,12 +178,15 @@ func TestBuildRejectsInvalidComputeMembers(t *testing.T) {
 		{"float", []Extension{{Name: "ext.a", Value: json.RawMessage(`{"t":0.7}`)}}, "r", "float at $.model_attestation.compute_attestation.ext.a.t"},
 		{"unsafe int", []Extension{{Name: "ext.a", Value: json.RawMessage(`9007199254740993`)}}, "r", "outside the interoperable range"},
 		{"malformed", []Extension{{Name: "ext.a", Value: json.RawMessage(`{`)}}, "r", "compute member \"ext.a\""},
-		{"members alone", []Extension{{Name: "ext.a", Value: json.RawMessage(`1`)}}, "", "must include a digest or runtime"},
+		{"members alone", []Extension{{Name: "ext.a", Value: json.RawMessage(`1`)}}, "", "need a compute attestation"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			input := validInput()
-			input.Compute = &ComputeAttestation{Runtime: test.runtime, Members: test.members}
+			if test.runtime != "" {
+				input.Compute = &ComputeAttestation{Runtime: test.runtime}
+			}
+			input.ComputeMembers = test.members
 			_, err := Build(input)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), test.want)

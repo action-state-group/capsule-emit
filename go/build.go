@@ -126,14 +126,15 @@ func modelAttestationMap(input Input) (map[string]any, error) {
 		}
 	}
 	compute := computeAttestationMap(input.Compute, input.compute)
-	if input.Compute != nil {
-		for _, member := range input.Compute.Members {
-			value, err := computeMemberValue(member, compute)
-			if err != nil {
-				return nil, err
-			}
-			compute[member.Name] = value
+	if len(input.ComputeMembers) > 0 && len(compute) == 0 {
+		return nil, fmt.Errorf("compute members need a compute attestation: a digest or a runtime")
+	}
+	for _, member := range input.ComputeMembers {
+		value, err := computeMemberValue(member, compute)
+		if err != nil {
+			return nil, err
 		}
+		compute[member.Name] = value
 	}
 	if len(compute) > 0 {
 		result["compute_attestation"] = compute

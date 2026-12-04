@@ -17,9 +17,11 @@ Not released yet. The block must be defined in the aac-otel -01 draft first.
 ## What it does
 
 - **Observes only.** It is an exporter: it reads the spans the pipeline hands
-  it and cannot change what any other component receives. It never returns an
-  error to the pipeline, so a failed seal never causes a retry or a refused
-  request upstream.
+  it and cannot change what any other component receives. It queues effect
+  spans and seals them on its own goroutine, so a slow disk never delays the
+  exporters after it or the OTLP response, and it never returns an error to
+  the pipeline, so a failed seal never causes a retry or a refused request
+  upstream.
 - **Seals effects, not reads.** Each span is classified from its own
   attributes: a model inference span (`gen_ai.operation.name` `chat`,
   `text_completion`, `generate_content` or `embeddings`, with no
@@ -39,8 +41,9 @@ Not released yet. The block must be defined in the aac-otel -01 draft first.
   `compute_attestation.runtime: "otel-collector"`: it was sealed from the
   telemetry pipeline, not by the application at the action. It has no
   `effect` member, because a tap sees that a span ended and its status, never
-  the effect's response; the span status is committed in
-  `agent_output_digest`.
+  the effect's response. `agent_output_digest` commits only whether the span
+  reported an error: OTLP status `ERROR` as `"ERROR"`, `OK` and `UNSET` both
+  as `"OK"`.
 
 ## Record
 
@@ -68,7 +71,7 @@ exporters:
     operator: acme-co                  # required
     developer: my-agent@v1             # required
     signing_key_file: /etc/capsule/key.pem   # required, PEM PKCS #8 Ed25519
-    output_path: /var/lib/capsule/records.jsonl  # required, appended to
+    output_path: /var/lib/capsule/records.jsonl  # required, appended to; mode 0600
     clear_trace_context: false
     admit_conditional: []              # e.g. [gen_ai.workflow.name]
     semconv_source: ""                 # default: the pinned semconv commit
@@ -81,33 +84,40 @@ only the allow-list's conditional rows (`gen_ai.workflow.name`,
 its condition. Turn on `clear_trace_context` only after the privacy assessment
 the draft requires.
 
+The exporter creates `output_path` with mode 0600 and refuses to start on an
+existing file that group or others can access, or one that ends in a partial
+line (see Operating notes).
+
 Create a key with `openssl genpkey -algorithm ed25519 -out key.pem` and its
 public key with `openssl pkey -in key.pem -pubout -out pub.pem`.
 
 ## Building it into a Collector
 
 `go/otelcollector/cmd/otelcol-capsule` is a minimal Collector (OTLP receiver
-and this exporter) for trying it out:
+and this exporter) for trying it out. The example's
+[README](../../examples/otel-collector/README.md) shows how to run it with
+[`config.yaml`](../../examples/otel-collector/config.yaml) and the environment
+variables that config reads.
 
-```bash
-cd go/otelcollector
-go build ./cmd/otelcol-capsule
-./otelcol-capsule --config ../../examples/otel-collector/config.yaml
-```
-
-For your own distribution, add the module
-`github.com/action-state-group/capsule-emit/go/otelcollector` and the factory
-`capsuleexporter.NewFactory()` to its exporters, then put `capsule` in a traces
-pipeline beside your other exporters.
+Until the module is released it builds only from a checkout of this
+repository: its `go.mod` replaces the producer module with `../`. To add it to
+your own distribution now, require
+`github.com/action-state-group/capsule-emit/go/otelcollector` and replace both
+it and `github.com/action-state-group/capsule-emit/go` with their directories
+in your checkout; then add `capsuleexporter.NewFactory()` to its exporters and
+put `capsule` in a traces pipeline beside your other exporters.
 
 ## Operating notes
 
-- The exporter writes synchronously and has no queue or retry. At shutdown it
-  logs its totals: `sealed`, `observed`, `invalid` (spans with malformed or
-  all-zero ids) and `failed`. Its logs never include a span name, id or
-  attribute.
+- Effect spans wait in a queue of 4096; when it is full, further effect spans
+  are dropped and counted, never waited for. There is no retry. At shutdown
+  the exporter seals what is queued and logs its totals: `sealed`, `observed`,
+  `invalid` (spans with malformed or all-zero ids), `failed` and `dropped`.
+  Its logs never include a span name, id or attribute.
 - After a failed write the file may end in a partial line, so the exporter
-  stops writing and counts later effect spans as failed until restarted.
+  stops writing and counts later effect spans as failed. At the next start it
+  refuses a file that ends in a partial line: move the file aside (its
+  complete lines still verify) and start with a new one.
 - A span delivered twice (a client or Collector retry) is sealed twice, as two
   records with different `capsule_id`s.
 
@@ -117,6 +127,8 @@ pipeline beside your other exporters.
 the `OTel Collector component` workflow run: the module's checks and race
 tests (shared vectors, leak tests with a clear and a digest mutant), a real
 Collector run over the fixture, Go verification of every record, and
-`test-vectors/otel/check_python.py`, which runs the Python port over the same
-fixture and compares both producers' blocks with the reference, field by
-field, and scans both for never-enters values in clear and as their SHA-256.
+`test-vectors/otel/check_python.py`, which runs the Python ports
+(`seal_otlp_file`, and `CapsuleOTelSpanExporter` over SDK spans built from the
+fixture) and compares every producer's blocks with the reference, field by
+field, and scans all records for never-enters values in clear and as their
+SHA-256.

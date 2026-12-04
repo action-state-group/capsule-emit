@@ -697,7 +697,7 @@ lane_example() {
 otel_collector() {
   local py
   py=$(venv otelcol 3.12)
-  "$py/bin/python" -m pip install -q -e "$repo/python"
+  "$py/bin/python" -m pip install -q -e "$repo/python[otel]"
   PYTHON="$py/bin/python" bash "$repo/examples/otel-collector/run.sh"
 }
 lane_otel_collector() {

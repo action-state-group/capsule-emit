@@ -11,11 +11,13 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/pem"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/action-state-group/capsule-emit/go/otelcollector/capsuleexporter"
@@ -43,22 +45,28 @@ func run(path string, trusted ed25519.PublicKey) int {
 		return 2
 	}
 	defer file.Close()
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 0, 1<<20), 16<<20)
+	// No line-length limit: a record holds an allow-listed value as large as
+	// the receiver accepted.
+	reader := bufio.NewReader(file)
 	count, failed := 0, 0
-	for scanner.Scan() {
-		count++
-		id, err := capsuleexporter.VerifyRecord(scanner.Bytes(), trusted)
-		if err != nil {
-			failed++
-			fmt.Printf("FAIL line %d: %v\n", count, err)
-			continue
+	for {
+		line, err := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			count++
+			if id, verr := capsuleexporter.VerifyRecord(bytes.TrimSuffix(line, []byte("\n")), trusted); verr != nil {
+				failed++
+				fmt.Printf("FAIL line %d: %v\n", count, verr)
+			} else {
+				fmt.Printf("ok   %s\n", id)
+			}
 		}
-		fmt.Printf("ok   %s\n", id)
-	}
-	if err := scanner.Err(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 2
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
 	}
 	fmt.Printf("%d records, %d failed\n", count, failed)
 	if count == 0 || failed > 0 {

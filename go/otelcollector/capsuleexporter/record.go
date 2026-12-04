@@ -72,24 +72,26 @@ func (s *Sealer) Seal(facts SpanFacts) ([]byte, error) {
 	if s.Options.ClearTraceContext {
 		label = name
 	}
+	// OTLP status UNSET and OK both commit "OK": the record says only whether
+	// the span reported an error.
 	status := "OK"
 	if facts.StatusError {
 		status = "ERROR"
 	}
 	result, err := emit.Seal(emit.SealInput{
 		Capsule: emit.Input{
-			ActionID:   label + "/" + uuid.NewString(),
-			ActionType: emit.ActionTypeFYI,
-			Operator:   s.Operator,
-			Developer:  s.Developer,
-			Timestamp:  s.now(),
-			Provenance: emit.ProvenanceCollector,
+			ActionID:       label + "/" + uuid.NewString(),
+			ActionType:     emit.ActionTypeFYI,
+			Operator:       s.Operator,
+			Developer:      s.Developer,
+			Timestamp:      s.now(),
+			Provenance:     emit.ProvenanceCollector,
+			ComputeMembers: []emit.Extension{{Name: BlockKey, Value: blockJSON}},
 		},
-		Payload:        map[string]any{"span_name": name},
-		AgentOutput:    map[string]any{"status": status},
-		Runtime:        Runtime,
-		ComputeMembers: []emit.Extension{{Name: BlockKey, Value: blockJSON}},
-		Identity:       s.identity,
+		Payload:     map[string]any{"span_name": name},
+		AgentOutput: map[string]any{"status": status},
+		Runtime:     Runtime,
+		Identity:    s.identity,
 	})
 	if err != nil {
 		return nil, err

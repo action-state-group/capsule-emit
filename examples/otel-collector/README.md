@@ -7,7 +7,7 @@ A Collector that receives OTLP over HTTP and seals each effect span with the
 Run the whole example, with its checks, from the repository root:
 
 ```bash
-python -m pip install -e ./python
+python -m pip install -e "./python[otel]"
 bash examples/otel-collector/run.sh
 ```
 
@@ -30,5 +30,6 @@ export CAPSULE_OUTPUT_PATH=$PWD/records.jsonl
 
 Records are appended to `records.jsonl`, one per effect span. Each says it
 came from the telemetry pipeline (`provenance: "collector"`). The exporter
-logs its sealed, observed, invalid and failed totals when the Collector stops.
+logs its sealed, observed, invalid, failed and dropped totals when the
+Collector stops.
 A span the pipeline delivers twice is sealed twice.

@@ -229,12 +229,13 @@ func TestSealCarriesComputeMembers(t *testing.T) {
 	require.NoError(t, err)
 	member := Extension{Name: "org.agentactioncapsule.otel", Value: json.RawMessage(`{"span_id":"ab"}`)}
 
+	capsule := validInput()
+	capsule.ComputeMembers = []Extension{member}
 	result, err := Seal(SealInput{
-		Capsule:        validInput(),
-		Payload:        map[string]any{"span_name": "x"},
-		Runtime:        "otel-collector",
-		ComputeMembers: []Extension{member},
-		Identity:       identity,
+		Capsule:  capsule,
+		Payload:  map[string]any{"span_name": "x"},
+		Runtime:  "otel-collector",
+		Identity: identity,
 	})
 	require.NoError(t, err)
 	payload, err := DecodePayload(result.Payload)
@@ -245,16 +246,15 @@ func TestSealCarriesComputeMembers(t *testing.T) {
 	_, err = VerifyEnvelope(result.CapsuleID, result.Envelope)
 	require.NoError(t, err)
 
-	_, err = Seal(SealInput{Capsule: validInput(), ComputeMembers: []Extension{member}, Identity: identity})
-	require.ErrorContains(t, err, "must include a digest or runtime", "members alone are not an attestation")
+	_, err = Seal(SealInput{Capsule: capsule, Identity: identity})
+	require.ErrorContains(t, err, "need a compute attestation", "members alone are not an attestation")
 
 	did, err := Build(validInput())
 	require.NoError(t, err)
 	_, err = Seal(SealInput{
-		Capsule:        validInput(),
-		Members:        []SlotMember{Did(did)},
-		ComputeMembers: []Extension{member},
-		Identity:       identity,
+		Capsule:  capsule,
+		Members:  []SlotMember{Did(did)},
+		Identity: identity,
 	})
 	require.ErrorContains(t, err, "composition Seal must not include compute members")
 }

@@ -28,6 +28,14 @@ type Input struct {
 	compute        *computeAttestation
 	ProvenanceMode *ProvenanceMode
 	Extensions     []Extension
+	// ComputeMembers are additional model_attestation.compute_attestation
+	// members a companion document defines, such as the
+	// `org.agentactioncapsule.otel` block or an `ext.*` key. Each Value is
+	// JSON and participates in capsule_id. Build checks only the name and
+	// that the value is well-formed, float-free, non-null JSON; what a member
+	// means is the caller's to check. They need a compute attestation to sit
+	// in: a digest or a runtime (Compute, or SealInput.Runtime).
+	ComputeMembers []Extension
 
 	// specVersion overrides SpecVersion for in-package replay of released -04
 	// vectors only. No exported API sets it: every Capsule a caller builds
@@ -74,13 +82,6 @@ type ComputeAttestation struct {
 	AgentInputDigest  string
 	AgentOutputDigest string
 	Runtime           string
-	// Members are additional compute_attestation members a companion
-	// document defines, such as the `org.agentactioncapsule.otel` block or an
-	// `ext.*` key. Each Value is JSON and participates in capsule_id. Build
-	// checks only the name and that the value is well-formed, float-free,
-	// non-null JSON; what a member means is the caller's to check. Members
-	// alone do not make an attestation: a digest or Runtime is still required.
-	Members []Extension
 }
 
 // SealInput is the application-facing one-call producer API. For a regular
@@ -97,10 +98,7 @@ type SealInput struct {
 	Model       *Model
 	Runtime     string
 	Members     []SlotMember
-	// ComputeMembers become ComputeAttestation.Members of a regular
-	// (non-composition) Capsule.
-	ComputeMembers []Extension
-	Identity       SigningIdentity
+	Identity    SigningIdentity
 }
 
 type digestReference struct {

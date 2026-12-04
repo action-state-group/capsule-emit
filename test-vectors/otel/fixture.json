@@ -653,6 +653,21 @@
        ]
       },
       {
+       "traceId": "0af7651916cd43dd8448eb211c80319c",
+       "spanId": "0000000000000001",
+       "name": "same span id, other trace",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "http.request.method",
+         "value": {
+          "stringValue": "PATCH"
+         }
+        }
+       ]
+      },
+      {
        "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
        "spanId": "0000000000000000",
        "name": "zero span id",
