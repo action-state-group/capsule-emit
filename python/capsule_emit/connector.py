@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol, runtime_checkable
 
+from ._otel_table import READ_ONLY_HTTP_METHODS as _READ_ONLY_HTTP_METHODS
 from .core import EmitResult
 
 __all__ = [
@@ -160,9 +161,6 @@ class ConnectorEvent:
                 raise ValueError("ConnectorEvent(foreign=True) requires foreign_bytes")
             if not self.foreign_type or not self.foreign_type.strip():
                 raise ValueError("ConnectorEvent(foreign=True) requires a non-empty foreign_type")
-
-
-_READ_ONLY_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 def classify_signal_1(event: ConnectorEvent) -> Classification:

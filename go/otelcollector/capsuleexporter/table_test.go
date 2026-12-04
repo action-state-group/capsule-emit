@@ -8,6 +8,14 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// TestTraceIsNotARead pins the one safe method readOnlyHTTPMethods leaves
+// out on purpose: a TRACE span keeps the effect verdict, even over a
+// lower-priority read.
+func TestTraceIsNotARead(t *testing.T) {
+	assert.NotContains(t, readOnlyHTTPMethods, "TRACE")
+	assert.Equal(t, Effect, Classify(map[string]any{httpMethodAttribute: "TRACE", dbOperationAttribute: "SELECT"}))
+}
+
 // TestEveryTableEntryDecides walks every classification entry in table.go.
 // Each write or read value is paired with a lower-priority attribute that
 // decides the other way, so an entry missing from its set changes the

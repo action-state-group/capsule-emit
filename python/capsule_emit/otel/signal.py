@@ -18,8 +18,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from .. import _otel_table as _table
 from ..connector import Classification, ConnectorEvent, classify_signal_1
-from . import _table
 from .attributes import SpanAttributeValue
 
 __all__ = ["GENAI_INFERENCE_OPERATIONS", "classify_span_signal_1"]
@@ -28,9 +28,9 @@ __all__ = ["GENAI_INFERENCE_OPERATIONS", "classify_span_signal_1"]
 #: pinned GenAI semconv (``allowlist.DEFAULT_SEMCONV_SOURCE``). Steven's ruling
 #: on capsule-emit#516 (option B, 2026-12-03): such a span is an observation
 #: and is not sealed by default. The set, and every other set this module
-#: reads, comes from the Go reference's table (:mod:`._table`, generated from
-#: ``go/otelcollector/capsuleexporter/table.go``, which says why each
-#: operation is in or out).
+#: reads, comes from the Go reference's table (:mod:`capsule_emit._otel_table`,
+#: generated from ``go/otelcollector/capsuleexporter/table.go``, which says
+#: why each operation is in or out).
 GENAI_INFERENCE_OPERATIONS = _table.INFERENCE_OPERATIONS
 
 _UPPER = str.maketrans(_table.UPPER_CASE)

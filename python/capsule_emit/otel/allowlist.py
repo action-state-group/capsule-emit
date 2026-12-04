@@ -38,7 +38,7 @@ from __future__ import annotations
 import re
 from enum import Enum
 
-from . import _table
+from .. import _otel_table as _table
 
 __all__ = [
     "Tier",
@@ -74,9 +74,10 @@ class Tier(str, Enum):
 #: release").
 DEFAULT_SEMCONV_SOURCE = _table.DEFAULT_SEMCONV_SOURCE
 
-# The tables below come from the Go reference's table (:mod:`._table`,
-# generated from ``go/otelcollector/capsuleexporter/table.go``, which carries
-# each row's reason); this module only gives them their Python types.
+# The tables below come from the Go reference's table
+# (:mod:`capsule_emit._otel_table`, generated from
+# ``go/otelcollector/capsuleexporter/table.go``, which carries each row's
+# reason); this module only gives them their Python types.
 
 #: Resource attributes table (draft, "Resource attributes"). Deliberately
 #: narrower than the draft's own ceiling: the draft lists

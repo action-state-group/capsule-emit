@@ -1,16 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The Python port reads the Go reference's OTel table (``capsule_emit.otel._table``,
+"""The Python port reads the Go reference's OTel table (``capsule_emit._otel_table``,
 generated from ``go/otelcollector/capsuleexporter/table.go``; Go's TestPythonTable
-fails when it drifts). These tests walk every entry through the Python
-classifier and allow-list, mirroring the Go table_test.go; test-vectors/otel
-checks that both ports give the same results on the shared fixture.
+fails when it drifts; ``capsule_emit.otel._table`` re-exports it). These tests
+walk every entry through the Python classifiers and allow-list, mirroring the
+Go table_test.go; test-vectors/otel checks that both ports give the same
+results on the shared fixture.
 """
 from __future__ import annotations
 
+import subprocess
+import sys
+import textwrap
+
 import pytest
 
+from capsule_emit import _otel_table as _table
+from capsule_emit import connector
 from capsule_emit.connector import Classification
-from capsule_emit.otel import _table, signal
+from capsule_emit.otel import _table as otel_table
+from capsule_emit.otel import signal
 from capsule_emit.otel.allowlist import (
     DEFAULT_SEMCONV_SOURCE,
     NEVER_ENTERS_SEMCONV,
@@ -40,6 +48,9 @@ def test_every_entry_decides_over_a_lower_priority_opposite():
     of falling to the fail-safe default."""
     for op in _table.INFERENCE_OPERATIONS:
         assert classify({OP: op, HTTP: "POST"}) is OBSERVATION, op
+    for method in _table.READ_ONLY_HTTP_METHODS:
+        assert classify({HTTP: method, DB: "INSERT"}) is OBSERVATION, method
+        assert classify({HTTP: method.lower(), DB: "INSERT"}) is OBSERVATION, method
     for op in _table.WRITE_DB_OPERATIONS:
         assert classify({DB: op, MSG: "receive"}) is EFFECT, op
     for op in _table.READ_DB_OPERATIONS:
@@ -96,7 +107,39 @@ def test_allowlist_is_the_generated_table():
     assert NEVER_ENTERS_SEMCONV_PREFIXES == _table.NEVER_ENTERS_PREFIXES
 
 
-def test_http_methods_are_not_duplicated():
-    # capsule_emit.connector owns the HTTP method rule; the shared vectors
-    # check that it agrees with the Go reference.
-    assert not [name for name in vars(_table) if "HTTP" in name and name != "HTTP_METHOD_ATTRIBUTE"]
+def test_trace_is_not_a_read():
+    # RFC 9110 names TRACE safe, but the table leaves it out on purpose
+    # (table.go), so a TRACE span keeps the effect verdict.
+    assert "TRACE" not in _table.READ_ONLY_HTTP_METHODS
+    assert classify({HTTP: "TRACE", DB: "SELECT"}) is EFFECT
+
+
+def test_connector_reads_the_generated_http_methods():
+    # One table: the connector keeps no copy of the read-only methods.
+    assert connector._READ_ONLY_HTTP_METHODS is _table.READ_ONLY_HTTP_METHODS
+    assert [name for name in vars(connector) if "HTTP_METHODS" in name] == ["_READ_ONLY_HTTP_METHODS"]
+
+
+def test_old_import_path_re_exports_the_table():
+    assert otel_table.__all__ == _table.__all__
+    for name in _table.__all__:
+        assert getattr(otel_table, name) is getattr(_table, name), name
+    assert [name for name in vars(_table) if not name.startswith("__")] == _table.__all__
+
+
+def test_connector_loads_no_otel_code():
+    # A fresh interpreter, so modules other tests imported do not count.
+    code = textwrap.dedent(
+        """
+        import sys
+        import capsule_emit.connector
+        import capsule_emit._otel_table
+        loaded = [
+            name for name in sys.modules
+            if name == "capsule_emit.otel" or name.startswith("capsule_emit.otel.")
+            or name == "opentelemetry" or name.startswith("opentelemetry.")
+        ]
+        assert not loaded, loaded
+        """
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
