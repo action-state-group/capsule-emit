@@ -25,8 +25,9 @@ seals spans).  Trace ids are compared as the block stores them: ``SHA-256`` of
 the 32-character lowercase hex id as UTF-8 (design note section 4 item 4), or
 the clear id when a record was sealed with clear trace context.
 
-A model call is a span whose ``gen_ai.operation.name`` is one of
-:data:`MODEL_OPERATIONS`.  "Earlier" means the model span started before the
+A model call here is a generation call: a span whose ``gen_ai.operation.name``
+is one of :data:`MODEL_OPERATIONS` (embeddings calls are not counted: they
+choose no tool).  "Earlier" means the model span started before the
 row's boundary: the start of the gateway or client span the planned record's
 block names when that span is in the export (``span``), else the planned
 record's own timestamp (``record_time``; gateway and export clocks may
@@ -85,9 +86,12 @@ SOURCE_GRPC = "grpc_metadata"        # the gateway's guardrail span
 SOURCE_HEADERS = "request_headers"   # the agent's client span
 SOURCE_PLANNED = "planned_record"    # copied from the planned record
 
-#: ``gen_ai.operation.name`` values that are model inference calls
-#: (OpenTelemetry GenAI semantic conventions).  ``execute_tool`` and the
-#: agent operations are not model calls.
+#: The generation calls the join counts: ``gen_ai.operation.name`` values
+#: (OpenTelemetry GenAI semantic conventions) of calls that produce model
+#: output and so can choose a tool.  This is narrower than the inference
+#: operations: ``embeddings`` is left out because an embeddings call chooses
+#: nothing, and counting it would turn matched rows into unresolved ones.
+#: ``execute_tool`` and the agent operations are not generation calls either.
 MODEL_OPERATIONS = frozenset({"chat", "text_completion", "generate_content"})
 
 #: The statement every output starts with.

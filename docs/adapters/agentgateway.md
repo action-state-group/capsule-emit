@@ -345,8 +345,9 @@ it is chained to, is a row of its own):
 - **no trace**, with its cause: the record carries no trace context, or the
   record's trace is not in the provided export (unsampled or not exported).
 
-A model call is a span whose `gen_ai.operation.name` is `chat`,
-`text_completion` or `generate_content`. "Earlier" compares the model span's
+A model call here is a generation call: a span whose `gen_ai.operation.name`
+is `chat`, `text_completion` or `generate_content`. Embeddings calls are not
+counted, since they choose no tool. "Earlier" compares the model span's
 start with the start of the span the planned record names, when the export
 holds it (`span`), else with the planned record's timestamp (`record_time`,
 where gateway and export clocks may differ). One trace can hold several model
