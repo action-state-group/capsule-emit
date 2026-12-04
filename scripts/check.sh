@@ -10,7 +10,8 @@
 #                             producer interoperability, clean-room install, the
 #                             artifact store interlock (jsonl, sqlite, mysql),
 #                             every example in .github/scripts/examples.sh, the
-#                             hostname lint, the messaging guard and DCO.
+#                             hostname lint, the messaging guard, the OTel
+#                             options page check and DCO.
 #   scripts/check.sh --full   Also what only main and the nightly ran: the A2A
 #                             controls against the live anchor (network GETs;
 #                             their offline tests run without --full too) and
@@ -567,6 +568,15 @@ messaging_guard() {
   "$py/bin/python" .github/messaging_guard.py .
 }
 
+# otel-docs.yml: the OpenTelemetry options page quotes its pinned sources exactly.
+otel_docs() {
+  local py
+  py=$(venv otel-docs 3.12)
+  cd "$repo"
+  "$py/bin/python" -m unittest discover -s scripts -p "test_check_otel_docs.py" -v
+  "$py/bin/python" scripts/check_otel_docs.py
+}
+
 # dco.yml: every commit this branch adds over origin/main is signed off.
 dco() {
   cd "$repo"
@@ -638,6 +648,7 @@ lane_lints() {
   step "hostname lint" hostname_lint
   repo=$(lane_tree lints) || return 1
   step "messaging guard" messaging_guard
+  step "otel docs" otel_docs
   step "a2a controls" a2a_controls
 }
 lane_go() {

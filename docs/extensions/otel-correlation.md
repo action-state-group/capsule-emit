@@ -5,6 +5,9 @@
 [Where the block lives in v0](#where-the-block-lives-in-v0) for why, not the draft's own
 top-level-payload-member framing.
 
+This page is the block's reference. For the ways to produce capsules from an OpenTelemetry
+setup, and which to choose, see [Capsules for OpenTelemetry users](../otel/README.md).
+
 ## Why
 
 Agent runtimes already emit OpenTelemetry spans for tool calls, model invocations, and
@@ -50,7 +53,7 @@ and this block are owned by capsule-emit's Go OpenTelemetry Collector component
 ([#519](https://github.com/action-state-group/capsule-emit/issues/519)), with the Python
 exporter and `seal_otlp_file` as its ports. The classification's attribute names and values
 and the allow-list are one table in the Go component; the Python port reads a module generated
-from it (`capsule_emit/otel/_table.py`), and a check fails when the two differ. Python matches
+from it, and a check fails when the two differ. Python matches
 Go exactly: `db.operation.name` and `messaging.operation.type` are trimmed of the whitespace
 Go trims, so a value padded with a control separator (U+001C to U+001F) is not recognized:
 that rule decides nothing, and the span seals by the fail-safe default unless a later rule

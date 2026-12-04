@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# docs/otel/README.md quotes the capsule-examples quickstarts: every code block
+# must match its pinned source lines exactly (scripts/check_otel_docs.py).
+name: OTel options page
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Check script tests
+        run: python -m unittest discover -s scripts -p "test_check_otel_docs.py" -v
+
+      - name: Every code block matches its pinned source
+        run: python scripts/check_otel_docs.py
