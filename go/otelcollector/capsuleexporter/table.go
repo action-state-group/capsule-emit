@@ -34,8 +34,9 @@ var inferenceOperations = map[string]bool{
 	"chat": true, "text_completion": true, "generate_content": true, "embeddings": true,
 }
 
-// readOnlyHTTPMethods are the safe methods of RFC 9110 section 9.2.1. The
-// Python port reads them from capsule_emit.connector, which classifies HTTP
+// readOnlyHTTPMethods are the http.request.method values this classifier
+// treats as reads (RFC 9110 section 9.2.1 also names TRACE safe; it is not
+// here, so a TRACE span keeps the effect verdict). The Python port reads them from capsule_emit.connector, which classifies HTTP
 // calls outside OTel too, so they are not generated; the shared vectors check
 // that the two agree.
 var readOnlyHTTPMethods = map[string]bool{"GET": true, "HEAD": true, "OPTIONS": true}
@@ -83,15 +84,17 @@ var ResourceAttributes = map[string]Tier{
 // SemconvAttributes is the span-attribute allow-list. Rows the draft marks
 // out of scope or never-enters are absent, so default-deny drops them.
 var SemconvAttributes = map[string]Tier{
-	"gen_ai.provider.name":                     ClearSafe,
-	"gen_ai.request.model":                     ClearSafe,
-	"gen_ai.response.model":                    ClearSafe,
-	"gen_ai.operation.name":                    ClearSafe,
-	"gen_ai.agent.id":                          ClearSafe,
-	"gen_ai.agent.name":                        ClearSafe,
-	"gen_ai.agent.version":                     ClearSafe,
-	"gen_ai.tool.name":                         ClearSafe,
-	"gen_ai.tool.type":                         ClearSafe,
+	"gen_ai.provider.name":  ClearSafe,
+	"gen_ai.request.model":  ClearSafe,
+	"gen_ai.response.model": ClearSafe,
+	operationNameAttribute:  ClearSafe,
+	"gen_ai.agent.id":       ClearSafe,
+	"gen_ai.agent.name":     ClearSafe,
+	"gen_ai.agent.version":  ClearSafe,
+	toolNameAttribute:       ClearSafe,
+	"gen_ai.tool.type":      ClearSafe,
+	// Usage counts: cache_read and cache_creation are the two cache
+	// counters that exist at the pinned commit.
 	"gen_ai.usage.input_tokens":                ClearSafe,
 	"gen_ai.usage.output_tokens":               ClearSafe,
 	"gen_ai.usage.reasoning.output_tokens":     ClearSafe,
@@ -108,14 +111,19 @@ var SemconvAttributes = map[string]Tier{
 	"gen_ai.response.finish_reasons":           ClearSafe,
 	"gen_ai.response.status":                   ClearSafe,
 	"gen_ai.output.type":                       ClearSafe,
-	"gen_ai.workflow.name":                     ClearSafeConditional,
-	"gen_ai.tool.call.id":                      ClearSafeConditional,
-	"gen_ai.data_source.id":                    ClearSafeConditional,
-	"gen_ai.memory.store.id":                   ClearSafeConditional,
-	"gen_ai.prompt.name":                       ClearSafeConditional,
-	"gen_ai.prompt.version":                    ClearSafeConditional,
-	"gen_ai.response.id":                       DigestOnly,
-	"gen_ai.request.previous_response.id":      DigestOnly,
+	// Clear only under a condition this package cannot check: fixed workflow
+	// names, never user-derived; a non-identifying tool call id; a
+	// deployment constant naming a data source or memory store; prompt names
+	// and versions from a small value space. Omitted unless admitted by name.
+	"gen_ai.workflow.name":   ClearSafeConditional,
+	"gen_ai.tool.call.id":    ClearSafeConditional,
+	"gen_ai.data_source.id":  ClearSafeConditional,
+	"gen_ai.memory.store.id": ClearSafeConditional,
+	"gen_ai.prompt.name":     ClearSafeConditional,
+	"gen_ai.prompt.version":  ClearSafeConditional,
+	// Provider-assigned correlation handles into provider logs.
+	"gen_ai.response.id":                  DigestOnly,
+	"gen_ai.request.previous_response.id": DigestOnly,
 }
 
 // NeverEnters lists the draft's never-enters keys. Production code never

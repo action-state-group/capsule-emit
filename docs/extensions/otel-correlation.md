@@ -52,8 +52,9 @@ exporter and `seal_otlp_file` as its ports. The classification's attribute names
 and the allow-list are one table in the Go component; the Python port reads a module generated
 from it (`capsule_emit/otel/_table.py`), and a check fails when the two differ. Python matches
 Go exactly: `db.operation.name` and `messaging.operation.type` are trimmed of the whitespace
-Go trims, so a value padded with a control separator (U+001C to U+001F) is not recognized and
-the span seals by the fail-safe default, and they are case-mapped as Go maps them, so
+Go trims, so a value padded with a control separator (U+001C to U+001F) is not recognized:
+that rule decides nothing, and the span seals by the fail-safe default unless a later rule
+decides it. They are case-mapped as Go maps them, so
 `receİve` (with U+0130) reads as `receive`. The exporter composes at the OpenTelemetry Python SDK
 level, the same way every other adapter here plugs into its host framework's own seam.
 The Go component is documented in [otel-collector.md](otel-collector.md).
