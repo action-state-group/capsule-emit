@@ -564,23 +564,24 @@ hostname_lint() {
 # neutrality.yml's scanner self-test, then the dependency allowlist check on
 # this head: permission by the head's own list, and no used name's mapping
 # dropped or re-pointed against origin/main's list (the pull request's CI run
-# judges permission by the base list instead). It reads git, so it runs in the
-# repository itself, not a lane copy.
+# also needs the base list's permission). CHECKOUT, the git repository, gives
+# origin/main's list; the scan reads this lane's copy of the snapshot, which
+# go_quality's `go mod tidy` in the repository does not touch.
 neutrality_deps() {
-  local py base=.github/asg-dependency-allowlist.json
+  local checkout=$1 py base=.github/asg-dependency-allowlist.json
   py=$(venv neutrality 3.12)
-  cd "$repo"
-  "$py/bin/python" .github/neutrality_scan.py --self-test
-  git rev-parse -q --verify 'origin/main^{commit}' > /dev/null || {
+  git -C "$checkout" rev-parse -q --verify 'origin/main^{commit}' > /dev/null || {
     echo "check.sh: no origin/main to read the base dependency allowlist from; run git fetch origin" >&2
     return 1
   }
-  if git cat-file -e "origin/main:$base" 2> /dev/null; then
-    git show "origin/main:$base" > "$tmp/asg-dependency-allowlist.base.json"
+  if git -C "$checkout" cat-file -e "origin/main:$base" 2> /dev/null; then
+    git -C "$checkout" show "origin/main:$base" > "$tmp/asg-dependency-allowlist.base.json"
     base="$tmp/asg-dependency-allowlist.base.json"
   else
     echo "origin/main has no $base yet: checking the head allowlist against itself"
   fi
+  cd "$repo"
+  "$py/bin/python" .github/neutrality_scan.py --self-test
   "$py/bin/python" .github/neutrality_scan.py --deps . --base-allowlist "$base" --permission head
 }
 
@@ -669,13 +670,13 @@ step() {
 }
 
 lane_lints() {
-  # dco, the hostname lint and the neutrality dependency check read git; the
-  # messaging guard scans every *.md file, so it runs on a copy that has no
-  # build output, as CI's checkout.
+  # dco and the hostname lint read git; the messaging guard scans every *.md
+  # file, so it runs on a copy that has no build output, as CI's checkout.
+  local checkout=$repo
   step "dco" dco
   step "hostname lint" hostname_lint
-  step "neutrality dependencies" neutrality_deps
   repo=$(lane_tree lints) || return 1
+  step "neutrality dependencies" neutrality_deps "$checkout"
   step "messaging guard" messaging_guard
   step "otel docs" otel_docs
   step "a2a controls" a2a_controls

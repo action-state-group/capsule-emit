@@ -302,8 +302,7 @@ SELF_TEST_RUN_LINE = "run: python base/.github/neutrality_scan.py --self-test"
 #: secret, and ``--deps`` never reads the term list.
 DEPS_RUN_LINE = (
     'run: python base/.github/neutrality_scan.py --deps "$DEPS_ROOT" '
-    '--base-allowlist base/.github/asg-dependency-allowlist.json '
-    '--permission "$DEPS_PERMISSION"'
+    '--base-allowlist "$DEPS_BASE" --permission "$DEPS_PERMISSION"'
 )
 
 
@@ -380,7 +379,7 @@ def _parse_allowlist(text: str | None, label: str) -> dict:
         isinstance(r, str) and _REPO_NAME_RE.match(r) for r in allowed
     ):
         raise AllowlistError(f"{label}: allowed_repositories must be a list of repository names")
-    if len(set(allowed)) != len(allowed):
+    if len({r.lower() for r in allowed}) != len(allowed):
         raise AllowlistError(f"{label}: allowed_repositories repeats a name")
     packages = data.get("packages")
     if not isinstance(packages, dict) or set(packages) != set(ECOSYSTEMS):
@@ -397,16 +396,18 @@ def _parse_allowlist(text: str | None, label: str) -> dict:
             key = _norm_name(eco, name)
             if key in out[eco]:
                 raise AllowlistError(f"{label}: packages.{eco} lists {name!r} twice after normalization")
-            out[eco][key] = repo
-    return {"allowed": set(allowed), "packages": out}
+            out[eco][key] = repo.lower()  # GitHub repository names ignore case
+    return {"allowed": {r.lower() for r in allowed}, "packages": out}
 
 
-# A GitHub URL or shorthand naming the organization: https, git, ssh and scp
-# forms, with or without a git+ prefix, a user, a .git suffix or a ref. The host
-# must be exactly github.com (or www.github.com), so a look-alike host passes.
+# A GitHub URL or shorthand naming the organization: https, git and ssh URLs
+# (port 443 on ssh.github.com included, and npm's ``git+ssh://git@github.com:org``
+# form), scp-style ``git@github.com:org/repo``, and ``github:org/repo``; with or
+# without a git+ prefix, a user, a .git suffix or a ref. The host must be exactly
+# github.com, www.github.com or ssh.github.com, so a look-alike host passes.
 _GITHUB_URL_RE = re.compile(
-    r"^(?:git\+)?(?:(?:https?|git|ssh)://(?:[^@/]+@)?(?:www\.)?github\.com(?::\d+)?/"
-    r"|(?:[^@/:]+@)?github\.com:"
+    r"^(?:git\+)?(?:(?:https?|git|ssh)://(?:[^@/]+@)?(?:www\.|ssh\.)?github\.com(?::\d+/|/|:)"
+    r"|(?:[^@/:]+@)?(?:ssh\.)?github\.com:"
     r"|github:)"
     r"(?P<org>[^/#@?\s]+)/(?P<repo>[^/#@?\s]+)",
     re.IGNORECASE,
@@ -418,15 +419,21 @@ def _url_repo(spec: str) -> str | None:
     m = _GITHUB_URL_RE.match(spec.strip())
     if not m or m.group("org").lower() != ORG:
         return None
-    repo = m.group("repo")
-    return repo[:-4] if repo.lower().endswith(".git") else repo
+    repo = m.group("repo").lower()
+    return repo[:-4] if repo.endswith(".git") else repo
 
 
 def _go_module_repo(path: str) -> str | None:
     parts = path.split("/")
-    if len(parts) >= 3 and parts[0] == "github.com" and parts[1].lower() == ORG:
-        return parts[2]
+    if len(parts) >= 3 and parts[0].lower() == "github.com" and parts[1].lower() == ORG:
+        return parts[2].lower()
     return None
+
+
+def _safe(text: str) -> str:
+    """*text* with control characters escaped, so a name or path taken from a
+    pull request prints on one line and cannot start a workflow command."""
+    return re.sub(r"[\x00-\x1f\x7f]", lambda m: f"\\x{ord(m.group()):02x}", text)
 
 
 #: One dependency declaration: (ecosystem, package name or None, source URL or
@@ -434,10 +441,32 @@ def _go_module_repo(path: str) -> str | None:
 Decl = tuple
 
 
-def _pep508(req: str, where: str) -> list[Decl]:
+def _table(container: dict, key: str) -> dict:
+    """``container[key]`` when it is a table, {} when absent; a value of another
+    type is a malformed manifest, never an empty one."""
+    value = container.get(key)
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(f"{key} must be a table or object")
+    return value
+
+
+def _list(container: dict, key: str) -> list:
+    value = container.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError(f"{key} must be a list")
+    return value
+
+
+def _pep508(req: object, where: str) -> list[Decl]:
+    if not isinstance(req, str):
+        return []  # a dependency group's {include-group = ...}
     m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", req)
     if not m:
-        return []
+        raise ValueError(f"not a requirement: {req!r}")
     url = None
     rest = req[m.end():].split(";", 1)[0]
     if "@" in rest:
@@ -445,54 +474,83 @@ def _pep508(req: str, where: str) -> list[Decl]:
     return [("pypi", m.group(1), url, where)]
 
 
+_GO_TOKEN_RE = re.compile(r'"(?:[^"\\]|\\.)*"|`[^`]*`|\S+')
+
+
+def _go_tokens(line: str) -> list[str]:
+    """The tokens of a go.mod line with its comment removed and quoted strings
+    decoded as Go decodes them; raises ValueError on a malformed string."""
+    import ast
+
+    tokens: list[str] = []
+    for m in _GO_TOKEN_RE.finditer(line):
+        tok = m.group(0)
+        if tok.startswith("//"):
+            break
+        if tok.startswith('"'):
+            try:
+                tok = ast.literal_eval(tok)
+            except (SyntaxError, ValueError) as exc:
+                raise ValueError(f"bad quoted string {tok}") from exc
+        elif tok.startswith("`"):
+            tok = tok[1:-1]
+        elif '"' in tok or "`" in tok:
+            raise ValueError(f"bad token {tok}")
+        tokens.append(tok)
+    return tokens
+
+
 def _go_decls(text: str, where: str) -> list[Decl]:
     decls: list[Decl] = []
     block = None
     for raw in text.splitlines():
-        line = raw.split("//", 1)[0].strip()
-        if not line:
+        tokens = _go_tokens(raw)
+        if not tokens:
             continue
         if block:
-            if line == ")":
+            if tokens == [")"]:
                 block = None
             else:
-                decls += _go_line(block, line, where)
+                decls += _go_entry(block, tokens, where)
             continue
-        m = re.match(r"(require|replace|tool)\b\s*(.*)$", line)
-        if not m:
+        kind = tokens[0]
+        if kind.endswith("(") and kind[:-1] in ("require", "replace", "tool"):
+            tokens = [kind[:-1], "(", *tokens[1:]]
+            kind = tokens[0]
+        if kind not in ("require", "replace", "tool"):
             continue
-        kind, body = m.groups()
-        if body.startswith("("):
-            block, body = kind, body[1:].strip()
-            if not body:
-                continue
-        decls += _go_line(kind, body, where)
+        if tokens[1:2] == ["("]:
+            if len(tokens) > 2:
+                raise ValueError(f"unexpected text after {kind} (")
+            block = kind
+            continue
+        decls += _go_entry(kind, tokens[1:], where)
+    if block:
+        raise ValueError(f"unclosed {block} ( block")
     return decls
 
 
-def _go_line(kind: str, body: str, where: str) -> list[Decl]:
-    def strip_quotes(s: str) -> str:
-        return s.strip().strip('"`')
-
+def _go_entry(kind: str, tokens: list[str], where: str) -> list[Decl]:
+    if not tokens:
+        raise ValueError(f"empty {kind} line")
+    paths = [tokens[0]]
     if kind == "replace":
-        left, _, right = body.partition("=>")
-        paths = [strip_quotes(left.split()[0])] if left.split() else []
-        target = right.split()
-        if target and not target[0].startswith((".", "/")):
-            paths.append(strip_quotes(target[0]))
-    else:
-        paths = [strip_quotes(body.split()[0])] if body.split() else []
-    return [("go", p, None, where) for p in paths if p]
+        if "=>" not in tokens:
+            raise ValueError("replace without =>")
+        target = tokens[tokens.index("=>") + 1:]
+        if not target:
+            raise ValueError("replace without a target")
+        if not target[0].startswith((".", "/")):
+            paths.append(target[0])
+    return [("go", p, None, where) for p in paths]
 
 
 _CARGO_DEP_TABLES = ("dependencies", "dev-dependencies", "dev_dependencies",
                      "build-dependencies", "build_dependencies")
 
 
-def _cargo_entries(table: object, where: str, strip_version: bool = False) -> list[Decl]:
+def _cargo_entries(table: dict, where: str, strip_version: bool = False) -> list[Decl]:
     decls: list[Decl] = []
-    if not isinstance(table, dict):
-        return decls
     for key, spec in table.items():
         name = key.split(":", 1)[0] if strip_version else key
         decls.append(("crates", name, None, where))
@@ -501,80 +559,98 @@ def _cargo_entries(table: object, where: str, strip_version: bool = False) -> li
                 decls.append(("crates", spec["package"], None, where))
             if isinstance(spec.get("git"), str):
                 decls.append(("crates", None, spec["git"], where))
+        elif not isinstance(spec, str):
+            raise ValueError(f"dependency {key} must be a string or a table")
     return decls
 
 
 def _cargo_decls(data: dict, where: str) -> list[Decl]:
     decls: list[Decl] = []
     for t in _CARGO_DEP_TABLES:
-        decls += _cargo_entries(data.get(t), where)
-    for cfg in (data.get("target") or {}).values():
-        if isinstance(cfg, dict):
-            for t in _CARGO_DEP_TABLES:
-                decls += _cargo_entries(cfg.get(t), where)
-    workspace = data.get("workspace") or {}
-    if isinstance(workspace, dict):
-        decls += _cargo_entries(workspace.get("dependencies"), where)
-    for source, table in (data.get("patch") or {}).items():
+        decls += _cargo_entries(_table(data, t), where)
+    for cfg in _table(data, "target").values():
+        if not isinstance(cfg, dict):
+            raise ValueError("target.<cfg> must be a table")
+        for t in _CARGO_DEP_TABLES:
+            decls += _cargo_entries(_table(cfg, t), where)
+    decls += _cargo_entries(_table(_table(data, "workspace"), "dependencies"), where)
+    for source, table in _table(data, "patch").items():
+        if not isinstance(table, dict):
+            raise ValueError("patch.<source> must be a table")
         decls.append(("crates", None, source, where))
         decls += _cargo_entries(table, where)
-    decls += _cargo_entries(data.get("replace"), where, strip_version=True)
+    decls += _cargo_entries(_table(data, "replace"), where, strip_version=True)
     return decls
 
 
+def _source_urls(spec: object, keys: tuple[str, ...], eco: str, where: str) -> list[Decl]:
+    """The URLs of a source spec (a table, or a list of tables)."""
+    out: list[Decl] = []
+    for s in spec if isinstance(spec, list) else [spec]:
+        if isinstance(s, dict):
+            out += [(eco, None, s[k], where) for k in keys if isinstance(s.get(k), str)]
+        elif isinstance(s, str) and _url_repo(s) is not None:
+            out.append((eco, None, s, where))
+        elif isinstance(s, str) and re.match(r"^(?:git\+|https?://|ssh://|git@)", s):
+            out.append((eco, None, s, where))
+    return out
+
+
+def _group_items(table: dict, name: str) -> list:
+    """The items of a table of requirement lists, such as optional-dependencies."""
+    items: list = []
+    for key, value in table.items():
+        if not isinstance(value, list):
+            raise ValueError(f"{name}.{key} must be a list")
+        items += value
+    return items
+
+
 def _pyproject_decls(data: dict, where: str) -> list[Decl]:
-    reqs: list[str] = []
-
-    def add_list(v: object) -> None:
-        if isinstance(v, list):
-            reqs.extend(x for x in v if isinstance(x, str))
-
-    project = data.get("project") or {}
-    add_list(project.get("dependencies"))
-    for v in (project.get("optional-dependencies") or {}).values():
-        add_list(v)
-    add_list((data.get("build-system") or {}).get("requires"))
-    for v in (data.get("dependency-groups") or {}).values():
-        add_list(v)  # {include-group = ...} items are not strings and are skipped
-    tool = data.get("tool") or {}
-    uv = tool.get("uv") or {}
+    reqs: list[object] = []
+    project = _table(data, "project")
+    reqs += _list(project, "dependencies")
+    reqs += _group_items(_table(project, "optional-dependencies"), "optional-dependencies")
+    reqs += _list(_table(data, "build-system"), "requires")
+    reqs += _group_items(_table(data, "dependency-groups"), "dependency-groups")
+    tool = _table(data, "tool")
+    uv = _table(tool, "uv")
     for k in ("dev-dependencies", "override-dependencies", "constraint-dependencies"):
-        add_list(uv.get(k))
-    for v in ((tool.get("pdm") or {}).get("dev-dependencies") or {}).values():
-        add_list(v)
+        reqs += _list(uv, k)
+    pdm = _table(tool, "pdm")
+    reqs += _group_items(_table(pdm, "dev-dependencies"), "tool.pdm.dev-dependencies")
     decls: list[Decl] = []
     for r in reqs:
+        if not isinstance(r, (str, dict)):
+            raise ValueError(f"not a requirement: {r!r}")
         decls += _pep508(r, where)
-    for name, src in (uv.get("sources") or {}).items():
+    for name, src in _table(uv, "sources").items():
         decls.append(("pypi", name, None, where))
-        for s in src if isinstance(src, list) else [src]:
-            if isinstance(s, dict):
-                for k in ("git", "url"):
-                    if isinstance(s.get(k), str):
-                        decls.append(("pypi", None, s[k], where))
-    poetry = tool.get("poetry") or {}
-    tables = [poetry.get("dependencies"), poetry.get("dev-dependencies")]
-    tables += [g.get("dependencies") for g in (poetry.get("group") or {}).values() if isinstance(g, dict)]
+        decls += _source_urls(src, ("git", "url"), "pypi", where)
+    # PDM overrides: name = "version or URL".
+    for name, spec in _table(_table(pdm, "resolution"), "overrides").items():
+        decls.append(("pypi", name, None, where))
+        decls += _source_urls(spec, ("git", "url"), "pypi", where)
+    poetry = _table(tool, "poetry")
+    tables = [_table(poetry, "dependencies"), _table(poetry, "dev-dependencies")]
+    for group in _table(poetry, "group").values():
+        if not isinstance(group, dict):
+            raise ValueError("tool.poetry.group.<name> must be a table")
+        tables.append(_table(group, "dependencies"))
     for table in tables:
-        if not isinstance(table, dict):
-            continue
         for name, spec in table.items():
             if name.lower() == "python":
                 continue
             decls.append(("pypi", name, None, where))
-            for s in spec if isinstance(spec, list) else [spec]:
-                if isinstance(s, dict):
-                    for k in ("git", "url"):
-                        if isinstance(s.get(k), str):
-                            decls.append(("pypi", None, s[k], where))
-    return decls
+            decls += _source_urls(spec, ("git", "url"), "pypi", where)
+    return [d for d in decls if d[1] is not None or d[2] is not None]
 
 
 def _npm_names_in_selector(selector: str) -> list[str]:
     """Package names in an overrides or resolutions key: ``a@1``, ``@s/a``,
     ``**/a``, ``a/b`` or a pnpm ``a>b``."""
     names: list[str] = []
-    for part in re.split(r"[>]", selector):
+    for part in selector.split(">"):
         tokens = [t for t in part.split("/") if t and t != "**"]
         i = 0
         while i < len(tokens):
@@ -605,35 +681,37 @@ def _npm_spec(spec: str, where: str) -> list[Decl]:
 def _npm_decls(data: dict, where: str) -> list[Decl]:
     decls: list[Decl] = []
     for t in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
-        table = data.get(t)
-        if isinstance(table, dict):
-            for name, spec in table.items():
-                decls.append(("npm", name, None, where))
-                if isinstance(spec, str):
-                    decls += _npm_spec(spec, where)
+        for name, spec in _table(data, t).items():
+            decls.append(("npm", name, None, where))
+            if not isinstance(spec, str):
+                raise ValueError(f"{t}.{name} must be a string")
+            decls += _npm_spec(spec, where)
     for t in ("bundleDependencies", "bundledDependencies"):
-        if isinstance(data.get(t), list):
-            decls += [("npm", n, None, where) for n in data[t] if isinstance(n, str)]
+        value = data.get(t)
+        if isinstance(value, list):
+            decls += [("npm", n, None, where) for n in value if isinstance(n, str)]
+        elif value is not None and not isinstance(value, bool):
+            raise ValueError(f"{t} must be a list or a boolean")
 
-    def walk_overrides(node: object) -> None:
-        if not isinstance(node, dict):
-            return
+    def walk_overrides(node: dict) -> None:
         for key, value in node.items():
             decls.extend(("npm", n, None, where) for n in _npm_names_in_selector(key))
             if isinstance(value, str):
                 decls.extend(_npm_spec(value, where))
-            else:
+            elif isinstance(value, dict):
                 walk_overrides(value)
+            else:
+                raise ValueError(f"override {key} must be a string or an object")
 
-    walk_overrides(data.get("overrides"))
-    walk_overrides(data.get("resolutions"))
-    walk_overrides((data.get("pnpm") or {}).get("overrides") if isinstance(data.get("pnpm"), dict) else None)
+    walk_overrides(_table(data, "overrides"))
+    walk_overrides(_table(data, "resolutions"))
+    walk_overrides(_table(_table(data, "pnpm"), "overrides"))
     return decls
 
 
 def _manifest_decls(kind: str, text: str, where: str) -> list[Decl]:
     """The dependency declarations of one manifest. Raises ValueError when it
-    cannot be parsed."""
+    cannot be parsed or has a dependency field of the wrong type."""
     if kind == "go.mod":
         return _go_decls(text, where)
     if kind == "package.json":
@@ -651,7 +729,7 @@ def _manifest_decls(kind: str, text: str, where: str) -> list[Decl]:
 
 def _manifest_paths(root: Path) -> list[Path]:
     tracked = _git_tracked_files(root)
-    if tracked is None:
+    if tracked is None:  # not a git checkout, such as scripts/check.sh's lane copy
         tracked = [p for p in sorted(root.rglob("*"))
                    if not {".git", "node_modules", "target"} & set(p.relative_to(root).parts)]
     return [p for p in tracked if p.name in MANIFEST_KINDS]
@@ -661,14 +739,16 @@ def check_dependencies(root: Path, base: dict, head: dict, permission: str) -> l
     """Problems with the action-state-group dependencies of the manifests under
     *root*; empty when every one is allowed.
 
-    *base* and *head* are parsed allowlists; *permission* is ``"base"`` or
-    ``"head"`` and names the list whose ``allowed_repositories`` apply.
+    *base* and *head* are parsed allowlists. With *permission* ``"head"`` a
+    repository must be in the head list's ``allowed_repositories``; with
+    ``"base"`` (a pull request) in both lists, so a pull request can neither
+    widen the list and use it at once nor drop a permission still in use.
     """
-    allowed = (base if permission == "base" else head)["allowed"]
+    lists = [("head", head)] if permission == "head" else [("base", base), ("head", head)]
     problems: list[str] = []
     decls: list[Decl] = []
     for path in _manifest_paths(root):
-        rel = path.relative_to(root).as_posix()
+        rel = _safe(path.relative_to(root).as_posix())
         text = _read_regular_file(root, path)
         if text is None:
             problems.append(f"{rel}: a dependency manifest that cannot be read safely "
@@ -676,13 +756,14 @@ def check_dependencies(root: Path, base: dict, head: dict, permission: str) -> l
             continue
         try:
             decls += _manifest_decls(path.name, text, rel)
-        except ValueError as exc:  # json and tomllib errors subclass ValueError
-            problems.append(f"{rel}: cannot parse the manifest: {exc}")
+        except (ValueError, TypeError, AttributeError) as exc:
+            # json and tomllib errors subclass ValueError.
+            problems.append(f"{rel}: cannot parse the manifest: {_safe(str(exc))}")
 
     used: set[tuple[str, str]] = set()
     for eco, name, url, where in decls:
         owners: set[str] = set()
-        label = name or url
+        label = _safe(name if name is not None else url)
         if url is not None:
             repo = _url_repo(url)
             if repo:
@@ -698,24 +779,27 @@ def check_dependencies(root: Path, base: dict, head: dict, permission: str) -> l
                 if repo:
                     owners.add(repo)
             elif eco == "npm" and key.startswith(f"@{ORG}/"):
-                # A scoped name needs a mapping the trusted list vouches for: in a
-                # pull request a head mapping alone could point it anywhere.
-                vouched = base if permission == "base" else head
-                if key not in vouched["packages"]["npm"]:
-                    problems.append(f"{where}: {name} is an @{ORG} package with no entry in the "
-                                    f"{permission} allowlist's packages.npm")
+                # A scoped name needs a mapping in every list that grants
+                # permission: in a pull request a head mapping alone could
+                # point it anywhere.
+                missing = [n for n, allow in lists if key not in allow["packages"]["npm"]]
+                if missing:
+                    problems.append(f"{where}: {label} is an @{ORG} package with no entry in "
+                                    f"packages.npm of the {' and '.join(missing)} allowlist")
                     continue
-        for repo in sorted(owners - allowed):
-            problems.append(f"{where}: {label} belongs to {ORG}/{repo}, which is not in "
-                            f"the {permission} allowlist's allowed_repositories")
+        for repo in sorted(owners):
+            missing = [n for n, allow in lists if repo not in allow["allowed"]]
+            if missing:
+                problems.append(f"{where}: {label} belongs to {ORG}/{repo}, which is not in "
+                                f"allowed_repositories of the {' and '.join(missing)} allowlist")
 
     for eco, key in sorted(used):
         before = base["packages"][eco].get(key)
         after = head["packages"][eco].get(key)
         if before is not None and after != before:
             change = "removes" if after is None else f"re-points to {after}"
-            problems.append(f"{ALLOWLIST_PATH.as_posix()}: packages.{eco} {change} {key} "
-                            f"(was {before}), which the manifests still use")
+            problems.append(f"{ALLOWLIST_PATH.as_posix()}: packages.{eco} {change} "
+                            f"{_safe(key)} (was {before}), which the manifests still use")
     return problems
 
 
@@ -724,8 +808,10 @@ def _deps_main(argv: list[str]) -> int:
 
     ap = argparse.ArgumentParser(prog="neutrality_scan.py --deps")
     ap.add_argument("root", nargs="?", default=".")
-    ap.add_argument("--base-allowlist", help="the trusted base allowlist (default: the head's own)")
-    ap.add_argument("--permission", choices=("base", "head"), default="head")
+    ap.add_argument("--base-allowlist",
+                    help="the trusted allowlist to compare with (default: the head's own)")
+    ap.add_argument("--permission", choices=("base", "head"), default="head",
+                    help="base: a pull request, allowed by both lists; head: the final head")
     args = ap.parse_args(argv)
     root = Path(args.root)
     try:
@@ -752,7 +838,7 @@ def _deps_main(argv: list[str]) -> int:
         print(f"\nA dependency on another {ORG} repository needs that repository in "
               f"allowed_repositories, added by a separate pull request first.")
         return 1
-    print(f"OK: every {ORG} dependency is allowed ({args.permission} list).")
+    print(f"OK: every {ORG} dependency is allowed ({args.permission} mode).")
     return 0
 
 
@@ -1342,6 +1428,35 @@ def _deps_self_tests() -> list[str]:
         ("package.json npm: alias", npm(dependencies={"ok": f"npm:@{org}/lib-other@1"}), {}, 1),
         # An @org package that no list maps.
         ("package.json unmapped scoped name", npm(dependencies={f"@{org}/unknown": "1"}), {}, 1),
+        # Go strings decode as Go decodes them, and a block must close.
+        ("go.mod escaped module path",
+         gomod('require "github.com/action\\x2dstate-group/lib-other" v1.0.0'), {}, 1),
+        ("go.mod raw-string module path", gomod(f"require `{gh}/lib-other` v1.0.0"), {}, 1),
+        ("go.mod escaped replace target",
+         gomod('replace example.com/y => "github.com/action-state\\u002dgroup/lib-other" v1.0.0'), {}, 1),
+        ("go.mod unclosed block", gomod(f"require (\n\t{gh}/lib-allowed/go v1.0.0"), {}, 1),
+        ("go.mod mapped module name behind a local replace",
+         gomod("require verify-mod v0.0.0\nreplace verify-mod => ../verify"),
+         {"head": variant(packages__go={"verify-mod": "lib-other"}),
+          "base": variant(packages__go={"verify-mod": "lib-other"})}, 1),
+        # More source URL forms.
+        ("Cargo.toml ssh on port 443",
+         cargo(f'[dependencies]\nz = {{ git = "ssh://git@ssh.github.com:443/{org}/lib-other.git" }}\n'), {}, 1),
+        ("pyproject git+ssh direct reference",
+         pyproject(f"z @ git+ssh://git@github.com/{org}/lib-other.git"), {}, 1),
+        ("package.json git+ssh with a colon after the host",
+         npm(dependencies={"z": f"git+ssh://git@github.com:{org}/lib-other.git"}), {}, 1),
+        ("pyproject PDM override URL",
+         {"pyproject.toml": '[tool.pdm.resolution.overrides]\n'
+                            f'z = "https://{gh}/lib-other/releases/download/v1/z-1.tar.gz"\n'}, {}, 1),
+        ("a URL whose organization and repository differ in case only",
+         pyproject("z @ https://github.com/Action-State-Group/Lib-Allowed/archive/v1.zip"), {}, 0),
+        # A dependency field of the wrong type is a malformed manifest.
+        ("package.json dependencies as a list", npm(dependencies=[f"@{org}/lib-other"]), {}, 1),
+        ("Cargo.toml target as a string", {"Cargo.toml": 'target = "x"\n'}, {}, 1),
+        ("pyproject optional-dependencies group as a string",
+         {"pyproject.toml": '[project]\nname = "x"\n[project.optional-dependencies]\ne = "lib-other"\n'},
+         {}, 1),
     ]
     for name, files, kwargs, want in cases:
         code, out = run(files, **kwargs)
@@ -1380,6 +1495,8 @@ def _deps_self_tests() -> list[str]:
          npm(dependencies={f"@{org}/new": "1"}),
          variant(packages__npm={f"@{org}/lib-allowed": "lib-allowed", f"@{org}/new": "lib-allowed"}),
          "base", 1),
+        ("a separate allowlist pull request removing a permission still in use",
+         uses_allowed, variant(allowed_repositories=["lib-allowed-2"]), "base", 1),
         ("removing an unused mapping and permission", pyproject("pycose"),
          variant(allowed_repositories=["lib-allowed"], packages__pypi={"lib-allowed": "lib-allowed"}),
          "head", 0),
@@ -1412,6 +1529,27 @@ def _deps_self_tests() -> list[str]:
         code, out = run(pyproject("pycose"), **kwargs)
         if code != 2:
             errors.append(f"deps test '{name}': expected exit 2, got {code}: {out!r}")
+
+    # A name or path from the pull request prints on one line: a newline in it
+    # cannot start a workflow command.
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / ".github").mkdir()
+        (root / ALLOWLIST_PATH).write_text(json.dumps(base_allow), encoding="utf-8")
+        odd = root / "x\n::warning::injected"
+        try:
+            odd.mkdir()
+        except OSError:
+            odd = None
+        if odd is not None:
+            (odd / "package.json").write_text(
+                json.dumps({"dependencies": {"lib-stub\n::error::injected": "1", "lib-stub": "1"}}),
+                encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = _deps_main([str(root)])
+            text = out.getvalue()
+            if code != 1 or "\n::" in text or "\\x0a::warning::injected" not in text:
+                errors.append(f"deps test 'control characters in output': got {code}: {text!r}")
 
     # A manifest that cannot be read safely or parsed fails rather than being skipped.
     code, out = run({"Cargo.toml": "[dependencies\n"})

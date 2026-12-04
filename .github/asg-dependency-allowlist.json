@@ -12,7 +12,9 @@
     "scitt-cose"
   ],
   "packages": {
-    "go": {},
+    "go": {
+      "scitt-cose-go-verify": "scitt-cose"
+    },
     "npm": {
       "@action-state-group/agent-action-capsule": "agent-action-capsule",
       "@action-state-group/capsule-emit": "capsule-emit",
