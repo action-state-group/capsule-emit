@@ -113,9 +113,10 @@ most identity providers is a stable personal identifier that seals permanently
 with no erasure path, so map a role or tenant claim instead (the quick-start note in step 2 says how). Tool
 arguments and results are sealed as digests: data minimization, not
 confidentiality — a digest of a low-entropy value can be recovered by
-enumeration. The caller's `authorization` header never reaches the processor
-when you list it under `requestHeaders.disallowed`, as the reference config
-does.
+enumeration. The processor reads `traceparent` and `tracestate` and no other
+header; the reference config forwards only those two with
+`requestHeaders.allowed`, so the caller's `authorization` header never reaches
+the processor ([Trace context](#trace-context-and-the-trace-join)).
 
 ## What it does *not* do (so you can trust the part it does)
 
@@ -242,8 +243,11 @@ binds:
                     # claim name, e.g. `tid`.
                     metadata:
                       backendAuth.subject: jwt.tenant
+                    # Forward only the W3C trace context; this also keeps
+                    # `authorization` off the wire. An empty `allowed` list
+                    # would forward every header.
                     requestHeaders:
-                      disallowed: [authorization]
+                      allowed: [traceparent, tracestate]
             backends:
               - mcp:
                   targets:
@@ -291,6 +295,65 @@ capsule-emit ledger --store /var/log/capsule-ledger --limit 10
 | `CAPSULE_PORT` | `50051` | gRPC server port |
 | `CAPSULE_AG_AUDIT_KEYS` | *(unset)* | JSON object remapping audit slots to `metadata_context` keys (agentgateway#3042) |
 | `CAPSULE_AG_PENDING_TTL` | `120` | Seconds a planned call waits for its response before it is expired from pairing |
+
+## Trace context and the trace join
+
+When the agent propagates W3C trace context, both records of a call seal it as
+the `org.agentactioncapsule.otel` block, under
+`compute_attestation["org.agentactioncapsule.otel"]`: `trace_id` and `span_id`
+as SHA-256 digests of their lowercase hex, `trace_flags`, and, from the header
+source only, `tracestate` as a digest. `compute_attestation["ext.agentgateway.trace_context"]`
+names the source, which says what `span_id` points at:
+
+| `source` | Where it comes from | `span_id` names |
+|---|---|---|
+| `grpc_metadata` | the `traceparent` agentgateway injects into its own `CheckRequest`/`CheckResponse` gRPC call when gateway tracing is on and the request is sampled; read on both hooks | the gateway's guardrail span, which appears in the gateway's trace export |
+| `request_headers` | `traceparent` and `tracestate` from `McpRequest.headers`, request phase only, when there is no gRPC trace context; needs `requestHeaders: {allowed: [traceparent, tracestate]}` and an HTTP upstream (stdio calls carry no headers) | the agent's own client span |
+| `planned_record` | an outcome with no gRPC trace context of its own copies its planned record's context, only when the pairing is `paired` and no pending call expired in the same step | as in the planned record |
+
+The processor reads `traceparent` and `tracestate` and no other header or
+metadata key. A missing, malformed, all-zero or repeated `traceparent` seals
+no block, and the record is sealed as before. An outcome sealed `unmatched` or
+`unresolved` never borrows another call's trace; the copy to a `paired`
+outcome is exactly as reliable as order pairing.
+
+The trace id is whatever the agent propagated: the gateway continues the
+agent's trace. The block is a reference for review, never proof that a model
+call caused an effect.
+
+**The join.** Given the trace export your OpenTelemetry pipeline already
+writes (OTLP/JSON, one document or JSON Lines, several files allowed):
+
+```sh
+python -m capsule_emit.adapters.agentgateway_join \
+    --ledger ./capsule-ledger --traces traces.json
+```
+
+Add `--json` for machine-readable output, and repeat `--traces` for several files.
+
+It is a best-effort, trace-level join. Each tools/call is one row, with its
+outcome record folded in, in one of four states (an outcome with no planned
+record in the ledger, or one naming a different trace from the planned record
+it is chained to, is a row of its own):
+
+- **matched**: the provided export holds exactly one model call earlier in the
+  same trace;
+- **unresolved**: it holds several, so the call is not tied to one of them;
+- **unmatched**: the provided export holds no earlier model call in this
+  trace. An export can miss spans, so this does not say that no decision
+  preceded the call;
+- **no trace**, with its cause: the record carries no trace context, or the
+  record's trace is not in the provided export (unsampled or not exported).
+
+A model call here is a generation call: a span whose `gen_ai.operation.name`
+is `chat`, `text_completion` or `generate_content`. Embeddings calls are not
+counted, since they choose no tool. "Earlier" compares the model span's
+start with the start of the span the planned record names, when the export
+holds it (`span`), else with the planned record's timestamp (`record_time`,
+where gateway and export clocks may differ). One trace can hold several model
+and tool calls, so a match groups calls in a trace; it does not pair one model
+call with one tool call. A malformed export is an error (exit 2), never shown
+as unmatched or no trace.
 
 ## Pairing design note
 
@@ -396,6 +459,8 @@ routes:
         requestHeaders:
           disallowed:
           - authorization
+  # This is the config of the 2026-09 run, kept as it ran. Today's reference
+  # config forwards only `traceparent` and `tracestate` (Quick start, step 2).
   backends:
   - mcp:
       targets:
