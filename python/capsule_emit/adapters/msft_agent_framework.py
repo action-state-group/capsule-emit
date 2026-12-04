@@ -496,9 +496,10 @@ def _require_sdk(what: str) -> None:
     if not _HAVE_AGENT_FRAMEWORK:
         raise ImportError(
             f"{what} needs the Microsoft Agent Framework. "
+            "Install with:\n"
+            'pip install "capsule-emit[msft-agent-framework]" "opentelemetry-api<1.46"\n'
             "The opentelemetry-api bound stays until agent-framework-core imports with "
-            "opentelemetry-api 1.46. Install with:\n"
-            'pip install "capsule-emit[msft-agent-framework]" "opentelemetry-api<1.46"'
+            "opentelemetry-api 1.46."
         )
 
 

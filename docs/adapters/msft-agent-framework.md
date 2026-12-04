@@ -68,8 +68,8 @@ pip install "capsule-emit[msft-agent-framework]" "opentelemetry-api<1.46"
 python examples/msft-agent-framework/demo.py
 ```
 
-The `opentelemetry-api<1.46` bound is needed today: agent-framework-core
-(1.26.0, the latest release) fails at import with opentelemetry-api 1.46.0
+The `opentelemetry-api<1.46` bound is needed for now: agent-framework-core
+(1.26.0, the latest release as of 2026-12-04) fails at import with opentelemetry-api 1.46.0
 (`TypeError: get_logger() takes 1 positional argument`). Drop it once an
 agent-framework-core release imports with opentelemetry-api 1.46.
 

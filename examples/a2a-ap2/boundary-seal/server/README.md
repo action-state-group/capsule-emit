@@ -44,7 +44,7 @@ server already holds, waits for this server, and stops it at the end.
 
 - `a2a-sdk[fastapi]` brings `sse-starlette`, which a2a-sdk's server routes
   import.
-- The `opentelemetry-api<1.46` bound is needed today: fastapi 0.165.1's
+- The `opentelemetry-api<1.46` bound is needed for now: fastapi 0.165.1's
   telemetry fails every request with opentelemetry-api 1.46.0
   (`TypeError: get_logger() takes 1 positional argument`). Drop it once a
   fastapi release works with opentelemetry-api 1.46.
