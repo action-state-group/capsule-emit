@@ -90,10 +90,14 @@ print(subprocess.run([sys.executable, "-m", "capsule_emit.cli", "verify",
 ```
 
 ```
-  VALID
-  VALID
+  VALID  [contemporaneous; provenance not declared]
+  VALID  [contemporaneous; provenance not declared]
 
 2/2 VALID
+by provenance mode:
+  contemporaneous: 2/2 VALID
+by declared provenance:
+  not declared: 2/2 VALID
 ```
 
 Two records — `fyi` with effect `dispatched`, `decide` with effect left

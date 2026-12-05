@@ -360,3 +360,35 @@ def test_cli_json_is_the_compute_status_dict_unchanged(tmp_path, capsys, monkeyp
     # --verbose only changes the text view.
     assert cli.main(["status", str(ledger_path), "--offline", "--json", "--verbose"]) == 0
     assert capsys.readouterr().out == expected
+
+
+def test_render_golden_with_provenance_breakdown():
+    """capsule-emit#578: the sealed receipts split by provenance mode, then by
+    declared provenance; the unrecognized-mode line prints only when nonzero."""
+    result = _result(
+        capsule_count=6,
+        records_awaiting_checkpoint=6,
+        capsule_count_by_mode={"contemporaneous": 3, "backfilled": 2, "unrecognized": 1},
+        capsule_count_by_provenance=[
+            {"provenance": "collector", "declared": True, "is_string": True, "count": 2},
+            {"provenance": "7", "declared": True, "is_string": False, "count": 1},
+            {"provenance": None, "declared": False, "is_string": False, "count": 3},
+        ],
+    )
+    assert _render(result) == """
+capsule-emit status: ledger.jsonl
+
+  receipts sealed               6
+    by provenance mode
+      contemporaneous           3
+      backfilled                2
+      unrecognized mode         1
+    by declared provenance
+      "collector"               2
+      7 (not a string)          1
+      not declared              3
+  witnessed                     none confirmed
+  awaiting witness              6
+  witnessing (this process)     on
+
+"""

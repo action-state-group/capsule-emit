@@ -77,11 +77,15 @@ print(subprocess.run([sys.executable, "-m", "capsule_emit.cli", "verify",
 ```
 
 ```
-  VALID
-  VALID
-  VALID
+  VALID  [contemporaneous; provenance not declared]
+  VALID  [contemporaneous; provenance not declared]
+  VALID  [contemporaneous; provenance not declared]
 
 3/3 VALID
+by provenance mode:
+  contemporaneous: 3/3 VALID
+by declared provenance:
+  not declared: 3/3 VALID
 ```
 
 Three records, each `VALID` under the digest recompute and its producer signature. `pip install capsule-emit` is the only dependency. In your loop the

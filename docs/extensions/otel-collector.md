@@ -73,7 +73,18 @@ go run ./cmd/capsule-verify-records -public-key-file pub.pem records.jsonl
 ```
 
 It checks AAC Class 1, the envelope over the recomputed `capsule_id`, and that
-the envelope's key is both the record's `key_id` and the key you trust.
+the envelope's key is both the record's `key_id` and the key you trust. Each
+line names the `provenance` the record declares (quoted, or `not declared`),
+and the totals are split by it, so records this exporter sealed
+(`"collector"`) are never counted with records from another producer tier:
+
+```
+ok   3f9c…e1 [provenance "collector"]
+ok   a07b…54 [provenance "collector"]
+2 records, 0 failed
+by declared provenance:
+  "collector": 2 records, 0 failed
+```
 
 ## Configuration
 
