@@ -2,14 +2,17 @@
 
 ## Reporting a vulnerability
 
-Please report suspected vulnerabilities **privately**:
+Please report suspected vulnerabilities **privately**. Do not put any detail of
+a suspected vulnerability in a public issue, pull request or discussion.
 
-- **GitHub:** use *Security → Report a vulnerability* on this repository
-  (GitHub private vulnerability reporting), or
+- **Ask for a private contact:** open a public
+  [issue](https://github.com/action-state-group/capsule-emit/issues/new) titled
+  "Security contact request" that says only that you have a security report
+  to send. A maintainer replies with a private channel for the details.
 - **Email:** security@actionstate.ai with `[capsule-emit security]` in the subject.
 
-Please do not open a public issue for a suspected vulnerability. We aim to
-acknowledge reports within 72 hours.
+GitHub private vulnerability reporting is not enabled on this repository. We aim
+to acknowledge reports within 72 hours.
 
 ## Scope (highest-priority classes)
 
