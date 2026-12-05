@@ -272,9 +272,11 @@ capsule-emit's readers also check that a block is one a producer could have seal
 lowercase hex of its W3C length and not all zeros, or a 64-character SHA-256 digest, and the
 ids are all clear or all digest (`span_name` only with clear ids); `trace_flags` is 2 and
 `tracestate_digest` 64 lowercase hex; `tracestate` never appears in clear and no member outside
-the field set above appears; a non-empty `semconv` names its `source` and holds only rows of
-the allow-list (any conditional row, since a reader cannot see which ones the deployment
-admitted), a digest-only row holding a digest; `resource` holds only its clear-safe rows. A
+the field set above appears; `semconv` names its `source` and holds at least one attribute,
+each a row of the allow-list (any conditional row, since a reader cannot see which ones the
+deployment admitted), a digest-only row holding a digest and any other a clear value;
+`resource` holds only its clear-safe rows with clear values. A clear value is what a producer
+writes: a string, a boolean, an integer within ±(2^53−1), or an array of those. A
 block that fails is not used: the trace join shows the record as **malformed trace context**,
 and `capsule-emit verify --store` and `capsule-verify-records` print a warning under the
 record's verdict line, which does not change. Each names the problems as stable codes, such as

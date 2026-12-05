@@ -395,11 +395,13 @@ def block_problems(block: object) -> list[str]:
     ``trace_flags`` is 2 and ``tracestate_digest`` 64 lowercase hex;
     ``span_name`` is a non-empty string; ``tracestate`` never appears in
     clear, and no member outside :data:`~capsule_emit.otel.allowlist.BLOCK_FIELDS`
-    appears at all; a non-empty ``semconv`` names its ``source`` as a string
-    (any conventions commit: records sealed before the source was pinned
-    name others) and every other member is an emitting row of the
-    allow-list, a digest-only row holding a digest; every ``resource``
-    member is a clear-safe row.
+    appears at all; ``semconv`` holds at least one attribute and names its
+    ``source`` as a string (any conventions commit: records sealed before
+    the source was pinned name others), and every attribute is an emitting
+    row of the allow-list, a digest-only row holding a digest and any other
+    a clear value; every ``resource`` member is a clear-safe row holding a
+    clear value. A clear value is a string, a boolean, an integer within
+    +/-(2^53-1) or an array of those, as the builder writes them.
 
     A reader cannot know which conditional rows the producer's deployment
     admitted, so any conditional row of the table is accepted: the check is
@@ -447,13 +449,30 @@ def block_problems(block: object) -> list[str]:
         resource = block["resource"]
         if not isinstance(resource, dict) or not resource:
             found.add("resource_malformed")
-        elif any(_RESOURCE_ATTRS.get(key) is not Tier.CLEAR_SAFE for key in resource):
-            found.add("resource_member_not_allowed")
+        else:
+            for key, value in resource.items():
+                if _RESOURCE_ATTRS.get(key) is not Tier.CLEAR_SAFE:
+                    found.add("resource_member_not_allowed")
+                elif not _is_clear_value(value):
+                    found.add("resource_malformed")
     return sorted(found)
 
 
+def _is_clear_value(value: object) -> bool:
+    """A value :func:`_clear_value` can produce: a string, a boolean, an
+    integer within +/-(2^53-1), or an array of those (arrays nest). Floats
+    were already written as strings, and null or an object never is."""
+    if isinstance(value, list):
+        return all(_is_clear_value(item) for item in value)
+    if isinstance(value, bool) or isinstance(value, str):
+        return True
+    return isinstance(value, int) and abs(value) <= _MAX_SAFE_INTEGER
+
+
 def _semconv_problems(semconv: object) -> set[str]:
-    if not isinstance(semconv, dict) or not semconv:
+    # A producer writes semconv only with at least one attribute, and then
+    # always names its source.
+    if not isinstance(semconv, dict) or set(semconv) <= {"source"}:
         return {"semconv_malformed"}
     found: set[str] = set()
     if not isinstance(semconv.get("source"), str):
@@ -464,6 +483,9 @@ def _semconv_problems(semconv: object) -> set[str]:
         tier = _SEMCONV_ATTRS.get(key)
         if tier not in _EMITTED_SEMCONV_TIERS:
             found.add("semconv_member_not_allowed")
-        elif tier is Tier.DIGEST_ONLY and not (isinstance(value, str) and _DIGEST_RE.fullmatch(value)):
+        elif tier is Tier.DIGEST_ONLY:
+            if not (isinstance(value, str) and _DIGEST_RE.fullmatch(value)):
+                found.add("semconv_malformed")
+        elif not _is_clear_value(value):
             found.add("semconv_malformed")
     return found

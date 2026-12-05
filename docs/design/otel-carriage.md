@@ -63,9 +63,9 @@ Collector or inside agentgateway.
 For each ended span it:
 
 1. **Classifies** the span by its own attributes
-   (`signal.py:100-117`). Only `EFFECT` spans are sealed
-   (`processor.py:178-179`). A span with no deciding attribute is `EFFECT` by
-   the fail-safe default (`connector.py:203`). That includes a GenAI chat span
+   (`signal.py:126-159`). Only `EFFECT` spans are sealed
+   (`processor.py:204-206`). A span with no deciding attribute is `EFFECT` by
+   the fail-safe default (`connector.py:202`). That includes a GenAI chat span
    with only `gen_ai.*` attributes: checked on `main` at `f537bab`,
    `classify_span_signal_1("chat gpt-4o", {"gen_ai.operation.name": "chat"})`
    returns `EFFECT`.
@@ -77,12 +77,12 @@ For each ended span it:
    (`allowlist.py:90`, read-only view `:97`); and the GenAI attributes in `SEMCONV_ATTRS`
    (`allowlist.py:91`, read-only view `:104`), with provider response ids digested.
 3. **Seals** one record with `action_type="fyi"` and an effect status of
-   `confirmed` or `failed` from the span status (`processor.py:205-217`). The
+   `confirmed` or `failed` from the span status (`processor.py:236`). The
    span name reaches `action_id` and `effect.type` only as a digest unless
-   the opt-in is set (`processor.py:180`).
+   the opt-in is set (`processor.py:207`).
 
 It never stamps a capsule reference on the exported span, because an ended
-span cannot be changed (`processor.py:23-40`); the application does that with
+span cannot be changed (`processor.py:20-37`); the application does that with
 `stamp_capsule_reference` while the span is still open.
 
 `seal_otlp_file` (`python/capsule_emit/otel/backfill.py`) runs the same path
@@ -130,7 +130,7 @@ What neither A1 nor A2 gives:
   clear-safe (`go/otelcollector/capsuleexporter/table.go:106`), and such a span classifies `EFFECT`, so A2
   over an export holding gateway spans already seals which tool ran in the
   trace. The record's `action_id` and `effect.type` stay digests of the span
-  name by default (`processor.py:180`).
+  name by default (`processor.py:207`).
 - **No proof of time.** A backfilled record proves the trace existed when it
   was sealed, not when the span says it ran.
 - **A misleading kind.** Under A2 an LLM span is sealed as an effect record
@@ -210,7 +210,7 @@ export can find, for each effect, the LLM calls in the same trace.
    `trace_id`: `SHA-256` over the 32-character lowercase hex string as UTF-8
    bytes (`block.py:85-93`, `:271`). It is not the backfill `source_ref`,
    which hashes the raw id bytes of trace and span together
-   (`backfill.py:158-159`).
+   (`backfill.py:157`).
 
 When a missing or malformed `traceparent` leaves no block, the record says
 nothing about a trace, and its effect shows as "no trace" (below). The item

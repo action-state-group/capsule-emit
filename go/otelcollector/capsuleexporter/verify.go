@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -75,20 +76,24 @@ var (
 // is not a JSON object with that member is reported as not present: whether
 // the record itself is valid is VerifyRecord's question, not this one's.
 func RecordBlockProblems(line []byte) (present bool, problems []string) {
-	var record struct {
-		ModelAttestation struct {
-			ComputeAttestation map[string]json.RawMessage `json:"compute_attestation"`
-		} `json:"model_attestation"`
+	// Members are matched by their exact names, as the verifier matches them,
+	// not case-insensitively as encoding/json matches struct fields.
+	raw := json.RawMessage(line)
+	for _, key := range []string{"model_attestation", "compute_attestation", BlockKey} {
+		var object map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &object); err != nil {
+			return false, nil
+		}
+		if raw, present = object[key]; !present {
+			return false, nil
+		}
 	}
-	if err := json.Unmarshal(line, &record); err != nil {
-		return false, nil
-	}
-	raw, ok := record.ModelAttestation.ComputeAttestation[BlockKey]
-	if !ok {
-		return false, nil
-	}
+	// UseNumber keeps an out-of-range number a json.Number, so a numeric id
+	// reads as a malformed id rather than as an undecodable block.
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
 	var block any
-	if err := json.Unmarshal(raw, &block); err != nil {
+	if err := decoder.Decode(&block); err != nil {
 		return true, []string{"block_not_object"}
 	}
 	return true, BlockProblems(block)
@@ -102,10 +107,12 @@ func RecordBlockProblems(line []byte) (present bool, problems []string) {
 // non-empty string, appears only with clear ids; trace_flags is 2 and
 // tracestate_digest 64 lowercase hex; tracestate never appears in clear and
 // no member outside blockFields appears; a non-empty semconv names its source
-// as a string and every other member is a row of the allow-list a producer
-// emits (any conditional row, since a reader cannot know which the
-// deployment admitted), a digest-only row holding a digest; every resource
-// member is a clear-safe row.
+// as a string and holds at least one attribute, each a row of the allow-list
+// a producer emits (any conditional row, since a reader cannot know which the
+// deployment admitted), a digest-only row holding a digest and any other a
+// clear value; every resource member is a clear-safe row holding a clear
+// value. A clear value is what clearValue writes: a string, a bool, an
+// integer within +/-(2^53-1), or an array of those.
 //
 // A reader does not use a block with problems, and they never change the
 // record's verification verdict. The codes never carry the offending value.
@@ -164,9 +171,11 @@ func BlockProblems(value any) []string {
 		if !ok || len(resource) == 0 {
 			found["resource_malformed"] = true
 		}
-		for key := range resource {
+		for key, value := range resource {
 			if resourceAttributes[key] != ClearSafe {
 				found["resource_member_not_allowed"] = true
+			} else if !isClearValue(value) {
+				found["resource_malformed"] = true
 			}
 		}
 	}
@@ -180,7 +189,9 @@ func BlockProblems(value any) []string {
 
 func semconvProblems(raw any, found map[string]bool) {
 	semconv, ok := raw.(map[string]any)
-	if !ok || len(semconv) == 0 {
+	_, hasSource := semconv["source"]
+	// A producer writes semconv only with at least one attribute.
+	if !ok || len(semconv) == 0 || (len(semconv) == 1 && hasSource) {
 		found["semconv_malformed"] = true
 		return
 	}
@@ -193,6 +204,9 @@ func semconvProblems(raw any, found map[string]bool) {
 		}
 		switch semconvAttributes[key] {
 		case ClearSafe, ClearSafeConditional:
+			if !isClearValue(value) {
+				found["semconv_malformed"] = true
+			}
 		case DigestOnly:
 			if !matches(value, digestPattern) {
 				found["semconv_malformed"] = true
@@ -202,6 +216,31 @@ func semconvProblems(raw any, found map[string]bool) {
 		}
 	}
 }
+
+// isClearValue reports whether value (decoded from JSON) is one clearValue
+// can write. A number must be an integer within +/-(2^53-1): floats are
+// written as strings.
+func isClearValue(value any) bool {
+	switch v := value.(type) {
+	case string, bool:
+		return true
+	case json.Number:
+		n, err := v.Int64()
+		return err == nil && n >= -maxSafeInteger && n <= maxSafeInteger
+	case float64:
+		return v == math.Trunc(v) && math.Abs(v) <= maxSafeInteger
+	case []any:
+		for _, item := range v {
+			if !isClearValue(item) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+const maxSafeInteger = 1<<53 - 1
 
 // idForm is "clear" or "digest" for an id a producer could have sealed, else "".
 func idForm(raw any, pattern *regexp.Regexp) string {

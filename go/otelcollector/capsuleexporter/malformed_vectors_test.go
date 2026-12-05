@@ -138,6 +138,16 @@ func tableCases(t *testing.T) []blockCase {
 		{"digest_only_member_in_clear", with(digest, map[string]any{"semconv": map[string]any{"gen_ai.response.id": "resp-1", "source": DefaultSemconvSource}}), []string{"semconv_malformed"}},
 		{"resource_not_object", with(digest, map[string]any{"resource": []any{}}), []string{"resource_malformed"}},
 		{"resource_not_allowed", with(digest, map[string]any{"resource": map[string]any{"host.name": "h"}}), []string{"resource_member_not_allowed"}},
+		{"resource_value_null", with(digest, map[string]any{"resource": map[string]any{"service.name": jsonNull}}), []string{"resource_malformed"}},
+		{"semconv_source_only", with(digest, map[string]any{"semconv": map[string]any{"source": DefaultSemconvSource}}), []string{"semconv_malformed"}},
+		{"semconv_value_object", with(digest, map[string]any{"semconv": map[string]any{"gen_ai.request.model": map[string]any{}, "source": DefaultSemconvSource}}), []string{"semconv_malformed"}},
+		{"semconv_value_float", with(digest, map[string]any{"semconv": map[string]any{"gen_ai.request.temperature": 0.5, "source": DefaultSemconvSource}}), []string{"semconv_malformed"}},
+		{"semconv_value_unsafe_integer", with(digest, map[string]any{"semconv": map[string]any{"gen_ai.request.max_tokens": int64(1) << 53, "source": DefaultSemconvSource}}), []string{"semconv_malformed"}},
+		{"semconv_array_with_null", with(digest, map[string]any{"semconv": map[string]any{"gen_ai.request.stop_sequences": []any{"END", nil}, "source": DefaultSemconvSource}}), []string{"semconv_malformed"}},
+		{"valid_clear_values", with(digest, map[string]any{"semconv": map[string]any{
+			"gen_ai.request.max_tokens": 100, "gen_ai.request.top_k": []any{"0.5", []any{int64(2), true}}, "gen_ai.request.stop_sequences": []any{},
+			"source": DefaultSemconvSource,
+		}}), []string{}},
 		{"several_problems", map[string]any{
 			"trace_id": "X", "span_id": mvSpan, "parent_span_id": digestOf(mvParent),
 			"tracestate": "a=b", "semconv": map[string]any{"gen_ai.input.messages": "m", "gen_ai.output.messages": "m", "source": DefaultSemconvSource},
@@ -265,7 +275,7 @@ func TestMalformedBlockVectors(t *testing.T) {
 	der, err := x509.MarshalPKIXPublicKey(vectorKey().Public())
 	require.NoError(t, err)
 	files := map[string][]byte{
-		"records.ndjson":  records.Bytes(),
+		"records.ndjson": records.Bytes(),
 		"expected.json":  expected.Bytes(),
 		"public-key.pem": pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}),
 	}
@@ -295,6 +305,21 @@ func TestMalformedBlockVectors(t *testing.T) {
 		sum := sha256.Sum256(file)
 		assert.Equal(t, parts[0], hex.EncodeToString(sum[:]), parts[1])
 	}
+}
+
+// Members are matched by their exact names, and a number the decoder cannot
+// hold as float64 still reads as a malformed id, not an undecodable block.
+func TestRecordBlockProblemsExactKeysAndNumbers(t *testing.T) {
+	present, _ := RecordBlockProblems([]byte(`{"Model_Attestation":{"compute_attestation":{"org.agentactioncapsule.otel":null}}}`))
+	assert.False(t, present)
+	present, problems := RecordBlockProblems([]byte(`{"model_attestation":{"compute_attestation":{` +
+		`"org.agentactioncapsule.otel":{"trace_id":1e400,"span_id":"00f067aa0ba902b7"}}}}`))
+	assert.True(t, present)
+	assert.Equal(t, []string{"trace_id_malformed"}, problems)
+	_, problems = RecordBlockProblems([]byte(`{"model_attestation":{"compute_attestation":{` +
+		`"org.agentactioncapsule.otel":{"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7",` +
+		`"resource":{"service.name":9007199254740992}}}}}`))
+	assert.Equal(t, []string{"resource_malformed"}, problems)
 }
 
 // A record that does not carry the block, or is not JSON, has none to check.

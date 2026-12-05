@@ -423,15 +423,24 @@ def _has_block(record: dict[str, Any]) -> bool:
     return OTEL_BLOCK_KEY in _compute(record)
 
 
-def _problems(record: dict[str, Any]) -> list[str]:
-    """The block's problems; ``[]`` when it has none or is absent."""
-    return block_problems(_compute(record)[OTEL_BLOCK_KEY]) if _has_block(record) else []
+#: Each record's block problems, by ``id()`` of the record, computed once
+#: per join (:func:`_check_blocks`): pairing and the rows both read them.
+_Problems = dict[int, list[str]]
 
 
-def _block(record: dict[str, Any]) -> dict[str, Any] | None:
+def _check_blocks(records: list[dict[str, Any]]) -> _Problems:
+    """The problems of each record's block; ``[]`` when it has none or is
+    absent."""
+    return {
+        id(r): block_problems(_compute(r)[OTEL_BLOCK_KEY]) if _has_block(r) else []
+        for r in records
+    }
+
+
+def _block(record: dict[str, Any], problems: _Problems) -> dict[str, Any] | None:
     """The record's block when it is well formed, else ``None`` (absent, or
-    malformed: see :func:`_problems`)."""
-    if not _has_block(record) or _problems(record):
+    malformed)."""
+    if not _has_block(record) or problems[id(record)]:
         return None
     block: dict[str, Any] = _compute(record)[OTEL_BLOCK_KEY]
     return block
@@ -455,6 +464,7 @@ def _span_in_trace(export: _Export, trace: str, block_span_id: Any) -> _Span | N
 def _state(
     export: _Export,
     record: dict[str, Any],
+    problems: _Problems,
     span_is_request: bool,
     time_is_request: bool,
 ) -> tuple[str, str | None, str | None, int | None]:
@@ -468,9 +478,9 @@ def _state(
     sealed before the call (an agentgateway planned record).  With neither
     available the row can't be placed in time and nothing is counted.
     """
-    if _problems(record):
+    if problems[id(record)]:
         return MALFORMED, CAUSE_MALFORMED, None, None
-    block = _block(record)
+    block = _block(record, problems)
     if block is None:
         return NO_TRACE, CAUSE_NO_CONTEXT, None, None
     trace = export.find(block["trace_id"])
@@ -488,7 +498,7 @@ def _state(
     return state, None, basis, earlier
 
 
-def _traces_conflict(planned: dict[str, Any], outcome: dict[str, Any]) -> bool:
+def _traces_conflict(planned: dict[str, Any], outcome: dict[str, Any], problems: _Problems) -> bool:
     """The outcome names a trace the planned record does not.
 
     Order pairing can chain a late response to the next call's plan
@@ -501,7 +511,7 @@ def _traces_conflict(planned: dict[str, Any], outcome: dict[str, Any]) -> bool:
     """
     if not _has_block(outcome):
         return False
-    a, b = _block(planned), _block(outcome)
+    a, b = _block(planned, problems), _block(outcome, problems)
     if b is None:
         return True
     return a is None or _digest_form(a["trace_id"]) != _digest_form(b["trace_id"])
@@ -536,6 +546,7 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
     folded into that record's row; pairing stays among agentgateway records.
     """
     records = list(records)
+    problems = _check_blocks(records)
     ag = [r for r in records if _compute(r).get("runtime") == AGENTGATEWAY]
     planned = {
         r["capsule_id"]: r
@@ -553,7 +564,7 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
             chain.get("relation") == "confirms"
             and parent in planned
             and parent not in outcome_of
-            and not _traces_conflict(planned[parent], r)
+            and not _traces_conflict(planned[parent], r, problems)
         ):
             outcome_of[parent] = r
             folded.add(id(r))
@@ -570,7 +581,7 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
             # Each row is judged on its own block: a planned record without
             # one is "no trace", whatever its outcome carries.
             out = outcome_of.get(cid)
-            state, cause, basis, earlier = _state(export, r, True, True)
+            state, cause, basis, earlier = _state(export, r, problems, True, True)
             rows.append(JoinRow(
                 capsule_id=cid,
                 tool=_label(r),
@@ -578,7 +589,7 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
                 outcome_capsule_id=out.get("capsule_id") if out is not None else None,
                 state=state, cause=cause, basis=basis, earlier_model_calls=earlier,
                 trace_source=_source(r),
-                block_problems=_problems(r) or None,
+                block_problems=problems[id(r)] or None,
             ))
             continue
         if is_ag:
@@ -589,7 +600,7 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
             # Any other producer: only those whose block names the effect's
             # own span give a boundary; for the rest the side is unknown.
             span_is_request = isinstance(runtime, str) and runtime in SELF_SPAN_RUNTIMES
-        state, cause, basis, earlier = _state(export, r, span_is_request, False)
+        state, cause, basis, earlier = _state(export, r, problems, span_is_request, False)
         rows.append(JoinRow(
             capsule_id=str(cid),
             tool=_label(r),
@@ -598,7 +609,7 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
             state=state, cause=cause, basis=basis, earlier_model_calls=earlier,
             trace_source=_source(r) if is_ag else None,
             effect_member=effect is not None,
-            block_problems=_problems(r) or None,
+            block_problems=problems[id(r)] or None,
         ))
     return rows
 

@@ -581,6 +581,156 @@
       ]
     },
     {
+      "name": "resource_value_null",
+      "block": {
+        "parent_span_id": "8bd07264510c18a6eb3043322433b02832c0d5596d8b7383f0e6d65abe5ff746",
+        "resource": {
+          "service.name": null
+        },
+        "semconv": {
+          "gen_ai.operation.name": "execute_tool",
+          "gen_ai.response.id": "9a8fd09575cd0c25c4b0ee758841fe65024b0f3d6cc77dd1df47a232cf16788d",
+          "gen_ai.tool.name": "refund",
+          "source": "open-telemetry/semantic-conventions-genai@8c1b98a"
+        },
+        "span_id": "3604009042f3d9467d8a897d14c76dcdd42216b521b00bd8ea08e1efdeafdb8a",
+        "trace_flags": "01",
+        "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829",
+        "tracestate_digest": "228f9b731b43fd3c9d2eab22adeacc734d976263018b2ccf4d1fa4cd31d8f378"
+      },
+      "problems": [
+        "resource_malformed"
+      ]
+    },
+    {
+      "name": "semconv_source_only",
+      "block": {
+        "parent_span_id": "8bd07264510c18a6eb3043322433b02832c0d5596d8b7383f0e6d65abe5ff746",
+        "resource": {
+          "service.name": "orders"
+        },
+        "semconv": {
+          "source": "open-telemetry/semantic-conventions-genai@8c1b98a"
+        },
+        "span_id": "3604009042f3d9467d8a897d14c76dcdd42216b521b00bd8ea08e1efdeafdb8a",
+        "trace_flags": "01",
+        "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829",
+        "tracestate_digest": "228f9b731b43fd3c9d2eab22adeacc734d976263018b2ccf4d1fa4cd31d8f378"
+      },
+      "problems": [
+        "semconv_malformed"
+      ]
+    },
+    {
+      "name": "semconv_value_object",
+      "block": {
+        "parent_span_id": "8bd07264510c18a6eb3043322433b02832c0d5596d8b7383f0e6d65abe5ff746",
+        "resource": {
+          "service.name": "orders"
+        },
+        "semconv": {
+          "gen_ai.request.model": {},
+          "source": "open-telemetry/semantic-conventions-genai@8c1b98a"
+        },
+        "span_id": "3604009042f3d9467d8a897d14c76dcdd42216b521b00bd8ea08e1efdeafdb8a",
+        "trace_flags": "01",
+        "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829",
+        "tracestate_digest": "228f9b731b43fd3c9d2eab22adeacc734d976263018b2ccf4d1fa4cd31d8f378"
+      },
+      "problems": [
+        "semconv_malformed"
+      ]
+    },
+    {
+      "name": "semconv_value_float",
+      "block": {
+        "parent_span_id": "8bd07264510c18a6eb3043322433b02832c0d5596d8b7383f0e6d65abe5ff746",
+        "resource": {
+          "service.name": "orders"
+        },
+        "semconv": {
+          "gen_ai.request.temperature": 0.5,
+          "source": "open-telemetry/semantic-conventions-genai@8c1b98a"
+        },
+        "span_id": "3604009042f3d9467d8a897d14c76dcdd42216b521b00bd8ea08e1efdeafdb8a",
+        "trace_flags": "01",
+        "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829",
+        "tracestate_digest": "228f9b731b43fd3c9d2eab22adeacc734d976263018b2ccf4d1fa4cd31d8f378"
+      },
+      "problems": [
+        "semconv_malformed"
+      ]
+    },
+    {
+      "name": "semconv_value_unsafe_integer",
+      "block": {
+        "parent_span_id": "8bd07264510c18a6eb3043322433b02832c0d5596d8b7383f0e6d65abe5ff746",
+        "resource": {
+          "service.name": "orders"
+        },
+        "semconv": {
+          "gen_ai.request.max_tokens": 9007199254740992,
+          "source": "open-telemetry/semantic-conventions-genai@8c1b98a"
+        },
+        "span_id": "3604009042f3d9467d8a897d14c76dcdd42216b521b00bd8ea08e1efdeafdb8a",
+        "trace_flags": "01",
+        "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829",
+        "tracestate_digest": "228f9b731b43fd3c9d2eab22adeacc734d976263018b2ccf4d1fa4cd31d8f378"
+      },
+      "problems": [
+        "semconv_malformed"
+      ]
+    },
+    {
+      "name": "semconv_array_with_null",
+      "block": {
+        "parent_span_id": "8bd07264510c18a6eb3043322433b02832c0d5596d8b7383f0e6d65abe5ff746",
+        "resource": {
+          "service.name": "orders"
+        },
+        "semconv": {
+          "gen_ai.request.stop_sequences": [
+            "END",
+            null
+          ],
+          "source": "open-telemetry/semantic-conventions-genai@8c1b98a"
+        },
+        "span_id": "3604009042f3d9467d8a897d14c76dcdd42216b521b00bd8ea08e1efdeafdb8a",
+        "trace_flags": "01",
+        "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829",
+        "tracestate_digest": "228f9b731b43fd3c9d2eab22adeacc734d976263018b2ccf4d1fa4cd31d8f378"
+      },
+      "problems": [
+        "semconv_malformed"
+      ]
+    },
+    {
+      "name": "valid_clear_values",
+      "block": {
+        "parent_span_id": "8bd07264510c18a6eb3043322433b02832c0d5596d8b7383f0e6d65abe5ff746",
+        "resource": {
+          "service.name": "orders"
+        },
+        "semconv": {
+          "gen_ai.request.max_tokens": 100,
+          "gen_ai.request.stop_sequences": [],
+          "gen_ai.request.top_k": [
+            "0.5",
+            [
+              2,
+              true
+            ]
+          ],
+          "source": "open-telemetry/semantic-conventions-genai@8c1b98a"
+        },
+        "span_id": "3604009042f3d9467d8a897d14c76dcdd42216b521b00bd8ea08e1efdeafdb8a",
+        "trace_flags": "01",
+        "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829",
+        "tracestate_digest": "228f9b731b43fd3c9d2eab22adeacc734d976263018b2ccf4d1fa4cd31d8f378"
+      },
+      "problems": []
+    },
+    {
       "name": "several_problems",
       "block": {
         "parent_span_id": "8bd07264510c18a6eb3043322433b02832c0d5596d8b7383f0e6d65abe5ff746",
