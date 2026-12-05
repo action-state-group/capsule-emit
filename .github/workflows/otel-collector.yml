@@ -4,13 +4,15 @@ on:
   push:
     branches: [main]
   # The component, the producer it builds on, the Python port it is compared
-  # with, and the shared vectors.
+  # with, the shared vectors, and the Go Collector record the Python join test
+  # reads (record_test.go checks it against the sealer).
   pull_request:
     paths:
       - "go/**"
       - "python/capsule_emit/**"
       - "python/pyproject.toml"
       - "test-vectors/otel/**"
+      - "python/tests/fixtures/go_collector_record.json"
       - "examples/otel-collector/**"
       - ".github/workflows/otel-collector.yml"
 

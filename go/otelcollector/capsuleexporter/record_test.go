@@ -3,12 +3,17 @@
 package capsuleexporter
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -126,4 +131,119 @@ func TestVerifyRecordRejectsTampering(t *testing.T) {
 	changed, _ = json.Marshal(record)
 	_, err = VerifyRecord(changed, nil)
 	require.Error(t, err, "a changed block breaks capsule_id")
+}
+
+// goCollectorFixture is the record the Python agentgateway join test joins
+// (python/tests/test_agentgateway_join.py, GO_COLLECTOR_RECORD). This test
+// seals the same input and fails when the sealer's record shape no longer
+// matches it, so the fixture cannot go stale (capsule-emit#588). After a
+// deliberate change to the record, regenerate it from go/otelcollector with
+//
+//	go test ./capsuleexporter -run TestGoCollectorFixture -update
+//
+// and rerun the Python join tests. The file is outside this module, so Go's
+// test cache does not see it change: examples/otel-collector/run.sh reruns
+// this test with -count=1.
+var goCollectorFixture = filepath.Join("..", "..", "..", "python", "tests", "fixtures", "go_collector_record.json")
+
+// The fixture's input: span "POST /orders" with trace T1 and span GW_REQ of
+// the Python test, sampled, an HTTP POST (an Effect), default options,
+// operator "o", developer "d", the Ed25519 key from a seed of 32 zero bytes,
+// and the sealer's clock pinned to fixtureTimestamp.
+const (
+	fixtureSpanName  = "POST /orders"
+	fixtureTimestamp = "2026-12-05T20:09:32.054769Z"
+)
+
+// fixtureVolatile names the members that differ on every seal, all derived
+// from the UUID Seal draws for action_id: they are checked for form on both
+// records, not for equality. Every other member, at every depth, must be
+// present in both and equal.
+func fixtureVolatile() map[string]*regexp.Regexp {
+	return map[string]*regexp.Regexp{
+		// The span name digest is stable; the suffix is a random UUID in the
+		// form the Python join strips (agentgateway_join._UUID_SUFFIX).
+		"action_id": regexp.MustCompile(`^` + Digest(fixtureSpanName) +
+			`/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`),
+		// SHA-256 over the Capsule, which includes action_id.
+		"capsule_id": regexp.MustCompile(`^[0-9a-f]{64}$`),
+		// The Producer Envelope over capsule_id, lowercase hex.
+		"signature": regexp.MustCompile(`^(?:[0-9a-f]{2})+$`),
+	}
+}
+
+func sealFixtureRecord(t *testing.T) ([]byte, ed25519.PublicKey) {
+	t.Helper()
+	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	sealer, err := NewSealer("o", "d", key, BlockOptions{})
+	require.NoError(t, err)
+	at, err := time.Parse(time.RFC3339Nano, fixtureTimestamp)
+	require.NoError(t, err)
+	sealer.now = func() time.Time { return at }
+	line, err := sealer.Seal(SpanFacts{
+		Name:       fixtureSpanName,
+		TraceID:    "4bf92f3577b34da6a3ce929d0e0e4736",
+		SpanID:     "00f067aa0ba902b7",
+		Flags:      1,
+		Attributes: map[string]any{"http.request.method": "POST"},
+		Resource:   map[string]any{},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, line, "the fixture input must be an Effect")
+	return line, key.Public().(ed25519.PublicKey)
+}
+
+func TestGoCollectorFixture(t *testing.T) {
+	line, public := sealFixtureRecord(t)
+	if *update {
+		var out bytes.Buffer
+		encoder := json.NewEncoder(&out)
+		encoder.SetEscapeHTML(false)
+		encoder.SetIndent("", "  ")
+		require.NoError(t, encoder.Encode(decode(t, line)))
+		require.NoError(t, os.WriteFile(goCollectorFixture, out.Bytes(), 0o644))
+	}
+	pinned, err := os.ReadFile(goCollectorFixture)
+	require.NoError(t, err)
+
+	// Both records are whole, verifiable records signed by the fixture key,
+	// so the fixture's own capsule_id and signature are checked too.
+	for name, record := range map[string][]byte{"sealed": line, "fixture": pinned} {
+		id, err := VerifyRecord(record, public)
+		require.NoError(t, err, "%s record does not verify", name)
+		assert.Equal(t, id, decode(t, record)["capsule_id"], name)
+	}
+	assertFixtureMatches(t, "", fixtureVolatile(), decode(t, pinned), decode(t, line))
+}
+
+// assertFixtureMatches compares the fixture (want) with the sealed record
+// (got) member by member. path is the dotted member path ("" at the top).
+func assertFixtureMatches(t *testing.T, path string, volatile map[string]*regexp.Regexp, want, got any) {
+	t.Helper()
+	const hint = "; if the record changed on purpose, regenerate the fixture (see goCollectorFixture)"
+	if pattern, ok := volatile[path]; ok {
+		for side, value := range map[string]any{"fixture": want, "sealed": got} {
+			text, isString := value.(string)
+			if assert.True(t, isString, "%s %s is %T, not a string%s", side, path, value, hint) {
+				assert.Regexp(t, pattern, text, "%s %s%s", side, path, hint)
+			}
+		}
+		return
+	}
+	wantObject, wantIsObject := want.(map[string]any)
+	gotObject, gotIsObject := got.(map[string]any)
+	if !wantIsObject || !gotIsObject {
+		assert.Equal(t, want, got, "member %s%s", path, hint)
+		return
+	}
+	assert.Equal(t, sortedKeys(wantObject), sortedKeys(gotObject), "members of %q%s", path, hint)
+	for key, value := range wantObject {
+		if other, ok := gotObject[key]; ok {
+			child := key
+			if path != "" {
+				child = path + "." + key
+			}
+			assertFixtureMatches(t, child, volatile, value, other)
+		}
+	}
 }

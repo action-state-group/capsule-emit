@@ -550,8 +550,13 @@ def test_huge_number_in_pretty_document_is_reported_for_the_file(tmp_path):
 #: A record the Go Collector exporter sealed (capsuleexporter.Sealer.Seal,
 #: default options, Ed25519 seed of 32 zero bytes) for span "POST /orders",
 #: trace T1, span GW_REQ: no ``effect`` member, digest trace context, and
-#: ``action_id`` = SHA-256(span name) + "/" + a UUID.
-GO_COLLECTOR_RECORD = json.loads(r'''{"action_id": "be6d737ec15b2ced902690c442f0c89cb7516c9f99c51834998d8d8235afc344/a15301e8-d41d-4b22-a73f-f8aa8c49c819", "action_type": "fyi", "assurance": {"attestation_mode": "self_attested", "effect_mode": "not_applicable", "ledger_mode": "standalone"}, "canonicalization_id": "jcs", "capsule_id": "055618a7d58bef3a4f93355e79c513d78ee3a763daa6a4660db9bff9e8ee47bc", "developer": "d", "format_version": "4", "key_id": "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29", "model_attestation": {"compute_attestation": {"agent_input_digest": "5870ee04c0199724a61c086f0c9ce68ddf5db6ed75cd7d097497a00419661d49", "agent_output_digest": "3d23d39a30bb7323f8ccfd64c52cf286138fba4f83e78f7edcf66703b7c23aaa", "org.agentactioncapsule.otel": {"span_id": "3604009042f3d9467d8a897d14c76dcdd42216b521b00bd8ea08e1efdeafdb8a", "trace_flags": "01", "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"}, "runtime": "otel-collector"}}, "operator": "o", "provenance": "collector", "signature": "d284584ca30378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d69640458203b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da290127a05820055618a7d58bef3a4f93355e79c513d78ee3a763daa6a4660db9bff9e8ee47bc5840d56ba480571e7c182a7c85cf357c25513c5aa26f559a1ddbd5eb52ebf45ecfcfc42e9e8d5585f11d475c95c4175000b7252adb138764ef387aee08b04ca91e0d", "spec_version": "draft-mih-scitt-agent-action-capsule-05", "timestamp": "2026-12-05T20:09:32.054769Z"}''')
+#: ``action_id`` = SHA-256(span name) + "/" + a UUID.  The Go test
+#: TestGoCollectorFixture (go/otelcollector/capsuleexporter/record_test.go)
+#: seals the same input and fails when this file no longer matches; it also
+#: regenerates it (fixtures/README.md).
+GO_COLLECTOR_RECORD = json.loads(
+    (Path(__file__).resolve().parent / "fixtures" / "go_collector_record.json").read_text()
+)
 
 
 def effect_span_export(tmp_path, name, effect_span):
