@@ -19,12 +19,32 @@ def load(name, path):
     return module
 
 
+# Link forms the inline-link rewrite below does not reach: a reference-style
+# definition, an angle-bracket destination and an HTML href or src. Each must
+# carry an absolute URL, or the PyPI page would keep a relative link.
+UNREWRITTEN_RELATIVE_LINK = re.compile(
+    r"^ {0,3}\[[^\]]+\]:\s*(?!https?://|#|mailto:)\S"
+    r"|\]\(<"
+    r"|\b(?:href|src)=[\"'](?!https?://|#|mailto:)",
+    re.MULTILINE,
+)
+
+
 class ConsolidationTests(unittest.TestCase):
+    def test_unrewritten_relative_link_forms_are_caught(self):
+        for text in ("[guide]: docs/start-here.md", "[guide](<docs/a.md>)",
+                     '<img src="docs/a.png">', "<a href='docs/a.md'>"):
+            self.assertRegex(text, UNREWRITTEN_RELATIVE_LINK)
+        for text in ("[guide]: https://example.org/a", '<img src="https://x/a.png">',
+                     "[guide](docs/a.md)"):
+            self.assertNotRegex(text, UNREWRITTEN_RELATIVE_LINK)
+
     def test_python_readme_matches_root_with_absolute_links(self):
         # python/README.md is the PyPI page, where relative links do not
         # resolve: it is the root README with every repository-relative link
         # made absolute.
         root = (ROOT / "README.md").read_text()
+        self.assertIsNone(UNREWRITTEN_RELATIVE_LINK.search(root))
         root = re.sub(
             r"\]\((?!https?://|#|mailto:)",
             "](https://github.com/action-state-group/capsule-emit/blob/main/", root,

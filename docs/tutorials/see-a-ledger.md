@@ -307,9 +307,10 @@ rejected* (§12). `capsule_id (recomputed)` means the verifier re-hashed each
 capsule from the bytes and got the same content address that's stored in it: the
 seal holds.
 
-Now break one. Change a single character in either `ledger.jsonl` — an operator
-name, a timestamp, a digest (the raw amounts and order IDs are not in the
-ledger, only their digests) — and run `verify` again:
+Now break one. Change a single character in `refund-support-agent/ledger.jsonl`, for
+example the operator name `northwind-retail` on its first line (the raw amounts
+and order IDs are not in the ledger, only their digests), and run `verify`
+again:
 
 ```console
 $ agent-action-capsule verify --store refund-support-agent/ledger.jsonl
@@ -337,8 +338,8 @@ Run it twice — the files are byte-for-byte identical each time. With
 capsule-emit 0.18.0 they differ from the committed ledgers: newer releases seal
 to a later draft (`spec_version` ends `-05`) and record the refusal's link as
 `follows`, so the `capsule_id`s change and the outputs above no longer match
-exactly; every capsule still verifies. `git checkout -- .` restores the
-committed files. Read
+exactly; every capsule still verifies. `git checkout -- refund-support-agent
+incident-investigation-agent` restores the committed files. Read
 [`fixtures/generate.py`](fixtures/generate.py) to see exactly which `seal()`
 arguments produced each capsule above.
 
