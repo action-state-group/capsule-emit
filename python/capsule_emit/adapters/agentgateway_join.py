@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Join agentgateway effect records to model calls by trace id (best effort).
+"""Join effect records to model calls by trace id (best effort).
 
 Design note option B (``docs/design/otel-carriage.md``, section 4).  The
 agentgateway adapter seals the W3C trace context a ``tools/call`` arrived with
 as the ``org.agentactioncapsule.otel`` block.  Given the adopter's own trace
-export (OTLP/JSON, one document or JSON Lines), this tool shows each tool call
-in one of four states:
+export (OTLP/JSON, one document or JSON Lines), this tool shows each effect record
+in one of these states:
 
 * **matched**: the provided export holds exactly one model call earlier in the
   same trace;
@@ -13,8 +13,16 @@ in one of four states:
 * **unmatched**: the provided export holds no earlier model call in this
   trace.  An export can miss spans, so this never says that no decision
   preceded the effect;
-* **no trace**, with its cause: the record carries no trace context, or the
-  record's trace is not in the provided export (unsampled or not exported).
+* **no trace**: the record carries no ``org.agentactioncapsule.otel`` block;
+* **trace not in export**: the record's trace is not in the provided export
+  (unsampled or not exported);
+* **can't place in time**: the trace is in the export, but no time at or
+  before the call's start is known, so nothing is counted.
+
+Every record carrying the block is joined, whatever produced it (the
+agentgateway adapter, the Python SDK exporter, ``seal_otlp_file`` or the Go
+Collector exporter), as is an agentgateway record without one.  Each row is
+judged on its own record's block.
 
 This is correlation at trace level for review, never proof that a decision
 caused an effect: one trace can hold several model and tool calls, and the
@@ -25,16 +33,24 @@ seals spans).  Trace ids are compared as the block stores them: ``SHA-256`` of
 the 32-character lowercase hex id as UTF-8 (design note section 4 item 4), or
 the clear id when a record was sealed with clear trace context.
 
-A model call here is a generation call: a span whose ``gen_ai.operation.name``
-is one of :data:`MODEL_OPERATIONS` (embeddings calls are not counted: they
-choose no tool).  "Earlier" means the model span started before the
-row's boundary: the start of the gateway or client span the planned record's
-block names when that span is in the export (``span``), else the planned
-record's own timestamp (``record_time``; gateway and export clocks may
-differ).  An outcome sealed without a planned record in the ledger is its own
-row and uses the response side (``response_span`` / ``response_record_time``),
-which is later than the call itself, so it can count a model call made while
-the tool ran.
+A model call is a span that passes the exporters' model-inference test
+(:func:`capsule_emit.otel.signal.is_model_inference_span`): an inference
+operation, embeddings included, without a non-blank ``gen_ai.tool.name``.
+"Earlier" means the model span started before the row's boundary, which is
+always at or before the start of the call:
+
+* an agentgateway planned record: the start of the gateway or client span its
+  block names when that span is in the export (``span``), else the planned
+  record's own timestamp, sealed before the tool ran (``record_time``; gateway
+  and export clocks may differ);
+* a record from the Python SDK exporter, ``seal_otlp_file`` or the Go
+  Collector exporter, whose block names the effect's own span: that span's
+  start (``span``);
+* an agentgateway outcome on its own row: the span its block names only when
+  that context was copied from the planned record, since otherwise it names
+  the response side, after the tool ran.
+
+Any other case is **can't place in time**.
 
 Run::
 
@@ -62,12 +78,13 @@ from typing import Any
 
 from capsule_emit.ledger import read_ledger
 from capsule_emit.otel.block import OTEL_BLOCK_KEY
-from capsule_emit.otel.signal import GENAI_INFERENCE_OPERATIONS
+from capsule_emit.otel.signal import GENAI_INFERENCE_OPERATIONS, is_model_inference_span
 
 __all__ = [
     "SOURCE_GRPC",
     "SOURCE_HEADERS",
     "SOURCE_PLANNED",
+    "STATES",
     "TRACE_CONTEXT_KEY",
     "MODEL_OPERATIONS",
     "NOTE",
@@ -87,13 +104,12 @@ SOURCE_GRPC = "grpc_metadata"        # the gateway's guardrail span
 SOURCE_HEADERS = "request_headers"   # the agent's client span
 SOURCE_PLANNED = "planned_record"    # copied from the planned record
 
-#: The generation calls the join counts: the OTel inference operations
-#: (:data:`capsule_emit.otel.signal.GENAI_INFERENCE_OPERATIONS`, from the Go
-#: reference's table) minus ``embeddings``.  An embeddings call produces no
-#: model output and so chooses no tool; counting it would turn matched rows
-#: into unresolved ones.  ``execute_tool`` and the agent operations are not
-#: inference operations, so they are not counted either.
-MODEL_OPERATIONS = GENAI_INFERENCE_OPERATIONS - {"embeddings"}
+#: The ``gen_ai.operation.name`` values a model call can carry: the exporters'
+#: inference operations (:data:`capsule_emit.otel.signal.GENAI_INFERENCE_OPERATIONS`).
+#: The join counts a span as a model call exactly when it passes the exporters'
+#: test, :func:`capsule_emit.otel.signal.is_model_inference_span`, which also
+#: excludes a span carrying a non-blank ``gen_ai.tool.name``.
+MODEL_OPERATIONS = GENAI_INFERENCE_OPERATIONS
 
 #: The statement every output starts with.
 NOTE = (
@@ -103,9 +119,21 @@ NOTE = (
     "and tool calls, the trace id is the agent's claim, and an export can miss spans."
 )
 
-STATES = ("matched", "unresolved", "unmatched", "no trace")
+NO_TRACE = "no trace"
+NOT_IN_EXPORT = "trace not in export"
+CANNOT_PLACE = "can't place in time"
+STATES = ("matched", "unresolved", "unmatched", NO_TRACE, NOT_IN_EXPORT, CANNOT_PLACE)
 CAUSE_NO_CONTEXT = "no_trace_context_on_record"
 CAUSE_NOT_IN_EXPORT = "trace_not_in_export"
+CAUSE_NO_BOUNDARY = "no_request_side_boundary"
+
+#: Runtimes whose block names the effect's own span (the Python SDK exporter
+#: and ``seal_otlp_file`` seal ``otel``; the Go Collector exporter seals
+#: ``otel-collector``), so that span's start is the start of the call.
+SELF_SPAN_RUNTIMES = frozenset({"otel", "otel-collector"})
+AGENTGATEWAY = "agentgateway"
+
+_UUID_SUFFIX = re.compile(r"/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 _HEX32 = re.compile(r"^[0-9a-f]{32}$")
 _HEX16 = re.compile(r"^[0-9a-f]{16}$")
@@ -145,7 +173,7 @@ class _Export:
         if seen != span:
             raise InputError(
                 f"{where}: span {trace_id}/{span.span_id} appears again with a different "
-                "start time or operation"
+                "start time or model-call classification"
             )
         self.by_digest.setdefault(_sha256(trace_id), trace_id)
 
@@ -194,23 +222,40 @@ def _nanos(value: Any, where: str) -> int:
     raise InputError(f"{where}: startTimeUnixNano missing or not an unsigned 64-bit integer")
 
 
-def _operation(attributes: Any, where: str) -> str | None:
+#: The span attributes the model-call test reads (:func:`is_model_inference_span`).
+_MODEL_TEST_KEYS = ("gen_ai.operation.name", "gen_ai.tool.name")
+
+
+def _is_model_call(attributes: Any, where: str) -> bool:
+    """Whether a span passes the exporters' model-inference test.
+
+    Only the attributes that test reads are decoded.  ``gen_ai.operation.name``
+    must be a ``stringValue``; a ``gen_ai.tool.name`` holding another AnyValue
+    type is passed as a non-string, which the test treats as naming no tool,
+    as the exporters do.  Either key appearing twice, or a value that is not
+    an AnyValue object, is an error.
+    """
     if attributes is None:
-        return None
+        return False
     if not isinstance(attributes, list):
         raise InputError(f"{where}: span attributes is not a list")
-    operation: str | None = None
+    found: dict[str, Any] = {}
     for attr in attributes:
         if not isinstance(attr, dict) or not isinstance(attr.get("key"), str):
             raise InputError(f"{where}: span attribute is not a {{key, value}} object")
-        if attr["key"] == "gen_ai.operation.name":
-            if operation is not None:
-                raise InputError(f"{where}: gen_ai.operation.name appears more than once")
-            value = attr.get("value")
-            if not isinstance(value, dict) or not isinstance(value.get("stringValue"), str):
-                raise InputError(f"{where}: gen_ai.operation.name is not a stringValue")
-            operation = value["stringValue"]
-    return operation
+        key = attr["key"]
+        if key not in _MODEL_TEST_KEYS:
+            continue
+        if key in found:
+            raise InputError(f"{where}: {key} appears more than once")
+        value = attr.get("value")
+        text = value.get("stringValue") if isinstance(value, dict) else None
+        if key == "gen_ai.operation.name" and not isinstance(text, str):
+            raise InputError(f"{where}: gen_ai.operation.name is not a stringValue")
+        if not isinstance(value, dict):
+            raise InputError(f"{where}: {key} value is not an OTLP AnyValue object")
+        found[key] = text if isinstance(text, str) else value
+    return is_model_inference_span(found)
 
 
 def _list(container: dict[str, Any], key: str, where: str) -> list[Any]:
@@ -236,8 +281,8 @@ def _add_document(export: _Export, doc: Any, where: str) -> None:
                 trace_id = _otlp_id(span.get("traceId"), 16, where, "traceId")
                 span_id = _otlp_id(span.get("spanId"), 8, where, "spanId")
                 start = _nanos(span.get("startTimeUnixNano"), where)
-                op = _operation(span.get("attributes"), where)
-                export.add(trace_id, _Span(span_id, start, op in MODEL_OPERATIONS), where)
+                model = _is_model_call(span.get("attributes"), where)
+                export.add(trace_id, _Span(span_id, start, model), where)
 
 
 def _json_lines(text: str, path: str, whole: ValueError) -> list[tuple[Any, str]]:
@@ -363,30 +408,33 @@ def _span_in_trace(spans: dict[str, _Span], block_span_id: Any) -> _Span | None:
 
 def _state(
     export: _Export,
-    block: dict[str, Any] | None,
-    time_record: dict[str, Any],
-    time_block: dict[str, Any] | None,
-    response_side: bool,
-    span_is_request: bool = True,
+    record: dict[str, Any],
+    span_is_request: bool,
+    time_is_request: bool,
 ) -> tuple[str, str | None, str | None, int | None]:
-    """``(state, cause, basis, earlier)`` for one row."""
+    """``(state, cause, basis, earlier)`` for one row, from its own block.
+
+    Precedence: no block is ``no trace``; a trace the export does not hold is
+    ``trace not in export``; only then is a boundary chosen, and it must be at
+    or before the call's start.  *span_is_request* says the span the block
+    names starts at or before the call; *time_is_request* says the record was
+    sealed before the call (an agentgateway planned record).  With neither
+    available the row can't be placed in time and nothing is counted.
+    """
+    block = _block(record)
     if block is None:
-        return "no trace", CAUSE_NO_CONTEXT, None, None
+        return NO_TRACE, CAUSE_NO_CONTEXT, None, None
     trace = export.find(block["trace_id"])
     if trace is None:
-        return "no trace", CAUSE_NOT_IN_EXPORT, None, None
+        return NOT_IN_EXPORT, CAUSE_NOT_IN_EXPORT, None, None
     spans = export.traces[trace]
-    named = None
-    if time_block is not None and time_block.get("trace_id") == block["trace_id"]:
-        named = _span_in_trace(spans, time_block.get("span_id"))
+    named = _span_in_trace(spans, block.get("span_id")) if span_is_request else None
     if named is not None:
         boundary, basis = named.start_ns, "span"
+    elif time_is_request:
+        boundary, basis = _record_nanos(record), "record_time"
     else:
-        boundary, basis = _record_nanos(time_record), "record_time"
-    # On an unchained outcome the record time is the response's, and so is
-    # the named span unless the context was copied from the planned record.
-    if response_side and (named is None or not span_is_request):
-        basis = "response_" + basis
+        return CANNOT_PLACE, CAUSE_NO_BOUNDARY, None, None
     earlier = sum(1 for s in spans.values() if s.model and s.start_ns < boundary)
     state = "unmatched" if earlier == 0 else "matched" if earlier == 1 else "unresolved"
     return state, None, basis, earlier
@@ -408,16 +456,38 @@ def _digest_form(trace_id: str) -> str:
     return _sha256(trace_id) if _HEX32.match(trace_id) else trace_id
 
 
+def _effect(record: dict[str, Any]) -> dict[str, Any] | None:
+    effect = record.get("effect")
+    return effect if isinstance(effect, dict) else None
+
+
+def _label(record: dict[str, Any]) -> str:
+    """The row label: ``effect.type``, or for a record with no ``effect``
+    member (the Go Collector exporter's) its ``action_id`` without the
+    trailing ``/<uuid>``: the span name, or its digest, as sealed."""
+    effect = _effect(record)
+    if effect is not None:
+        return str(effect.get("type"))
+    return _UUID_SUFFIX.sub("", str(record.get("action_id")))
+
+
 def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
-    """Join agentgateway records (in ledger order) to *export*."""
-    ag = [r for r in records if _compute(r).get("runtime") == "agentgateway"]
+    """Join effect records (in ledger order) to *export*.
+
+    Every record carrying an ``org.agentactioncapsule.otel`` block is a row,
+    whatever produced it, and so is an agentgateway record without one
+    (``no trace``).  An agentgateway outcome that confirms a planned record is
+    folded into that record's row; pairing stays among agentgateway records.
+    """
+    records = list(records)
+    ag = [r for r in records if _compute(r).get("runtime") == AGENTGATEWAY]
     planned = {
         r["capsule_id"]: r
         for r in ag
-        if isinstance(r.get("effect"), dict) and r["effect"].get("status") == "planned"
+        if (_effect(r) or {}).get("status") == "planned"
     }
     outcome_of: dict[str, dict[str, Any]] = {}
-    standalone: list[dict[str, Any]] = []
+    folded: set[int] = set()
     for r in ag:
         if r.get("capsule_id") in planned:
             continue
@@ -430,44 +500,47 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
             and not _traces_conflict(planned[parent], r)
         ):
             outcome_of[parent] = r
-        else:
-            standalone.append(r)
+            folded.add(id(r))
 
-    standalone_ids = {id(r) for r in standalone}
     rows: list[JoinRow] = []
-    for r in ag:
+    for r in records:
+        runtime = _compute(r).get("runtime")
+        is_ag = runtime == AGENTGATEWAY
+        if id(r) in folded or not (is_ag or _block(r) is not None):
+            continue
         cid = r.get("capsule_id")
-        if cid in planned:
+        effect = _effect(r)
+        if is_ag and cid in planned:
+            # Each row is judged on its own block: a planned record without
+            # one is "no trace", whatever its outcome carries.
             out = outcome_of.get(cid)
-            own = _block(r)
-            block = own if own is not None else (_block(out) if out is not None else None)
-            # The boundary is always the planned phase: the outcome's block
-            # names a response-side span, after the tool ran.
-            state, cause, basis, earlier = _state(export, block, r, own, response_side=False)
-            source = _source(r) if own is not None else (_source(out) if out is not None else None)
+            state, cause, basis, earlier = _state(export, r, True, True)
             rows.append(JoinRow(
                 capsule_id=cid,
-                tool=str(r["effect"].get("type")),
-                outcome=out["effect"].get("status") if out is not None else None,
+                tool=_label(r),
+                outcome=(_effect(out) or {}).get("status") if out is not None else None,
                 outcome_capsule_id=out.get("capsule_id") if out is not None else None,
-                state=state, cause=cause, basis=basis, earlier_model_calls=earlier,
-                trace_source=source,
-            ))
-        elif id(r) in standalone_ids:
-            block = _block(r)
-            state, cause, basis, earlier = _state(
-                export, block, r, block, response_side=True,
-                span_is_request=_source(r) == SOURCE_PLANNED,
-            )
-            effect = r.get("effect") if isinstance(r.get("effect"), dict) else {}
-            rows.append(JoinRow(
-                capsule_id=str(cid),
-                tool=str(effect.get("type")),
-                outcome=effect.get("status"),
-                outcome_capsule_id=str(cid),
                 state=state, cause=cause, basis=basis, earlier_model_calls=earlier,
                 trace_source=_source(r),
             ))
+            continue
+        if is_ag:
+            # An outcome on its own row: its block names the response-side
+            # span unless the context was copied from the planned record.
+            span_is_request = _source(r) == SOURCE_PLANNED
+        else:
+            # Any other producer: only those whose block names the effect's
+            # own span give a boundary; for the rest the side is unknown.
+            span_is_request = runtime in SELF_SPAN_RUNTIMES
+        state, cause, basis, earlier = _state(export, r, span_is_request, False)
+        rows.append(JoinRow(
+            capsule_id=str(cid),
+            tool=_label(r),
+            outcome=effect.get("status") if effect is not None else None,
+            outcome_capsule_id=str(cid),
+            state=state, cause=cause, basis=basis, earlier_model_calls=earlier,
+            trace_source=_source(r) if is_ag else None,
+        ))
     return rows
 
 
@@ -484,10 +557,15 @@ def _printable(value: str) -> str:
 
 
 def _detail(row: JoinRow) -> str:
-    if row.state == "no trace":
-        if row.cause == CAUSE_NO_CONTEXT:
-            return "the record carries no trace context"
+    if row.state == NO_TRACE:
+        return "the record carries no trace context"
+    if row.state == NOT_IN_EXPORT:
         return "the record's trace is not in the provided export (unsampled or not exported)"
+    if row.state == CANNOT_PLACE:
+        return (
+            "the trace is in the provided export, but no time at or before the call's "
+            "start is known, so earlier model calls are not counted"
+        )
     if row.state == "unmatched":
         text = "the provided export holds no earlier model call in this trace"
     elif row.state == "matched":
@@ -500,30 +578,38 @@ def _detail(row: JoinRow) -> str:
     return f"{text} (boundary: {row.basis})"
 
 
+def _outcome_text(row: JoinRow) -> str:
+    if row.outcome is not None:
+        return row.outcome
+    # A row that is its own outcome but has no status: a record with no
+    # effect member (the Go Collector exporter's).
+    if row.outcome_capsule_id == row.capsule_id:
+        return "no outcome recorded"
+    return "no outcome record"
+
+
 def summary(rows: list[JoinRow]) -> dict[str, int]:
     counts = {s: 0 for s in STATES}
     for row in rows:
         counts[row.state] += 1
-    counts[CAUSE_NO_CONTEXT] = sum(1 for r in rows if r.cause == CAUSE_NO_CONTEXT)
-    counts[CAUSE_NOT_IN_EXPORT] = sum(1 for r in rows if r.cause == CAUSE_NOT_IN_EXPORT)
+    # Cause counts, kept beside the states for JSON readers of earlier
+    # versions; each cause now belongs to exactly one state.
+    for cause in (CAUSE_NO_CONTEXT, CAUSE_NOT_IN_EXPORT, CAUSE_NO_BOUNDARY):
+        counts[cause] = sum(1 for r in rows if r.cause == cause)
     return counts
 
 
 def render_text(rows: list[JoinRow]) -> str:
     lines = [NOTE, ""]
     for row in rows:
-        outcome = row.outcome or "no outcome record"
         lines.append(
-            f"{row.state:<10}  {_printable(row.tool)}  [{_printable(outcome)}]  "
+            f"{row.state:<10}  {_printable(row.tool)}  [{_printable(_outcome_text(row))}]  "
             f"{_printable(row.capsule_id[:16])}  {_detail(row)}"
         )
     c = summary(rows)
     lines += [
         "",
-        f"rows {len(rows)}: matched {c['matched']}, unresolved {c['unresolved']}, "
-        f"unmatched {c['unmatched']}, no trace {c['no trace']} "
-        f"(no trace context on record {c[CAUSE_NO_CONTEXT]}, "
-        f"trace not in export {c[CAUSE_NOT_IN_EXPORT]})",
+        f"rows {len(rows)}: " + ", ".join(f"{state} {c[state]}" for state in STATES),
     ]
     return "\n".join(lines)
 
@@ -547,7 +633,7 @@ def _records(ledger: str) -> Iterator[dict[str, Any]]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m capsule_emit.adapters.agentgateway_join",
-        description="Best-effort, trace-level join of agentgateway effect records to "
+        description="Best-effort, trace-level join of effect records carrying trace context to "
         "model calls in an OTLP/JSON trace export. Not proof of causation.",
     )
     parser.add_argument("--ledger", required=True, help="capsule-emit ledger (directory or flat file)")
