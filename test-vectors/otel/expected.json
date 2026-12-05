@@ -697,6 +697,27 @@
             "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829",
             "tracestate_digest": "81061bf95015530da1947ac1e7985e06a1ec7ec9a9e324f5182291a5519cac19"
           }
+        },
+        {
+          "name": "tracestate with only empty members",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000024",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "semconv": {
+              "gen_ai.operation.name": "execute_tool",
+              "gen_ai.tool.name": "refund",
+              "source": "open-telemetry/semantic-conventions-genai@8c1b98a"
+            },
+            "span_id": "d736f0fde668bbe1ad10795b132556c794214bc81563da779a8caf1d1caccdcd",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829",
+            "tracestate_digest": "0b6b1c8460f39627e623a3e5697c4c37fd1d83b6a8e728b5f091491055d63a77"
+          }
         }
       ]
     },
@@ -1431,6 +1452,28 @@
             "span_name": "tracestate with optional whitespace",
             "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
             "tracestate_digest": "81061bf95015530da1947ac1e7985e06a1ec7ec9a9e324f5182291a5519cac19"
+          }
+        },
+        {
+          "name": "tracestate with only empty members",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000024",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "semconv": {
+              "gen_ai.operation.name": "execute_tool",
+              "gen_ai.tool.name": "refund",
+              "source": "open-telemetry/semantic-conventions-genai@8c1b98a"
+            },
+            "span_id": "c0de000000000024",
+            "span_name": "tracestate with only empty members",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+            "tracestate_digest": "0b6b1c8460f39627e623a3e5697c4c37fd1d83b6a8e728b5f091491055d63a77"
           }
         }
       ]

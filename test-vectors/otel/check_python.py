@@ -22,7 +22,8 @@ left out; the reference drops them as well), and checked the same way, with
 one documented difference: the SDK keeps no raw ``tracestate`` bytes, so the
 exporter digests the SDK's serialization (``TraceState.to_header()``). For a
 fixture span whose ``traceState`` is not already in that form, the expected
-``tracestate_digest`` is SHA-256 of the serialization, and the runner checks
+``tracestate_digest`` is SHA-256 of the serialization (absent when the SDK
+reads the value as no members at all), and the runner checks
 that it differs from the reference's digest of the raw value (so the case is
 really exercised); ``seal_otlp_file`` and the Collector must equal the raw
 digest.
@@ -281,7 +282,11 @@ def sdk_expected(config: dict, reserialized: dict[tuple[str, str], str]) -> tupl
     spans = []
     for span in config["spans"]:
         header = reserialized.get((span["trace_id"], span["span_id"]))
-        if header is not None and span["classification"] == "EFFECT":
+        if header == "" and span["classification"] == "EFFECT":
+            # The SDK parses a list of only empty members as no tracestate.
+            block = {k: v for k, v in span["block"].items() if k != "tracestate_digest"}
+            span = {**span, "block": block}
+        elif header is not None and span["classification"] == "EFFECT":
             sdk_digest = hashlib.sha256(header.encode("utf-8")).hexdigest()
             if span["block"].get("tracestate_digest") == sdk_digest:
                 problems.append(

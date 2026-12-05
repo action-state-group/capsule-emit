@@ -101,12 +101,14 @@ func TestExporterClearConfigMatchesTheVectors(t *testing.T) {
 		require.NotNil(t, block)
 		key := [2]string{block["trace_id"].(string), block["span_id"].(string)}
 		span, ok := want[key]
-		require.True(t, ok, "sealed a span the vectors do not: %v", key)
+		require.True(t, ok, "sealed a span the vectors do not, or twice: %v", key)
+		delete(want, key)
 		assert.Equal(t, span.Block, block, span.Name)
 		if span.Name == "" {
 			emptyName++
 			assert.NotContains(t, block, "span_name")
 		}
 	}
+	assert.Empty(t, want, "effect spans the exporter did not seal")
 	assert.Equal(t, 1, emptyName, "the vectors hold one empty-name effect span")
 }

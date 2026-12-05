@@ -1388,6 +1388,28 @@
          }
         }
        ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000024",
+       "traceState": " , ",
+       "name": "tracestate with only empty members",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "execute_tool"
+         }
+        },
+        {
+         "key": "gen_ai.tool.name",
+         "value": {
+          "stringValue": "refund"
+         }
+        }
+       ]
       }
      ]
     }
