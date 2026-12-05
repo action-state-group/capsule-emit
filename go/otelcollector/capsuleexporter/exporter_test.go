@@ -470,8 +470,8 @@ func TestLeakMutantsAreCaught(t *testing.T) {
 	marks := sentinels(t)
 	facts := loadFixtureSpans(t)
 	for _, tier := range []Tier{ClearSafe, DigestOnly} {
-		table := make(map[string]Tier, len(SemconvAttributes)+1)
-		for k, v := range SemconvAttributes {
+		table := make(map[string]Tier, len(semconvAttributes)+1)
+		for k, v := range semconvAttributes {
 			table[k] = v
 		}
 		table["gen_ai.tool.call.arguments"] = tier

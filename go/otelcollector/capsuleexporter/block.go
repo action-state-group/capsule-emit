@@ -49,7 +49,7 @@ type BlockOptions struct {
 	// AdmitConditional names the ClearSafeConditional rows the deployment
 	// has checked and admits.
 	AdmitConditional map[string]bool
-	// semconvTable replaces SemconvAttributes; only the leak mutant tests set it.
+	// semconvTable replaces semconvAttributes; only the leak mutant tests set it.
 	semconvTable map[string]Tier
 }
 
@@ -93,7 +93,7 @@ func BuildBlock(facts SpanFacts, options BlockOptions) (map[string]any, error) {
 	}
 	resource := map[string]any{}
 	for key, value := range facts.Resource {
-		if ResourceAttributes[key] != ClearSafe {
+		if resourceAttributes[key] != ClearSafe {
 			continue
 		}
 		if clear, ok := clearValue(value); ok {
@@ -105,7 +105,7 @@ func BuildBlock(facts SpanFacts, options BlockOptions) (map[string]any, error) {
 	}
 	table := options.semconvTable
 	if table == nil {
-		table = SemconvAttributes
+		table = semconvAttributes
 	}
 	semconv := map[string]any{}
 	for key, value := range facts.Attributes {

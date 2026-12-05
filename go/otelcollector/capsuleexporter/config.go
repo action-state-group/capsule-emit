@@ -39,7 +39,7 @@ func (c *Config) Validate() error {
 		}
 	}
 	for _, key := range c.AdmitConditional {
-		if SemconvAttributes[key] != ClearSafeConditional {
+		if semconvAttributes[key] != ClearSafeConditional {
 			errs = append(errs, fmt.Errorf("admit_conditional: %q is not a clear-safe-conditional row", key))
 		}
 	}

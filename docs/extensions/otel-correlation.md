@@ -78,7 +78,7 @@ draft (see [Why v0 defaults every ID to a digest](#why-v0-defaults-every-id-to-a
 | `trace_flags` | raw 2-hex (no privacy concern named in the draft); omitted when `00` | — |
 | `tracestate_digest` | always `SHA-256(tracestate)`, over the value as received (see below) | never clear — the draft is unconditional here |
 | `resource.*` | only `service.name`/`service.version`/`service.namespace`/`deployment.environment.name`/`telemetry.sdk.{name,version}`, clear | — |
-| `semconv.*` | per-attribute tier (`capsule_emit.otel.allowlist.SEMCONV_ATTRS`); conditional rows omitted | conditional rows: see below |
+| `semconv.*` | per-attribute tier (read-only view: `capsule_emit.otel.allowlist.SEMCONV_ATTRS`); conditional rows omitted | conditional rows: see below |
 
 **Values.** A clear value that is a float, also inside an array, is carried as its RFC 8785
 decimal string (`0.7` as `"0.7"`, `1.0` as `"1"`), because a capsule refuses JSON floats. A
@@ -88,13 +88,21 @@ UTF-8 bytes and omits any other value. `trace_flags` of `00` is omitted, since O
 an explicit zero from an absent field. These rules match the Go Collector component
 ([#519](https://github.com/action-state-group/capsule-emit/issues/519)).
 
-**Allow-list, default-deny.** Any attribute not in `SEMCONV_ATTRS` — including everything the
+**Allow-list, default-deny.** Any attribute not in the semconv table (`SEMCONV_ATTRS` is its read-only view) — including everything the
 draft marks `never-enters` (prompt/completion content, tool arguments/results, memory/retrieval
 text, session/end-user identifiers) — is silently dropped. It is never read into a digest,
 never touched, full stop. `python/tests/test_otel_processor.py`'s
 `test_LEAK_MUTANT_never_enters_key_promoted_to_clear_safe_leaks_through_real_builder` proves
 this by running the REAL block builder against a deliberately-poisoned allow-list and showing
 the leak, then the same call against the real table showing none.
+
+**The public tables are read-only.** `RESOURCE_ATTRS` and `SEMCONV_ATTRS` are read-only views
+(`types.MappingProxyType`) over copies of the private tables the block builder reads, so assigning
+into them raises `TypeError`, and neither assigning into nor rebinding a public table name changes
+a later block or its `semconv.source`. The Go exporter's `ResourceAttributes` and
+`SemconvAttributes` are deprecated copies that `BuildBlock` and config validation never read, so
+writing to or rebinding them has no effect either
+([#586](https://github.com/action-state-group/capsule-emit/issues/586)).
 
 **Conditional attributes are opt-in by name.** Six semconv rows are clear-safe only under a
 condition this library cannot check: `gen_ai.workflow.name` (fixed names only, never
