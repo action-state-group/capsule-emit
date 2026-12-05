@@ -96,6 +96,14 @@ never touched, full stop. `python/tests/test_otel_processor.py`'s
 this by running the REAL block builder against a deliberately-poisoned allow-list and showing
 the leak, then the same call against the real table showing none.
 
+**The tables are read-only.** `RESOURCE_ATTRS` and `SEMCONV_ATTRS` are read-only views
+(`types.MappingProxyType`) over copies of the tables the block builder reads, so assigning into
+them raises `TypeError`, and rebinding either name changes no later block. The Go exporter's
+`ResourceAttributes` and `SemconvAttributes` are deprecated copies that `BuildBlock` and config
+validation never read. No caller can change the table a block is built from, so `semconv.source`
+always names the conventions commit of that table
+([#586](https://github.com/action-state-group/capsule-emit/issues/586)).
+
 **Conditional attributes are opt-in by name.** Six semconv rows are clear-safe only under a
 condition this library cannot check: `gen_ai.workflow.name` (fixed names only, never
 user-derived), `gen_ai.tool.call.id` (only if non-identifying), `gen_ai.data_source.id` and

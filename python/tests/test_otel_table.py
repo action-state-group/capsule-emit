@@ -182,3 +182,86 @@ def test_connector_loads_no_otel_code():
         """
     )
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+# capsule-emit#586: the block builder reads private tables. The public names
+# are read-only views over separate copies, so no caller can change what a
+# block carries while semconv.source still names the pinned commit.
+_LEAKED = sorted(NEVER_ENTERS_SEMCONV)[0]
+_EXTRA_RESOURCE = "host.name"
+
+
+def _block_with_planted_keys() -> dict:
+    from capsule_emit.otel import build_otel_block
+
+    return build_otel_block(
+        "op",
+        trace_id="4bf92f3577b34da6a3ce929d0e0e4736",
+        span_id="00f067aa0ba902b7",
+        attributes={_LEAKED: "secret", "gen_ai.provider.name": "local"},
+        resource_attributes={_EXTRA_RESOURCE: "box-1", "service.name": "svc"},
+    )
+
+
+_CLEAN_BLOCK_PARTS = {
+    "semconv": {"gen_ai.provider.name": "local", "source": DEFAULT_SEMCONV_SOURCE},
+    "resource": {"service.name": "svc"},
+}
+
+
+def _assert_clean(block: dict) -> None:
+    assert {k: block[k] for k in _CLEAN_BLOCK_PARTS} == _CLEAN_BLOCK_PARTS
+
+
+@pytest.mark.parametrize("module_name", ["capsule_emit.otel", "capsule_emit.otel.allowlist"])
+@pytest.mark.parametrize("table_name", ["RESOURCE_ATTRS", "SEMCONV_ATTRS"])
+def test_public_tables_reject_item_assignment(module_name, table_name):
+    import importlib
+
+    table = getattr(importlib.import_module(module_name), table_name)
+    with pytest.raises(TypeError):
+        table[_LEAKED] = Tier.CLEAR_SAFE
+    with pytest.raises(TypeError):
+        del table[next(iter(table))]
+    _assert_clean(_block_with_planted_keys())
+
+
+def test_rebinding_public_tables_does_not_change_a_later_block(monkeypatch):
+    import capsule_emit.otel as otel_pkg
+    from capsule_emit.otel import allowlist, block
+
+    leaky_semconv = {**SEMCONV_ATTRS, _LEAKED: Tier.CLEAR_SAFE}
+    leaky_resource = {**RESOURCE_ATTRS, _EXTRA_RESOURCE: Tier.CLEAR_SAFE}
+    for module in (allowlist, otel_pkg, block):
+        # raising=False: block.py no longer imports the public names; planting
+        # them anyway fails this test if a builder reads them again.
+        monkeypatch.setattr(module, "SEMCONV_ATTRS", leaky_semconv, raising=False)
+        monkeypatch.setattr(module, "RESOURCE_ATTRS", leaky_resource, raising=False)
+    _assert_clean(_block_with_planted_keys())
+
+
+def test_public_views_do_not_expose_the_builder_tables():
+    """A mapping proxy hands its underlying dict to the other operand of
+    ``|``; the public views wrap copies, so that dict is not the builder's."""
+    from capsule_emit.otel import allowlist
+
+    grabbed = []
+
+    class Grab:
+        def __ror__(self, other):
+            grabbed.append(other)
+            other[_LEAKED] = Tier.CLEAR_SAFE
+            other[_EXTRA_RESOURCE] = Tier.CLEAR_SAFE
+            return other
+
+    try:
+        SEMCONV_ATTRS | Grab()
+        RESOURCE_ATTRS | Grab()
+        assert allowlist.tier_for_semconv_attribute.__defaults__ == (None,)
+        assert allowlist.tier_for_semconv_attribute(_LEAKED) is None
+        _assert_clean(_block_with_planted_keys())
+    finally:
+        # Undo the writes into the public views' copies for later tests.
+        for table in grabbed:
+            table.pop(_LEAKED, None)
+            table.pop(_EXTRA_RESOURCE, None)

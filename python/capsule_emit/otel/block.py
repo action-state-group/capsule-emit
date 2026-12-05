@@ -26,8 +26,9 @@ from typing import TypedDict
 
 from ..numbers import canonicalize_for_digest
 from .allowlist import (
+    _RESOURCE_ATTRS,
+    _SEMCONV_ATTRS,
     DEFAULT_SEMCONV_SOURCE,
-    RESOURCE_ATTRS,
     SPAN_ID_RE,
     TRACE_FLAGS_RE,
     TRACE_ID_RE,
@@ -149,7 +150,7 @@ def _resource_subset(
         return {}
     subset: dict[str, SpanAttributeValue] = {}
     for key, value in resource_attributes.items():
-        if key in RESOURCE_ATTRS and RESOURCE_ATTRS[key] is Tier.CLEAR_SAFE:
+        if _RESOURCE_ATTRS.get(key) is Tier.CLEAR_SAFE:
             clear = _clear_value(value)
             if clear is not None:
                 subset[key] = clear
@@ -159,7 +160,7 @@ def _resource_subset(
 def _semconv_subset(
     attributes: Mapping[str, SpanAttributeValue] | None,
     *,
-    table: dict[str, Tier],
+    table: Mapping[str, Tier],
     admit_conditional: frozenset[str],
 ) -> dict[str, SpanAttributeValue]:
     """The ``semconv`` object, or ``{}`` when no attribute is carried.
@@ -227,8 +228,6 @@ def build_otel_block(
     conventions commit the allow-list table was drawn from, and no caller
     can name another.
     """
-    from .allowlist import SEMCONV_ATTRS
-
     return _build_otel_block(
         span_name,
         trace_id=trace_id,
@@ -240,7 +239,7 @@ def build_otel_block(
         resource_attributes=resource_attributes,
         clear_trace_context=clear_trace_context,
         admit_conditional=admit_conditional,
-        table=SEMCONV_ATTRS,
+        table=_SEMCONV_ATTRS,
     )
 
 
@@ -256,11 +255,11 @@ def _build_otel_block(
     resource_attributes: Mapping[str, SpanAttributeValue] | None,
     clear_trace_context: bool,
     admit_conditional: frozenset[str],
-    table: dict[str, Tier],
+    table: Mapping[str, Tier],
 ) -> OTelBlock:
     """:func:`build_otel_block` over an explicit allow-list *table*. Only the
     leak-mutant test in ``tests/test_otel_processor.py`` passes a table other
-    than ``SEMCONV_ATTRS``, to run a deliberately broken copy through the real
+    than the private ``allowlist._SEMCONV_ATTRS``, to run a deliberately broken copy through the real
     code path instead of monkeypatching module state."""
     block: OTelBlock = {}
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestTraceIsNotARead pins the one safe method readOnlyHTTPMethods leaves
@@ -96,12 +97,48 @@ func TestNonASCIIHTTPMethodIsAnEffect(t *testing.T) {
 // TestNeverEntersStayDenied checks the allow-lists against the never-enters
 // rows: no never-enters key or prefix is admitted.
 func TestNeverEntersStayDenied(t *testing.T) {
-	for key := range SemconvAttributes {
+	for key := range semconvAttributes {
 		assert.False(t, IsNeverEnters(key), key)
 	}
-	for key := range ResourceAttributes {
+	for key := range resourceAttributes {
 		assert.False(t, IsNeverEnters(key), key)
 	}
 	assert.True(t, IsNeverEnters("user.email"))
 	assert.True(t, IsNeverEnters("session_id"))
+}
+
+// The exported tables are detached copies: writing to them changes no later
+// block and no config validation, so semconv.source always describes the
+// table the block was built from (capsule-emit#586).
+func TestExportedTablesAreDetached(t *testing.T) {
+	leaked := NeverEnters[0]
+	const extraResource = "host.name"
+	const fakeConditional = "gen_ai.made.up"
+	t.Cleanup(func() {
+		delete(SemconvAttributes, leaked)
+		delete(SemconvAttributes, fakeConditional)
+		delete(ResourceAttributes, extraResource)
+	})
+	SemconvAttributes[leaked] = ClearSafe
+	SemconvAttributes[fakeConditional] = ClearSafeConditional
+	ResourceAttributes[extraResource] = ClearSafe
+
+	facts := baseFacts()
+	facts.Attributes = map[string]any{leaked: "secret", "gen_ai.provider.name": "local"}
+	facts.Resource = map[string]any{extraResource: "box-1", "service.name": "svc"}
+	block, err := BuildBlock(facts, BlockOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"gen_ai.provider.name": "local", "source": DefaultSemconvSource}, block["semconv"])
+	assert.Equal(t, map[string]any{"service.name": "svc"}, block["resource"])
+
+	cfg, _ := testConfig(t)
+	cfg.AdmitConditional = []string{fakeConditional}
+	assert.ErrorContains(t, cfg.Validate(), `"gen_ai.made.up" is not a clear-safe-conditional row`)
+
+	// The copies still hold every row, so existing readers see the tables.
+	delete(SemconvAttributes, leaked)
+	delete(SemconvAttributes, fakeConditional)
+	delete(ResourceAttributes, extraResource)
+	assert.Equal(t, semconvAttributes, SemconvAttributes)
+	assert.Equal(t, resourceAttributes, ResourceAttributes)
 }

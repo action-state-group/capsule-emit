@@ -13,6 +13,8 @@ package capsuleexporter
 // from go/otelcollector, then TestSharedVectors -update when the shared
 // vectors change. test-vectors/otel pins both ports to the same results.
 
+import "maps"
+
 // The span attributes Classify reads, in its rule order.
 const (
 	operationNameAttribute      = "gen_ai.operation.name"
@@ -75,10 +77,12 @@ var (
 // were transcribed against, carried in the block's semconv.source.
 const DefaultSemconvSource = "open-telemetry/semantic-conventions-genai@8c1b98a"
 
-// ResourceAttributes is the resource allow-list. The draft also lists
+// resourceAttributes is the resource allow-list. The draft also lists
 // service.instance.id, host.name, host.id and container.id as "digest-only at
-// most and SHOULD be omitted"; they are omitted.
-var ResourceAttributes = map[string]Tier{
+// most and SHOULD be omitted"; they are omitted. BuildBlock reads only this
+// unexported map, so no caller can change what a block carries under its
+// semconv.source.
+var resourceAttributes = map[string]Tier{
 	"service.name":                ClearSafe,
 	"service.version":             ClearSafe,
 	"service.namespace":           ClearSafe,
@@ -87,9 +91,11 @@ var ResourceAttributes = map[string]Tier{
 	"telemetry.sdk.version":       ClearSafe,
 }
 
-// SemconvAttributes is the span-attribute allow-list. Rows the draft marks
+// semconvAttributes is the span-attribute allow-list. Rows the draft marks
 // out of scope or never-enters are absent, so default-deny drops them.
-var SemconvAttributes = map[string]Tier{
+// BuildBlock and Config.Validate read only this unexported map, so no caller
+// can change what a block carries under its semconv.source.
+var semconvAttributes = map[string]Tier{
 	"gen_ai.provider.name":  ClearSafe,
 	"gen_ai.request.model":  ClearSafe,
 	"gen_ai.response.model": ClearSafe,
@@ -132,8 +138,23 @@ var SemconvAttributes = map[string]Tier{
 	"gen_ai.request.previous_response.id": DigestOnly,
 }
 
+// ResourceAttributes is a copy of the resource allow-list, made at package
+// initialization.
+//
+// Deprecated: BuildBlock does not read this map, so changing it changes no
+// block. It is kept so existing callers still compile.
+var ResourceAttributes = maps.Clone(resourceAttributes)
+
+// SemconvAttributes is a copy of the span-attribute allow-list, made at
+// package initialization.
+//
+// Deprecated: BuildBlock and Config.Validate do not read this map, so
+// changing it changes no block or validation. It is kept so existing callers
+// still compile.
+var SemconvAttributes = maps.Clone(semconvAttributes)
+
 // NeverEnters lists the draft's never-enters keys. Production code never
-// reads it: absence from SemconvAttributes already denies them. Tests plant
+// reads it: absence from semconvAttributes already denies them. Tests plant
 // these keys to prove nothing leaks.
 var NeverEnters = []string{
 	"gen_ai.input.messages", "gen_ai.output.messages", "gen_ai.system_instructions",
