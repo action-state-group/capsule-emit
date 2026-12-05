@@ -344,7 +344,8 @@ joined too, one row each. Each row is in one of these states:
 - **unmatched**: the provided export holds no earlier model call in this
   trace. An export can miss spans, so this does not say that no decision
   preceded the call;
-- **no trace**: the record carries no trace context;
+- **no trace**: the record carries no trace context (no
+  `org.agentactioncapsule.otel` block);
 - **trace not in export**: the record's trace is not in the provided export
   (unsampled or not exported);
 - **can't place in time**: the trace is in the provided export, but no time at
@@ -357,7 +358,9 @@ a row of its own.
 A model call is a span the exporters classify as model inference: its
 `gen_ai.operation.name` is `chat`, `text_completion`, `generate_content` or
 `embeddings`, and it carries no `gen_ai.tool.name` that is non-empty after
-trimming whitespace. "Earlier" compares the model span's start with a time at
+trimming whitespace. An embeddings call counts too, as the exporters classify
+it, so a trace with a retrieval step before the model call reads
+**unresolved**, not **matched**. "Earlier" compares the model span's start with a time at
 or before the start of the call:
 
 | Row | Compared with |
@@ -371,11 +374,11 @@ an exporter record whose span the export does not hold, is **can't place in
 time**: a later time would count model calls made while the tool ran. A
 record with no `effect` member (the Go Collector exporter's) is labelled with
 its `action_id` without the trailing `/<uuid>`, which is the span name or its
-digest as sealed, and shows `no outcome recorded`.
+digest as sealed, and shows `no status in this record`.
 
 One trace can hold several model and tool calls, so a match groups calls in a
 trace; it does not pair one model call with one tool call. A malformed export
-is an error (exit 2), never shown as unmatched or no trace, and so is an
+is an error (exit 2), never shown as unmatched or no trace. So is an
 `org.agentactioncapsule.otel` block on any ledger record that is not an object
 with a string `trace_id`. The join checks no more of the block than that: a
 `trace_id` of the wrong form matches no exported trace and reads **trace not

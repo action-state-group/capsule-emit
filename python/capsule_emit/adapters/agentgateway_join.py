@@ -13,7 +13,8 @@ in one of these states:
 * **unmatched**: the provided export holds no earlier model call in this
   trace.  An export can miss spans, so this never says that no decision
   preceded the effect;
-* **no trace**: the record carries no ``org.agentactioncapsule.otel`` block;
+* **no trace**: the record carries no trace context (no
+  ``org.agentactioncapsule.otel`` block);
 * **trace not in export**: the record's trace is not in the provided export
   (unsampled or not exported);
 * **can't place in time**: the trace is in the export, but no time at or
@@ -609,7 +610,7 @@ def _outcome_text(row: JoinRow) -> str:
     if row.outcome is not None:
         return row.outcome
     if not row.effect_member:
-        return "no outcome recorded"
+        return "no status in this record"
     return "no outcome record"
 
 

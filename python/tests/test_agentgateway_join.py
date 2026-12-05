@@ -639,7 +639,7 @@ def test_cli_text_shows_every_state(tmp_path, capsys):
     traces = write(tmp_path, "t.json", doc(span(T1, M1, 1, "chat")))
     assert main(["--ledger", str(ledger), "--traces", str(traces)]) == 0
     out = capsys.readouterr().out
-    assert "[no outcome recorded]" in out and "[no outcome record]" in out
+    assert "[no status in this record]" in out and "[no outcome record]" in out
     assert "no time at or before the call's start is known" in out
     assert "no trace 1, trace not in export 0, can't place in time 1" in out
     assert main(["--ledger", str(ledger), "--traces", str(traces), "--json"]) == 0
