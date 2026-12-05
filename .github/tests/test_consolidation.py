@@ -19,36 +19,33 @@ def load(name, path):
     return module
 
 
-# Link forms the inline-link rewrite below does not reach: a reference-style
-# definition, an angle-bracket destination and an HTML href or src. Each must
-# carry an absolute URL, or the PyPI page would keep a relative link.
-_NOT_ABSOLUTE = r"(?!https?://|#|mailto:)"
-UNREWRITTEN_RELATIVE_LINK = re.compile(
-    rf"^ {{0,3}}\[[^\]]+\]:\s*<?{_NOT_ABSOLUTE}\S"
-    rf"|\]\(<{_NOT_ABSOLUTE}"
-    rf"|\b(?:href|src)\s*=\s*(?=\S)(?:[\"']{_NOT_ABSOLUTE}|(?![\"']){_NOT_ABSOLUTE})",
+# The README may link only with plain inline links, `[text](destination)`,
+# which the rewrite below makes absolute for the PyPI page. A reference-style
+# definition, an angle-bracket destination or an HTML href or src would pass
+# through the rewrite unchanged, so none may appear, absolute or not.
+UNSUPPORTED_LINK_FORM = re.compile(
+    r"^ {0,3}\[[^\]]+\]:|\]\(\s*<|\b(?:href|src)\s*=",
     re.MULTILINE | re.IGNORECASE,
 )
 
 
 class ConsolidationTests(unittest.TestCase):
-    def test_unrewritten_relative_link_forms_are_caught(self):
-        for text in ("[guide]: docs/start-here.md", "[guide]: <docs/a.md>",
-                     "[guide](<docs/a.md>)", '<img src="docs/a.png">',
-                     '<img src = "docs/a.png">', "<img src=docs/a.png>",
-                     "<a href='docs/a.md'>", "<A HREF=docs/a.md>"):
-            self.assertRegex(text, UNREWRITTEN_RELATIVE_LINK)
-        for text in ("[guide]: https://example.org/a", "[guide](<https://example.org/a>)",
-                     '<img src="https://x/a.png">', "<img src = https://x/a.png>",
-                     "<a href='#top'>", "[guide](docs/a.md)"):
-            self.assertNotRegex(text, UNREWRITTEN_RELATIVE_LINK)
+    def test_unsupported_link_forms_are_caught(self):
+        for text in ("[guide]: docs/start-here.md", "[guide]: <https://example.org/a>",
+                     "[guide](<docs/a.md>)", "[guide]( <docs/a.md>)",
+                     "[guide](<https://example.org/a>)", '<img src="docs/a.png">',
+                     "<img src = docs/a.png>", "<A HREF='https://x/a'>"):
+            self.assertRegex(text, UNSUPPORTED_LINK_FORM)
+        for text in ("[guide](docs/a.md)", "[guide](https://example.org/a)",
+                     "[guide](#top)", "a [bracketed] word: and more"):
+            self.assertNotRegex(text, UNSUPPORTED_LINK_FORM)
 
     def test_python_readme_matches_root_with_absolute_links(self):
         # python/README.md is the PyPI page, where relative links do not
         # resolve: it is the root README with every repository-relative link
         # made absolute.
         root = (ROOT / "README.md").read_text()
-        self.assertIsNone(UNREWRITTEN_RELATIVE_LINK.search(root))
+        self.assertIsNone(UNSUPPORTED_LINK_FORM.search(root))
         root = re.sub(
             r"\]\((?!https?://|#|mailto:)",
             "](https://github.com/action-state-group/capsule-emit/blob/main/", root,
