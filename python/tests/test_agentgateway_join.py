@@ -18,6 +18,7 @@ from capsule_emit import read_ledger
 from capsule_emit.adapters import ext_mcp_pb2
 from capsule_emit.adapters.agentgateway import CapsuleEmitServicer
 from capsule_emit.adapters.agentgateway_join import (
+    CAUSE_NO_BOUNDARY,
     CAUSE_NO_CONTEXT,
     CAUSE_NOT_IN_EXPORT,
     NOTE,
@@ -61,8 +62,10 @@ def call(svc, *, tool, req=None, resp=None, headers=()):
         )
 
 
-def span(trace, span_id, start, op=None):
+def span(trace, span_id, start, op=None, tool=None):
     attrs = [{"key": "gen_ai.operation.name", "value": {"stringValue": op}}] if op else []
+    if tool is not None:
+        attrs.append({"key": "gen_ai.tool.name", "value": {"stringValue": tool}})
     return {"traceId": trace, "spanId": span_id, "name": op or "gateway",
             "startTimeUnixNano": str(start), "endTimeUnixNano": str(start + 1), "attributes": attrs}
 
@@ -97,9 +100,9 @@ def test_four_states_and_both_no_trace_causes(svc, tmp_path):
     call(s, tool="missing", req=tp("9" * 32, GW_REQ), resp=False)  # its response never came
     t = 100 * SEC
     export = load_export([write(tmp_path, "t.json", doc(
-        # T1: an embeddings call before the tool call is not a generation
-        # call, so "one" still counts exactly one model call.
-        span(T1, M1, t - 5, "chat"), span(T1, M3, t - 4, "embeddings"), span(T1, GW_REQ, t),
+        # T1: a chat span that names a tool is a tool span, not a model
+        # call (the exporters' test), so "one" counts exactly one.
+        span(T1, M1, t - 5, "chat"), span(T1, M3, t - 4, "chat", tool="search"), span(T1, GW_REQ, t),
         span(T2, M1, t - 5, "chat"), span(T2, M2, t - 3, "text_completion"), span(T2, GW_REQ, t),
         # T3: the only model call starts after the tool call, and a tool span
         # (not a model call) comes before it.
@@ -110,12 +113,88 @@ def test_four_states_and_both_no_trace_causes(svc, tmp_path):
     assert (rows["one"].state, rows["one"].earlier_model_calls, rows["one"].basis) == ("matched", 1, "span")
     assert (rows["several"].state, rows["several"].earlier_model_calls) == ("unresolved", 2)
     assert (rows["none"].state, rows["none"].earlier_model_calls) == ("unmatched", 0)
-    # Present trace context, trace absent from the export: no trace, never unmatched.
-    assert (rows["missing"].state, rows["missing"].cause) == ("no trace", CAUSE_NOT_IN_EXPORT)
+    # A block whose trace is absent from the export is its own state (#581
+    # item 1): never "no trace", never unmatched, and nothing is counted.
+    assert (rows["missing"].state, rows["missing"].cause, rows["missing"].earlier_model_calls) == (
+        "trace not in export", CAUSE_NOT_IN_EXPORT, None)
     assert (rows["nocontext"].state, rows["nocontext"].cause) == ("no trace", CAUSE_NO_CONTEXT)
     # Outcomes are folded into their planned row.
     assert rows["one"].outcome == "confirmed"
     assert rows["missing"].outcome is None
+
+
+def test_model_calls_are_the_exporters_model_inference_spans(svc, tmp_path):
+    """The join counts exactly the spans the exporters classify as model
+    inference (#580): embeddings count, a non-blank gen_ai.tool.name does not,
+    a whitespace-only one does."""
+    s, ledger = svc
+    call(s, tool="t", req=tp(T1, GW_REQ))
+    t = 100 * SEC
+    M4, M5 = "4444444444444444", "5555555555555555"
+    int_tool = span(T1, M5, t - 1, "chat")
+    int_tool["attributes"].append({"key": "gen_ai.tool.name", "value": {"intValue": "7"}})
+    export = load_export([write(tmp_path, "t.json", doc(
+        span(T1, M1, t - 5, "embeddings"),            # counted
+        span(T1, M2, t - 4, "chat", tool="search"),   # names a tool: not counted
+        span(T1, M3, t - 3, "chat", tool=" \t "),     # blank tool name: counted
+        span(T1, M4, t - 2, "execute_tool"),          # not an inference operation
+        int_tool,                                     # non-string tool name: counted
+        span(T1, GW_REQ, t),
+    ))])
+    (row,) = join(read_ledger(ledger), export)
+    assert (row.state, row.earlier_model_calls) == ("unresolved", 3)
+
+
+def test_join_model_test_matches_the_exporter_classifier():
+    """Every span the join counts is one the exporters classify OBSERVATION as
+    model inference, and the reverse, over the inference operations."""
+    from capsule_emit.adapters.agentgateway_join import MODEL_OPERATIONS, _is_model_call
+    from capsule_emit.connector import Classification
+    from capsule_emit.otel.signal import GENAI_INFERENCE_OPERATIONS, classify_span_signal_1
+
+    assert MODEL_OPERATIONS == GENAI_INFERENCE_OPERATIONS
+    for op in sorted(GENAI_INFERENCE_OPERATIONS) + ["execute_tool", "invoke_agent"]:
+        for tool in (None, "", " ", "search"):
+            attrs = {"gen_ai.operation.name": op, "http.request.method": "POST"}
+            otlp = [{"key": "gen_ai.operation.name", "value": {"stringValue": op}},
+                    {"key": "http.request.method", "value": {"stringValue": "POST"}}]
+            if tool is not None:
+                attrs["gen_ai.tool.name"] = tool
+                otlp.append({"key": "gen_ai.tool.name", "value": {"stringValue": tool}})
+            # With a POST method every non-inference span is an EFFECT, so
+            # OBSERVATION here means "passed the model-inference test".
+            exporter = classify_span_signal_1("s", attrs) is Classification.OBSERVATION
+            assert _is_model_call(otlp, "w") is exporter, (op, tool)
+
+
+@pytest.mark.parametrize("first,second", [("a", " "), (" ", "a")])
+def test_duplicate_tool_name_is_an_input_error_in_either_order(tmp_path, first, second):
+    bad = span(T1, M1, 1, "chat", tool=first)
+    bad["attributes"].append({"key": "gen_ai.tool.name", "value": {"stringValue": second}})
+    with pytest.raises(InputError, match="gen_ai.tool.name appears more than once"):
+        load_export([write(tmp_path, "t.json", doc(bad))])
+
+
+@pytest.mark.parametrize("value,match", [
+    ("search", "gen_ai.tool.name is not an OTLP AnyValue object"),
+    ({"stringValue": 7}, "gen_ai.tool.name has a stringValue that is not a string"),
+])
+def test_malformed_tool_name_value_is_an_input_error(tmp_path, value, match):
+    bad = span(T1, M1, 1, "chat")
+    bad["attributes"].append({"key": "gen_ai.tool.name", "value": value})
+    with pytest.raises(InputError, match=match):
+        load_export([write(tmp_path, "t.json", doc(bad))])
+
+
+def test_non_string_operation_is_not_a_model_call(svc, tmp_path):
+    """A valid non-string AnyValue names no operation, as in the exporters."""
+    s, ledger = svc
+    call(s, tool="t", req=tp(T1, GW_REQ))
+    odd = span(T1, M1, 1)
+    odd["attributes"] = [{"key": "gen_ai.operation.name", "value": {"intValue": "1"}}]
+    export = load_export([write(tmp_path, "t.json", doc(odd, span(T1, GW_REQ, 5)))])
+    (row,) = join(read_ledger(ledger), export)
+    assert (row.state, row.earlier_model_calls) == ("unmatched", 0)
 
 
 def test_boundary_is_the_planned_phase_not_the_response(svc, tmp_path):
@@ -130,18 +209,23 @@ def test_boundary_is_the_planned_phase_not_the_response(svc, tmp_path):
     assert row.state == "unmatched"
 
 
-def test_planned_without_context_uses_outcome_trace_but_planned_time(svc, tmp_path):
+def test_planned_without_context_does_not_borrow_its_outcomes_block(svc, tmp_path):
+    """Each row is judged on its own record's block (#581 item 3)."""
     s, ledger = svc
     call(s, tool="t", resp=tp(T1, GW_RESP))
     now = time.time_ns()
     export = load_export([write(tmp_path, "t.json", doc(
         span(T1, M1, now - 3600 * SEC, "chat"),
-        # Starts after the planned record was sealed, before the response span.
-        span(T1, M2, now + 3600 * SEC, "chat"),
         span(T1, GW_RESP, now + 7200 * SEC),
     ))])
-    (row,) = join(read_ledger(ledger), export)
-    assert (row.state, row.basis, row.trace_source) == ("matched", "record_time", "grpc_metadata")
+    planned, outcome = join(read_ledger(ledger), export)
+    assert (planned.state, planned.cause, planned.basis, planned.earlier_model_calls, planned.trace_source) == (
+        "no trace", CAUSE_NO_CONTEXT, None, None, None)
+    # The outcome's own trace context is judged on its own row, not hidden:
+    # it names the response-side span, so it can't be placed in time.
+    assert planned.outcome is None
+    assert (outcome.state, outcome.cause, outcome.outcome, outcome.trace_source) == (
+        "can't place in time", CAUSE_NO_BOUNDARY, "confirmed", "grpc_metadata")
 
 
 def test_record_time_basis_when_named_span_not_exported(svc, tmp_path):
@@ -155,7 +239,9 @@ def test_record_time_basis_when_named_span_not_exported(svc, tmp_path):
     assert (row.state, row.basis, row.trace_source) == ("matched", "record_time", "request_headers")
 
 
-def test_unchained_outcome_is_its_own_row_on_the_response_side(svc, tmp_path):
+def test_unchained_outcome_with_only_response_times_cannot_be_placed(svc, tmp_path):
+    """No count from a response-side boundary (#581 item 2): a model call
+    made while the tool ran would otherwise count as earlier."""
     s, ledger = svc
     s.CheckResponse(ext_mcp_pb2.McpResponse(method="tools/call", mcp_response=b"{}"),
                     Ctx(tp(T1, GW_RESP)))
@@ -164,7 +250,8 @@ def test_unchained_outcome_is_its_own_row_on_the_response_side(svc, tmp_path):
         span(T1, M1, t - 1, "chat"), span(T1, GW_RESP, t),
     ))])
     (row,) = join(read_ledger(ledger), export)
-    assert (row.state, row.basis, row.outcome) == ("matched", "response_span", "confirmed")
+    assert (row.state, row.cause, row.basis, row.earlier_model_calls, row.outcome) == (
+        "can't place in time", CAUSE_NO_BOUNDARY, None, None, "confirmed")
 
 
 def test_outcome_whose_planned_record_is_not_in_the_ledger_is_kept(svc, tmp_path):
@@ -217,7 +304,7 @@ def test_clear_trace_ids_in_a_record_also_join(tmp_path):
     assert (row.state, row.basis) == ("matched", "span")
 
 
-def test_non_agentgateway_records_are_ignored(tmp_path):
+def test_records_without_a_block_from_other_producers_are_not_rows(tmp_path):
     record = {"capsule_id": "c", "effect": {"status": "planned"},
               "model_attestation": {"compute_attestation": {"runtime": "langchain"}}}
     assert join([record], load_export([])) == []
@@ -293,7 +380,7 @@ def test_conflicting_duplicate_spans_are_an_error_in_either_order(tmp_path, orde
     a = write(tmp_path, "a.json", doc(span(T1, M1, 5, "chat")))
     b = write(tmp_path, "b.json", doc(span(T1, M1, 5)))
     files = [a, b] if order == 0 else [b, a]
-    with pytest.raises(InputError, match="different start time or operation"):
+    with pytest.raises(InputError, match="different start time or model-call classification"):
         load_export(files)
 
 
@@ -353,8 +440,10 @@ def test_unchained_outcome_with_copied_context_uses_the_request_span(tmp_path):
     (row,) = join([record], export)
     assert (row.state, row.basis) == ("matched", "span")
     other = load_export([write(tmp_path, "u.json", doc(span(T1, M1, 1, "chat")))])
+    # Without the request span only the outcome's own time is known, which
+    # is after the call: it is not used.
     (row,) = join([record], other)
-    assert row.basis == "response_record_time"
+    assert (row.state, row.basis, row.earlier_model_calls) == ("can't place in time", None, None)
 
 
 def test_join_imports_and_runs_without_grpc():
@@ -394,7 +483,8 @@ def test_outcome_naming_another_trace_is_not_folded(tmp_path):
     ))])
     rows = join([planned_b, late_a], export)
     assert [(r.capsule_id, r.outcome) for r in rows] == [("B", None), ("A", "confirmed")]
-    assert rows[1].state == "matched"
+    # A, its own row, names only its response span: nothing is counted.
+    assert (rows[0].state, rows[1].state) == ("unmatched", "can't place in time")
 
 
 @pytest.mark.parametrize("jsonl", [False, True])
@@ -449,3 +539,109 @@ def test_huge_number_in_pretty_document_is_reported_for_the_file(tmp_path):
     text = json.dumps(doc(span(T1, M1, 5, "chat")), indent=2).replace('"5"', "9" * 4500)
     with pytest.raises(InputError, match=r"t.json: invalid JSON"):
         load_export([write(tmp_path, "t.json", text)])
+
+
+#: A record the Go Collector exporter sealed (capsuleexporter.Sealer.Seal,
+#: default options, Ed25519 seed of 32 zero bytes) for span "POST /orders",
+#: trace T1, span GW_REQ: no ``effect`` member, digest trace context, and
+#: ``action_id`` = SHA-256(span name) + "/" + a UUID.
+GO_COLLECTOR_RECORD = json.loads(r'''{"action_id": "be6d737ec15b2ced902690c442f0c89cb7516c9f99c51834998d8d8235afc344/a15301e8-d41d-4b22-a73f-f8aa8c49c819", "action_type": "fyi", "assurance": {"attestation_mode": "self_attested", "effect_mode": "not_applicable", "ledger_mode": "standalone"}, "canonicalization_id": "jcs", "capsule_id": "055618a7d58bef3a4f93355e79c513d78ee3a763daa6a4660db9bff9e8ee47bc", "developer": "d", "format_version": "4", "key_id": "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29", "model_attestation": {"compute_attestation": {"agent_input_digest": "5870ee04c0199724a61c086f0c9ce68ddf5db6ed75cd7d097497a00419661d49", "agent_output_digest": "3d23d39a30bb7323f8ccfd64c52cf286138fba4f83e78f7edcf66703b7c23aaa", "org.agentactioncapsule.otel": {"span_id": "3604009042f3d9467d8a897d14c76dcdd42216b521b00bd8ea08e1efdeafdb8a", "trace_flags": "01", "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"}, "runtime": "otel-collector"}}, "operator": "o", "provenance": "collector", "signature": "d284584ca30378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d69640458203b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da290127a05820055618a7d58bef3a4f93355e79c513d78ee3a763daa6a4660db9bff9e8ee47bc5840d56ba480571e7c182a7c85cf357c25513c5aa26f559a1ddbd5eb52ebf45ecfcfc42e9e8d5585f11d475c95c4175000b7252adb138764ef387aee08b04ca91e0d", "spec_version": "draft-mih-scitt-agent-action-capsule-05", "timestamp": "2026-12-05T20:09:32.054769Z"}''')
+
+
+def effect_span_export(tmp_path, name, effect_span):
+    """Model spans before, at and after the effect span's start: only the
+    one strictly before it counts."""
+    t = 100 * SEC
+    spans = [span(T1, M1, t - 5, "chat"), span(T1, M2, t, "chat"), span(T1, M3, t + 5, "chat")]
+    if effect_span:
+        spans.append(span(T1, GW_REQ, t))
+    return load_export([write(tmp_path, name, doc(*spans))])
+
+
+def test_go_collector_record_is_joined(tmp_path):
+    """#581 item 4: a record without an effect member, from the collector."""
+    from capsule_emit.otel.block import _sha256_hex
+
+    (row,) = join([GO_COLLECTOR_RECORD], effect_span_export(tmp_path, "a.json", True))
+    assert (row.state, row.earlier_model_calls, row.basis) == ("matched", 1, "span")
+    assert row.tool == _sha256_hex("POST /orders")  # action_id without its "/<uuid>"
+    # No effect member: no outcome, and no outcome record to point at.
+    assert (row.outcome, row.outcome_capsule_id, row.effect_member) == (None, None, False)
+    # The record's own time is after the span ended: never a boundary.
+    (row,) = join([GO_COLLECTOR_RECORD], effect_span_export(tmp_path, "b.json", False))
+    assert (row.state, row.cause, row.earlier_model_calls) == ("can't place in time", CAUSE_NO_BOUNDARY, None)
+
+
+def test_python_exporter_record_is_joined(tmp_path):
+    from capsule_emit.otel.processor import SpanFacts, process_span_facts
+
+    ledger = tmp_path / "ledger.jsonl"
+    facts = SpanFacts(
+        name="POST /orders", attributes={"http.request.method": "POST"},
+        resource_attributes=None, trace_id=T1, span_id=GW_REQ, parent_span_id=None,
+        trace_flags="01", tracestate=None, status_is_error=False,
+    )
+    assert process_span_facts(facts, operator="o", developer="d", ledger=str(ledger), anchor=False)
+    (record,) = read_ledger(ledger)
+    (row,) = join([record], effect_span_export(tmp_path, "a.json", True))
+    assert (row.state, row.earlier_model_calls, row.basis) == ("matched", 1, "span")
+    assert (row.tool, row.outcome) == (record["effect"]["type"], "confirmed")
+    (row,) = join([record], effect_span_export(tmp_path, "b.json", False))
+    assert (row.state, row.cause) == ("can't place in time", CAUSE_NO_BOUNDARY)
+    # Its trace absent from the export: not "no trace".
+    other = load_export([write(tmp_path, "c.json", doc(span(T2, M1, 1, "chat")))])
+    (row,) = join([record], other)
+    assert (row.state, row.cause) == ("trace not in export", CAUSE_NOT_IN_EXPORT)
+
+
+def test_unknown_producer_is_joined_but_not_counted(tmp_path):
+    """A block from a producer the join does not know: which side of the
+    call its span is on is unknown, so nothing is counted."""
+    record = {
+        "capsule_id": "d" * 64, "timestamp": "2026-01-01T00:00:00Z",
+        "effect": {"type": "t", "status": "confirmed"},
+        "model_attestation": {"compute_attestation": {
+            "runtime": "someone-else",
+            "org.agentactioncapsule.otel": {"trace_id": T1, "span_id": GW_REQ},
+        }},
+    }
+    (row,) = join([record], effect_span_export(tmp_path, "a.json", True))
+    assert (row.state, row.cause) == ("can't place in time", CAUSE_NO_BOUNDARY)
+    # A runtime that is not a string is an unknown producer too, not a crash.
+    record["model_attestation"]["compute_attestation"]["runtime"] = []
+    (row,) = join([record], effect_span_export(tmp_path, "b.json", True))
+    assert (row.state, row.cause) == ("can't place in time", CAUSE_NO_BOUNDARY)
+
+
+def test_non_agentgateway_records_are_never_folded(tmp_path):
+    """Pairing stays among agentgateway records: a confirms-chained record
+    from another producer is its own row, even one with no effect member."""
+    planned = {
+        "capsule_id": "p" * 64, "timestamp": "2026-01-01T00:00:00Z",
+        "effect": {"type": "t", "status": "planned"},
+        "model_attestation": {"compute_attestation": {
+            "runtime": "agentgateway",
+            "org.agentactioncapsule.otel": {"trace_id": T1, "span_id": GW_REQ},
+        }},
+    }
+    collector = dict(GO_COLLECTOR_RECORD, chain={"parent_capsule_id": "p" * 64, "relation": "confirms"})
+    rows = join([planned, collector], effect_span_export(tmp_path, "a.json", True))
+    assert [(r.capsule_id, r.outcome) for r in rows] == [("p" * 64, None), (collector["capsule_id"], None)]
+
+
+def test_cli_text_shows_every_state(tmp_path, capsys):
+    planned_no_block = {
+        "capsule_id": "e" * 64, "timestamp": "2026-01-01T00:00:00Z",
+        "effect": {"type": "nb", "status": "planned"},
+        "model_attestation": {"compute_attestation": {"runtime": "agentgateway"}},
+    }
+    ledger = write(tmp_path, "l.jsonl", "\n".join(json.dumps(r) for r in [planned_no_block, GO_COLLECTOR_RECORD]))
+    traces = write(tmp_path, "t.json", doc(span(T1, M1, 1, "chat")))
+    assert main(["--ledger", str(ledger), "--traces", str(traces)]) == 0
+    out = capsys.readouterr().out
+    assert "[no status in this record]" in out and "[no outcome record]" in out
+    assert "no time at or before the call's start is known" in out
+    assert "no trace 1, trace not in export 0, can't place in time 1" in out
+    assert main(["--ledger", str(ledger), "--traces", str(traces), "--json"]) == 0
+    summary = json.loads(capsys.readouterr().out)["summary"]
+    assert summary["can't place in time"] == 1 and summary[CAUSE_NO_BOUNDARY] == 1

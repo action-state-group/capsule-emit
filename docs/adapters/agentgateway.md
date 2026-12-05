@@ -332,9 +332,11 @@ python -m capsule_emit.adapters.agentgateway_join \
 Add `--json` for machine-readable output, and repeat `--traces` for several files.
 
 It is a best-effort, trace-level join. Each tools/call is one row, with its
-outcome record folded in, in one of four states (an outcome with no planned
-record in the ledger, or one naming a different trace from the planned record
-it is chained to, is a row of its own):
+outcome record folded in (an outcome with no planned record in the ledger, or
+one naming a different trace from the planned record it is chained to, is a
+row of its own). Records sealed with the same block by the Python SDK exporter
+(`CapsuleOTelSpanExporter`), `seal_otlp_file` or the Go Collector exporter are
+joined too, one row each. Each row is in one of these states:
 
 - **matched**: the provided export holds exactly one model call earlier in the
   same trace;
@@ -342,18 +344,45 @@ it is chained to, is a row of its own):
 - **unmatched**: the provided export holds no earlier model call in this
   trace. An export can miss spans, so this does not say that no decision
   preceded the call;
-- **no trace**, with its cause: the record carries no trace context, or the
-  record's trace is not in the provided export (unsampled or not exported).
+- **no trace**: the record carries no trace context (no
+  `org.agentactioncapsule.otel` block);
+- **trace not in export**: the record's trace is not in the provided export
+  (unsampled or not exported);
+- **can't place in time**: the trace is in the provided export, but no time at
+  or before the call's start is known, so earlier model calls are not counted.
 
-A model call here is a generation call: a span whose `gen_ai.operation.name`
-is `chat`, `text_completion` or `generate_content`. Embeddings calls are not
-counted, since they choose no tool. "Earlier" compares the model span's
-start with the start of the span the planned record names, when the export
-holds it (`span`), else with the planned record's timestamp (`record_time`,
-where gateway and export clocks may differ). One trace can hold several model
-and tool calls, so a match groups calls in a trace; it does not pair one model
-call with one tool call. A malformed export is an error (exit 2), never shown
-as unmatched or no trace.
+Each row is judged on its own record's trace context: a planned record without
+any is **no trace**, and an outcome chained to it that carries trace context is
+a row of its own.
+
+A model call is a span the exporters classify as model inference: its
+`gen_ai.operation.name` is `chat`, `text_completion`, `generate_content` or
+`embeddings`, and it carries no `gen_ai.tool.name` that is non-empty after
+trimming whitespace. An embeddings call counts too, so a trace that makes one
+before the model call reads **unresolved**, not **matched**. "Earlier"
+compares the model span's start with a time at or before the start of the
+call:
+
+| Row | Compared with |
+|---|---|
+| a tools/call (planned record) | the start of the span its block names, when the export holds it (`span`), else the planned record's timestamp, sealed before the tool ran (`record_time`, where gateway and export clocks may differ) |
+| a record from the Python SDK exporter, `seal_otlp_file` or the Go Collector exporter | the start of the span it was sealed from (`span`) |
+| an outcome on its own row | the start of the span its block names, only when that context was copied from the planned record (`span`) |
+
+Anything else, such as an outcome whose block names the response-side span or
+an exporter record whose span the export does not hold, is **can't place in
+time**: a later time would count model calls made while the tool ran. A
+record with no `effect` member (the Go Collector exporter's) is labelled with
+its `action_id` without the trailing `/<uuid>`, which is the span name or its
+digest as sealed, and shows `no status in this record`.
+
+One trace can hold several model and tool calls, so a match groups calls in a
+trace; it does not pair one model call with one tool call. A malformed export
+is an error (exit 2), never shown as unmatched or no trace. So is an
+`org.agentactioncapsule.otel` block on any ledger record that is not an object
+with a string `trace_id`. The join checks no more of the block than that: a
+`trace_id` of the wrong form matches no exported trace and reads **trace not
+in export**.
 
 ## Pairing design note
 

@@ -453,12 +453,15 @@ No gateway binary runs in the quickstart: it makes the gateway's two ExtMcp
 calls (`CheckRequest`, then `CheckResponse`) on the service's own class.
 
 Each join row is `matched` (one earlier model call), `unresolved` (more than
-one), `unmatched` (none) or `no trace` (the record carries no trace context,
-or its trace is not in the export). A row that was compared has a `basis`
-naming the point "earlier" was measured from, a span's start or a record's
-time; for an
-outcome with no planned record it can be a point after the call, so a model
-call made while the tool ran can count.
+one), `unmatched` (none), `no trace` (the record carries no trace context),
+`trace not in export` (its trace is not in the export) or `can't place in
+time` (no time at or before the call's start is known, so nothing is
+counted). A model call is a span the exporters classify as model inference,
+embeddings included. A row that was compared has a `basis` naming the point
+"earlier" was measured from, a span's start or a record's time, always at or
+before the start of the call. Records sealed with the same block by the
+Python SDK exporter, `seal_otlp_file` or the Go Collector exporter are joined
+too, from the start of the span they were sealed from.
 
 - **What the records show:** the call was planned, and, when the pairing was
   unambiguous, the outcome record is chained to the plan; a record that
@@ -474,7 +477,8 @@ call made while the tool ran can count.
   export you already write.
 - **Cons:** same trace is not same call; needs the agent to propagate
   trace context on both model and tool calls; a call without it is a
-  `no trace` row.
+  `no trace` row, and one whose trace the export lacks is a `trace not in
+  export` row.
 
 ### Getting to native
 
