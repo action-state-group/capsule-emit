@@ -22,7 +22,7 @@ from .. import _otel_table as _table
 from ..connector import Classification, ConnectorEvent, classify_signal_1
 from .attributes import SpanAttributeValue
 
-__all__ = ["GENAI_INFERENCE_OPERATIONS", "classify_span_signal_1"]
+__all__ = ["GENAI_INFERENCE_OPERATIONS", "classify_span_signal_1", "is_model_inference_span"]
 
 #: ``gen_ai.operation.name`` values that name a model inference call, from the
 #: pinned GenAI semconv (``allowlist.DEFAULT_SEMCONV_SOURCE``). Steven's ruling
@@ -108,6 +108,21 @@ def _names_a_tool(attributes: Mapping[str, SpanAttributeValue]) -> bool:
     return isinstance(tool, str) and bool(tool.strip())
 
 
+def is_model_inference_span(attributes: Mapping[str, SpanAttributeValue]) -> bool:
+    """Whether a span is a GenAI model-inference call: its
+    ``gen_ai.operation.name`` is in :data:`GENAI_INFERENCE_OPERATIONS` and it
+    carries no ``gen_ai.tool.name`` that is non-empty after trimming. The
+    exporters classify such a span ``OBSERVATION``; the agentgateway trace
+    join counts exactly these spans as model calls.
+    """
+    operation = attributes.get(_table.OPERATION_NAME_ATTRIBUTE)
+    return (
+        isinstance(operation, str)
+        and operation in GENAI_INFERENCE_OPERATIONS
+        and not _names_a_tool(attributes)
+    )
+
+
 def classify_span_signal_1(name: str, attributes: Mapping[str, SpanAttributeValue]) -> Classification:
     """Classify one span's own attributes -- never a parent's (worked example
     4: "classify per-span, not per-request" -- a caller that wants
@@ -127,12 +142,7 @@ def classify_span_signal_1(name: str, attributes: Mapping[str, SpanAttributeValu
     of that, unless it also names a tool (``gen_ai.tool.name``): a model call
     is not an action done, and a tool span keeps the rules above.
     """
-    operation = attributes.get(_table.OPERATION_NAME_ATTRIBUTE)
-    if (
-        isinstance(operation, str)
-        and operation in GENAI_INFERENCE_OPERATIONS
-        and not _names_a_tool(attributes)
-    ):
+    if is_model_inference_span(attributes):
         return Classification.OBSERVATION
     http_method = attributes.get(_table.HTTP_METHOD_ATTRIBUTE)
     if isinstance(http_method, str) and http_method:
