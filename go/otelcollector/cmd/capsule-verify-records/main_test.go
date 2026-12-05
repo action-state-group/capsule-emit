@@ -3,15 +3,22 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	emit "github.com/action-state-group/capsule-emit/go"
 	"github.com/action-state-group/capsule-emit/go/otelcollector/capsuleexporter"
 )
 
@@ -34,13 +41,122 @@ func TestRunVerifiesRecordsLargerThanAScannerLine(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "records.jsonl")
 	require.NoError(t, os.WriteFile(path, append(append(append(line, '\n'), small...), '\n'), 0o600))
-	require.Equal(t, 0, run(path, public))
+	require.Equal(t, 0, run(path, public, io.Discard))
 
 	other, _, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
-	require.Equal(t, 1, run(path, other), "records signed by another key fail")
+	require.Equal(t, 1, run(path, other, io.Discard), "records signed by another key fail")
 
 	empty := filepath.Join(t.TempDir(), "empty.jsonl")
 	require.NoError(t, os.WriteFile(empty, nil, 0o600))
-	require.Equal(t, 1, run(empty, public), "a file with no record fails")
+	require.Equal(t, 1, run(empty, public, io.Discard), "a file with no record fails")
+}
+
+// sealRecord seals a record in the exporter's ledger form (the Capsule's
+// members plus hex `signature` and `key_id`) with the given provenance;
+// an empty provenance leaves the member out.
+func sealRecord(t *testing.T, private ed25519.PrivateKey, provenance emit.Provenance) []byte {
+	t.Helper()
+	identity, err := emit.NewEd25519SigningIdentity(private)
+	require.NoError(t, err)
+	result, err := emit.Seal(emit.SealInput{
+		Capsule: emit.Input{
+			ActionID: "act/" + string(provenance), ActionType: emit.ActionTypeFYI,
+			Operator: "acme", Developer: "agent@v1",
+			Timestamp: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Provenance: provenance,
+		},
+		Payload:  map[string]any{"n": 1},
+		Identity: identity,
+	})
+	require.NoError(t, err)
+	var record map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(result.Payload, &record))
+	record["signature"], _ = json.Marshal(hex.EncodeToString(result.Envelope))
+	record["key_id"], _ = json.Marshal(hex.EncodeToString(private.Public().(ed25519.PublicKey)))
+	line, err := json.Marshal(record)
+	require.NoError(t, err)
+	return line
+}
+
+// runCapture runs the command over lines and returns its exit code and output.
+func runCapture(t *testing.T, public ed25519.PublicKey, lines ...[]byte) (int, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "records.jsonl")
+	require.NoError(t, os.WriteFile(path, append(bytes.Join(lines, []byte("\n")), '\n'), 0o600))
+	var out bytes.Buffer
+	code := run(path, public, &out)
+	return code, out.String()
+}
+
+// TestRunShowsAndSplitsProvenance covers capsule-emit#583: each line names the
+// provenance the record declares, and the totals are split by it.
+func TestRunShowsAndSplitsProvenance(t *testing.T) {
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	collector := sealRecord(t, private, emit.ProvenanceCollector)
+	collector2 := sealRecord(t, private, emit.ProvenanceCollector)
+	gate := sealRecord(t, private, emit.ProvenanceGate)
+	none := sealRecord(t, private, "")
+	require.NotContains(t, string(none), `"provenance"`)
+
+	code, out := runCapture(t, public, collector, gate, none, collector2)
+	assert.Equal(t, 0, code)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	require.Len(t, lines, 8)
+	assert.Regexp(t, `^ok   [0-9a-f]{64} \[provenance "collector"\]$`, lines[0])
+	assert.Regexp(t, `^ok   [0-9a-f]{64} \[provenance "gate"\]$`, lines[1])
+	assert.Regexp(t, `^ok   [0-9a-f]{64} \[provenance not declared\]$`, lines[2])
+	assert.Equal(t, []string{
+		"4 records, 0 failed",
+		`  provenance "collector": 2 records, 0 failed`,
+		`  provenance "gate": 1 records, 0 failed`,
+		"  provenance not declared: 1 records, 0 failed",
+	}, lines[4:])
+
+	// A record whose signature no longer verifies keeps its declared
+	// provenance; a line that is not a JSON object is unreadable.
+	var tampered map[string]any
+	require.NoError(t, json.Unmarshal(collector2, &tampered))
+	tampered["signature"] = "00"
+	bad, err := json.Marshal(tampered)
+	require.NoError(t, err)
+	code, out = runCapture(t, public, collector, bad, []byte("not json"))
+	assert.Equal(t, 1, code)
+	assert.Contains(t, out, `FAIL line 2 [provenance "collector"]: `)
+	assert.Contains(t, out, "FAIL line 3 [provenance unreadable]: ")
+	assert.True(t, strings.HasSuffix(out, "3 records, 2 failed\n"+
+		`  provenance "collector": 2 records, 1 failed`+"\n"+
+		"  provenance unreadable: 1 records, 1 failed\n"), out)
+}
+
+func TestProvenanceLabel(t *testing.T) {
+	for line, want := range map[string]string{
+		`{"provenance":"collector"}`:             `"collector"`,
+		`{"provenance":"runtime"}`:               `"runtime"`,
+		`{"provenance":"not declared"}`:          `"not declared"`,
+		`{"provenance":"a\nb<c>"}`:               `"a\nb<c>"`,
+		`{"provenance":null}`:                    "null (not a string)",
+		`{"provenance":""}`:                      `""`,
+		`{"provenance":{"x": 1, "a": "\u00e9"}}`: `{"a":"é","x":1} (not a string)`,
+		`{"provenance":"caf\u00e9"}`:             `"café"`,
+		"{\"provenance\":\"a\u2028b\"}":          `"a\u2028b"`,
+		`{"provenance":1.50}`:                    "1.50 (not a string)",
+		`{"provenance":"gate"} {}`:               "unreadable",
+		`{"provenance":"gate"} x`:                "unreadable",
+		"{\"provenance\":\"gate\"} \t ":          `"gate"`,
+		`{"provenance":42}`:                      "42 (not a string)",
+		`{"Provenance":"collector"}`:             "not declared",
+		`{"a":{"provenance":"gate"}}`:            "not declared",
+		`{}`:                                     "not declared",
+		`{"provenance":"gate","provenance":"x"}`: "ambiguous (duplicate key)",
+		`{"provenance":"gate","provenance":`:     "unreadable",
+		`{"provenance":1,"provenance":2} x`:      "unreadable",
+		"{\"provenance\":\"a\u0085b\"}":          `"a\u0085b"`,
+		`{"provenance":"\ud800"}`:                "\"\ufffd\"",
+		`[1]`:                                    "unreadable",
+		`{"provenance":"gate"`:                   "unreadable",
+		``:                                       "unreadable",
+	} {
+		assert.Equal(t, want, provenanceLabel([]byte(line)), line)
+	}
 }

@@ -82,6 +82,92 @@ def _fetch_witness_identity(ts_url: str, *, timeout: float = 15.0) -> dict:
         return {"kid_tail": None, "operator": "unknown"}
 
 
+#: ``provenance_mode.mode`` groups. The AAC registry makes the block optional,
+#: an absent block meaning ``contemporaneous``, and ``mode`` a closed
+#: two-value enum; any other value or shape is counted apart, never folded in.
+MODE_GROUPS = ("contemporaneous", "backfilled", "unrecognized")
+
+
+def is_capsule_entry(entry: Any) -> bool:
+    """Whether a raw ledger entry is a capsule: not log bookkeeping and not a
+    padding leaf, the same test ``ledger.read_ledger`` applies."""
+    from .ledger import NON_CAPSULE_KINDS, PADDING_RECORD_TYPE
+
+    return (
+        isinstance(entry, dict)
+        and entry.get("kind") not in NON_CAPSULE_KINDS
+        and entry.get("record_type") != PADDING_RECORD_TYPE
+    )
+
+
+def mode_group(record: dict) -> str:
+    """The record's ``provenance_mode.mode`` group, one of :data:`MODE_GROUPS`."""
+    if "provenance_mode" not in record:
+        return "contemporaneous"
+    block = record["provenance_mode"]
+    mode = block.get("mode") if isinstance(block, dict) else None
+    if mode in ("contemporaneous", "backfilled"):
+        return mode
+    return "unrecognized"
+
+
+def _json_text(value: Any) -> str:
+    """One line of compact JSON with sorted keys, as capsule-verify-records
+    prints a value (which keeps a number's spelling): control characters,
+    U+0085, U+2028 and U+2029 escaped, a lone surrogate replaced by U+FFFD
+    as Go's decoder does, other characters as they are, so the text is one
+    printable line. ``NaN`` and the infinities,
+    which the ledger reader accepts, come out as those words."""
+    import json
+
+    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    # json.dumps already escapes C0 controls; these it leaves as they are.
+    return "".join(
+        f"\\u{ord(c):04x}" if c in "\x85\u2028\u2029" else "\ufffd" if "\ud800" <= c <= "\udfff" else c
+        for c in text
+    )
+
+
+def provenance_label(record: dict) -> str:
+    """The record's declared top-level ``provenance``, as one line of text.
+
+    A declared string is JSON-quoted, so it never collides with ``not
+    declared`` and a control character cannot break the line; any other
+    declared value is its JSON text, marked as not a string.
+    """
+    if "provenance" not in record:
+        return "not declared"
+    value = record["provenance"]
+    text = _json_text(value)
+    return text if isinstance(value, str) else f"{text} (not a string)"
+
+
+def provenance_counts(records: list[dict]) -> list[dict]:
+    """``[{"provenance", "declared", "is_string", "count"}]``, one per
+    declared value, sorted by label with the undeclared group last.
+
+    ``provenance`` is the declared string; for a declared value that is not a
+    string (``is_string`` false), its JSON text, so the output stays valid
+    JSON whatever the ledger holds; ``null`` with ``declared`` false when the
+    record declares none.
+    """
+    groups: dict[str, dict] = {}
+    for r in records:
+        label = provenance_label(r)
+        if label not in groups:
+            declared = "provenance" in r
+            value = r.get("provenance")
+            is_string = isinstance(value, str)
+            groups[label] = {
+                "provenance": value if is_string or not declared else _json_text(value),
+                "declared": declared,
+                "is_string": is_string,
+                "count": 0,
+            }
+        groups[label]["count"] += 1
+    return [groups[k] for k in sorted(groups, key=lambda k: (not groups[k]["declared"], k))]
+
+
 def compute_status(
     path: str,
     *,
@@ -107,10 +193,12 @@ def compute_status(
     """
     from . import witness
     from .checkpoint import core
-    from .ledger import NON_CAPSULE_KINDS, read_positioned_entries
+    from .ledger import read_positioned_entries
 
     entries = read_positioned_entries(path)
-    capsules = [e for e in entries if e.get("kind") not in NON_CAPSULE_KINDS]
+    # Padding leaves and bookkeeping entries hold leaf positions but are not
+    # capsules, so they are in no count below.
+    capsules = [e for e in entries if is_capsule_entry(e)]
     states = witness.checkpoint_witness_states(path)
 
     last_state = states[-1] if states else None
@@ -120,15 +208,12 @@ def compute_status(
     if last_cp is None:
         records_awaiting_checkpoint = len(capsules)
     else:
-        # Everything past the leaf count the latest checkpoint actually
-        # covers -- INCLUDING that checkpoint's own stamp entry (appended
-        # after its mmr_size was fixed, so it is genuinely uncovered until
-        # the *next* checkpoint folds it in, per item 16) and any witness
-        # backfill entries. Only capsules count as "records" here; a
-        # checkpoint's own stamp backlog is reported separately below.
-        records_awaiting_checkpoint = sum(
-            1 for e in entries[covered_leaves:] if e.get("kind") not in NON_CAPSULE_KINDS
-        )
+        # The capsules past the leaf count the latest checkpoint actually
+        # covers. The slice is by leaf position, so stamp entries, witness
+        # backfill entries and padding leaves still take their positions,
+        # but only capsules are counted; a checkpoint's own stamp backlog is
+        # reported separately below.
+        records_awaiting_checkpoint = sum(1 for e in entries[covered_leaves:] if is_capsule_entry(e))
 
     # Effective grade -- original registration plus any later backfill --
     # not CheckpointRecord.grade() (original registration only). See the
@@ -145,6 +230,9 @@ def compute_status(
         "path": str(path),
         "offline": offline,
         "capsule_count": len(capsules),
+        # Each breakdown sums to capsule_count.
+        "capsule_count_by_mode": {g: sum(1 for c in capsules if mode_group(c) == g) for g in MODE_GROUPS},
+        "capsule_count_by_provenance": provenance_counts(capsules),
         "checkpoint_count": len(states),
         "records_awaiting_checkpoint": records_awaiting_checkpoint,
         "checkpoints_awaiting_stamp": checkpoints_awaiting_stamp,
@@ -265,6 +353,7 @@ def render_status(status: dict, *, out: Any = None, verbose: bool = False) -> No
 
     print(f"\ncapsule-emit status: {status['path']}\n", file=out)
     print(f"  {'receipts sealed':<30}{sealed}", file=out)
+    _render_breakdown(status, out)
     print(f"  {'witnessed':<30}{witnessed if witnessed else 'none confirmed'}", file=out)
     if cp is not None and cp.get("grade_keys") == "none supplied" and cp["witnesses"]:
         print(
@@ -314,6 +403,27 @@ def render_status(status: dict, *, out: Any = None, verbose: bool = False) -> No
         _render_checkpoint_detail(status, out)
 
     print(file=out)
+
+
+def _render_breakdown(status: dict, out: Any) -> None:
+    """The sealed receipts split by provenance mode, then by the provenance
+    each record declares. Absent from a result built before these fields."""
+    by_mode = status.get("capsule_count_by_mode")
+    if by_mode is None:
+        return
+    for group in MODE_GROUPS:
+        if group != "unrecognized" or by_mode.get(group):
+            label = "unrecognized mode" if group == "unrecognized" else group
+            print(f"    {label:<27} {by_mode.get(group, 0)}", file=out)
+    for entry in status.get("capsule_count_by_provenance", []):
+        if not entry["declared"]:
+            label = "provenance not declared"
+        elif entry.get("is_string", True):
+            label = "provenance " + _json_text(entry["provenance"])
+        else:
+            label = f"provenance {entry['provenance']} (not a string)"
+        # At least one space, so a long declared value never runs into its count.
+        print(f"    {label:<27} {entry['count']}", file=out)
 
 
 def _render_checkpoint_detail(status: dict, out: Any) -> None:
