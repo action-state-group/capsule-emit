@@ -226,3 +226,45 @@ def test_model_metadata_that_holds_the_block_key_is_refused(tmp_path, monkeypatc
         with pytest.raises(ValueError, match="model"):
             seal({"a": 1}, trace_context="current", model={OTEL_BLOCK_KEY: "custom"}, anchor=False)
     assert not (tmp_path / "capsule-ledger").exists() or not list(read_ledger(tmp_path / "capsule-ledger"))
+
+
+def _whitespace_state():
+    from opentelemetry.trace import TraceState
+
+    return TraceState.from_header(["a=1 , b=2"])
+
+
+def test_recording_span_tracestate_is_the_sdk_serialization(tmp_path, monkeypatch, otel_sdk):
+    """The SDK keeps no raw header, so the block digests to_header() ("a=1,b=2")."""
+    import hashlib
+
+    from opentelemetry import trace
+    from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
+
+    monkeypatch.chdir(tmp_path)
+    parent = NonRecordingSpan(
+        SpanContext(0x4BF92F3577B34DA6A3CE929D0E0E4736, 0x0102030405060708, is_remote=True,
+                    trace_flags=TraceFlags(1), trace_state=_whitespace_state())
+    )
+    span = _provider().get_tracer("t").start_span("", context=trace.set_span_in_context(parent))
+    with trace.use_span(span, end_on_exit=True):
+        capsule = seal({"a": 1}, trace_context="current", anchor=False)
+    block = _block(capsule)
+    assert block["tracestate_digest"] == hashlib.sha256(b"a=1,b=2").hexdigest()
+    assert "span_name" not in block
+
+
+def test_bare_context_tracestate_is_the_sdk_serialization(tmp_path, monkeypatch, otel_sdk):
+    import hashlib
+
+    from opentelemetry import trace
+    from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
+
+    monkeypatch.chdir(tmp_path)
+    ctx = SpanContext(0x4BF92F3577B34DA6A3CE929D0E0E4736, 0x00F067AA0BA902B7, is_remote=True,
+                      trace_flags=TraceFlags(1), trace_state=_whitespace_state())
+    with trace.use_span(NonRecordingSpan(ctx)):
+        capsule = seal({"a": 1}, trace_context="current", anchor=False)
+    block = _block(capsule)
+    assert block["tracestate_digest"] == hashlib.sha256(b"a=1,b=2").hexdigest()
+    assert "span_name" not in block

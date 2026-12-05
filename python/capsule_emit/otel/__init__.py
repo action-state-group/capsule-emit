@@ -17,13 +17,11 @@ from .processor import (
     DECISION_ATTRIBUTE,
     PROFILE_DECISIONS,
     RECEIPT_DIGEST_ATTRIBUTE,
-    REVERSE_JOIN_ATTRIBUTE,
     CapsuleOTelSpanExporter,
     SpanFacts,
     active_span_otel_block,
     process_span_facts,
     stamp_capsule_reference,
-    stamp_reverse_join,
 )
 from .signal import GENAI_INFERENCE_OPERATIONS, classify_span_signal_1
 
@@ -40,13 +38,11 @@ __all__ = [
     "DECISION_ATTRIBUTE",
     "PROFILE_DECISIONS",
     "RECEIPT_DIGEST_ATTRIBUTE",
-    "REVERSE_JOIN_ATTRIBUTE",
     "CapsuleOTelSpanExporter",
     "SpanFacts",
     "active_span_otel_block",
     "process_span_facts",
     "stamp_capsule_reference",
-    "stamp_reverse_join",
     "GENAI_INFERENCE_OPERATIONS",
     "classify_span_signal_1",
     "BackfillReport",

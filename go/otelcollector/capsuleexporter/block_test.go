@@ -56,10 +56,10 @@ func TestBuildBlockNonFiniteFloatsOmitted(t *testing.T) {
 		"gen_ai.request.max_tokens":   int64(9007199254740991),
 		"gen_ai.request.choice.count": -0.0,
 	}
-	block, err := BuildBlock(facts, BlockOptions{SemconvSource: "x@1"})
+	block, err := BuildBlock(facts, BlockOptions{})
 	require.NoError(t, err)
 	semconv := block["semconv"].(map[string]any)
-	assert.Equal(t, map[string]any{"source": "x@1", "gen_ai.request.max_tokens": int64(9007199254740991), "gen_ai.request.choice.count": "0"}, semconv)
+	assert.Equal(t, map[string]any{"source": DefaultSemconvSource, "gen_ai.request.max_tokens": int64(9007199254740991), "gen_ai.request.choice.count": "0"}, semconv)
 }
 
 func TestBuildBlockDigestOnlyStringsOnly(t *testing.T) {

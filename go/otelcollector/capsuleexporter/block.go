@@ -33,7 +33,9 @@ type SpanFacts struct {
 	ParentSpanID string
 	// Flags is the OTLP span flags field; only its low 8 bits (the W3C trace
 	// flags) are read.
-	Flags       uint32
+	Flags uint32
+	// TraceState is the W3C tracestate value exactly as the span carries it;
+	// tracestate_digest is SHA-256 over these bytes, never a re-serialization.
 	TraceState  string
 	StatusError bool
 }
@@ -47,9 +49,6 @@ type BlockOptions struct {
 	// AdmitConditional names the ClearSafeConditional rows the deployment
 	// has checked and admits.
 	AdmitConditional map[string]bool
-	// SemconvSource names the semantic-conventions commit; empty means
-	// DefaultSemconvSource.
-	SemconvSource string
 	// semconvTable replaces SemconvAttributes; only the leak mutant tests set it.
 	semconvTable map[string]Tier
 }
@@ -104,15 +103,11 @@ func BuildBlock(facts SpanFacts, options BlockOptions) (map[string]any, error) {
 	if len(resource) > 0 {
 		block["resource"] = resource
 	}
-	source := options.SemconvSource
-	if source == "" {
-		source = DefaultSemconvSource
-	}
 	table := options.semconvTable
 	if table == nil {
 		table = SemconvAttributes
 	}
-	semconv := map[string]any{"source": source}
+	semconv := map[string]any{}
 	for key, value := range facts.Attributes {
 		switch table[key] {
 		case ClearSafe:
@@ -132,7 +127,11 @@ func BuildBlock(facts SpanFacts, options BlockOptions) (map[string]any, error) {
 			semconv[key] = clear
 		}
 	}
-	if len(semconv) > 1 {
+	if len(semconv) > 0 {
+		// source names the table that classified the span: the one
+		// allow-list, transcribed against DefaultSemconvSource. It is set
+		// last so no attribute can replace it.
+		semconv["source"] = DefaultSemconvSource
 		block["semconv"] = semconv
 	}
 	return block, nil

@@ -6,6 +6,21 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Removed (python): `stamp_reverse_join` and the `aac.capsule_id` span attribute
+
+`capsule_emit.otel.stamp_reverse_join` and `REVERSE_JOIN_ATTRIBUTE` are removed, and no capsule-emit code writes the `aac.capsule_id` span attribute any more. Name a sealed record from its span with `stamp_capsule_reference(span, capsule_id, action_verb=..., decision=...)`, which sets the AAC telemetry-binding profile's `receipt.digest`, `action.verb` and, when the caller has a guard's verdict, `decision`. Unlike `stamp_reverse_join`, it refuses a second, different capsule on a span that already references one.
+([#579](https://github.com/action-state-group/capsule-emit/issues/579))
+
+### Removed (go, python): the `semconv_source` override
+
+The Collector exporter's `semconv_source` setting and the Python `semconv_source=` parameter of `CapsuleOTelSpanExporter`, `seal_otlp_file`, `process_span_facts` and `build_otel_block` are removed, as is `build_otel_block`'s `semconv_table=` parameter. `semconv.source` in the `org.agentactioncapsule.otel` block always names `open-telemetry/semantic-conventions-genai@8c1b98a`, the commit the one allow-list table was drawn from; before, any string, the empty one included, could be written there while the same table classified the span. A Collector configuration that still sets `semconv_source` now fails to load, and Python raises `TypeError` for the keyword.
+([#577](https://github.com/action-state-group/capsule-emit/issues/577))
+
+### Fixed (python): an OTel span with an empty name, and the tracestate digest, match the Go reference
+
+With `clear_trace_context` on, `CapsuleOTelSpanExporter` and `seal_otlp_file` wrote `span_name: "unknown"` for a span with an empty name; the block now omits `span_name`, as the Go Collector component does (the capsule's action is still named `unknown`). `tracestate_digest` is SHA-256 over the `tracestate` value as received in the Go component and `seal_otlp_file`. The OpenTelemetry Python SDK keeps no raw header, so the SDK exporter and `seal(..., trace_context="current")` digest the SDK's own serialization (`TraceState.to_header()`): the same digest when the header is already in that form, a different one when it carries optional whitespace around its members. The shared vectors in `test-vectors/otel` gain these cases, and the Go and Python runners check them.
+([#576](https://github.com/action-state-group/capsule-emit/issues/576))
+
 ### Changed (python): OTel span classification reads the Go reference's table and recognizes only ASCII values
 
 The OTel span classification sets and the attribute allow-list now live in one table owned by the Go Collector component (`go/otelcollector/capsuleexporter/table.go`). The Python port reads a module generated from it, `capsule_emit/_otel_table.py`, and a drift check in the Collector component's checks fails when the two differ; the public names in `capsule_emit.otel` are unchanged. The read-only HTTP methods are in that table too, so `capsule_emit.connector` classifies an HTTP call from the generated set instead of its own copy; the module sits outside `capsule_emit.otel`, so importing `capsule_emit.connector` still loads no OTel code. `CapsuleOTelSpanExporter` and `seal_otlp_file`, like the Go component, now trim only ASCII whitespace from `db.operation.name` and `messaging.operation.type` and fold only ASCII case, and a value with any non-ASCII character is not recognized: that rule decides nothing, so a span no later rule decides seals by the fail-safe default. Before, Python trimmed U+001C to U+001F and Unicode spaces and case-mapped Unicode letters, so `"\x1cSELECT"`, `ſelect` (U+017F) and `"\u00a0SELECT"` read as `SELECT` and such a span was not sealed. When the HTTP method decides an OTel span, an `http.request.method` with a non-ASCII character, such as `OPTIONſ`, is now an effect instead of reading as `OPTIONS` (a GenAI inference span with no tool name is still an observation); `capsule_emit.connector.classify_signal_1` keeps its rule for its other callers. The shared vectors in `test-vectors/otel` gain a case for every table entry class and pin these values. The agentgateway join's generation calls are now the inference operations minus `embeddings`, the same set as before.
@@ -21,9 +36,9 @@ The OTel span classification sets and the attribute allow-list now live in one t
 A float attribute in the `org.agentactioncapsule.otel` block, also inside an array, is now carried as its RFC 8785 decimal string, so a span with `gen_ai.request.temperature` seals; before, the exporter and `seal_otlp_file` failed to seal it. NaN, infinities and integers outside ±(2^53−1) omit the attribute and the span still seals. `trace_flags` of `00` is omitted, and a `digest_only` row with a non-string value is omitted rather than digested as text. These rules match the Go Collector component, which is the reference, with the Python exporter and `seal_otlp_file` as its ports.
 ([#519](https://github.com/action-state-group/capsule-emit/issues/519))
 
-### Added (python): span references in the telemetry-binding profile's field names; `stamp_reverse_join` deprecated
+### Added (python): span references in the telemetry-binding profile's field names
 
-`capsule_emit.otel.stamp_capsule_reference(span, capsule_id, action_verb=..., decision=...)` sets `receipt.digest`, `action.verb` and `decision` on a live span, as the AAC telemetry-binding profile names them. `action_verb` is required; `decision` is set only when given, and nothing is set when no capsule was sealed. A reference without `decision` is partial: the profile lists it as MUST, so such a span does not conform. `stamp_reverse_join` and its `aac.capsule_id` attribute are deprecated (`DeprecationWarning`) and are removed one minor release after this one.
+`capsule_emit.otel.stamp_capsule_reference(span, capsule_id, action_verb=..., decision=...)` sets `receipt.digest`, `action.verb` and `decision` on a live span, as the AAC telemetry-binding profile names them. `action_verb` is required; `decision` is set only when given, and nothing is set when no capsule was sealed. A reference without `decision` is partial: the profile lists it as MUST, so such a span does not conform.
 ([#517](https://github.com/action-state-group/capsule-emit/issues/517))
 
 ### Added (python): `seal(..., trace_context="current")` carries the active span's trace context

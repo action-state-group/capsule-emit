@@ -1,5 +1,5 @@
-> This page is generated from the agent skill [`skills/otel-capsules/SKILL.md`](https://github.com/action-state-group/evidencebook-skills/blob/5eb33dea9dbc93c257d7cdc554585f17bdc6e40c/skills/otel-capsules/SKILL.md)
-> in evidencebook-skills, at commit `5eb33dea9dbc`. Do not edit it here: change the
+> This page is generated from the agent skill [`skills/otel-capsules/SKILL.md`](https://github.com/action-state-group/evidencebook-skills/blob/fdb1507e7b5bf5088bef6872c9c09d6c8e4709d8/skills/otel-capsules/SKILL.md)
+> in evidencebook-skills, at commit `fdb1507e7b5b`. Do not edit it here: change the
 > skill in evidencebook-skills. Once that change merges, a capsule-emit pull request
 > sets `GUIDE_SHA` in `scripts/check_otel_docs.py` to the merged commit and
 > regenerates this page with `python scripts/check_otel_docs.py --write-guide`
@@ -120,11 +120,16 @@ with its signing key beside it: put both where the app keeps its data, outside t
 
 ### Option N: `seal()` at the decision and each effect
 
-At each consequential call site from step 1, inside the span that is open there:
+At each consequential call site from step 1, inside the span that is open there. `stamp_capsule_reference`
+is in capsule-emit after 0.18.0 (on main since commit `6998ef0`,
+[capsule-emit#546](https://github.com/action-state-group/capsule-emit/pull/546)); 0.18.0 does not export
+it, so importing it there raises `ImportError`. With 0.18.0 installed, leave out its import and both of its
+calls below, and tell the user the span will name its record once a capsule-emit release has it; the
+record's correlation block still ties it to the span.
 
 ```python
 from capsule_emit import seal
-from capsule_emit.otel import OTEL_BLOCK_KEY, build_otel_block, stamp_reverse_join
+from capsule_emit.otel import OTEL_BLOCK_KEY, build_otel_block, stamp_capsule_reference
 
 
 def otel_block(span, name):
@@ -155,7 +160,8 @@ capsule = seal(
     extra_compute=correlation(span, "claims.decide"),
     operator=OPERATOR, developer=DEVELOPER, ledger=LEDGER,
 )
-stamp_reverse_join(span, capsule.capsule_id)  # the span names its record (a no-op when it is not recorded)
+# The span names its record (a no-op when it is not recorded); action_verb is the verb sealed above.
+stamp_capsule_reference(span, capsule.capsule_id, action_verb="decide_claim")
 
 # At an effect, inside its span: seal the request, the tool's response and the effect.
 capsule = seal(
@@ -166,18 +172,25 @@ capsule = seal(
     extra_compute=correlation(span, "payments.pay"),
     operator=OPERATOR, developer=DEVELOPER, ledger=LEDGER,
 )
-stamp_reverse_join(span, capsule.capsule_id)
+stamp_capsule_reference(span, capsule.capsule_id, action_verb="pay_claim")
 ```
 
 - Get the span the way the app already does: the `as span` of its `start_as_current_span`, or
-  `opentelemetry.trace.get_current_span()` inside it. Seal before the span ends; an ended span cannot take
-  the `stamp_reverse_join` attribute.
+  `opentelemetry.trace.get_current_span()` inside it. Seal before the span ends; an ended span ignores the
+  attributes `stamp_capsule_reference` sets.
+- `stamp_capsule_reference` sets the AAC telemetry-binding profile's span reference: `receipt.digest` (the
+  record's `capsule_id`) and `action.verb`. Pass as `action_verb` the real verb of the action, the tool's own
+  name, as `seal()`'s `action` names it. Pass `decision=` only where the app's own guard returned a verdict
+  for this action, as one of `ALLOW`, `DENY`, `MODIFY`, `STEP_UP` or `DEFER`; never map a business outcome
+  (such as a claim's approval) onto it or invent one. Without `decision` the span carries a partial
+  reference: it still names its record.
 - `seal()` refuses a `float` anywhere in what it digests (`FloatInDigestError`). In a Pydantic v2 model, make
   money and other exact numbers `Decimal` fields (the model dumps them as decimal strings); in a plain dict,
   make them decimal strings (`f"{amount:.2f}"`), never a bare `Decimal`, which seals but then fails
   `verify_input_digest`. Never round-trip through `float`.
-- One record per span: a span holds one `aac.capsule_id`, so a second `stamp_reverse_join` on the same span
-  replaces the first. When two things worth sealing happen inside one span, open a child span for each.
+- One record per span: a span carries one capsule reference, so stamping a second, different capsule on the
+  same span raises `ValueError` and sets nothing. When two things worth sealing happen inside one span, open
+  a child span for each.
 - Set `effect.status` to `confirmed` only once the effect's own response says it happened.
 - Seal after the effect has happened, and keep a sealing error out of the effect's own retry path: if `seal()`
   raises after a payment went through, the payment still happened, so report the error and do not let the
@@ -283,7 +296,9 @@ And per option:
 
 - **N**: one record per call site you sealed, each on its own span, whether or not the span was sampled; for
   each span the test run exports, its record's `trace_id` and `span_id` are the digests of the span's ids and
-  the span carries `aac.capsule_id` equal to its own record's id (read the ended spans with the app's own
+  the span carries `receipt.digest` equal to its own record's `capsule_id` and `action.verb` equal to the
+  verb you passed, and `decision` only where you passed one (skip only this span check with 0.18.0, which
+  has no `stamp_capsule_reference`; read the ended spans with the app's own
   exporter, or an `InMemorySpanExporter` added in the test); the decision
   record's input digest matches the decision, which the check needs in hand:
   `verify_input_digest(record, decision).reason is VerifyReason.VERIFIED` (both from `capsule_emit.verify`);
@@ -326,7 +341,7 @@ recorded. Each row maps a verb, at one step, to capsule-emit's released library 
 
 | Verb | Step | capsule-emit call |
 |---|---|---|
-| record | 3 Option N | `seal()`, with `build_otel_block` and `stamp_reverse_join` |
+| record | 3 Option N | `seal()`, with `build_otel_block` and, after 0.18.0, `stamp_capsule_reference` |
 | record | 3 Option 1 | `CapsuleOTelSpanExporter` on the `TracerProvider` |
 | record | 3 Option 2 | `seal_otlp_file` over a Collector `file` export |
 | record | 3 Option 3 | `seal()` of the export file's SHA-256 |

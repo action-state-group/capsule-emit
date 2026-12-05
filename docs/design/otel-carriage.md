@@ -42,17 +42,16 @@ the other, and neither repeats the other's content.
 | Direction | What is carried | Where it ships today |
 |---|---|---|
 | capsule → trace | `trace_id`, `span_id`, `parent_span_id` as SHA-256 digests by default | `org.agentactioncapsule.otel` block, `python/capsule_emit/otel/block.py:147-226` |
-| span → capsule | the capsule id as span attribute `aac.capsule_id` | `stamp_reverse_join`, `python/capsule_emit/otel/processor.py:223-230` |
+| span → capsule | the capsule id as span attribute `receipt.digest`, with `action.verb` and, when the caller has one, `decision` | `stamp_capsule_reference`, `python/capsule_emit/otel/processor.py` |
 | log record → capsule | nothing ships | an application may put the capsule id on a log record that already carries the trace context |
 
-One gap to close when this path is built: a span stamped with
-`aac.capsule_id` is not a profile event. capsule-emit's attribute name is a
-placeholder (`processor.py:76-79`); the profile names the value
-`receipt.digest` and also makes `action.verb` and `decision` (its guard
-outcome, `ALLOW`, `DENY` and so on) required fields, with conformance rules of
-its own. A rename alone would not make the span conform. Note too that the
-profile's `decision` is a guard's verdict, not the model's tool choice this
-note calls a decision.
+`stamp_capsule_reference` writes the profile's own field names:
+`receipt.digest`, `action.verb` and, only when the caller has a guard's
+verdict, `decision` (`ALLOW`, `DENY` and so on). The profile makes all three
+required, so a span stamped without `decision` is a partial reference, not a
+conforming profile event. The earlier placeholder attribute is no longer
+written. Note too that the profile's `decision` is a guard's verdict, not the
+model's tool choice this note calls a decision.
 
 ## 2. What capsule-emit's OpenTelemetry exporter seals today
 
@@ -82,9 +81,9 @@ For each ended span it:
    span name reaches `action_id` and `effect.type` only as a digest unless
    the opt-in is set (`processor.py:180`).
 
-It never sets `aac.capsule_id` on the exported span, because an ended span
-cannot be changed (`processor.py:23-40`); the application does that with
-`stamp_reverse_join` while the span is still open.
+It never stamps a capsule reference on the exported span, because an ended
+span cannot be changed (`processor.py:23-40`); the application does that with
+`stamp_capsule_reference` while the span is still open.
 
 `seal_otlp_file` (`python/capsule_emit/otel/backfill.py`) runs the same path
 over an exported OTLP/JSON file, one document or JSON Lines

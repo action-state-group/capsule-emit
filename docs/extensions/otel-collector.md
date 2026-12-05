@@ -97,12 +97,14 @@ exporters:
     output_path: /var/lib/capsule/records.jsonl  # required, appended to; mode 0600
     clear_trace_context: false
     admit_conditional: []              # e.g. [gen_ai.workflow.name]
-    semconv_source: ""                 # default: the pinned semconv commit
 ```
 
-`operator`, `developer`, `clear_trace_context`, `admit_conditional` and
-`semconv_source` match the Python exporter's parameters of the same names;
-`signing_key_file` and `output_path` are the Collector's own. `admit_conditional` accepts
+`operator`, `developer`, `clear_trace_context` and `admit_conditional` match
+the Python exporter's parameters of the same names; `signing_key_file` and
+`output_path` are the Collector's own. Any other key is refused when the
+Collector loads its configuration. `semconv.source` in each record always
+names the conventions commit the allow-list table was drawn from
+(`open-telemetry/semantic-conventions-genai@8c1b98a`) and cannot be set. `admit_conditional` accepts
 only the allow-list's conditional rows (`gen_ai.workflow.name`,
 `gen_ai.tool.call.id`, `gen_ai.data_source.id`, `gen_ai.memory.store.id`,
 `gen_ai.prompt.name`, `gen_ai.prompt.version`); name one only after checking
