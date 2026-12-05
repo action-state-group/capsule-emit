@@ -113,13 +113,17 @@ def mode_group(record: dict) -> str:
 
 def _json_text(value: Any) -> str:
     """One line of compact JSON with sorted keys, as capsule-verify-records
-    prints a value (which keeps a number's spelling): control characters and
-    line separators escaped, other characters as they are. ``NaN`` and the infinities, which the ledger
-    reader accepts, come out as those words."""
+    prints a value (which keeps a number's spelling): control characters,
+    U+0085, U+2028, U+2029 and lone surrogates escaped, other characters as
+    they are, so the text is one printable line. ``NaN`` and the infinities,
+    which the ledger reader accepts, come out as those words."""
     import json
 
     text = json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-    return text.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    # json.dumps already escapes C0 controls; these it leaves as they are.
+    return "".join(
+        f"\\u{ord(c):04x}" if c in "\x85\u2028\u2029" or "\ud800" <= c <= "\udfff" else c for c in text
+    )
 
 
 def provenance_label(record: dict) -> str:

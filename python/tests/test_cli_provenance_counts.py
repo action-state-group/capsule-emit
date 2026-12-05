@@ -142,6 +142,8 @@ def test_mode_outside_the_enum_is_counted_apart(tmp_path, capsys, provenance_mod
         ("not declared", '"not declared"'),
         ("a\nb", '"a\\nb"'),
         ("a\u2028b", '"a\\u2028b"'),
+        ("a\x85b", '"a\\u0085b"'),
+        ("\ud800", '"\\ud800"'),
         ("café", '"café"'),
         (None, "null (not a string)"),
         ({"x": 1, "a": "é"}, '{"a":"é","x":1} (not a string)'),
@@ -207,3 +209,10 @@ def test_padding_on_both_sides_of_a_checkpoint(tmp_path, monkeypatch):
     status.render_status(result, out=out)
     assert "  receipts sealed               2\n" in out.getvalue()
     assert "  awaiting witness              2\n" in out.getvalue()  # the checkpoint is self-attested
+    # Were the checkpoint witnessed, the covered capsule (not the padding
+    # leaves) would be the one witnessed receipt.
+    result["latest_checkpoint"]["grade"] = "witnessed"
+    out = io.StringIO()
+    status.render_status(result, out=out)
+    assert "  witnessed                     1\n" in out.getvalue()
+    assert "  awaiting witness              1\n" in out.getvalue()

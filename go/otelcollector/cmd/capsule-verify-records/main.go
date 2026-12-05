@@ -23,6 +23,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/action-state-group/capsule-emit/go/otelcollector/capsuleexporter"
 )
@@ -117,7 +118,7 @@ func provenanceLabel(line []byte) string {
 		return labelUnreadable
 	}
 	var found any
-	seen := false
+	seen, duplicate := false, false
 	// One buffer for every skipped member, so a large record is not copied
 	// member by member into fresh allocations.
 	var skip json.RawMessage
@@ -132,9 +133,7 @@ func provenanceLabel(line []byte) string {
 			}
 			continue
 		}
-		if seen {
-			return labelDuplicate
-		}
+		duplicate = duplicate || seen
 		seen = true
 		if err := dec.Decode(&found); err != nil {
 			return labelUnreadable
@@ -145,6 +144,9 @@ func provenanceLabel(line []byte) string {
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return labelUnreadable // trailing data after the object
+	}
+	if duplicate {
+		return labelDuplicate
 	}
 	if !seen {
 		return labelNotDeclared
@@ -157,7 +159,8 @@ func provenanceLabel(line []byte) string {
 	if err := enc.Encode(found); err != nil {
 		return labelUnreadable
 	}
-	label := string(bytes.TrimSuffix(text.Bytes(), []byte("\n")))
+	// U+0085 (next line) is the one line break the encoder leaves as it is.
+	label := strings.ReplaceAll(string(bytes.TrimSuffix(text.Bytes(), []byte("\n"))), "\u0085", `\u0085`)
 	if _, ok := found.(string); ok {
 		return label
 	}

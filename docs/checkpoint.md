@@ -340,7 +340,8 @@ being down never hid the others having already advanced.
   "is_string", "count"}`, one per top-level `provenance` value the records
   declare (for example `"collector"`). `provenance` is the declared string;
   a declared value that is not a string (`"is_string": false`) is given as
-  its JSON text. Records that declare none are one entry with `"declared":
+  display text: its JSON text, which for a malformed ledger may be a token
+  such as `NaN` that strict JSON does not accept. Records that declare none are one entry with `"declared":
   false` and `"provenance": null`, listed last.
 
 The text view prints both splits under "receipts sealed", a declared value in
