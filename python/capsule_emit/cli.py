@@ -62,6 +62,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -717,10 +718,22 @@ def _registration_time_line(receipt: dict[str, Any]) -> str:
 _VERDICT_EXIT = {"VALID": 0, "INVALID": 1, "INCOMPLETE": 2}
 
 
+_CAPSULE_ID_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def _record_name(record: dict, index: int) -> str:
+    """The record's capsule id when it has the form of one, else its
+    position: a line names a record without printing ledger text that could
+    break the line or move the cursor."""
+    cid = record.get("capsule_id")
+    return cid if isinstance(cid, str) and _CAPSULE_ID_RE.fullmatch(cid) else f"record {index}"
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     if args.bundle_path:
         return _cmd_verify_bundle(args)
     from .ledger import read_ledger
+    from .otel.block import OTEL_BLOCK_KEY, block_problems
     from .signing import verify_store_signed
     from .status import MODE_GROUPS, mode_group, provenance_label
 
@@ -736,7 +749,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     # is grouped by its provenance mode and by the provenance it declares.
     by_mode: dict[str, list[bool]] = {}
     by_provenance: dict[str, list[bool]] = {}
-    for record, r in zip(records, results):
+    for index, (record, r) in enumerate(zip(records, results), 1):
         status = "VALID" if r.ok else "INVALID"
         mode = mode_group(record)
         provenance = provenance_label(record)
@@ -749,6 +762,18 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         ]
         group = "unrecognized mode" if mode == "unrecognized" else mode
         print(f"  {status}  [{group}; provenance {provenance}]  {findings[0] if findings else ''}".rstrip())
+        # A malformed trace context block is not used; it never changes the
+        # verdict above (capsule-emit#582). Only the problem codes are
+        # printed, never the block's values.
+        attestation = record.get("model_attestation")
+        compute = attestation.get("compute_attestation") if isinstance(attestation, dict) else None
+        if isinstance(compute, dict) and OTEL_BLOCK_KEY in compute:
+            problems = block_problems(compute[OTEL_BLOCK_KEY])
+            if problems:
+                print(
+                    f"  warning  {_record_name(record, index)}: trace context ({OTEL_BLOCK_KEY} block) "
+                    f"is malformed ({', '.join(problems)}); it is not used, and the verdict above is unchanged"
+                )
 
     def _tally(oks: list[bool]) -> str:
         bad = oks.count(False)

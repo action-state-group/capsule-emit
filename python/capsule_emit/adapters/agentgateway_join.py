@@ -18,7 +18,12 @@ in one of these states:
 * **trace not in export**: the record's trace is not in the provided export
   (unsampled or not exported);
 * **can't place in time**: the trace is in the export, but no time at or
-  before the call's start is known, so nothing is counted.
+  before the call's start is known, so nothing is counted;
+* **malformed trace context**: the record's block is not one a producer
+  could have sealed (:func:`capsule_emit.otel.block.block_problems`), so it
+  is not joined: it is neither looked up nor used for a boundary, and the row
+  lists the problems found (``block_problems``).  The record's own
+  verification is unaffected, and the join goes on with the other records.
 
 Every record carrying the block is joined, whatever produced it (the
 agentgateway adapter, the Python SDK exporter, ``seal_otlp_file`` or the Go
@@ -79,7 +84,7 @@ from pathlib import Path
 from typing import Any
 
 from capsule_emit.ledger import read_ledger
-from capsule_emit.otel.block import OTEL_BLOCK_KEY
+from capsule_emit.otel.block import OTEL_BLOCK_KEY, block_problems
 from capsule_emit.otel.signal import GENAI_INFERENCE_OPERATIONS, is_model_inference_span
 
 __all__ = [
@@ -124,10 +129,12 @@ NOTE = (
 NO_TRACE = "no trace"
 NOT_IN_EXPORT = "trace not in export"
 CANNOT_PLACE = "can't place in time"
-STATES = ("matched", "unresolved", "unmatched", NO_TRACE, NOT_IN_EXPORT, CANNOT_PLACE)
+MALFORMED = "malformed trace context"
+STATES = ("matched", "unresolved", "unmatched", NO_TRACE, NOT_IN_EXPORT, CANNOT_PLACE, MALFORMED)
 CAUSE_NO_CONTEXT = "no_trace_context_on_record"
 CAUSE_NOT_IN_EXPORT = "trace_not_in_export"
 CAUSE_NO_BOUNDARY = "no_request_side_boundary"
+CAUSE_MALFORMED = "otel_block_malformed"
 
 #: Runtimes whose block names the effect's own span (the Python SDK exporter
 #: and ``seal_otlp_file`` seal ``otel``; the Go Collector exporter seals
@@ -367,6 +374,9 @@ class JoinRow:
     #: Whether the record has an ``effect`` member; the Go Collector
     #: exporter's records have none, so their outcome is not recorded.
     effect_member: bool = True
+    #: For a ``malformed trace context`` row, the problem codes
+    #: (:data:`capsule_emit.otel.block.BLOCK_PROBLEM_CODES`); else ``None``.
+    block_problems: list[str] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -380,6 +390,7 @@ class JoinRow:
             "earlier_model_calls": self.earlier_model_calls,
             "trace_source": self.trace_source,
             "effect_member": self.effect_member,
+            "block_problems": self.block_problems,
         }
 
 
@@ -406,12 +417,32 @@ def _record_nanos(record: dict[str, Any]) -> int:
     return (delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000
 
 
-def _block(record: dict[str, Any]) -> dict[str, Any] | None:
-    block = _compute(record).get(OTEL_BLOCK_KEY)
-    if block is None:
+def _has_block(record: dict[str, Any]) -> bool:
+    """Whether the record carries the block member at all (JSON ``null``
+    included, which is a malformed block, not an absent one)."""
+    return OTEL_BLOCK_KEY in _compute(record)
+
+
+#: Each record's block problems, by ``id()`` of the record, computed once
+#: per join (:func:`_check_blocks`): pairing and the rows both read them.
+_Problems = dict[int, list[str]]
+
+
+def _check_blocks(records: list[dict[str, Any]]) -> _Problems:
+    """The problems of each record's block; ``[]`` when it has none or is
+    absent."""
+    return {
+        id(r): block_problems(_compute(r)[OTEL_BLOCK_KEY]) if _has_block(r) else []
+        for r in records
+    }
+
+
+def _block(record: dict[str, Any], problems: _Problems) -> dict[str, Any] | None:
+    """The record's block when it is well formed, else ``None`` (absent, or
+    malformed)."""
+    if not _has_block(record) or problems[id(record)]:
         return None
-    if not isinstance(block, dict) or not isinstance(block.get("trace_id"), str):
-        raise InputError(f"record {record.get('capsule_id')}: malformed {OTEL_BLOCK_KEY} block")
+    block: dict[str, Any] = _compute(record)[OTEL_BLOCK_KEY]
     return block
 
 
@@ -433,19 +464,23 @@ def _span_in_trace(export: _Export, trace: str, block_span_id: Any) -> _Span | N
 def _state(
     export: _Export,
     record: dict[str, Any],
+    problems: _Problems,
     span_is_request: bool,
     time_is_request: bool,
 ) -> tuple[str, str | None, str | None, int | None]:
     """``(state, cause, basis, earlier)`` for one row, from its own block.
 
-    Precedence: no block is ``no trace``; a trace the export does not hold is
+    Precedence: a malformed block is ``malformed trace context``, and nothing in it
+    is read; no block is ``no trace``; a trace the export does not hold is
     ``trace not in export``; only then is a boundary chosen, and it must be at
     or before the call's start.  *span_is_request* says the span the block
     names starts at or before the call; *time_is_request* says the record was
     sealed before the call (an agentgateway planned record).  With neither
     available the row can't be placed in time and nothing is counted.
     """
-    block = _block(record)
+    if problems[id(record)]:
+        return MALFORMED, CAUSE_MALFORMED, None, None
+    block = _block(record, problems)
     if block is None:
         return NO_TRACE, CAUSE_NO_CONTEXT, None, None
     trace = export.find(block["trace_id"])
@@ -463,18 +498,22 @@ def _state(
     return state, None, basis, earlier
 
 
-def _traces_conflict(planned: dict[str, Any], outcome: dict[str, Any]) -> bool:
+def _traces_conflict(planned: dict[str, Any], outcome: dict[str, Any], problems: _Problems) -> bool:
     """The outcome names a trace the planned record does not.
 
     Order pairing can chain a late response to the next call's plan
     (capsule-emit#542); a response that names another trace is then shown as
     its own row rather than folded into a call it does not belong to.  An
-    outcome with a block chained to a planned record without one is its own
-    row too, so its trace context is judged rather than hidden.
+    outcome with a block chained to a planned record without a well-formed
+    one is its own row too, so its trace context is judged rather than
+    hidden, and so is an outcome whose block is malformed, which is shown as
+    such rather than hidden in the planned record's row.
     """
-    a, b = _block(planned), _block(outcome)
-    if b is None:
+    if not _has_block(outcome):
         return False
+    a, b = _block(planned, problems), _block(outcome, problems)
+    if b is None:
+        return True
     return a is None or _digest_form(a["trace_id"]) != _digest_form(b["trace_id"])
 
 
@@ -507,6 +546,7 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
     folded into that record's row; pairing stays among agentgateway records.
     """
     records = list(records)
+    problems = _check_blocks(records)
     ag = [r for r in records if _compute(r).get("runtime") == AGENTGATEWAY]
     planned = {
         r["capsule_id"]: r
@@ -524,7 +564,7 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
             chain.get("relation") == "confirms"
             and parent in planned
             and parent not in outcome_of
-            and not _traces_conflict(planned[parent], r)
+            and not _traces_conflict(planned[parent], r, problems)
         ):
             outcome_of[parent] = r
             folded.add(id(r))
@@ -533,7 +573,7 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
     for r in records:
         runtime = _compute(r).get("runtime")
         is_ag = runtime == AGENTGATEWAY
-        if id(r) in folded or not (is_ag or _block(r) is not None):
+        if id(r) in folded or not (is_ag or _has_block(r)):
             continue
         cid = r.get("capsule_id")
         effect = _effect(r)
@@ -541,7 +581,7 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
             # Each row is judged on its own block: a planned record without
             # one is "no trace", whatever its outcome carries.
             out = outcome_of.get(cid)
-            state, cause, basis, earlier = _state(export, r, True, True)
+            state, cause, basis, earlier = _state(export, r, problems, True, True)
             rows.append(JoinRow(
                 capsule_id=cid,
                 tool=_label(r),
@@ -549,6 +589,7 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
                 outcome_capsule_id=out.get("capsule_id") if out is not None else None,
                 state=state, cause=cause, basis=basis, earlier_model_calls=earlier,
                 trace_source=_source(r),
+                block_problems=problems[id(r)] or None,
             ))
             continue
         if is_ag:
@@ -559,7 +600,7 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
             # Any other producer: only those whose block names the effect's
             # own span give a boundary; for the rest the side is unknown.
             span_is_request = isinstance(runtime, str) and runtime in SELF_SPAN_RUNTIMES
-        state, cause, basis, earlier = _state(export, r, span_is_request, False)
+        state, cause, basis, earlier = _state(export, r, problems, span_is_request, False)
         rows.append(JoinRow(
             capsule_id=str(cid),
             tool=_label(r),
@@ -568,6 +609,7 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
             state=state, cause=cause, basis=basis, earlier_model_calls=earlier,
             trace_source=_source(r) if is_ag else None,
             effect_member=effect is not None,
+            block_problems=problems[id(r)] or None,
         ))
     return rows
 
@@ -585,6 +627,11 @@ def _printable(value: str) -> str:
 
 
 def _detail(row: JoinRow) -> str:
+    if row.state == MALFORMED:
+        return (
+            f"the record's trace context (its {OTEL_BLOCK_KEY} block) is malformed "
+            f"({', '.join(row.block_problems or [])}), so it is not joined"
+        )
     if row.state == NO_TRACE:
         return "the record carries no trace context"
     if row.state == NOT_IN_EXPORT:
@@ -620,7 +667,7 @@ def summary(rows: list[JoinRow]) -> dict[str, int]:
         counts[row.state] += 1
     # Cause counts, kept beside the states for JSON readers of earlier
     # versions; each cause now belongs to exactly one state.
-    for cause in (CAUSE_NO_CONTEXT, CAUSE_NOT_IN_EXPORT, CAUSE_NO_BOUNDARY):
+    for cause in (CAUSE_NO_CONTEXT, CAUSE_NOT_IN_EXPORT, CAUSE_NO_BOUNDARY, CAUSE_MALFORMED):
         counts[cause] = sum(1 for r in rows if r.cause == cause)
     return counts
 

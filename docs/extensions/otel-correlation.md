@@ -267,6 +267,23 @@ This extension defines no verification behavior beyond the base profile's. The b
 presence, absence, or content never changes a Capsule's Class 1/2 verdict — a verifier that
 does not implement this extension ignores it entirely.
 
+capsule-emit's readers also check that a block is one a producer could have sealed
+(`capsule_emit.otel.block.block_problems`, Go `capsuleexporter.BlockProblems`): each id is
+lowercase hex of its W3C length and not all zeros, or a 64-character SHA-256 digest, and the
+ids are all clear or all digest (`span_name` only with clear ids); `trace_flags` is 2
+lowercase hex characters and `tracestate_digest` 64; `tracestate` never appears in clear and no member outside
+the field set above appears; `semconv` names its `source` and holds at least one attribute,
+each a row of the allow-list (any conditional row, since a reader cannot see which ones the
+deployment admitted), a digest-only row holding a digest and any other a clear value;
+`resource` holds only its clear-safe rows with clear values. A clear value is what a producer
+writes: a string, a boolean, an integer within ±(2^53−1), or an array of those. A
+block that fails is not used: the trace join shows the record as **malformed trace context**,
+and `capsule-emit verify --store` and `capsule-verify-records` print a warning under the
+record's verdict line; the verdict does not change. Each names the problems as stable codes, such as
+`trace_id_malformed` or `tracestate_in_clear`, never the malformed value.
+[`test-vectors/otel/malformed`](../../test-vectors/otel/malformed) holds signed records around
+malformed blocks and the codes both ports report.
+
 ## Backfill — sealing spans from an exported OTLP trace file
 
 `capsule_emit.otel.seal_otlp_file(path, operator=..., developer=..., ledger=...)` seals the

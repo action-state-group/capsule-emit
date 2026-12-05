@@ -86,6 +86,17 @@ by declared provenance:
   "collector": 2 records, 0 failed
 ```
 
+A record whose `org.agentactioncapsule.otel` block is not one a producer could
+have sealed ([Verification](otel-correlation.md#verification)) gets one more
+line after its verdict, naming its line, its capsule id when it verified, and
+the problems as codes, never the malformed value. The verdict, the totals and
+the exit status do not change:
+
+```
+ok   5b1d…9a [provenance "collector"]
+warn line 3 5b1d…9a: trace context (org.agentactioncapsule.otel block) is malformed (tracestate_in_clear); it is not used, and the verdict above is unchanged
+```
+
 ## Configuration
 
 ```yaml

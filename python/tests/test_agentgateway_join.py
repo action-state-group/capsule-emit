@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import time
+from pathlib import Path
 
 import pytest
 
@@ -18,6 +19,7 @@ from capsule_emit import read_ledger
 from capsule_emit.adapters import ext_mcp_pb2
 from capsule_emit.adapters.agentgateway import CapsuleEmitServicer
 from capsule_emit.adapters.agentgateway_join import (
+    CAUSE_MALFORMED,
     CAUSE_NO_BOUNDARY,
     CAUSE_NO_CONTEXT,
     CAUSE_NOT_IN_EXPORT,
@@ -507,7 +509,11 @@ def test_clear_and_digest_forms_of_one_trace_do_not_conflict(tmp_path):
             "effect": {"type": "t", "status": status},
             "model_attestation": {"compute_attestation": {
                 "runtime": "agentgateway",
-                "org.agentactioncapsule.otel": {"trace_id": trace, "span_id": GW_REQ},
+                # One form per block: a digest trace id comes with a digest span id.
+                "org.agentactioncapsule.otel": {
+                    "trace_id": trace,
+                    "span_id": GW_REQ if trace == T1 else hashlib.sha256(GW_REQ.encode()).hexdigest(),
+                },
             }},
         }
         if parent:
@@ -645,3 +651,105 @@ def test_cli_text_shows_every_state(tmp_path, capsys):
     assert main(["--ledger", str(ledger), "--traces", str(traces), "--json"]) == 0
     summary = json.loads(capsys.readouterr().out)["summary"]
     assert summary["can't place in time"] == 1 and summary[CAUSE_NO_BOUNDARY] == 1
+
+
+# -- malformed blocks (#582) ------------------------------------------------
+
+MALFORMED_DIR = Path(__file__).resolve().parents[2] / "test-vectors" / "otel" / "malformed"
+MALFORMED = "malformed trace context"
+
+
+def test_malformed_vector_records_are_labelled_and_the_join_goes_on(tmp_path, capsys):
+    """Each must-fail record of test-vectors/otel/malformed is its own
+    ``malformed trace context`` row listing its problems, never aborting the
+    run, while the valid control in the same ledger is matched."""
+    expected = json.loads((MALFORMED_DIR / "expected.json").read_text())["records"]
+    records = read_ledger(str(MALFORMED_DIR / "records.ndjson"))
+    rows = join(records, effect_span_export(tmp_path, "a.json", True))
+    assert [r.capsule_id for r in rows] == [e["capsule_id"] for e in expected]
+    for row, want in zip(rows, expected):
+        if want["problems"]:
+            assert (row.state, row.cause, row.basis, row.earlier_model_calls) == (MALFORMED, CAUSE_MALFORMED, None, None)
+            assert row.block_problems == want["problems"]
+        else:
+            assert (row.state, row.earlier_model_calls, row.block_problems) == ("matched", 1, None)
+
+    export = write(tmp_path, "b.json", doc(span(T1, M1, 1, "chat"), span(T1, GW_REQ, 2)))
+    assert main(["--ledger", str(MALFORMED_DIR / "records.ndjson"), "--traces", str(export), "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["summary"][MALFORMED] == out["summary"][CAUSE_MALFORMED] == 7
+    assert out["summary"]["matched"] == 1
+    assert [r["block_problems"] for r in out["rows"]] == [e["problems"] or None for e in expected]
+
+    assert main(["--ledger", str(MALFORMED_DIR / "records.ndjson"), "--traces", str(export)]) == 0
+    text = capsys.readouterr().out
+    assert (
+        "the record's trace context (its org.agentactioncapsule.otel block) is malformed "
+        "(tracestate_in_clear), so it is not joined"
+    ) in text
+    assert f"{MALFORMED} 7" in text
+    # Only the codes are shown, never a malformed value.
+    for value in ("congo=", "4BF92F", "0ba902bz", "be brief"):
+        assert value not in text
+
+
+def ag_record(cid, status, block=..., parent=None, timestamp="2026-01-01T00:00:00Z"):
+    """An agentgateway record; *block* ``...`` leaves the member out."""
+    compute = {"runtime": "agentgateway", "ext.agentgateway.trace_context": {"source": "grpc_metadata"}}
+    if block is not ...:
+        compute["org.agentactioncapsule.otel"] = block
+    r = {"capsule_id": cid, "timestamp": timestamp, "effect": {"type": "t", "status": status},
+         "model_attestation": {"compute_attestation": compute}}
+    if parent:
+        r["chain"] = {"parent_capsule_id": parent, "relation": "confirms"}
+    return r
+
+
+def test_malformed_span_id_never_falls_back_to_the_record_time(tmp_path):
+    """A planned record whose trace is in the export but whose span_id is
+    malformed is malformed, not counted from its record time."""
+    export = load_export([write(tmp_path, "a.json", doc(span(T1, M1, 1, "chat")))])
+    (row,) = join([ag_record("P", "planned", {"trace_id": T1, "span_id": "00F067AA0BA902B7"})], export)
+    assert (row.state, row.basis, row.earlier_model_calls, row.block_problems) == (
+        MALFORMED, None, None, ["span_id_malformed"])
+    # The same record with a well-formed span id not in the export does fall back.
+    (row,) = join([ag_record("P", "planned", {"trace_id": T1, "span_id": GW_REQ})], export)
+    assert (row.state, row.basis) == ("matched", "record_time")
+
+
+def test_mixed_ledger_with_malformed_records_and_outcomes(tmp_path):
+    """A malformed record followed by a valid one, and a malformed confirming
+    outcome that would otherwise be folded into its planned record."""
+    export = load_export([write(tmp_path, "a.json", doc(span(T1, M1, 1, "chat"), span(T1, GW_REQ, 2)))])
+    good = {"trace_id": T1, "span_id": GW_REQ}
+    records = [
+        ag_record("BAD", "planned", None),                              # explicit null block
+        ag_record("GOOD", "planned", good),
+        ag_record("GOOD-OUT", "confirmed", dict(good, tracestate="a=b"), parent="GOOD"),
+        ag_record("P2", "planned", good),
+        ag_record("P2-BAD", "confirmed", {"trace_id": T1}, parent="P2"),  # tried first, not folded
+        ag_record("P2-OUT", "confirmed", good, parent="P2"),            # folded instead
+        ag_record("P3", "planned", dict(good, trace_id=T1.upper())),
+        ag_record("P3-OUT", "confirmed", good, parent="P3"),            # valid, beside a malformed plan
+    ]
+    rows = {r.capsule_id: r for r in join(records, export)}
+    assert list(rows) == ["BAD", "GOOD", "GOOD-OUT", "P2", "P2-BAD", "P3", "P3-OUT"]
+    assert (rows["BAD"].state, rows["BAD"].block_problems) == (MALFORMED, ["block_not_object"])
+    # Never borrows its outcome's block, and the malformed outcome is its own row.
+    assert (rows["GOOD"].state, rows["GOOD"].outcome_capsule_id) == ("matched", None)
+    assert (rows["GOOD-OUT"].state, rows["GOOD-OUT"].block_problems) == (MALFORMED, ["tracestate_in_clear"])
+    assert (rows["P2"].state, rows["P2"].outcome_capsule_id) == ("matched", "P2-OUT")
+    assert (rows["P2-BAD"].state, rows["P2-BAD"].block_problems) == (MALFORMED, ["span_id_malformed"])
+    assert (rows["P3"].state, rows["P3"].block_problems, rows["P3"].outcome_capsule_id) == (
+        MALFORMED, ["trace_id_malformed"], None)
+    # The valid outcome is judged on its own block: response side, no boundary.
+    assert rows["P3-OUT"].state == "can't place in time"
+
+
+@pytest.mark.parametrize("block", [None, [], "x", 7, {"span_id": GW_REQ}, {"trace_id": 7, "span_id": GW_REQ}])
+def test_any_malformed_block_is_a_row_not_an_input_error(tmp_path, block):
+    export = load_export([write(tmp_path, "a.json", doc(span(T1, M1, 1, "chat")))])
+    record = ag_record("X", "fyi", block)
+    record["model_attestation"]["compute_attestation"]["runtime"] = "otel"
+    (row,) = join([record], export)
+    assert (row.state, row.cause) == (MALFORMED, CAUSE_MALFORMED)

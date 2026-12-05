@@ -8,6 +8,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
+	"regexp"
+	"sort"
+	"strings"
 
 	emit "github.com/action-state-group/capsule-emit/go"
 )
@@ -52,4 +56,207 @@ func VerifyRecord(line []byte, trusted ed25519.PublicKey) (string, error) {
 		return "", fmt.Errorf("envelope is not signed by the trusted key")
 	}
 	return *class1.CapsuleID, nil
+}
+
+// blockFields are the members a producer can put in the block (BuildBlock,
+// and Python's capsule_emit.otel.allowlist.BLOCK_FIELDS).
+var blockFields = map[string]bool{
+	"trace_id": true, "span_id": true, "parent_span_id": true, "trace_flags": true,
+	"tracestate_digest": true, "span_name": true, "resource": true, "semconv": true,
+}
+
+var (
+	digestPattern     = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	traceFlagsPattern = regexp.MustCompile(`^[0-9a-f]{2}$`)
+)
+
+// RecordBlockProblems reads the `org.agentactioncapsule.otel` block of one
+// record line. present says the record carries the block member at all (a
+// JSON null included); problems is BlockProblems of its value. A line that
+// is not a JSON object with that member is reported as not present: whether
+// the record itself is valid is VerifyRecord's question, not this one's.
+func RecordBlockProblems(line []byte) (present bool, problems []string) {
+	// Members are matched by their exact names, as the verifier matches them,
+	// not case-insensitively as encoding/json matches struct fields.
+	raw := json.RawMessage(line)
+	for _, key := range []string{"model_attestation", "compute_attestation", BlockKey} {
+		var object map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &object); err != nil {
+			return false, nil
+		}
+		if raw, present = object[key]; !present {
+			return false, nil
+		}
+	}
+	// UseNumber keeps an out-of-range number a json.Number, so a numeric id
+	// reads as a malformed id rather than as an undecodable block.
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var block any
+	if err := decoder.Decode(&block); err != nil {
+		return true, []string{"block_not_object"}
+	}
+	return true, BlockProblems(block)
+}
+
+// BlockProblems says what is wrong with a sealed block (a decoded JSON
+// value), as sorted problem codes; none when a producer could have sealed it.
+// The checks are BuildBlock's, read back: each id is lowercase hex of its
+// W3C length and not all zeros (validID's check, on the value as sealed) or a
+// SHA-256 digest; the ids are all clear or all digest, and span_name, a
+// non-empty string, appears only with clear ids; trace_flags is 2 and
+// tracestate_digest 64 lowercase hex; tracestate never appears in clear and
+// no member outside blockFields appears; a non-empty semconv names its source
+// as a string and holds at least one attribute, each a row of the allow-list
+// a producer emits (any conditional row, since a reader cannot know which the
+// deployment admitted), a digest-only row holding a digest and any other a
+// clear value; every resource member is a clear-safe row holding a clear
+// value. A clear value is what clearValue writes: a string, a bool, an
+// integer within +/-(2^53-1), or an array of those.
+//
+// A reader does not use a block with problems, and they never change the
+// record's verification verdict. The codes never carry the offending value.
+// Python's capsule_emit.otel.block.block_problems returns the same codes;
+// test-vectors/otel/malformed pins both.
+func BlockProblems(value any) []string {
+	block, ok := value.(map[string]any)
+	if !ok {
+		return []string{"block_not_object"}
+	}
+	found := map[string]bool{}
+	forms := map[string]bool{}
+	for _, field := range []struct {
+		name    string
+		pattern *regexp.Regexp
+	}{{"trace_id", traceIDPattern}, {"span_id", spanIDPattern}, {"parent_span_id", spanIDPattern}} {
+		raw, present := block[field.name]
+		if !present && field.name == "parent_span_id" {
+			continue
+		}
+		form := idForm(raw, field.pattern)
+		if form == "" {
+			found[field.name+"_malformed"] = true
+		} else {
+			forms[form] = true
+		}
+	}
+	if raw, present := block["trace_flags"]; present && !matches(raw, traceFlagsPattern) {
+		found["trace_flags_malformed"] = true
+	}
+	if raw, present := block["tracestate_digest"]; present && !matches(raw, digestPattern) {
+		found["tracestate_digest_malformed"] = true
+	}
+	if raw, present := block["span_name"]; present {
+		forms["clear"] = true
+		if name, ok := raw.(string); !ok || name == "" {
+			found["span_name_malformed"] = true
+		}
+	}
+	if len(forms) > 1 {
+		found["mixed_id_forms"] = true
+	}
+	for key := range block {
+		switch {
+		case key == "tracestate":
+			found["tracestate_in_clear"] = true
+		case !blockFields[key]:
+			found["block_member_not_allowed"] = true
+		}
+	}
+	if raw, present := block["semconv"]; present {
+		semconvProblems(raw, found)
+	}
+	if raw, present := block["resource"]; present {
+		resource, ok := raw.(map[string]any)
+		if !ok || len(resource) == 0 {
+			found["resource_malformed"] = true
+		}
+		for key, value := range resource {
+			if resourceAttributes[key] != ClearSafe {
+				found["resource_member_not_allowed"] = true
+			} else if !isClearValue(value) {
+				found["resource_malformed"] = true
+			}
+		}
+	}
+	problems := make([]string, 0, len(found))
+	for code := range found {
+		problems = append(problems, code)
+	}
+	sort.Strings(problems)
+	return problems
+}
+
+func semconvProblems(raw any, found map[string]bool) {
+	semconv, ok := raw.(map[string]any)
+	_, hasSource := semconv["source"]
+	// A producer writes semconv only with at least one attribute.
+	if !ok || len(semconv) == 0 || (len(semconv) == 1 && hasSource) {
+		found["semconv_malformed"] = true
+		return
+	}
+	if _, ok := semconv["source"].(string); !ok {
+		found["semconv_malformed"] = true
+	}
+	for key, value := range semconv {
+		if key == "source" {
+			continue
+		}
+		switch semconvAttributes[key] {
+		case ClearSafe, ClearSafeConditional:
+			if !isClearValue(value) {
+				found["semconv_malformed"] = true
+			}
+		case DigestOnly:
+			if !matches(value, digestPattern) {
+				found["semconv_malformed"] = true
+			}
+		default:
+			found["semconv_member_not_allowed"] = true
+		}
+	}
+}
+
+// isClearValue reports whether value (decoded from JSON) is one clearValue
+// can write. A number must be an integer within +/-(2^53-1): floats are
+// written as strings.
+func isClearValue(value any) bool {
+	switch v := value.(type) {
+	case string, bool:
+		return true
+	case json.Number:
+		n, err := v.Int64()
+		return err == nil && n >= -maxSafeInteger && n <= maxSafeInteger
+	case float64:
+		return v == math.Trunc(v) && math.Abs(v) <= maxSafeInteger
+	case []any:
+		for _, item := range v {
+			if !isClearValue(item) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+const maxSafeInteger = 1<<53 - 1
+
+// idForm is "clear" or "digest" for an id a producer could have sealed, else "".
+func idForm(raw any, pattern *regexp.Regexp) string {
+	value, ok := raw.(string)
+	switch {
+	case !ok:
+		return ""
+	case digestPattern.MatchString(value):
+		return "digest"
+	case pattern.MatchString(value) && strings.Trim(value, "0") != "":
+		return "clear"
+	}
+	return ""
+}
+
+func matches(raw any, pattern *regexp.Regexp) bool {
+	value, ok := raw.(string)
+	return ok && pattern.MatchString(value)
 }

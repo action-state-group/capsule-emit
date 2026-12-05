@@ -454,10 +454,11 @@ calls (`CheckRequest`, then `CheckResponse`) on the service's own class.
 
 Each join row is `matched` (one earlier model call), `unresolved` (more than
 one), `unmatched` (none), `no trace` (the record carries no trace context),
-`trace not in export` (its trace is not in the export) or `can't place in
+`trace not in export` (its trace is not in the export), `can't place in
 time` (no time at or before the call's start is known, so nothing is
-counted). A model call is a span the exporters classify as model inference,
-embeddings included. A row that was compared has a `basis` naming the point
+counted) or `malformed trace context` (its block is not one a producer could
+have sealed, so it is not joined). A model call is a span the exporters
+classify as model inference, embeddings included. A row that was compared has a `basis` naming the point
 "earlier" was measured from, a span's start or a record's time, always at or
 before the start of the call. Records sealed with the same block by the
 Python SDK exporter, `seal_otlp_file` or the Go Collector exporter are joined
