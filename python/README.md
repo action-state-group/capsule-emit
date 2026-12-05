@@ -28,7 +28,7 @@ capsule = seal(
 print(capsule.capsule_id, capsule.signature)   # sealed and signed; witnessed once you name a witness (CAPSULE_WITNESS_URL); anchor is a legacy opt-in
 ```
 
-Run it in a new directory: each `seal()` appends the capsule to the ledger directory `./capsule-ledger/` there (unless `CAPSULE_LEDGER` names another; an existing `./ledger.jsonl` is [handled below](#verify)). Look at it, then check it with the independent verifier, which recomputes each record from its bytes: that shows the record was not altered after it was sealed, not that the action itself happened.
+Run it in a new directory with `CAPSULE_LEDGER` unset: each `seal()` then appends the capsule to the ledger directory `./capsule-ledger/` there (an existing `./ledger.jsonl` is [handled below](#verify)). Look at it, then check it with the independent verifier, which checks that each record's `capsule_id` matches its contents; it does not show that the action itself happened.
 
 ```bash
 capsule-emit ledger view ./capsule-ledger
@@ -56,7 +56,7 @@ Agents now move money, change records, and act across organizational boundaries.
 
 Your **logs** are your own word. They're mutable, they live in your database, and they mean nothing to an auditor, a counterparty, or a regulator who has no reason to trust your systems. There's no way for an outside party to confirm a log wasn't edited after the fact.
 
-A **capsule** is different: its content is committed to a hash the moment the action happens, and, once you name a witness, checkpoints over your ledger (every ~100 records, or when you call `push()`) are registered with that witness's public append-only log.\* Anyone can verify it offline, from the bytes alone — *without trusting you*.
+A **capsule** is different: its content is committed to a hash the moment the action happens, and, once you name a witness, capsule-emit sends checkpoints over your ledger (every ~100 records, or when you call `push()`) to that witness's public append-only log; a checkpoint counts as witnessed once its registration succeeds.\* Anyone can verify it offline, from the bytes alone — *without trusting you*.
 
 > **\* "Public log" ≠ public data.** Only a one-way fingerprint (a SHA-256 digest) and a timestamp are logged — your prompts, payloads, vendors, and amounts never leave your machine. [What's on the log, and what isn't →](https://github.com/action-state-group/capsule-emit/blob/main/docs/the-public-log-explained.md)
 
