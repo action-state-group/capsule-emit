@@ -358,10 +358,10 @@ a row of its own.
 A model call is a span the exporters classify as model inference: its
 `gen_ai.operation.name` is `chat`, `text_completion`, `generate_content` or
 `embeddings`, and it carries no `gen_ai.tool.name` that is non-empty after
-trimming whitespace. An embeddings call counts too, as the exporters classify
-it, so a trace with a retrieval step before the model call reads
-**unresolved**, not **matched**. "Earlier" compares the model span's start with a time at
-or before the start of the call:
+trimming whitespace. An embeddings call counts too, so a trace that makes one
+before the model call reads **unresolved**, not **matched**. "Earlier"
+compares the model span's start with a time at or before the start of the
+call:
 
 | Row | Compared with |
 |---|---|
