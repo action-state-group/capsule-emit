@@ -240,7 +240,7 @@ digest.
   or *can't place in time* (the export holds the trace, but no time at or
   before the call's start is known, so nothing is counted). None of the last
   three is shown as unmatched. An LLM call is a span the exporters classify
-  as model inference ([#580](https://github.com/action-state-group/capsule-emit/issues/580)), and each record is judged on its own block,
+  as model inference, embeddings included ([#580](https://github.com/action-state-group/capsule-emit/issues/580)), and each record is judged on its own block,
   whatever produced it ([#581](https://github.com/action-state-group/capsule-emit/issues/581)). This follows the
   recommendation of best effort and #520's acceptance (best effort, trace
   level, never proof that a decision caused an effect); how the product
