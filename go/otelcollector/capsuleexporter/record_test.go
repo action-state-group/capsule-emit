@@ -195,25 +195,34 @@ func sealFixtureRecord(t *testing.T) ([]byte, ed25519.PublicKey) {
 
 func TestGoCollectorFixture(t *testing.T) {
 	line, public := sealFixtureRecord(t)
+	volatile := fixtureVolatile()
+	// The sealed record is checked on its own first, so -update never writes
+	// a record that would fail below.
+	_, err := VerifyRecord(line, public)
+	require.NoError(t, err, "sealed record does not verify")
+	sealed := decode(t, line)
+	for member, pattern := range volatile {
+		value, _ := sealed[member].(string)
+		require.Regexp(t, pattern, value, "sealed %s", member)
+	}
 	if *update {
 		var out bytes.Buffer
 		encoder := json.NewEncoder(&out)
 		encoder.SetEscapeHTML(false)
 		encoder.SetIndent("", "  ")
-		require.NoError(t, encoder.Encode(decode(t, line)))
+		require.NoError(t, encoder.Encode(sealed))
 		require.NoError(t, os.WriteFile(goCollectorFixture, out.Bytes(), 0o644))
 	}
 	pinned, err := os.ReadFile(goCollectorFixture)
 	require.NoError(t, err)
 
-	// Both records are whole, verifiable records signed by the fixture key,
-	// so the fixture's own capsule_id and signature are checked too.
-	for name, record := range map[string][]byte{"sealed": line, "fixture": pinned} {
-		id, err := VerifyRecord(record, public)
-		require.NoError(t, err, "%s record does not verify", name)
-		assert.Equal(t, id, decode(t, record)["capsule_id"], name)
-	}
-	assertFixtureMatches(t, "", fixtureVolatile(), decode(t, pinned), decode(t, line))
+	// The fixture is a whole, verifiable record signed by the fixture key, so
+	// its own capsule_id and signature are checked too.
+	id, err := VerifyRecord(pinned, public)
+	require.NoError(t, err, "fixture record does not verify")
+	fixture := decode(t, pinned)
+	assert.Equal(t, id, fixture["capsule_id"])
+	assertFixtureMatches(t, "", volatile, fixture, sealed)
 }
 
 // assertFixtureMatches compares the fixture (want) with the sealed record
