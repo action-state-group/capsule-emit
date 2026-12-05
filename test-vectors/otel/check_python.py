@@ -18,7 +18,14 @@ in clear and as its SHA-256: none may appear.
 
 The live ``CapsuleOTelSpanExporter`` is run too, over SDK spans built from
 the same fixture (attributes an SDK span cannot hold, maps and bytes, are
-left out; the reference drops them as well), and checked the same way.
+left out; the reference drops them as well), and checked the same way, with
+one documented difference: the SDK keeps no raw ``tracestate`` bytes, so the
+exporter digests the SDK's serialization (``TraceState.to_header()``). For a
+fixture span whose ``traceState`` is not already in that form, the expected
+``tracestate_digest`` is SHA-256 of the serialization, and the runner checks
+that it differs from the reference's digest of the raw value (so the case is
+really exercised); ``seal_otlp_file`` and the Collector must equal the raw
+digest.
 
 With ``--records FILE`` it also checks a JSON Lines file the Collector wrote
 for the "default" config the same way, matching records by the block's
@@ -249,6 +256,43 @@ def sdk_spans(fixture: Path) -> list:
     return spans
 
 
+def sdk_tracestates(fixture: Path) -> dict[tuple[str, str], str]:
+    """For each fixture span whose ``traceState`` the SDK re-serializes
+    differently, its (trace id, span id) and the SDK's serialization."""
+    from opentelemetry.trace import TraceState
+
+    doc = json.loads(fixture.read_text(encoding="utf-8"))
+    out = {}
+    for rs in doc["resourceSpans"]:
+        for ss in rs.get("scopeSpans", []):
+            for span in ss.get("spans", []):
+                raw = span.get("traceState")
+                if raw:
+                    header = TraceState.from_header([raw]).to_header()
+                    if header != raw:
+                        out[(span["traceId"].lower(), span["spanId"].lower())] = header
+    return out
+
+
+def sdk_expected(config: dict, reserialized: dict[tuple[str, str], str]) -> tuple[dict, list[str]]:
+    """*config* with the SDK exporter's documented tracestate digest in place
+    of the reference's raw-value digest, for each re-serialized span."""
+    problems: list[str] = []
+    spans = []
+    for span in config["spans"]:
+        header = reserialized.get((span["trace_id"], span["span_id"]))
+        if header is not None and span["classification"] == "EFFECT":
+            sdk_digest = hashlib.sha256(header.encode("utf-8")).hexdigest()
+            if span["block"].get("tracestate_digest") == sdk_digest:
+                problems.append(
+                    f"vectors[{config['name']}] {span['name']!r}: the reference digest equals the SDK "
+                    "serialization's, so the raw-value case is not exercised"
+                )
+            span = {**span, "block": {**span["block"], "tracestate_digest": sdk_digest}}
+        spans.append(span)
+    return {**config, "spans": spans}, problems
+
+
 def check_live(vectors: dict) -> list[str]:
     from capsule_emit.ledger import read_ledger
     from capsule_emit.otel import CapsuleOTelSpanExporter
@@ -256,6 +300,9 @@ def check_live(vectors: dict) -> list[str]:
     problems: list[str] = []
     fixture = HERE / vectors["fixture"]
     spans = sdk_spans(fixture)
+    reserialized = sdk_tracestates(fixture)
+    if not reserialized:
+        problems.append("fixture: no span's traceState differs from its SDK serialization")
     for config in vectors["configs"]:
         options = dict(config["options"])
         if "admit_conditional" in options:
@@ -268,7 +315,9 @@ def check_live(vectors: dict) -> list[str]:
                     operator="vectors", developer="vectors", ledger=ledger, **options
                 ).export(spans)
             records = list(read_ledger(ledger)) if os.path.exists(ledger) else []
-        problems += match_records(f"python-live[{config['name']}]", config, records, sentinels(fixture))
+        expected, mismatch = sdk_expected(config, reserialized)
+        problems += mismatch
+        problems += match_records(f"python-live[{config['name']}]", expected, records, sentinels(fixture))
     return problems
 
 

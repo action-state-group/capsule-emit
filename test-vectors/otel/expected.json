@@ -655,6 +655,48 @@
           "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
           "span_id": "c0de000000000021",
           "classification": "OBSERVATION"
+        },
+        {
+          "name": "",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000022",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "semconv": {
+              "gen_ai.operation.name": "execute_tool",
+              "gen_ai.tool.name": "refund",
+              "source": "open-telemetry/semantic-conventions-genai@8c1b98a"
+            },
+            "span_id": "7d84ae2fc750e2e9e72b60d8add9f9adc9a4f8596631e74b8ccc5863af6a02a0",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829",
+            "tracestate_digest": "06beefe2b477ff1d0fe92dfa45128217630672abff564dc7746f106833d3fc7a"
+          }
+        },
+        {
+          "name": "tracestate with optional whitespace",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000023",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "semconv": {
+              "gen_ai.operation.name": "execute_tool",
+              "gen_ai.tool.name": "refund",
+              "source": "open-telemetry/semantic-conventions-genai@8c1b98a"
+            },
+            "span_id": "9c1a059f38f5a1f31a40e7f80250572b751bff2edd9e8e858c43d85f0ddaad01",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829",
+            "tracestate_digest": "81061bf95015530da1947ac1e7985e06a1ec7ec9a9e324f5182291a5519cac19"
+          }
         }
       ]
     },
@@ -1347,6 +1389,49 @@
           "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
           "span_id": "c0de000000000021",
           "classification": "OBSERVATION"
+        },
+        {
+          "name": "",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000022",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "semconv": {
+              "gen_ai.operation.name": "execute_tool",
+              "gen_ai.tool.name": "refund",
+              "source": "open-telemetry/semantic-conventions-genai@8c1b98a"
+            },
+            "span_id": "c0de000000000022",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+            "tracestate_digest": "06beefe2b477ff1d0fe92dfa45128217630672abff564dc7746f106833d3fc7a"
+          }
+        },
+        {
+          "name": "tracestate with optional whitespace",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000023",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "semconv": {
+              "gen_ai.operation.name": "execute_tool",
+              "gen_ai.tool.name": "refund",
+              "source": "open-telemetry/semantic-conventions-genai@8c1b98a"
+            },
+            "span_id": "c0de000000000023",
+            "span_name": "tracestate with optional whitespace",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+            "tracestate_digest": "81061bf95015530da1947ac1e7985e06a1ec7ec9a9e324f5182291a5519cac19"
+          }
         }
       ]
     }

@@ -23,8 +23,6 @@ type Config struct {
 	ClearTraceContext bool `mapstructure:"clear_trace_context"`
 	// AdmitConditional names the clear-safe-conditional rows to carry.
 	AdmitConditional []string `mapstructure:"admit_conditional"`
-	// SemconvSource overrides DefaultSemconvSource.
-	SemconvSource string `mapstructure:"semconv_source"`
 }
 
 // Validate refuses a config that would seal nothing useful or that names a
@@ -53,5 +51,5 @@ func (c *Config) blockOptions() BlockOptions {
 	for _, key := range c.AdmitConditional {
 		admit[key] = true
 	}
-	return BlockOptions{ClearTraceContext: c.ClearTraceContext, AdmitConditional: admit, SemconvSource: c.SemconvSource}
+	return BlockOptions{ClearTraceContext: c.ClearTraceContext, AdmitConditional: admit}
 }

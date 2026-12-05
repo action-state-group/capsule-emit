@@ -63,7 +63,6 @@ from agent_action_capsule.contracts import ProvenanceMode
 from ..adapters._base import CapsuleEmitterBase
 from ..connector import Classification
 from ..core import EmitResult
-from .allowlist import DEFAULT_SEMCONV_SOURCE
 from .attributes import SpanAttributeValue
 from .block import (
     OTEL_BLOCK_KEY,
@@ -80,18 +79,12 @@ __all__ = [
     "DECISION_ATTRIBUTE",
     "PROFILE_DECISIONS",
     "RECEIPT_DIGEST_ATTRIBUTE",
-    "REVERSE_JOIN_ATTRIBUTE",
     "SpanFacts",
     "active_span_otel_block",
     "process_span_facts",
     "stamp_capsule_reference",
-    "stamp_reverse_join",
     "CapsuleOTelSpanExporter",
 ]
-
-#: Deprecated placeholder written by :func:`stamp_reverse_join`; replaced by
-#: the telemetry-binding profile's :data:`RECEIPT_DIGEST_ATTRIBUTE`.
-REVERSE_JOIN_ATTRIBUTE = "aac.capsule_id"
 
 #: The AAC telemetry-binding profile's minimum attribute set
 #: (agent-action-capsule ``docs/telemetry-binding-profile.md``): the
@@ -125,9 +118,17 @@ class SpanFacts:
         parent_span_id: 16-lowercase-hex W3C span ID of the parent, or
             ``None`` for a root span.
         trace_flags: 2-lowercase-hex W3C trace flags, or ``None``.
-        tracestate: The raw ``tracestate`` header value, or ``None`` --
-            digested unconditionally (:mod:`capsule_emit.otel.block`), never
-            read for any other purpose.
+        tracestate: The ``tracestate`` value, or ``None`` -- digested
+            unconditionally (:mod:`capsule_emit.otel.block`), never read for
+            any other purpose. From an OTLP file
+            (:func:`capsule_emit.otel.backfill.seal_otlp_file`) it is the
+            value exactly as received, as the Go Collector component reads
+            it. From an SDK span it is the SDK's own serialization
+            (``TraceState.to_header()``): the OpenTelemetry Python SDK parses
+            the header and keeps no raw bytes, so a header with optional
+            whitespace around its list members digests differently here than
+            in the Go reference; a header already in that form digests the
+            same.
         status_is_error: Whether the span's OTel ``Status`` is ``ERROR``.
         baggage: OpenTelemetry Baggage entries read from the current Context
             at ``export()`` call time, or ``None`` -- consulted ONLY for the
@@ -161,7 +162,6 @@ def process_span_facts(
     ledger: str | None = None,
     anchor: bool | None = None,
     clear_trace_context: bool = False,
-    semconv_source: str = DEFAULT_SEMCONV_SOURCE,
     outcome_context_baggage_keys: frozenset[str] = frozenset(),
     admit_conditional: frozenset[str] = frozenset(),
     provenance_mode: ProvenanceMode | None = None,
@@ -207,8 +207,12 @@ def process_span_facts(
     action_label = name if clear_trace_context else _sha256_hex(name)
 
     try:
+        # The block gets the span's own name: an empty one is omitted, as in
+        # the Go reference, never written as the "unknown" fallback, which
+        # only names the capsule's action and feeds the classifier (it
+        # refuses an empty name).
         otel_block = build_otel_block(
-            name,
+            facts.name,
             trace_id=facts.trace_id,
             span_id=facts.span_id,
             parent_span_id=facts.parent_span_id,
@@ -217,7 +221,6 @@ def process_span_facts(
             attributes=facts.attributes,
             resource_attributes=facts.resource_attributes,
             clear_trace_context=clear_trace_context,
-            semconv_source=semconv_source,
             admit_conditional=admit_conditional,
         )
     except ValueError as exc:
@@ -307,22 +310,6 @@ def stamp_capsule_reference(
     return stamped
 
 
-def stamp_reverse_join(span: Any, capsule_id: str) -> None:
-    """Deprecated: use :func:`stamp_capsule_reference`, which writes the
-    telemetry-binding profile's field names. Sets the placeholder attribute
-    :data:`REVERSE_JOIN_ATTRIBUTE` (``aac.capsule_id``); kept for one minor
-    release, then removed.
-    """
-    warnings.warn(
-        "stamp_reverse_join() and the aac.capsule_id attribute are deprecated and will be removed "
-        "one minor release after the release that deprecated them; use stamp_capsule_reference(span, capsule_id, action_verb=..., "
-        "decision=...), which sets the telemetry-binding profile's receipt.digest, action.verb and decision",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    span.set_attribute(REVERSE_JOIN_ATTRIBUTE, capsule_id)
-
-
 #: Spans that ``seal(..., trace_context="current")`` sealed, keyed by their
 #: integer ``(trace_id, span_id)``: the SDK hands the exporter a new
 #: ``ReadableSpan`` object at ``end()``, so the live span object itself cannot
@@ -389,7 +376,7 @@ def active_span_otel_block() -> tuple[Any, OTelBlock] | None:
         facts = _facts_from_context(ctx)
     try:
         block = build_otel_block(
-            facts.name or "unknown",
+            facts.name,
             trace_id=facts.trace_id,
             span_id=facts.span_id,
             parent_span_id=facts.parent_span_id,
@@ -410,9 +397,7 @@ def _facts_from_readable_span(span: Any, *, baggage: Mapping[str, str] | None = 
     parent_span_id = None
     if span.parent is not None:
         parent_span_id = format_span_id(span.parent.span_id)
-    tracestate = None
-    if ctx.trace_state:
-        tracestate = ",".join(f"{k}={v}" for k, v in ctx.trace_state.items())
+    tracestate = _sdk_tracestate(ctx)
     status_is_error = False
     if span.status is not None:
         status_is_error = span.status.status_code.name == "ERROR"
@@ -430,14 +415,19 @@ def _facts_from_readable_span(span: Any, *, baggage: Mapping[str, str] | None = 
     )
 
 
+def _sdk_tracestate(ctx: Any) -> str | None:
+    """The SDK's serialization of *ctx*'s ``TraceState``, or ``None``. The SDK
+    keeps no raw header bytes, so this is the value the digest covers for an
+    SDK span (see :attr:`SpanFacts.tracestate`)."""
+    return ctx.trace_state.to_header() if ctx.trace_state else None
+
+
 def _facts_from_context(ctx: Any) -> SpanFacts:
     """Span facts from a bare ``SpanContext``: ids, flags and tracestate, no
     name, attributes, resource or parent."""
     from opentelemetry.trace import format_span_id, format_trace_id
 
-    tracestate = None
-    if ctx.trace_state:
-        tracestate = ",".join(f"{k}={v}" for k, v in ctx.trace_state.items())
+    tracestate = _sdk_tracestate(ctx)
     return SpanFacts(
         name="",
         attributes={},
@@ -468,6 +458,11 @@ class CapsuleOTelSpanExporter:
     imported lazily inside :meth:`export`, never at module import time, so
     the rest of :mod:`capsule_emit.otel` (and every test that only needs
     :class:`SpanFacts`) stays importable without it.
+
+    ``tracestate_digest`` covers the SDK's serialization of the span's
+    ``TraceState`` (:attr:`SpanFacts.tracestate`), since the SDK keeps no raw
+    header: it equals the Go Collector component's digest whenever the
+    received header is already in that form.
     """
 
     def __init__(
@@ -478,7 +473,6 @@ class CapsuleOTelSpanExporter:
         ledger: str | None = None,
         anchor: bool | None = None,
         clear_trace_context: bool = False,
-        semconv_source: str = DEFAULT_SEMCONV_SOURCE,
         outcome_context_baggage_keys: frozenset[str] = frozenset(),
         admit_conditional: frozenset[str] = frozenset(),
     ) -> None:
@@ -487,7 +481,6 @@ class CapsuleOTelSpanExporter:
         self._ledger = ledger
         self._anchor = anchor
         self._clear_trace_context = clear_trace_context
-        self._semconv_source = semconv_source
         self._outcome_context_baggage_keys = outcome_context_baggage_keys
         self._admit_conditional = admit_conditional
 
@@ -513,7 +506,6 @@ class CapsuleOTelSpanExporter:
                 ledger=self._ledger,
                 anchor=self._anchor,
                 clear_trace_context=self._clear_trace_context,
-                semconv_source=self._semconv_source,
                 outcome_context_baggage_keys=self._outcome_context_baggage_keys,
                 admit_conditional=self._admit_conditional,
             )

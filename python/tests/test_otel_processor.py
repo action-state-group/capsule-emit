@@ -24,6 +24,7 @@ import pytest
 from capsule_emit import read_ledger
 from capsule_emit.connector import Classification
 from capsule_emit.otel.allowlist import (
+    DEFAULT_SEMCONV_SOURCE,
     NEVER_ENTERS_SEMCONV,
     RESOURCE_ATTRS,
     SEMCONV_ATTRS,
@@ -34,6 +35,7 @@ from capsule_emit.otel.allowlist import (
 from capsule_emit.otel.block import (
     OTEL_BLOCK_KEY,
     OUTCOME_CONTEXT_KEY,
+    _build_otel_block,
     build_otel_block,
     build_outcome_context_block,
 )
@@ -300,17 +302,23 @@ def test_LEAK_MUTANT_never_enters_key_promoted_to_clear_safe_leaks_through_real_
     poisoned_key = next(iter(NEVER_ENTERS_SEMCONV))
     leaky_table[poisoned_key] = Tier.CLEAR_SAFE
 
-    block = build_otel_block(
+    block = _build_otel_block(
         "op",
         trace_id=TRACE_ID,
         span_id=SPAN_ID,
+        parent_span_id=None,
+        trace_flags=None,
+        tracestate=None,
         attributes={poisoned_key: "THIS-MUST-NEVER-SURVIVE-A-CORRECT-ALLOWLIST"},
-        semconv_table=leaky_table,
+        resource_attributes=None,
+        clear_trace_context=False,
+        admit_conditional=frozenset(),
+        table=leaky_table,
     )
     # Red under the mutant table: the forbidden key's value is right there.
     assert block["semconv"][poisoned_key] == "THIS-MUST-NEVER-SURVIVE-A-CORRECT-ALLOWLIST"
 
-    # Green under the real table: same call, no semconv_table override.
+    # Green under the real table: the public builder, which takes no table.
     clean_block = build_otel_block(
         "op", trace_id=TRACE_ID, span_id=SPAN_ID, attributes={poisoned_key: "THIS-MUST-NEVER-SURVIVE-A-CORRECT-ALLOWLIST"}
     )
@@ -489,6 +497,75 @@ def test_outcome_context_baggage_key_round_trips_through_a_sealed_capsule(tmp_pa
 # ---------------------------------------------------------------------------
 # CapsuleOTelSpanExporter -- real OpenTelemetry SDK round-trip
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# semconv.source names the table used (capsule-emit#577); an empty span name
+# is never written (capsule-emit#576)
+# ---------------------------------------------------------------------------
+
+
+def test_semconv_source_is_the_pinned_table_source_or_semconv_is_omitted():
+    admitted = build_otel_block("op", trace_id=TRACE_ID, span_id=SPAN_ID, attributes={"gen_ai.provider.name": "local"})
+    assert admitted["semconv"] == {"gen_ai.provider.name": "local", "source": DEFAULT_SEMCONV_SOURCE}
+    nothing = build_otel_block("op", trace_id=TRACE_ID, span_id=SPAN_ID, attributes={"some.unlisted": "x"})
+    assert "semconv" not in nothing
+
+
+def test_an_attribute_named_source_cannot_replace_the_table_source():
+    block = _build_otel_block(
+        "op",
+        trace_id=TRACE_ID,
+        span_id=SPAN_ID,
+        parent_span_id=None,
+        trace_flags=None,
+        tracestate=None,
+        attributes={"source": "x@1", "gen_ai.provider.name": "local"},
+        resource_attributes=None,
+        clear_trace_context=False,
+        admit_conditional=frozenset(),
+        table={**SEMCONV_ATTRS, "source": Tier.CLEAR_SAFE},
+    )
+    assert block["semconv"] == {"gen_ai.provider.name": "local", "source": DEFAULT_SEMCONV_SOURCE}
+
+
+@pytest.mark.parametrize("value", ["", "x@1", DEFAULT_SEMCONV_SOURCE])
+def test_a_semconv_source_override_cannot_be_given(tmp_path, value):
+    from capsule_emit.otel import seal_otlp_file
+
+    with pytest.raises(TypeError, match="semconv_source"):
+        CapsuleOTelSpanExporter(operator="acme", developer="agent@v1", semconv_source=value)
+    with pytest.raises(TypeError, match="semconv_source"):
+        seal_otlp_file(tmp_path / "none.json", operator="acme", developer="agent@v1", semconv_source=value)
+    with pytest.raises(TypeError, match="semconv_source"):
+        process_span_facts(_facts(), operator="acme", developer="agent@v1", semconv_source=value)
+    with pytest.raises(TypeError, match="semconv_source"):
+        build_otel_block("op", trace_id=TRACE_ID, span_id=SPAN_ID, semconv_source=value)
+    with pytest.raises(TypeError, match="semconv_table"):
+        build_otel_block("op", trace_id=TRACE_ID, span_id=SPAN_ID, semconv_table=SEMCONV_ATTRS)
+
+
+@pytest.mark.parametrize("clear", [False, True])
+def test_an_empty_span_name_seals_without_span_name(tmp_path, clear):
+    ledger = tmp_path / "l.jsonl"
+    result = process_span_facts(
+        _facts(name="", tracestate="a=1,b=2"),
+        operator="acme",
+        developer="agent@v1",
+        ledger=str(ledger),
+        clear_trace_context=clear,
+    )
+    assert result is not None
+    block = result.capsule["model_attestation"]["compute_attestation"][OTEL_BLOCK_KEY]
+    assert "span_name" not in block
+    assert block["tracestate_digest"] == hashlib.sha256(b"a=1,b=2").hexdigest()
+
+
+def test_a_named_span_keeps_span_name_under_clear_trace_context(tmp_path):
+    result = process_span_facts(
+        _facts(), operator="acme", developer="agent@v1", ledger=str(tmp_path / "l.jsonl"), clear_trace_context=True
+    )
+    assert result.capsule["model_attestation"]["compute_attestation"][OTEL_BLOCK_KEY]["span_name"] == "write_order"
+
 
 otel_sdk = pytest.importorskip("opentelemetry.sdk.trace")
 
@@ -689,3 +766,37 @@ def test_digest_only_rows_digest_strings_and_omit_other_values():
     assert semconv["gen_ai.response.id"] == hashlib.sha256(b"resp_123").hexdigest()
     for value in (123, 1.5, True, ["resp_123"]):
         assert "gen_ai.response.id" not in _semconv({"gen_ai.response.id": value})
+
+
+@pytest.mark.parametrize("header", ["a=1,b=2", "a=1 , b=2"])
+def test_exporter_digests_the_sdk_serialization_of_tracestate(tmp_path, header):
+    """The SDK keeps no raw tracestate bytes: the exporter digests
+    ``TraceState.to_header()`` (``a=1,b=2`` for both headers here), which
+    equals the Go reference's raw-value digest only for the first."""
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags, TraceState
+
+    ledger = tmp_path / "l.jsonl"
+    provider = TracerProvider()
+    provider.add_span_processor(
+        SimpleSpanProcessor(CapsuleOTelSpanExporter(operator="acme", developer="agent@v1", ledger=str(ledger)))
+    )
+    parent = NonRecordingSpan(
+        SpanContext(
+            int(TRACE_ID, 16),
+            int(PARENT_SPAN_ID, 16),
+            is_remote=True,
+            trace_flags=TraceFlags(1),
+            trace_state=TraceState.from_header([header]),
+        )
+    )
+    with provider.get_tracer("t").start_as_current_span("", context=trace.set_span_in_context(parent)) as span:
+        span.set_attribute("http.request.method", "POST")
+    provider.shutdown()
+
+    (entry,) = list(read_ledger(ledger))
+    block = entry["model_attestation"]["compute_attestation"][OTEL_BLOCK_KEY]
+    assert block["tracestate_digest"] == hashlib.sha256(b"a=1,b=2").hexdigest()
+    assert "span_name" not in block

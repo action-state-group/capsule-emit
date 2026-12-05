@@ -160,13 +160,14 @@ def _semconv_subset(
     attributes: Mapping[str, SpanAttributeValue] | None,
     *,
     table: dict[str, Tier],
-    source: str,
     admit_conditional: frozenset[str],
 ) -> dict[str, SpanAttributeValue]:
-    semconv: dict[str, SpanAttributeValue] = {"source": source}
-    if not attributes:
-        return semconv
-    for key, value in attributes.items():
+    """The ``semconv`` object, or ``{}`` when no attribute is carried.
+    ``source`` is always :data:`DEFAULT_SEMCONV_SOURCE`, the commit the one
+    allow-list table was transcribed against, and is written last so no
+    attribute can replace it."""
+    semconv: dict[str, SpanAttributeValue] = {}
+    for key, value in (attributes or {}).items():
         tier = tier_for_semconv_attribute(key, table)
         if tier is Tier.CLEAR_SAFE or (tier is Tier.CLEAR_SAFE_CONDITIONAL and key in admit_conditional):
             clear = _clear_value(value)
@@ -181,6 +182,9 @@ def _semconv_subset(
         # under normal operation -- see allowlist.NEVER_ENTERS_SEMCONV's
         # docstring): the key is silently dropped. Default-deny, not a
         # per-key exception list.
+    semconv.pop("source", None)
+    if semconv:
+        semconv["source"] = DEFAULT_SEMCONV_SOURCE
     return semconv
 
 
@@ -195,8 +199,6 @@ def build_otel_block(
     attributes: Mapping[str, SpanAttributeValue] | None = None,
     resource_attributes: Mapping[str, SpanAttributeValue] | None = None,
     clear_trace_context: bool = False,
-    semconv_table: dict[str, Tier] | None = None,
-    semconv_source: str = DEFAULT_SEMCONV_SOURCE,
     admit_conditional: frozenset[str] = frozenset(),
 ) -> OTelBlock:
     """The ``org.agentactioncapsule.otel`` block for one span.
@@ -220,16 +222,46 @@ def build_otel_block(
     deployment has checked and admits; every other conditional row is
     omitted. A key named here that is not a conditional row changes nothing.
 
-    *semconv_table* defaults to :data:`capsule_emit.otel.allowlist.SEMCONV_ATTRS`;
-    accepting it as a parameter (rather than importing the module global
-    directly) is what lets the leak-mutant test in
-    ``tests/test_otel_processor.py`` pass a deliberately-broken copy through
-    the REAL code path instead of monkeypatching module state.
+    The ``semconv`` object's ``source`` is always
+    :data:`~capsule_emit.otel.allowlist.DEFAULT_SEMCONV_SOURCE`: it names the
+    conventions commit the allow-list table was drawn from, and no caller
+    can name another.
     """
     from .allowlist import SEMCONV_ATTRS
 
-    table = semconv_table if semconv_table is not None else SEMCONV_ATTRS
+    return _build_otel_block(
+        span_name,
+        trace_id=trace_id,
+        span_id=span_id,
+        parent_span_id=parent_span_id,
+        trace_flags=trace_flags,
+        tracestate=tracestate,
+        attributes=attributes,
+        resource_attributes=resource_attributes,
+        clear_trace_context=clear_trace_context,
+        admit_conditional=admit_conditional,
+        table=SEMCONV_ATTRS,
+    )
 
+
+def _build_otel_block(
+    span_name: str,
+    *,
+    trace_id: str,
+    span_id: str,
+    parent_span_id: str | None,
+    trace_flags: str | None,
+    tracestate: str | None,
+    attributes: Mapping[str, SpanAttributeValue] | None,
+    resource_attributes: Mapping[str, SpanAttributeValue] | None,
+    clear_trace_context: bool,
+    admit_conditional: frozenset[str],
+    table: dict[str, Tier],
+) -> OTelBlock:
+    """:func:`build_otel_block` over an explicit allow-list *table*. Only the
+    leak-mutant test in ``tests/test_otel_processor.py`` passes a table other
+    than ``SEMCONV_ATTRS``, to run a deliberately broken copy through the real
+    code path instead of monkeypatching module state."""
     block: OTelBlock = {}
 
     trace_id = _validated_id(trace_id, TRACE_ID_RE, "trace_id")
@@ -262,10 +294,8 @@ def build_otel_block(
     if resource_subset:
         block["resource"] = resource_subset
 
-    semconv_subset = _semconv_subset(
-        attributes, table=table, source=semconv_source, admit_conditional=admit_conditional
-    )
-    if len(semconv_subset) > 1:  # more than just "source"
+    semconv_subset = _semconv_subset(attributes, table=table, admit_conditional=admit_conditional)
+    if semconv_subset:
         block["semconv"] = semconv_subset
 
     return block

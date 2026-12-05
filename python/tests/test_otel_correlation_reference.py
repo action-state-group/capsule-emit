@@ -13,9 +13,7 @@ from capsule_emit.otel import (
     DECISION_ATTRIBUTE,
     PROFILE_DECISIONS,
     RECEIPT_DIGEST_ATTRIBUTE,
-    REVERSE_JOIN_ATTRIBUTE,
     stamp_capsule_reference,
-    stamp_reverse_join,
 )
 
 CAPSULE_ID = "ab" * 32
@@ -130,11 +128,18 @@ def test_attribute_names_and_decisions_are_the_profiles():
     assert frozenset({"ALLOW", "DENY", "MODIFY", "STEP_UP", "DEFER"}) == PROFILE_DECISIONS
 
 
-def test_stamp_reverse_join_is_deprecated_but_still_sets_the_placeholder():
+def test_the_aac_capsule_id_placeholder_writer_is_gone():
+    """capsule-emit#579: no code writes the old placeholder attribute; the
+    profile's receipt.digest replaces it."""
+    import capsule_emit.otel as otel
+    import capsule_emit.otel.processor as processor
+
+    for name in ("stamp_reverse_join", "REVERSE_JOIN_ATTRIBUTE"):
+        assert not hasattr(otel, name) and name not in otel.__all__
+        assert not hasattr(processor, name) and name not in processor.__all__
     span = _LiveSpan()
-    with pytest.deprecated_call():
-        stamp_reverse_join(span, CAPSULE_ID)
-    assert span.attributes == {REVERSE_JOIN_ATTRIBUTE: CAPSULE_ID}
+    stamp_capsule_reference(span, CAPSULE_ID, action_verb="refund")
+    assert "aac.capsule_id" not in span.attributes
 
 
 def test_restamping_another_capsule_is_refused_and_changes_nothing():

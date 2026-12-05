@@ -74,9 +74,9 @@ draft (see [Why v0 defaults every ID to a digest](#why-v0-defaults-every-id-to-a
 | `trace_id` | `SHA-256(trace_id)` | raw 32-hex |
 | `span_id` | `SHA-256(span_id)` | raw 16-hex |
 | `parent_span_id` | `SHA-256(parent_span_id)` | raw 16-hex |
-| `span_name` | omitted (the mapping profile defines no digest form for it) | raw string |
+| `span_name` | omitted (the mapping profile defines no digest form for it) | raw string; omitted when the span name is empty |
 | `trace_flags` | raw 2-hex (no privacy concern named in the draft); omitted when `00` | — |
-| `tracestate_digest` | always `SHA-256(tracestate)` | never clear — the draft is unconditional here |
+| `tracestate_digest` | always `SHA-256(tracestate)`, over the value as received (see below) | never clear — the draft is unconditional here |
 | `resource.*` | only `service.name`/`service.version`/`service.namespace`/`deployment.environment.name`/`telemetry.sdk.{name,version}`, clear | — |
 | `semconv.*` | per-attribute tier (`capsule_emit.otel.allowlist.SEMCONV_ATTRS`); conditional rows omitted | conditional rows: see below |
 
@@ -110,9 +110,17 @@ CapsuleOTelSpanExporter(
 )
 ```
 
-The semconv table is pinned to `open-telemetry/semantic-conventions-genai@8c1b98a`
-(`semconv.source`). Attribute names that do not exist at that commit are not in the table, and
-registry attributes the mapping does not classify are dropped.
+The semconv table is pinned to `open-telemetry/semantic-conventions-genai@8c1b98a`, and
+`semconv.source` always names that commit: no option sets another. Attribute names that do not
+exist at that commit are not in the table, and registry attributes the mapping does not
+classify are dropped.
+
+`tracestate_digest` is SHA-256 over the `tracestate` value as received, as the Go Collector
+component and `seal_otlp_file` read it from OTLP. The OpenTelemetry Python SDK parses the
+header and keeps no raw bytes, so `CapsuleOTelSpanExporter` and `seal(..., trace_context="current")`
+digest the SDK's serialization (`TraceState.to_header()`): the same digest whenever the
+header is already in that form (`a=1,b=2`), a different one when it carries optional
+whitespace around its members (`a=1 , b=2`).
 
 ## Where the block lives in v0
 
@@ -213,10 +221,6 @@ can also mean the tracer dropped it; the ledger, not the span, says whether a ca
 
 The attributes are advisory: a verifier recomputes `capsule_id` from the capsule itself, and a
 span that disagrees with the capsule is a defect in the span, not in the capsule.
-
-**Deprecated: `aac.capsule_id`.** `stamp_reverse_join(span, capsule_id)` still sets the old
-placeholder attribute `aac.capsule_id` and now raises a `DeprecationWarning`; both stay for
-one minor release after the release that deprecates them, then are removed. Use `stamp_capsule_reference`.
 
 **`CapsuleOTelSpanExporter` never stamps the span it exports, and that is an OpenTelemetry SDK
 constraint, not a missing feature.** `SpanExporter.export()` receives already-ended, immutable
