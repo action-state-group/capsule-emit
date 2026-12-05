@@ -1,6 +1,6 @@
 # AAC boundary-seal A2A server — pinned runtime deps.
 # The SDK pin matches the interop coordinate on capsule-emit issue #29.
-a2a-sdk==1.1.1
+a2a-sdk[fastapi]==1.1.1
 capsule-emit==0.18.0
 agent-action-capsule==0.19.0
 fastapi==0.121.2
