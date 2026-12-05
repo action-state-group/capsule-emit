@@ -142,3 +142,24 @@ func TestExportedTablesAreDetached(t *testing.T) {
 	assert.Equal(t, semconvAttributes, SemconvAttributes)
 	assert.Equal(t, resourceAttributes, ResourceAttributes)
 }
+
+// Rebinding the exported names is as harmless as writing to them.
+func TestRebindingExportedTablesChangesNothing(t *testing.T) {
+	savedSemconv, savedResource := SemconvAttributes, ResourceAttributes
+	t.Cleanup(func() { SemconvAttributes, ResourceAttributes = savedSemconv, savedResource })
+	leaked := NeverEnters[0]
+	SemconvAttributes = map[string]Tier{leaked: ClearSafe, "gen_ai.made.up": ClearSafeConditional}
+	ResourceAttributes = map[string]Tier{"host.name": ClearSafe}
+
+	facts := baseFacts()
+	facts.Attributes = map[string]any{leaked: "secret", "gen_ai.provider.name": "local"}
+	facts.Resource = map[string]any{"host.name": "box-1", "service.name": "svc"}
+	block, err := BuildBlock(facts, BlockOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"gen_ai.provider.name": "local", "source": DefaultSemconvSource}, block["semconv"])
+	assert.Equal(t, map[string]any{"service.name": "svc"}, block["resource"])
+
+	cfg, _ := testConfig(t)
+	cfg.AdmitConditional = []string{"gen_ai.made.up"}
+	assert.ErrorContains(t, cfg.Validate(), `"gen_ai.made.up" is not a clear-safe-conditional row`)
+}
