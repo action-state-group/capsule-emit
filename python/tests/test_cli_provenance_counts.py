@@ -143,7 +143,7 @@ def test_mode_outside_the_enum_is_counted_apart(tmp_path, capsys, provenance_mod
         ("a\nb", '"a\\nb"'),
         ("a\u2028b", '"a\\u2028b"'),
         ("a\x85b", '"a\\u0085b"'),
-        ("\ud800", '"\\ud800"'),
+        ("\ud800", '"\ufffd"'),
         ("café", '"café"'),
         (None, "null (not a string)"),
         ({"x": 1, "a": "é"}, '{"a":"é","x":1} (not a string)'),

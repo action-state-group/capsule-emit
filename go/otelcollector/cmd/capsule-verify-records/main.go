@@ -110,7 +110,8 @@ const (
 // the key appears twice, which the verifier's strict decoder rejects. The key
 // is matched exactly, as the verifier matches it, not case-insensitively as
 // encoding/json does. capsule-emit's Python status and verify --store print
-// the same text, except that a number keeps its spelling here.
+// the same text, except that a number keeps its spelling here. A lone
+// surrogate decodes to U+FFFD in both.
 func provenanceLabel(line []byte) string {
 	dec := json.NewDecoder(bytes.NewReader(line))
 	dec.UseNumber()
