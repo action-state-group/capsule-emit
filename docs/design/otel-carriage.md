@@ -73,9 +73,10 @@ For each ended span it:
    parent ids as `SHA-256(id)` unless the deployment sets
    `clear_trace_context=True` (`block.py:271-276`); `tracestate` only as a
    digest, with no opt-out (`block.py:286-290`); the span name only with that
-   opt-in (`block.py:292-293`); six resource attributes
-   (`allowlist.py:90`, read-only view `:97`); and the GenAI attributes in `SEMCONV_ATTRS`
-   (`allowlist.py:91`, read-only view `:104`), with provider response ids digested.
+   opt-in (`block.py:292-293`); six resource attributes (`allowlist.py:90`,
+   read-only view `:97`); and the GenAI attributes in `SEMCONV_ATTRS`
+   (`allowlist.py:91`, read-only view `:104`), with provider response ids
+   digested.
 3. **Seals** one record with `action_type="fyi"` and an effect status of
    `confirmed` or `failed` from the span status (`processor.py:236`). The
    span name reaches `action_id` and `effect.type` only as a digest unless
@@ -121,7 +122,7 @@ What neither A1 nor A2 gives:
   edited after sealing, not which tool call an LLM response led to.
 - **No "decided X" on the LLM span.** On a chat span the tool the model chose
   sits only in the response content (`gen_ai.output.messages`), which never
-  enters a record (`allowlist.py:106-116`). An LLM span sealed under A2 shows
+  enters a record (`go/otelcollector/capsuleexporter/table.go:159-167`). An LLM span sealed under A2 shows
   that a model call happened in that trace and, through
   `gen_ai.response.finish_reasons`, that it ended asking for tools, but not
   which tool. The tool that *ran* is a different matter: agentgateway puts
@@ -236,12 +237,13 @@ digest.
   export holds the trace but no earlier LLM call in it; an export can miss
   spans, so this never says that no decision preceded the effect), *no
   trace* (the record carries no trace context), *trace not in export* (it
-  does, but the export does not hold that trace: unsampled or not exported)
+  does, but the export does not hold that trace: unsampled or not exported),
   *can't place in time* (the export holds the trace, but no time at or
   before the call's start is known, so nothing is counted) or *malformed
   trace context* (the record's block is not one a producer could have
-  sealed, so it is not joined, [#582](https://github.com/action-state-group/capsule-emit/issues/582)). None of the last
-  four is shown as unmatched. An LLM call is a span the exporters classify
+  sealed, so it is not joined,
+  [#582](https://github.com/action-state-group/capsule-emit/issues/582)).
+  None of the last four is shown as unmatched. An LLM call is a span the exporters classify
   as model inference, embeddings included ([#580](https://github.com/action-state-group/capsule-emit/issues/580)), and each record is judged on its own block,
   whatever produced it ([#581](https://github.com/action-state-group/capsule-emit/issues/581)). This follows the
   recommendation of best effort and #520's acceptance (best effort, trace
@@ -273,7 +275,8 @@ units ask for "decided X, did X".
 
 - **No clear prompt, completion or tool-argument text** in any record or span
   attribute. For today's records this is the shipped default; for decision
-  records it is the standing recommendation, not a ruling (decision 5). The never-enters rows (`allowlist.py:106-116`) cover messages,
+  records it is the standing recommendation, not a ruling (decision 5). The never-enters rows
+  (`go/otelcollector/capsuleexporter/table.go:159-167`) cover messages,
   system instructions, tool arguments and results, memory and retrieval text,
   conversation and MCP session ids, and `enduser.*`/`user.*`. The allow-list
   is default-deny, so an attribute not listed never leaves the process

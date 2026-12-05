@@ -384,7 +384,7 @@ digest as sealed, and shows `no status in this record`.
 One trace can hold several model and tool calls, so a match groups calls in a
 trace; it does not pair one model call with one tool call. A malformed export
 is an error (exit 2), never shown as unmatched or no trace. A malformed block
-on a ledger record is not: the join checks each block as
+on a ledger record is not an error: the join checks each block as
 [the extension's Verification section](../extensions/otel-correlation.md#verification)
 describes (a JSON `null` block included), shows a record whose block fails as
 **malformed trace context**, never looks up its trace or uses it for a
