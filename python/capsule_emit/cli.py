@@ -722,6 +722,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         return _cmd_verify_bundle(args)
     from .ledger import read_ledger
     from .signing import verify_store_signed
+    from .status import MODE_GROUPS, mode_group, provenance_label
 
     path = args.store_path
     records = read_ledger(path)
@@ -731,15 +732,37 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     results = verify_store_signed(records, require_signature=args.require_signature)
     ok_count = sum(1 for r in results if r.ok)
     fail_count = len(results) - ok_count
-    for r in results:
+    # verify_store_signed returns one result per record, in order. Each record
+    # is grouped by its provenance mode and by the provenance it declares.
+    by_mode: dict[str, list[bool]] = {}
+    by_provenance: dict[str, list[bool]] = {}
+    for record, r in zip(records, results):
         status = "VALID" if r.ok else "INVALID"
+        mode = mode_group(record)
+        provenance = provenance_label(record)
+        by_mode.setdefault(mode, []).append(r.ok)
+        by_provenance.setdefault(provenance, []).append(r.ok)
         findings = [
             f"{f.detail}" if f.check is None else f"{f.check}: {f.detail}"
             for f in r.findings
             if f.severity == "error"
         ]
-        print(f"  {status}  {findings[0] if findings else ''}")
-    print(f"\n{ok_count}/{len(results)} VALID" + (f"  — {fail_count} INVALID" if fail_count else ""))
+        group = "unrecognized mode" if mode == "unrecognized" else mode
+        print(f"  {status}  [{group}; provenance {provenance}]  {findings[0] if findings else ''}".rstrip())
+
+    def _tally(oks: list[bool]) -> str:
+        bad = oks.count(False)
+        return f"{len(oks) - bad}/{len(oks)} VALID" + (f"  — {bad} INVALID" if bad else "")
+
+    print(f"\n{_tally([r.ok for r in results])}")
+    print("by provenance mode:")
+    for mode in MODE_GROUPS:
+        if mode in by_mode:
+            group = "unrecognized mode" if mode == "unrecognized" else mode
+            print(f"  {group}: {_tally(by_mode[mode])}")
+    print("by declared provenance:")
+    for provenance in sorted(by_provenance, key=lambda k: (k == "not declared", k)):
+        print(f"  {provenance}: {_tally(by_provenance[provenance])}")
     unclaimed_count = sum(
         1
         for r in results

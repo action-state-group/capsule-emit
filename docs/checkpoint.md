@@ -317,15 +317,33 @@ in `--json`.
 many checkpoints exist and each one's ladder rung (`self-attested` /
 `witnessed` — the checkpoint's EFFECTIVE grade, original registration plus
 any later backfill; see "Witness outage" below), and two honest lag
-numbers — **records awaiting the next checkpoint** (sealed capsules, and a
-checkpoint's own not-yet-covered stamp entry, past the latest checkpoint's
-covered leaf count) and **checkpoints awaiting a witness stamp** (checkpoints
+numbers — **records awaiting the next checkpoint** (sealed capsules past the
+latest checkpoint's covered leaf count; stamp entries and padding leaves take
+leaf positions but are not counted) and **checkpoints awaiting a witness stamp** (checkpoints
 no configured witness has confirmed yet, originally or via backfill). A
 third field, **`witness_backlog`**, breaks the second number down per
 currently-configured witness (`--witness-url`, repeatable; defaults to
 `CAPSULE_WITNESS_URL`) — how many checkpoints *that specific witness* has
 not yet confirmed, so a multi-witness deployment can see that one witness
 being down never hid the others having already advanced.
+
+`capsule_count` counts capsules only: a padding leaf (`record_type:
+"padding"`) is in no count. Two fields split it, and each sums to it:
+
+- **`capsule_count_by_mode`** — `{"contemporaneous": n, "backfilled": n,
+  "unrecognized": n}`, by the record's `provenance_mode.mode`. A record with
+  no `provenance_mode` is contemporaneous, as the AAC registry defines; a
+  backfilled record was sealed later from imported telemetry (for example by
+  `seal_otlp_file`). Any other mode value or shape counts as unrecognized.
+- **`capsule_count_by_provenance`** — a list of `{"provenance", "declared",
+  "count"}`, one per top-level `provenance` value the records declare (for
+  example `"collector"`), the value exactly as declared. Records that declare
+  none are one entry with `"declared": false`, listed last.
+
+The text view prints both splits under "receipts sealed", a declared value in
+quotes and an absent one as `not declared`. `capsule-emit verify --store`
+labels each record's line with the same two groups and splits its total by
+each.
 
 This is the CLI's read-verb family (`log`, `status`, `show`, `bundle`,
 `disclose`, `verify`): **reads never write.** Unless `--offline` is given,
