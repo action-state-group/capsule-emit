@@ -44,7 +44,7 @@ from agent_action_capsule.contracts import ProvenanceMode, ReferenceEntry
 from ..connector import Classification
 from ..ledger import read_ledger
 from ..ledger_layout import check_new_flat_record, resolve_ledger
-from .allowlist import DEFAULT_SEMCONV_SOURCE, SPAN_ID_RE, TRACE_ID_RE
+from .allowlist import SPAN_ID_RE, TRACE_ID_RE
 from .processor import SpanFacts, process_span_facts
 from .signal import classify_span_signal_1
 
@@ -87,7 +87,6 @@ def seal_otlp_file(
     developer: str,
     ledger: str | os.PathLike | None = None,
     clear_trace_context: bool = False,
-    semconv_source: str = DEFAULT_SEMCONV_SOURCE,
     admit_conditional: frozenset[str] = frozenset(),
 ) -> BackfillReport:
     """Seal a ``backfilled`` capsule for each ``EFFECT`` span in *path*.
@@ -142,7 +141,6 @@ def seal_otlp_file(
             developer=developer,
             ledger=resolution.path,
             clear_trace_context=clear_trace_context,
-            semconv_source=semconv_source,
             admit_conditional=admit_conditional,
             provenance_mode=mode,
             extra_compute={SPAN_TIME_KEY: span_time},

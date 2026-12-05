@@ -186,9 +186,10 @@ block from the active span in one argument
 ([#518](https://github.com/action-state-group/capsule-emit/issues/518)), and
 `stamp_capsule_reference` sets the span reference in the names the AAC
 [telemetry-binding profile](https://github.com/action-state-group/agent-action-capsule/blob/main/docs/telemetry-binding-profile.md)
-uses (`receipt.digest`, `action.verb`, `decision`), replacing
-`stamp_reverse_join`'s `aac.capsule_id`
-([#517](https://github.com/action-state-group/capsule-emit/issues/517)). Both
+uses (`receipt.digest`, `action.verb`, `decision`)
+([#517](https://github.com/action-state-group/capsule-emit/issues/517)); `main`
+no longer writes the earlier placeholder span attribute
+([#579](https://github.com/action-state-group/capsule-emit/issues/579)). Both
 are in no release yet, so the quickstart, which installs the release, builds
 the block by hand.
 
