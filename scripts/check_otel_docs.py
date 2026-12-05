@@ -72,7 +72,7 @@ DEFAULT_PAGE = Path(__file__).resolve().parent.parent / "docs" / "otel" / "READM
 GUIDE_PAGE = DEFAULT_PAGE.parent / "agent-guide.md"
 GUIDE_REPO = "evidencebook-skills"
 GUIDE_PATH = "skills/otel-capsules/SKILL.md"
-GUIDE_SHA = "5eb33dea9dbc93c257d7cdc554585f17bdc6e40c"
+GUIDE_SHA = "fdb1507e7b5bf5088bef6872c9c09d6c8e4709d8"
 #: A link target with a scheme (https:, mailto:) is absolute.
 URL_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 
