@@ -374,9 +374,12 @@ its `action_id` without the trailing `/<uuid>`, which is the span name or its
 digest as sealed, and shows `no outcome recorded`.
 
 One trace can hold several model and tool calls, so a match groups calls in a
-trace; it does not pair one model call with one tool call. A malformed export,
-or a malformed `org.agentactioncapsule.otel` block on any ledger record, is an
-error (exit 2), never shown as unmatched or no trace.
+trace; it does not pair one model call with one tool call. A malformed export
+is an error (exit 2), never shown as unmatched or no trace, and so is an
+`org.agentactioncapsule.otel` block on any ledger record that is not an object
+with a string `trace_id`. The join checks no more of the block than that: a
+`trace_id` of the wrong form matches no exported trace and reads **trace not
+in export**.
 
 ## Pairing design note
 
