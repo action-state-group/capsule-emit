@@ -66,6 +66,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import bisect
 import hashlib
 import json
 import re
@@ -164,6 +165,10 @@ class _Export:
     traces: dict[str, dict[str, _Span]] = field(default_factory=dict)
     #: SHA-256(trace id) -> clear trace id
     by_digest: dict[str, str] = field(default_factory=dict)
+    #: clear trace id -> SHA-256(span id) -> clear span id
+    span_digests: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: clear trace id -> sorted model-call start times, built on first use
+    _model_starts: dict[str, list[int]] = field(default_factory=dict)
 
     def add(self, trace_id: str, span: _Span, where: str = "") -> None:
         spans = self.traces.setdefault(trace_id, {})
@@ -176,6 +181,16 @@ class _Export:
                 "start time or model-call classification"
             )
         self.by_digest.setdefault(_sha256(trace_id), trace_id)
+        self.span_digests.setdefault(trace_id, {})[_sha256(span.span_id)] = span.span_id
+        self._model_starts.pop(trace_id, None)
+
+    def earlier_model_calls(self, trace_id: str, boundary: int) -> int:
+        """Model calls in the trace that started strictly before *boundary*."""
+        starts = self._model_starts.get(trace_id)
+        if starts is None:
+            starts = sorted(s.start_ns for s in self.traces[trace_id].values() if s.model)
+            self._model_starts[trace_id] = starts
+        return bisect.bisect_left(starts, boundary)
 
     def find(self, block_trace_id: str) -> str | None:
         if _HEX64.match(block_trace_id):
@@ -229,11 +244,11 @@ _MODEL_TEST_KEYS = ("gen_ai.operation.name", "gen_ai.tool.name")
 def _is_model_call(attributes: Any, where: str) -> bool:
     """Whether a span passes the exporters' model-inference test.
 
-    Only the attributes that test reads are decoded.  ``gen_ai.operation.name``
-    must be a ``stringValue``; a ``gen_ai.tool.name`` holding another AnyValue
-    type is passed as a non-string, which the test treats as naming no tool,
-    as the exporters do.  Either key appearing twice, or a value that is not
-    an AnyValue object, is an error.
+    Only the attributes that test reads are decoded.  A ``stringValue`` is
+    passed as the string; another AnyValue type is passed as a non-string,
+    which the test treats as naming no operation or no tool, as the exporters
+    do.  Either key appearing twice, a value that is not an AnyValue object,
+    or a ``stringValue`` that is not a string, is an error.
     """
     if attributes is None:
         return False
@@ -249,12 +264,16 @@ def _is_model_call(attributes: Any, where: str) -> bool:
         if key in found:
             raise InputError(f"{where}: {key} appears more than once")
         value = attr.get("value")
-        text = value.get("stringValue") if isinstance(value, dict) else None
-        if key == "gen_ai.operation.name" and not isinstance(text, str):
-            raise InputError(f"{where}: gen_ai.operation.name is not a stringValue")
         if not isinstance(value, dict):
-            raise InputError(f"{where}: {key} value is not an OTLP AnyValue object")
-        found[key] = text if isinstance(text, str) else value
+            raise InputError(f"{where}: {key} is not an OTLP AnyValue object (such as a stringValue)")
+        if "stringValue" in value:
+            if not isinstance(value["stringValue"], str):
+                raise InputError(f"{where}: {key} has a stringValue that is not a string")
+            found[key] = value["stringValue"]
+        else:
+            # Another AnyValue type (intValue, boolValue, ...): not a string,
+            # so it names no operation and no tool, as in the exporters.
+            found[key] = value
     return is_model_inference_span(found)
 
 
@@ -332,7 +351,8 @@ def load_export(paths: Iterable[str | Path], export: _Export | None = None) -> _
 
 @dataclass
 class JoinRow:
-    """One tools/call (or one unchained outcome) and its join state."""
+    """One joined effect record (an agentgateway tools/call with its outcome
+    folded in, or one record of its own) and its join state."""
 
     capsule_id: str
     tool: str
@@ -343,6 +363,9 @@ class JoinRow:
     basis: str | None = None
     earlier_model_calls: int | None = None
     trace_source: str | None = None
+    #: Whether the record has an ``effect`` member; the Go Collector
+    #: exporter's records have none, so their outcome is not recorded.
+    effect_member: bool = True
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -355,6 +378,7 @@ class JoinRow:
             "basis": self.basis,
             "earlier_model_calls": self.earlier_model_calls,
             "trace_source": self.trace_source,
+            "effect_member": self.effect_member,
         }
 
 
@@ -395,15 +419,14 @@ def _source(record: dict[str, Any]) -> str | None:
     return tc.get("source") if isinstance(tc, dict) else None
 
 
-def _span_in_trace(spans: dict[str, _Span], block_span_id: Any) -> _Span | None:
+def _span_in_trace(export: _Export, trace: str, block_span_id: Any) -> _Span | None:
     if not isinstance(block_span_id, str):
         return None
+    spans = export.traces[trace]
     if _HEX16.match(block_span_id):
         return spans.get(block_span_id)
-    for span_id, span in spans.items():
-        if _sha256(span_id) == block_span_id:
-            return span
-    return None
+    span_id = export.span_digests[trace].get(block_span_id)
+    return spans[span_id] if span_id is not None else None
 
 
 def _state(
@@ -427,28 +450,31 @@ def _state(
     trace = export.find(block["trace_id"])
     if trace is None:
         return NOT_IN_EXPORT, CAUSE_NOT_IN_EXPORT, None, None
-    spans = export.traces[trace]
-    named = _span_in_trace(spans, block.get("span_id")) if span_is_request else None
+    named = _span_in_trace(export, trace, block.get("span_id")) if span_is_request else None
     if named is not None:
         boundary, basis = named.start_ns, "span"
     elif time_is_request:
         boundary, basis = _record_nanos(record), "record_time"
     else:
         return CANNOT_PLACE, CAUSE_NO_BOUNDARY, None, None
-    earlier = sum(1 for s in spans.values() if s.model and s.start_ns < boundary)
+    earlier = export.earlier_model_calls(trace, boundary)
     state = "unmatched" if earlier == 0 else "matched" if earlier == 1 else "unresolved"
     return state, None, basis, earlier
 
 
 def _traces_conflict(planned: dict[str, Any], outcome: dict[str, Any]) -> bool:
-    """Both records name a trace and the traces differ.
+    """The outcome names a trace the planned record does not.
 
     Order pairing can chain a late response to the next call's plan
     (capsule-emit#542); a response that names another trace is then shown as
-    its own row rather than folded into a call it does not belong to.
+    its own row rather than folded into a call it does not belong to.  An
+    outcome with a block chained to a planned record without one is its own
+    row too, so its trace context is judged rather than hidden.
     """
     a, b = _block(planned), _block(outcome)
-    return a is not None and b is not None and _digest_form(a["trace_id"]) != _digest_form(b["trace_id"])
+    if b is None:
+        return False
+    return a is None or _digest_form(a["trace_id"]) != _digest_form(b["trace_id"])
 
 
 def _digest_form(trace_id: str) -> str:
@@ -531,15 +557,16 @@ def join(records: Iterable[dict[str, Any]], export: _Export) -> list[JoinRow]:
         else:
             # Any other producer: only those whose block names the effect's
             # own span give a boundary; for the rest the side is unknown.
-            span_is_request = runtime in SELF_SPAN_RUNTIMES
+            span_is_request = isinstance(runtime, str) and runtime in SELF_SPAN_RUNTIMES
         state, cause, basis, earlier = _state(export, r, span_is_request, False)
         rows.append(JoinRow(
             capsule_id=str(cid),
             tool=_label(r),
             outcome=effect.get("status") if effect is not None else None,
-            outcome_capsule_id=str(cid),
+            outcome_capsule_id=str(cid) if effect is not None else None,
             state=state, cause=cause, basis=basis, earlier_model_calls=earlier,
             trace_source=_source(r) if is_ag else None,
+            effect_member=effect is not None,
         ))
     return rows
 
@@ -581,9 +608,7 @@ def _detail(row: JoinRow) -> str:
 def _outcome_text(row: JoinRow) -> str:
     if row.outcome is not None:
         return row.outcome
-    # A row that is its own outcome but has no status: a record with no
-    # effect member (the Go Collector exporter's).
-    if row.outcome_capsule_id == row.capsule_id:
+    if not row.effect_member:
         return "no outcome recorded"
     return "no outcome record"
 
@@ -599,11 +624,14 @@ def summary(rows: list[JoinRow]) -> dict[str, int]:
     return counts
 
 
+_STATE_WIDTH = max(len(state) for state in STATES)
+
+
 def render_text(rows: list[JoinRow]) -> str:
     lines = [NOTE, ""]
     for row in rows:
         lines.append(
-            f"{row.state:<10}  {_printable(row.tool)}  [{_printable(_outcome_text(row))}]  "
+            f"{row.state:<{_STATE_WIDTH}}  {_printable(row.tool)}  [{_printable(_outcome_text(row))}]  "
             f"{_printable(row.capsule_id[:16])}  {_detail(row)}"
         )
     c = summary(rows)

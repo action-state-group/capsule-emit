@@ -175,11 +175,26 @@ def test_duplicate_tool_name_is_an_input_error_in_either_order(tmp_path, first, 
         load_export([write(tmp_path, "t.json", doc(bad))])
 
 
-def test_malformed_tool_name_value_is_an_input_error(tmp_path):
+@pytest.mark.parametrize("value,match", [
+    ("search", "gen_ai.tool.name is not an OTLP AnyValue object"),
+    ({"stringValue": 7}, "gen_ai.tool.name has a stringValue that is not a string"),
+])
+def test_malformed_tool_name_value_is_an_input_error(tmp_path, value, match):
     bad = span(T1, M1, 1, "chat")
-    bad["attributes"].append({"key": "gen_ai.tool.name", "value": "search"})
-    with pytest.raises(InputError, match="gen_ai.tool.name value is not an OTLP AnyValue"):
+    bad["attributes"].append({"key": "gen_ai.tool.name", "value": value})
+    with pytest.raises(InputError, match=match):
         load_export([write(tmp_path, "t.json", doc(bad))])
+
+
+def test_non_string_operation_is_not_a_model_call(svc, tmp_path):
+    """A valid non-string AnyValue names no operation, as in the exporters."""
+    s, ledger = svc
+    call(s, tool="t", req=tp(T1, GW_REQ))
+    odd = span(T1, M1, 1)
+    odd["attributes"] = [{"key": "gen_ai.operation.name", "value": {"intValue": "1"}}]
+    export = load_export([write(tmp_path, "t.json", doc(odd, span(T1, GW_REQ, 5)))])
+    (row,) = join(read_ledger(ledger), export)
+    assert (row.state, row.earlier_model_calls) == ("unmatched", 0)
 
 
 def test_boundary_is_the_planned_phase_not_the_response(svc, tmp_path):
@@ -203,10 +218,14 @@ def test_planned_without_context_does_not_borrow_its_outcomes_block(svc, tmp_pat
         span(T1, M1, now - 3600 * SEC, "chat"),
         span(T1, GW_RESP, now + 7200 * SEC),
     ))])
-    (row,) = join(read_ledger(ledger), export)
-    assert (row.state, row.cause, row.basis, row.earlier_model_calls, row.trace_source) == (
+    planned, outcome = join(read_ledger(ledger), export)
+    assert (planned.state, planned.cause, planned.basis, planned.earlier_model_calls, planned.trace_source) == (
         "no trace", CAUSE_NO_CONTEXT, None, None, None)
-    assert row.outcome == "confirmed"
+    # The outcome's own trace context is judged on its own row, not hidden:
+    # it names the response-side span, so it can't be placed in time.
+    assert planned.outcome is None
+    assert (outcome.state, outcome.cause, outcome.outcome, outcome.trace_source) == (
+        "can't place in time", CAUSE_NO_BOUNDARY, "confirmed", "grpc_metadata")
 
 
 def test_record_time_basis_when_named_span_not_exported(svc, tmp_path):
@@ -546,7 +565,8 @@ def test_go_collector_record_is_joined(tmp_path):
     (row,) = join([GO_COLLECTOR_RECORD], effect_span_export(tmp_path, "a.json", True))
     assert (row.state, row.earlier_model_calls, row.basis) == ("matched", 1, "span")
     assert row.tool == _sha256_hex("POST /orders")  # action_id without its "/<uuid>"
-    assert (row.outcome, row.outcome_capsule_id) == (None, row.capsule_id)
+    # No effect member: no outcome, and no outcome record to point at.
+    assert (row.outcome, row.outcome_capsule_id, row.effect_member) == (None, None, False)
     # The record's own time is after the span ended: never a boundary.
     (row,) = join([GO_COLLECTOR_RECORD], effect_span_export(tmp_path, "b.json", False))
     assert (row.state, row.cause, row.earlier_model_calls) == ("can't place in time", CAUSE_NO_BOUNDARY, None)
@@ -586,6 +606,10 @@ def test_unknown_producer_is_joined_but_not_counted(tmp_path):
         }},
     }
     (row,) = join([record], effect_span_export(tmp_path, "a.json", True))
+    assert (row.state, row.cause) == ("can't place in time", CAUSE_NO_BOUNDARY)
+    # A runtime that is not a string is an unknown producer too, not a crash.
+    record["model_attestation"]["compute_attestation"]["runtime"] = []
+    (row,) = join([record], effect_span_export(tmp_path, "b.json", True))
     assert (row.state, row.cause) == ("can't place in time", CAUSE_NO_BOUNDARY)
 
 

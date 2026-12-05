@@ -351,7 +351,8 @@ joined too, one row each. Each row is in one of these states:
   or before the call's start is known, so earlier model calls are not counted.
 
 Each row is judged on its own record's trace context: a planned record without
-any is **no trace**, even when its outcome carries some.
+any is **no trace**, and an outcome chained to it that carries trace context is
+a row of its own.
 
 A model call is a span the exporters classify as model inference: its
 `gen_ai.operation.name` is `chat`, `text_completion`, `generate_content` or
@@ -373,8 +374,9 @@ its `action_id` without the trailing `/<uuid>`, which is the span name or its
 digest as sealed, and shows `no outcome recorded`.
 
 One trace can hold several model and tool calls, so a match groups calls in a
-trace; it does not pair one model call with one tool call. A malformed export
-is an error (exit 2), never shown as unmatched or no trace.
+trace; it does not pair one model call with one tool call. A malformed export,
+or a malformed `org.agentactioncapsule.otel` block on any ledger record, is an
+error (exit 2), never shown as unmatched or no trace.
 
 ## Pairing design note
 
