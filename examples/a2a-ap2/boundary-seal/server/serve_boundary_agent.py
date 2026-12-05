@@ -38,6 +38,11 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from google.protobuf.json_format import MessageToDict, ParseDict
 
+# The live card and each capsule's runtime name the revision the installed
+# capsule-emit seals to; the committed boundary-seal vectors one directory up
+# stay the -02 record they were.
+from capsule_emit.spec_version import SPEC_VERSION
+
 ANCHOR_BASE = os.environ.get("AAC_ANCHOR_URL", "https://anchor.agentactioncapsule.org").rstrip("/")
 EXT_URI = "https://agentactioncapsule.org/a2a-extension/v1"
 RPC_URL = "/a2a"
@@ -51,7 +56,7 @@ def build_agent_card(public_url: str) -> pb.AgentCard:
         "name": "AAC Boundary Seal Agent",
         "description": (
             "Reference agent for the A2A ↔ AAC boundary seal "
-            "(draft-mih-scitt-agent-action-capsule-02). Every A2A task "
+            f"({SPEC_VERSION}). Every A2A task "
             "input/output is sealed as a SCITT Signed Statement and anchored "
             "on the capsule transparency log."
         ),
@@ -73,7 +78,7 @@ def build_agent_card(public_url: str) -> pb.AgentCard:
                     "description": (
                         "Each response artifact carries capsule_id + anchor "
                         "inclusion coordinates for independent SCITT verification. "
-                        "capsule_id = SHA-256(JCS(capsule body)) per -02 §4.2."
+                        "capsule_id = SHA-256(JCS(capsule body))."
                     ),
                 }
             ],
@@ -195,7 +200,7 @@ class BoundarySealExecutor(AgentExecutor):
             action="a2a.boundary_seal",
             operator="action-state-group",
             developer="a2a-sdk==1.1.1@86c6b0d",
-            runtime="draft-mih-scitt-agent-action-capsule-02",
+            runtime=SPEC_VERSION,
             agent_output=agent_output,
             model={"provider": "synthetic", "model_id": "boundary-seal-reference"},
             verdict="executed",

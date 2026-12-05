@@ -28,14 +28,14 @@ capsule = seal(
 print(capsule.capsule_id, capsule.signature)   # sealed and signed; witnessed once you name a witness (CAPSULE_WITNESS_URL); anchor is a legacy opt-in
 ```
 
-Each `seal()` appends the capsule to the local ledger directory `./capsule-ledger/`. Look at it, then check it with the independent verifier:
+Run it in a new directory: each `seal()` appends the capsule to the ledger directory `./capsule-ledger/` there (unless `CAPSULE_LEDGER` names another; an existing `./ledger.jsonl` is [handled below](#verify)). Look at it, then check it with the independent verifier, which recomputes each record from its bytes: that shows the record was not altered after it was sealed, not that the action itself happened.
 
 ```bash
 capsule-emit ledger view ./capsule-ledger
 agent-action-capsule verify --store ./capsule-ledger
 ```
 
-Nothing leaves your machine until you name a witness. Python 3.9 or later; the verifier, `agent-action-capsule`, is installed with it.
+By default nothing leaves your machine until you name a witness (the legacy per-capsule anchor stays off unless you turn it on). Python 3.9 or later; the verifier, `agent-action-capsule`, is installed with it.
 Other languages: [Go](https://github.com/action-state-group/capsule-emit/blob/main/go/) · [TypeScript](https://github.com/action-state-group/capsule-emit/blob/main/ts/) · [Rust](https://github.com/action-state-group/capsule-emit/blob/main/rust/capsule-emit/), each with its own README.
 
 > **New here? → [docs/start-here.md](https://github.com/action-state-group/capsule-emit/blob/main/docs/start-here.md)** — the one-page front door.
@@ -56,7 +56,7 @@ Agents now move money, change records, and act across organizational boundaries.
 
 Your **logs** are your own word. They're mutable, they live in your database, and they mean nothing to an auditor, a counterparty, or a regulator who has no reason to trust your systems. There's no way for an outside party to confirm a log wasn't edited after the fact.
 
-A **capsule** is different: its content is committed to a hash the moment the action happens, and, once you name a witness, a checkpoint over your ledger is registered with a public append-only log.\* Anyone can verify it offline, from the bytes alone — *without trusting you*.
+A **capsule** is different: its content is committed to a hash the moment the action happens, and, once you name a witness, checkpoints over your ledger (every ~100 records, or when you call `push()`) are registered with that witness's public append-only log.\* Anyone can verify it offline, from the bytes alone — *without trusting you*.
 
 > **\* "Public log" ≠ public data.** Only a one-way fingerprint (a SHA-256 digest) and a timestamp are logged — your prompts, payloads, vendors, and amounts never leave your machine. [What's on the log, and what isn't →](https://github.com/action-state-group/capsule-emit/blob/main/docs/the-public-log-explained.md)
 
@@ -295,7 +295,7 @@ The specification's site is [agentactioncapsule.org](https://agentactioncapsule.
 
 Alpha — API stable, not yet 1.0. The underlying specification is an **individual IETF Internet-Draft**, not an RFC; no RFC number is claimed.
 
-**Conformance & spec tracking.** Every capsule stamps its `spec_version` + `format_version`, and `capsule-emit` produces capsules conforming to the current draft (`draft-mih-scitt-agent-action-capsule`) — checked by the *independent* [`agent-action-capsule`](https://github.com/action-state-group/agent-action-capsule) verifier and its frozen conformance vectors, not by self-assertion. Only format `4` is produced and verified:
+**Conformance & spec tracking.** Every capsule stamps its `spec_version` + `format_version`, and `capsule-emit` produces capsules to `draft-mih-scitt-agent-action-capsule-05`, the revision each capsule's `spec_version` names — checked by the *independent* [`agent-action-capsule`](https://github.com/action-state-group/agent-action-capsule) verifier and its frozen conformance vectors, not by self-assertion. Only format `4` is produced and verified:
 
 - **`seal()` / `received()`** (and the `who()`/`can()`/`did()`/`audit()` slot verbs nested in `seal()`) — the developer surface above — produce **format `4`**, canonicalized per RFC 8785 JCS (`canonicalization_id="jcs"`).
 - **`holds/` (reserve/release/expire/reconcile lifecycle capsules)** — also produce **format `4`** (`canonicalization_id="jcs"`). The older `jcs-n` profile (format `2`) is withdrawn: capsule-emit neither produces nor verifies it.
