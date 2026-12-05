@@ -649,6 +649,12 @@
           "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
           "span_id": "c0de000000000020",
           "classification": "OBSERVATION"
+        },
+        {
+          "name": "chat over a non-ASCII http method",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000021",
+          "classification": "OBSERVATION"
         }
       ]
     },
@@ -1334,6 +1340,12 @@
           "name": "messaging read in ASCII whitespace over an rpc write",
           "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
           "span_id": "c0de000000000020",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "chat over a non-ASCII http method",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000021",
           "classification": "OBSERVATION"
         }
       ]

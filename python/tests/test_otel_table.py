@@ -109,7 +109,10 @@ def test_non_ascii_letters_leave_the_value_unrecognized():
 def test_non_ascii_http_method_is_an_effect():
     assert "OPTION\u017f".upper() == "OPTIONS"
     assert classify({HTTP: "OPTION\u017f", DB: "SELECT"}) is EFFECT
+    assert classify({HTTP: "OPTION\u017f"}) is EFFECT
     assert classify({HTTP: "G\u0415T"}) is EFFECT  # Cyrillic E
+    # A GenAI inference span still decides first.
+    assert classify({OP: "chat", HTTP: "OPTION\u017f"}) is OBSERVATION
     # Empty falls through to the lower rules; blank is an unknown method.
     assert classify({HTTP: "", DB: "SELECT"}) is OBSERVATION
     assert classify({HTTP: " ", DB: "SELECT"}) is EFFECT

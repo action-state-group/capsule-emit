@@ -58,8 +58,9 @@ Go exactly: `db.operation.name` and `messaging.operation.type` are trimmed of AS
 only and folded in ASCII case only, so a value with any non-ASCII character (`ſelect`,
 `receİve`, a value padded with U+00A0) or padded with a control separator (U+001C to U+001F)
 is not recognized: that rule decides nothing, and the span seals by the fail-safe default
-unless a later rule decides it. An `http.request.method` with a non-ASCII character is an
-effect. The exporter composes at the OpenTelemetry Python SDK
+unless a later rule decides it. When the HTTP method decides the span (no GenAI inference
+operation came first), an `http.request.method` with a non-ASCII character is an effect.
+The exporter composes at the OpenTelemetry Python SDK
 level, the same way every other adapter here plugs into its host framework's own seam.
 The Go component is documented in [otel-collector.md](otel-collector.md).
 

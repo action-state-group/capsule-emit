@@ -86,6 +86,9 @@ func TestASCIIOnlyTrimAndCase(t *testing.T) {
 func TestNonASCIIHTTPMethodIsAnEffect(t *testing.T) {
 	assert.Equal(t, "OPTIONS", strings.ToUpper("OPTION\u017f"))
 	assert.Equal(t, Effect, Classify(map[string]any{httpMethodAttribute: "OPTION\u017f", dbOperationAttribute: "SELECT"}))
+	assert.Equal(t, Effect, Classify(map[string]any{httpMethodAttribute: "OPTION\u017f"}))
+	// A GenAI inference span still decides first.
+	assert.Equal(t, Observation, Classify(map[string]any{operationNameAttribute: "chat", httpMethodAttribute: "OPTION\u017f"}))
 	assert.Equal(t, Observation, Classify(map[string]any{httpMethodAttribute: "", dbOperationAttribute: "SELECT"}))
 	assert.Equal(t, Effect, Classify(map[string]any{httpMethodAttribute: " ", dbOperationAttribute: "SELECT"}))
 }

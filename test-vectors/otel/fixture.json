@@ -1323,6 +1323,27 @@
          }
         }
        ]
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "c0de000000000021",
+       "name": "chat over a non-ASCII http method",
+       "startTimeUnixNano": "1764800000000000000",
+       "endTimeUnixNano": "1764800001000000000",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "http.request.method",
+         "value": {
+          "stringValue": "OPTION\u017f"
+         }
+        }
+       ]
       }
      ]
     }
