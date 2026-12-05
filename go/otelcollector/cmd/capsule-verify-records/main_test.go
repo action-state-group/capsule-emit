@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -163,4 +164,69 @@ func TestProvenanceLabel(t *testing.T) {
 	} {
 		assert.Equal(t, want, provenanceLabel([]byte(line)), line)
 	}
+}
+
+// TestRunWarnsOnMalformedBlocks runs the shared malformed-block vectors
+// (test-vectors/otel/malformed, capsule-emit#582): every record still
+// verifies and the exit status stays 0, each malformed block gets one warning
+// line naming its line and capsule id with the problem codes, and no
+// malformed value is printed.
+func TestRunWarnsOnMalformedBlocks(t *testing.T) {
+	dir := filepath.Join("..", "..", "..", "..", "test-vectors", "otel", "malformed")
+	public, err := loadPublicKey(filepath.Join(dir, "public-key.pem"))
+	require.NoError(t, err)
+	var expected struct {
+		Records []struct {
+			Line      int      `json:"line"`
+			CapsuleID string   `json:"capsule_id"`
+			Problems  []string `json:"problems"`
+		} `json:"records"`
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "expected.json"))
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(data, &expected))
+
+	var out bytes.Buffer
+	require.Equal(t, 0, run(filepath.Join(dir, "records.ndjson"), public, &out))
+	var want []string
+	for _, record := range expected.Records {
+		want = append(want, "ok   "+record.CapsuleID+` [provenance "collector"]`)
+		if len(record.Problems) > 0 {
+			want = append(want, fmt.Sprintf("warn line %d %s: trace context (org.agentactioncapsule.otel block) is malformed (%s); "+
+				"it is not used, and the verdict above is unchanged", record.Line, record.CapsuleID, strings.Join(record.Problems, ", ")))
+		}
+	}
+	want = append(want, "8 records, 0 failed", "by declared provenance:", `  "collector": 8 records, 0 failed`)
+	assert.Equal(t, strings.Join(want, "\n")+"\n", out.String())
+	for _, value := range []string{"congo=", "4BF92F", "0ba902bz", "be brief"} {
+		assert.NotContains(t, out.String(), value)
+	}
+}
+
+// A record that fails verification and has a malformed block keeps its FAIL
+// line and exit status; the warning names only its line, since its capsule id
+// is not verified.
+func TestRunWarnsOnMalformedBlockOfAFailedRecord(t *testing.T) {
+	dir := filepath.Join("..", "..", "..", "..", "test-vectors", "otel", "malformed")
+	public, err := loadPublicKey(filepath.Join(dir, "public-key.pem"))
+	require.NoError(t, err)
+	data, err := os.ReadFile(filepath.Join(dir, "records.ndjson"))
+	require.NoError(t, err)
+	var record map[string]any
+	require.NoError(t, json.Unmarshal([]byte(strings.Split(string(data), "\n")[4]), &record))
+	require.Contains(t, record["model_attestation"].(map[string]any)["compute_attestation"].(map[string]any)["org.agentactioncapsule.otel"], "tracestate")
+	record["capsule_id"] = "bad\nid"
+	line, err := json.Marshal(record)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "records.jsonl")
+	require.NoError(t, os.WriteFile(path, append(line, '\n'), 0o600))
+
+	var out bytes.Buffer
+	require.Equal(t, 1, run(path, public, &out))
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	require.GreaterOrEqual(t, len(lines), 2)
+	assert.True(t, strings.HasPrefix(lines[0], "FAIL line 1 "), lines[0])
+	assert.Equal(t, "warn line 1: trace context (org.agentactioncapsule.otel block) is malformed (tracestate_in_clear); "+
+		"it is not used, and the verdict above is unchanged", lines[1])
+	assert.Equal(t, "1 record, 1 failed", lines[2])
 }

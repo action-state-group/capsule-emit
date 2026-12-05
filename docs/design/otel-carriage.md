@@ -41,7 +41,7 @@ the other, and neither repeats the other's content.
 
 | Direction | What is carried | Where it ships today |
 |---|---|---|
-| capsule → trace | `trace_id`, `span_id`, `parent_span_id` as SHA-256 digests by default | `org.agentactioncapsule.otel` block, `python/capsule_emit/otel/block.py:147-226` |
+| capsule → trace | `trace_id`, `span_id`, `parent_span_id` as SHA-256 digests by default | `org.agentactioncapsule.otel` block, `python/capsule_emit/otel/block.py:195-303` |
 | span → capsule | the capsule id as span attribute `receipt.digest`, with `action.verb` and, when the caller has one, `decision` | `stamp_capsule_reference`, `python/capsule_emit/otel/processor.py` |
 | log record → capsule | nothing ships | an application may put the capsule id on a log record that already carries the trace context |
 
@@ -69,13 +69,13 @@ For each ended span it:
    with only `gen_ai.*` attributes: checked on `main` at `f537bab`,
    `classify_span_signal_1("chat gpt-4o", {"gen_ai.operation.name": "chat"})`
    returns `EFFECT`.
-2. **Builds the block**, default-deny (`block.py:147-226`): trace, span and
+2. **Builds the block**, default-deny (`block.py:195-303`): trace, span and
    parent ids as `SHA-256(id)` unless the deployment sets
-   `clear_trace_context=True` (`block.py:197-202`); `tracestate` only as a
-   digest, with no opt-out (`block.py:207-211`); the span name only with that
-   opt-in (`block.py:213-214`); six resource attributes
-   (`allowlist.py:81-88`); and the GenAI attributes in `SEMCONV_ATTRS`
-   (`allowlist.py:95-138`), with provider response ids digested.
+   `clear_trace_context=True` (`block.py:271-276`); `tracestate` only as a
+   digest, with no opt-out (`block.py:286-290`); the span name only with that
+   opt-in (`block.py:292-293`); six resource attributes
+   (`allowlist.py:90`, read-only view `:97`); and the GenAI attributes in `SEMCONV_ATTRS`
+   (`allowlist.py:91`, read-only view `:104`), with provider response ids digested.
 3. **Seals** one record with `action_type="fyi"` and an effect status of
    `confirmed` or `failed` from the span status (`processor.py:205-217`). The
    span name reaches `action_id` and `effect.type` only as a digest unless
@@ -121,13 +121,13 @@ What neither A1 nor A2 gives:
   edited after sealing, not which tool call an LLM response led to.
 - **No "decided X" on the LLM span.** On a chat span the tool the model chose
   sits only in the response content (`gen_ai.output.messages`), which never
-  enters a record (`allowlist.py:146-162`). An LLM span sealed under A2 shows
+  enters a record (`allowlist.py:106-116`). An LLM span sealed under A2 shows
   that a model call happened in that trace and, through
   `gen_ai.response.finish_reasons`, that it ended asking for tools, but not
   which tool. The tool that *ran* is a different matter: agentgateway puts
   `gen_ai.tool.name` on its own MCP upstream span
   (`crates/agentgateway/src/mcp/upstream/mod.rs:163-165`), that attribute is
-  clear-safe (`allowlist.py:104`), and such a span classifies `EFFECT`, so A2
+  clear-safe (`go/otelcollector/capsuleexporter/table.go:106`), and such a span classifies `EFFECT`, so A2
   over an export holding gateway spans already seals which tool ran in the
   trace. The record's `action_id` and `effect.type` stay digests of the span
   name by default (`processor.py:180`).
@@ -196,7 +196,7 @@ export can find, for each effect, the LLM calls in the same trace.
      `traceparent` on unsampled requests.
 3. **The adapter seals it as the existing block.** It parses `traceparent`
    and adds an `org.agentactioncapsule.otel` block through `build_otel_block`
-   (`block.py:147-226`), so the trace id stays a digest by the same default as
+   (`block.py:195-303`), so the trace id stays a digest by the same default as
    the exporter. The block requires a `span_id`; it holds the span the
    `traceparent` names (the gateway's guardrail span from gRPC metadata, or
    the agent's client span from the fallback), never an id presented as a
@@ -208,7 +208,7 @@ export can find, for each effect, the LLM calls in the same trace.
    leads.
 4. **The reviewer digests the export's ids.** The join key is the block's
    `trace_id`: `SHA-256` over the 32-character lowercase hex string as UTF-8
-   bytes (`block.py:80-88`, `:197`). It is not the backfill `source_ref`,
+   bytes (`block.py:85-93`, `:271`). It is not the backfill `source_ref`,
    which hashes the raw id bytes of trace and span together
    (`backfill.py:158-159`).
 
@@ -230,16 +230,18 @@ digest.
   and several tool calls in one trace. B groups them; it does not pair one
   decision with one effect. Pairing one to one needs a per-call id on both
   sides, which is not being built.
-- **Shown per effect in one of six states**, each about the trace export
+- **Shown per effect in one of seven states**, each about the trace export
   the reviewer provides: *matched* (the export holds one LLM call in the
   trace before the effect), *unresolved* (it holds several), *unmatched* (the
   export holds the trace but no earlier LLM call in it; an export can miss
   spans, so this never says that no decision preceded the effect), *no
   trace* (the record carries no trace context), *trace not in export* (it
   does, but the export does not hold that trace: unsampled or not exported)
-  or *can't place in time* (the export holds the trace, but no time at or
-  before the call's start is known, so nothing is counted). None of the last
-  three is shown as unmatched. An LLM call is a span the exporters classify
+  *can't place in time* (the export holds the trace, but no time at or
+  before the call's start is known, so nothing is counted) or *malformed
+  trace context* (the record's block is not one a producer could have
+  sealed, so it is not joined, [#582](https://github.com/action-state-group/capsule-emit/issues/582)). None of the last
+  four is shown as unmatched. An LLM call is a span the exporters classify
   as model inference, embeddings included ([#580](https://github.com/action-state-group/capsule-emit/issues/580)), and each record is judged on its own block,
   whatever produced it ([#581](https://github.com/action-state-group/capsule-emit/issues/581)). This follows the
   recommendation of best effort and #520's acceptance (best effort, trace
@@ -271,11 +273,11 @@ units ask for "decided X, did X".
 
 - **No clear prompt, completion or tool-argument text** in any record or span
   attribute. For today's records this is the shipped default; for decision
-  records it is the standing recommendation, not a ruling (decision 5). The never-enters rows (`allowlist.py:146-170`) cover messages,
+  records it is the standing recommendation, not a ruling (decision 5). The never-enters rows (`allowlist.py:106-116`) cover messages,
   system instructions, tool arguments and results, memory and retrieval text,
   conversation and MCP session ids, and `enduser.*`/`user.*`. The allow-list
   is default-deny, so an attribute not listed never leaves the process
-  (`block.py:123-144`). A customer who needs clear text keeps its own copy in
+  (`block.py:163-192`). A customer who needs clear text keeps its own copy in
   its own domain.
 - **No capsule body on a span or log record**, only the id (section 1).
 - **No `tracestate` in clear**; vendor entries can carry identifiers.

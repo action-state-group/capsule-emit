@@ -28,6 +28,7 @@ from ..numbers import canonicalize_for_digest
 from .allowlist import (
     _RESOURCE_ATTRS,
     _SEMCONV_ATTRS,
+    BLOCK_FIELDS,
     DEFAULT_SEMCONV_SOURCE,
     SPAN_ID_RE,
     TRACE_FLAGS_RE,
@@ -38,9 +39,11 @@ from .allowlist import (
 from .attributes import SpanAttributeValue
 
 __all__ = [
+    "BLOCK_PROBLEM_CODES",
     "OTEL_BLOCK_KEY",
     "OUTCOME_CONTEXT_KEY",
     "OTelBlock",
+    "block_problems",
     "build_otel_block",
     "build_outcome_context_block",
 ]
@@ -325,3 +328,142 @@ def build_outcome_context_block(
         return None
     tagged = {key: _sha256_hex(value) for key, value in baggage.items() if key in allowed_keys}
     return tagged or None
+
+
+# -- reading a sealed block -------------------------------------------------
+
+#: The problems :func:`block_problems` can report, which it returns sorted.
+#: Each is a stable name a reader can print: it never carries the offending
+#: value. The Go reference (``capsuleexporter.BlockProblems``) returns the
+#: same names, and ``test-vectors/otel/malformed`` pins both.
+BLOCK_PROBLEM_CODES: frozenset[str] = frozenset(
+    {
+        "block_not_object",
+        "block_member_not_allowed",
+        "trace_id_malformed",
+        "span_id_malformed",
+        "parent_span_id_malformed",
+        "trace_flags_malformed",
+        "tracestate_digest_malformed",
+        "mixed_id_forms",
+        "tracestate_in_clear",
+        "span_name_malformed",
+        "semconv_malformed",
+        "semconv_member_not_allowed",
+        "resource_malformed",
+        "resource_member_not_allowed",
+    }
+)
+
+#: A digest the block carries: SHA-256, lowercase hex.
+_DIGEST_RE = re.compile(r"[0-9a-f]{64}")
+
+#: The id fields and their clear-form patterns, as the builder validates them.
+_ID_FIELDS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("trace_id", TRACE_ID_RE),
+    ("span_id", SPAN_ID_RE),
+    ("parent_span_id", SPAN_ID_RE),
+)
+
+#: The semconv tiers a producer emits a member for.
+_EMITTED_SEMCONV_TIERS = frozenset({Tier.CLEAR_SAFE, Tier.CLEAR_SAFE_CONDITIONAL, Tier.DIGEST_ONLY})
+
+
+def _id_form(value: object, pattern: re.Pattern[str]) -> str | None:
+    """``"clear"`` or ``"digest"`` for an id the builder could have sealed,
+    else ``None``. The clear form is the builder's check (:func:`_validated_id`:
+    the field's pattern, not all zeros) on the value as sealed, which the
+    builder had already normalized, so no case or whitespace is forgiven."""
+    if not isinstance(value, str):
+        return None
+    if _DIGEST_RE.fullmatch(value):
+        return "digest"
+    if pattern.fullmatch(value) and value.strip("0"):
+        return "clear"
+    return None
+
+
+def block_problems(block: object) -> list[str]:
+    """What is wrong with a sealed ``org.agentactioncapsule.otel`` block, as
+    codes from :data:`BLOCK_PROBLEM_CODES`, sorted; ``[]`` when a
+    producer could have sealed it.
+
+    The checks are the producers' own (:func:`build_otel_block` and the Go
+    reference's ``BuildBlock``), read back: each id is lowercase hex of its
+    clear length (not all zeros) or a 64-character SHA-256 digest, and the
+    ids are all clear or all digest (``span_name`` only with clear ids);
+    ``trace_flags`` is 2 and ``tracestate_digest`` 64 lowercase hex;
+    ``span_name`` is a non-empty string; ``tracestate`` never appears in
+    clear, and no member outside :data:`~capsule_emit.otel.allowlist.BLOCK_FIELDS`
+    appears at all; a non-empty ``semconv`` names its ``source`` as a string
+    (any conventions commit: records sealed before the source was pinned
+    name others) and every other member is an emitting row of the
+    allow-list, a digest-only row holding a digest; every ``resource``
+    member is a clear-safe row.
+
+    A reader cannot know which conditional rows the producer's deployment
+    admitted, so any conditional row of the table is accepted: the check is
+    of the block's structure and of keys the table lists, not of the
+    deployment's opt-ins.
+
+    A reader does not use a block with problems, and they do not change the
+    record's verification verdict. The codes never carry
+    the offending value, so a reader can print them as they are.
+    """
+    if not isinstance(block, dict):
+        return ["block_not_object"]
+    found: set[str] = set()
+    forms: set[str] = set()
+    for name, pattern in _ID_FIELDS:
+        if name not in block and name == "parent_span_id":
+            continue
+        form = _id_form(block.get(name), pattern)
+        if form is None:
+            found.add(f"{name}_malformed")
+        else:
+            forms.add(form)
+    if "trace_flags" in block:
+        flags = block["trace_flags"]
+        if not (isinstance(flags, str) and TRACE_FLAGS_RE.fullmatch(flags)):
+            found.add("trace_flags_malformed")
+    if "tracestate_digest" in block:
+        digest = block["tracestate_digest"]
+        if not (isinstance(digest, str) and _DIGEST_RE.fullmatch(digest)):
+            found.add("tracestate_digest_malformed")
+    if "span_name" in block:
+        forms.add("clear")
+        name = block["span_name"]
+        if not (isinstance(name, str) and name):
+            found.add("span_name_malformed")
+    if len(forms) > 1:
+        found.add("mixed_id_forms")
+    if "tracestate" in block:
+        found.add("tracestate_in_clear")
+    if any(key not in BLOCK_FIELDS and key != "tracestate" for key in block):
+        found.add("block_member_not_allowed")
+    if "semconv" in block:
+        found.update(_semconv_problems(block["semconv"]))
+    if "resource" in block:
+        resource = block["resource"]
+        if not isinstance(resource, dict) or not resource:
+            found.add("resource_malformed")
+        elif any(_RESOURCE_ATTRS.get(key) is not Tier.CLEAR_SAFE for key in resource):
+            found.add("resource_member_not_allowed")
+    return sorted(found)
+
+
+def _semconv_problems(semconv: object) -> set[str]:
+    if not isinstance(semconv, dict) or not semconv:
+        return {"semconv_malformed"}
+    found: set[str] = set()
+    if not isinstance(semconv.get("source"), str):
+        found.add("semconv_malformed")
+    for key, value in semconv.items():
+        if key == "source":
+            continue
+        tier = _SEMCONV_ATTRS.get(key)
+        if tier not in _EMITTED_SEMCONV_TIERS:
+            found.add("semconv_member_not_allowed")
+        elif tier is Tier.DIGEST_ONLY and not (isinstance(value, str) and _DIGEST_RE.fullmatch(value)):
+            found.add("semconv_malformed")
+    return found

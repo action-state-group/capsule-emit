@@ -4,6 +4,8 @@
 // the `capsule` exporter wrote (capsuleexporter.VerifyRecord: AAC Class 1,
 // the Producer Envelope, and its key bound to key_id and to the trusted key),
 // and prints one line per record, naming the provenance the record declares,
+// with a warning line after it when the record's trace context block is
+// malformed (capsuleexporter.BlockProblems; the verdict does not change),
 // then the totals split by that provenance, so records sealed by a collector
 // are never counted together with records from another producer tier. It
 // exits non-zero if any record fails or the file holds no record.
@@ -67,13 +69,15 @@ func run(path string, trusted ed25519.PublicKey, out io.Writer) int {
 				tallies[label] = t
 			}
 			t.records++
-			if id, verr := capsuleexporter.VerifyRecord(record, trusted); verr != nil {
+			id, verr := capsuleexporter.VerifyRecord(record, trusted)
+			if verr != nil {
 				failed++
 				t.failed++
 				fmt.Fprintf(out, "FAIL line %d [provenance %s]: %v\n", count, label, verr)
 			} else {
 				fmt.Fprintf(out, "ok   %s [provenance %s]\n", id, label)
 			}
+			warnMalformedBlock(out, record, count, id)
 		}
 		if err == io.EOF {
 			break
@@ -94,6 +98,24 @@ func run(path string, trusted ed25519.PublicKey, out io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// warnMalformedBlock prints one line after the verdict when the record's
+// trace context block is malformed (capsule-emit#582). The block is not
+// used, and the verdict and exit status stay as they are. The line names
+// the record by its line and, only when it verified, its capsule id, and
+// prints the problem codes, never the block's values.
+func warnMalformedBlock(out io.Writer, record []byte, line int, id string) {
+	present, problems := capsuleexporter.RecordBlockProblems(record)
+	if !present || len(problems) == 0 {
+		return
+	}
+	name := fmt.Sprintf("line %d", line)
+	if id != "" {
+		name += " " + id
+	}
+	fmt.Fprintf(out, "warn %s: trace context (%s block) is malformed (%s); it is not used, and the verdict above is unchanged\n",
+		name, capsuleexporter.BlockKey, strings.Join(problems, ", "))
 }
 
 type tally struct{ records, failed int }

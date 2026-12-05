@@ -349,11 +349,16 @@ joined too, one row each. Each row is in one of these states:
 - **trace not in export**: the record's trace is not in the provided export
   (unsampled or not exported);
 - **can't place in time**: the trace is in the provided export, but no time at
-  or before the call's start is known, so earlier model calls are not counted.
+  or before the call's start is known, so earlier model calls are not counted;
+- **malformed trace context**: the record's `org.agentactioncapsule.otel`
+  block is not one a producer could have sealed, so it is not joined. The row
+  lists the problems as codes (`block_problems` in JSON, such as
+  `trace_id_malformed` or `tracestate_in_clear`), never the malformed value.
 
 Each row is judged on its own record's trace context: a planned record without
 any is **no trace**, and an outcome chained to it that carries trace context is
-a row of its own.
+a row of its own. So is an outcome whose block is malformed, and an outcome
+with a well-formed block chained to a planned record whose block is malformed.
 
 A model call is a span the exporters classify as model inference: its
 `gen_ai.operation.name` is `chat`, `text_completion`, `generate_content` or
@@ -378,11 +383,12 @@ digest as sealed, and shows `no status in this record`.
 
 One trace can hold several model and tool calls, so a match groups calls in a
 trace; it does not pair one model call with one tool call. A malformed export
-is an error (exit 2), never shown as unmatched or no trace. So is an
-`org.agentactioncapsule.otel` block on any ledger record that is not an object
-with a string `trace_id`. The join checks no more of the block than that: a
-`trace_id` of the wrong form matches no exported trace and reads **trace not
-in export**.
+is an error (exit 2), never shown as unmatched or no trace. A malformed block
+on a ledger record is not: the join checks each block as
+[the extension's Verification section](../extensions/otel-correlation.md#verification)
+describes (a JSON `null` block included), shows a record whose block fails as
+**malformed trace context**, never looks up its trace or uses it for a
+boundary, and goes on with the other records.
 
 ## Pairing design note
 
