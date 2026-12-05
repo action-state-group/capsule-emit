@@ -43,13 +43,19 @@ var readOnlyHTTPMethods = map[string]bool{"GET": true, "HEAD": true, "OPTIONS": 
 
 // The db.operation.name values (compared upper-cased) and
 // messaging.operation.type values (compared lower-cased) that decide a span,
-// after trimming what strings.TrimSpace trims. Any other value is undecided.
+// after trimming asciiSpace. A value holding any non-ASCII character, and any
+// other value, is undecided.
 var (
 	writeDBOps        = map[string]bool{"INSERT": true, "UPDATE": true, "DELETE": true, "MERGE": true}
 	readDBOps         = map[string]bool{"SELECT": true}
 	writeMessagingOps = map[string]bool{"create": true, "send": true, "settle": true}
 	readMessagingOps  = map[string]bool{"receive": true, "process": true}
 )
+
+// asciiSpace is the whitespace trimmed from a db.operation.name or
+// messaging.operation.type value: the ASCII characters both Go's
+// unicode.IsSpace and Python's str.isspace count as space.
+const asciiSpace = "\t\n\v\f\r "
 
 // An rpc.method carries only a bare method name. These prefixes read
 // unambiguously as a command or a query (compared case-sensitively); any

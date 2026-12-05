@@ -3,6 +3,7 @@
 package capsuleexporter
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -50,18 +51,43 @@ func TestEveryTableEntryDecides(t *testing.T) {
 	}
 }
 
-// TestTrimAndCaseFollowGo pins the two decided port differences: the
-// separators U+001C to U+001F are not trimmed (Python's str.strip would trim
-// them), and U+0130 lowercases to "i" (Python's str.lower gives two
-// characters).
-func TestTrimAndCaseFollowGo(t *testing.T) {
+// TestASCIIOnlyTrimAndCase pins the ASCII-only rule for DB and messaging
+// values: only ASCII whitespace is trimmed (not U+001C to U+001F, which
+// Python's str.strip would trim, nor Unicode spaces) and only ASCII case is
+// folded, so any non-ASCII character leaves the value unrecognized. Each
+// value sits over a lower-priority signal that decides the other way, so a
+// wrong trim or fold changes the result.
+func TestASCIIOnlyTrimAndCase(t *testing.T) {
 	for _, sep := range []string{"\x1c", "\x1d", "\x1e", "\x1f"} {
 		assert.Equal(t, Effect, Classify(map[string]any{dbOperationAttribute: sep + "SELECT"}), "%q", sep)
 		assert.Equal(t, Effect, Classify(map[string]any{messagingOperationAttribute: "receive" + sep}), "%q", sep)
 	}
-	assert.Equal(t, Observation, Classify(map[string]any{dbOperationAttribute: "\u0085 select　"}))
-	assert.Equal(t, Observation, Classify(map[string]any{messagingOperationAttribute: "receİve"}))
-	assert.Equal(t, Observation, Classify(map[string]any{dbOperationAttribute: "ſelect"}))
+	for _, space := range []string{"\t", "\n", "\v", "\f", "\r", " "} {
+		assert.Equal(t, Observation, Classify(map[string]any{dbOperationAttribute: space + "Select" + space, messagingOperationAttribute: "send"}), "%q", space)
+		assert.Equal(t, Effect, Classify(map[string]any{dbOperationAttribute: space + "iNSERT" + space, messagingOperationAttribute: "receive"}), "%q", space)
+		assert.Equal(t, Observation, Classify(map[string]any{messagingOperationAttribute: space + "ReCeive" + space, rpcMethodAttribute: "CreateOrder"}), "%q", space)
+		assert.Equal(t, Effect, Classify(map[string]any{messagingOperationAttribute: space + "SETTLE" + space, rpcMethodAttribute: "GetOrder"}), "%q", space)
+	}
+	for _, space := range []string{"\u0085", "\u00a0", "\u2003", "\u3000"} {
+		assert.Equal(t, Effect, Classify(map[string]any{dbOperationAttribute: space + "SELECT"}), "%q", space)
+		assert.Equal(t, Observation, Classify(map[string]any{dbOperationAttribute: "INSERT" + space, messagingOperationAttribute: "receive"}), "%q", space)
+		assert.Equal(t, Effect, Classify(map[string]any{messagingOperationAttribute: "receive" + space}), "%q", space)
+		assert.Equal(t, Observation, Classify(map[string]any{messagingOperationAttribute: space + "send", rpcMethodAttribute: "GetOrder"}), "%q", space)
+	}
+	// strings.ToUpper and ToLower would map these to a known value.
+	assert.Equal(t, Effect, Classify(map[string]any{dbOperationAttribute: "\u017felect"}))                                              // long s
+	assert.Equal(t, Effect, Classify(map[string]any{messagingOperationAttribute: "rece\u0130ve"}))                                      // capital I with dot
+	assert.Equal(t, Observation, Classify(map[string]any{dbOperationAttribute: "\u0131nsert", messagingOperationAttribute: "receive"})) // dotless i
+	assert.Equal(t, Observation, Classify(map[string]any{messagingOperationAttribute: "\u017fend", rpcMethodAttribute: "GetOrder"}))
+}
+
+// TestNonASCIIHTTPMethodIsAnEffect: strings.ToUpper maps "OPTIONſ" to
+// "OPTIONS", so without the ASCII check it would read as a read.
+func TestNonASCIIHTTPMethodIsAnEffect(t *testing.T) {
+	assert.Equal(t, "OPTIONS", strings.ToUpper("OPTION\u017f"))
+	assert.Equal(t, Effect, Classify(map[string]any{httpMethodAttribute: "OPTION\u017f", dbOperationAttribute: "SELECT"}))
+	assert.Equal(t, Observation, Classify(map[string]any{httpMethodAttribute: "", dbOperationAttribute: "SELECT"}))
+	assert.Equal(t, Effect, Classify(map[string]any{httpMethodAttribute: " ", dbOperationAttribute: "SELECT"}))
 }
 
 // TestNeverEntersStayDenied checks the allow-lists against the never-enters

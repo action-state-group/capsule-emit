@@ -33,16 +33,17 @@ __all__ = ["GENAI_INFERENCE_OPERATIONS", "classify_span_signal_1"]
 #: why each operation is in or out).
 GENAI_INFERENCE_OPERATIONS = _table.INFERENCE_OPERATIONS
 
-_UPPER = str.maketrans(_table.UPPER_CASE)
-_LOWER = str.maketrans(_table.LOWER_CASE)
 
-
-# DB and messaging values are trimmed and case-mapped exactly as the Go
-# reference does (strings.TrimSpace, strings.ToUpper/ToLower), not with
-# str.strip/upper/lower: str.strip also removes U+001C..U+001F, and str.lower
-# maps U+0130 to two characters, so the ports would disagree on such values.
+# DB and messaging values are trimmed of ASCII whitespace and case-folded only
+# when they are pure ASCII, as the Go reference does: semconv values are ASCII
+# enumerations, so a value holding any other character is unrecognized rather
+# than mapped into a known one (str.upper maps U+017F to "S", so "\u017felect"
+# would read SELECT). On an ASCII string str.upper/lower and Go's
+# strings.ToUpper/ToLower agree.
 def _db_operation_signal(op: str) -> bool | None:
-    normalized = op.strip(_table.TRIM_CHARACTERS).translate(_UPPER)
+    if not op.isascii():
+        return None
+    normalized = op.strip(_table.TRIM_CHARACTERS).upper()
     if normalized in _table.WRITE_DB_OPERATIONS:
         return True
     if normalized in _table.READ_DB_OPERATIONS:
@@ -51,7 +52,9 @@ def _db_operation_signal(op: str) -> bool | None:
 
 
 def _messaging_operation_signal(op: str) -> bool | None:
-    normalized = op.strip(_table.TRIM_CHARACTERS).translate(_LOWER)
+    if not op.isascii():
+        return None
+    normalized = op.strip(_table.TRIM_CHARACTERS).lower()
     if normalized in _table.WRITE_MESSAGING_OPERATIONS:
         return True
     if normalized in _table.READ_MESSAGING_OPERATIONS:
@@ -115,7 +118,9 @@ def classify_span_signal_1(name: str, attributes: Mapping[str, SpanAttributeValu
     table lists it first, and it is the one row :func:`classify_signal_1`
     already models directly via ``http_method``); everything else resolves to
     ``commit_step_present`` and shares that rule's priority + fail-safe
-    default.
+    default. A value holding a non-ASCII character is never read as a
+    known one: such an HTTP method is an effect, and such a DB or messaging
+    value decides nothing.
 
     A GenAI model-inference span (``gen_ai.operation.name`` in
     :data:`GENAI_INFERENCE_OPERATIONS`) classifies ``OBSERVATION`` before any
@@ -132,6 +137,13 @@ def classify_span_signal_1(name: str, attributes: Mapping[str, SpanAttributeValu
     http_method = attributes.get(_table.HTTP_METHOD_ATTRIBUTE)
     if isinstance(http_method, str) and http_method:
         event = ConnectorEvent(name=name, http_method=http_method)
+        # An OTel-only guard: a method with a non-ASCII character is not one
+        # of the ASCII read-only methods, so it is an effect, as in the Go
+        # reference. classify_signal_1 itself keeps str.upper() for the
+        # connector's other callers. The event is built first so its name
+        # check still applies.
+        if not http_method.isascii():
+            return Classification.EFFECT
     else:
         event = ConnectorEvent(name=name, commit_step_present=_span_commit_step_signal(attributes))
     return classify_signal_1(event)

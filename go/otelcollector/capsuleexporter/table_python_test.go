@@ -35,10 +35,10 @@ func TestPythonTable(t *testing.T) {
 		"python/capsule_emit/_otel_table.py differs from table.go: run go test ./capsuleexporter -run TestPythonTable -update in go/otelcollector")
 }
 
-// TestTableValuesAreASCII guards the case maps: Python matches a value
-// against the table after mapping only the characters whose Go case mapping
-// is an ASCII letter, which equals Go's strings.ToUpper or ToLower match
-// only while every table value is ASCII and already in its compared case.
+// TestTableValuesAreASCII guards the case folding: both ports fold only ASCII
+// values (Go's strings.ToUpper and ToLower, Python's str.upper and str.lower
+// agree on those), which matches a table value only while every table value
+// is ASCII and already in its compared case.
 func TestTableValuesAreASCII(t *testing.T) {
 	check := func(values []string, fold func(string) string) {
 		for _, value := range values {
@@ -86,11 +86,13 @@ func renderPythonTable() string {
 	comment("capsule_emit.connector applies them to any HTTP call, not only OTel spans.")
 	assign("READ_ONLY_HTTP_METHODS", pyFrozenset(sortedKeys(readOnlyHTTPMethods)))
 	blank()
-	comment("db.operation.name values, compared after TRIM_CHARACTERS and UPPER_CASE.")
+	comment("db.operation.name values, compared upper-cased after trimming TRIM_CHARACTERS;")
+	comment("a value with any non-ASCII character is unrecognized.")
 	assign("WRITE_DB_OPERATIONS", pyFrozenset(sortedKeys(writeDBOps)))
 	assign("READ_DB_OPERATIONS", pyFrozenset(sortedKeys(readDBOps)))
 	blank()
-	comment("messaging.operation.type values, compared after TRIM_CHARACTERS and LOWER_CASE.")
+	comment("messaging.operation.type values, compared lower-cased after trimming")
+	comment("TRIM_CHARACTERS; a value with any non-ASCII character is unrecognized.")
 	assign("WRITE_MESSAGING_OPERATIONS", pyFrozenset(sortedKeys(writeMessagingOps)))
 	assign("READ_MESSAGING_OPERATIONS", pyFrozenset(sortedKeys(readMessagingOps)))
 	blank()
@@ -98,14 +100,8 @@ func renderPythonTable() string {
 	assign("MUTATING_RPC_PREFIXES", pyTuple(mutatingRPCPrefixes))
 	assign("QUERY_RPC_PREFIXES", pyTuple(queryRPCPrefixes))
 	blank()
-	comment("The characters Go's strings.TrimSpace removes (unicode.IsSpace).")
-	assign("TRIM_CHARACTERS", pyString(runesWhere(unicode.IsSpace)))
-	blank()
-	comment("str.translate tables giving Go's strings.ToUpper and strings.ToLower for")
-	comment("every character whose Go mapping is an ASCII letter. Python's own")
-	comment("str.upper and str.lower differ (U+0130 lowercases to two characters).")
-	assign("UPPER_CASE", pyCaseMap(unicode.ToUpper))
-	assign("LOWER_CASE", pyCaseMap(unicode.ToLower))
+	comment("The ASCII whitespace trimmed from DB and messaging values.")
+	assign("TRIM_CHARACTERS", pyString(asciiSpace))
 	blank()
 	comment("The GenAI semantic-conventions commit the allow-lists were transcribed against.")
 	assign("DEFAULT_SEMCONV_SOURCE", pyString(DefaultSemconvSource))
@@ -155,16 +151,6 @@ func sortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
-func runesWhere(keep func(rune) bool) string {
-	var b strings.Builder
-	for r := rune(0); r <= unicode.MaxRune; r++ {
-		if keep(r) {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
 // pyString is a Python string literal of s, in ASCII: printable ASCII stays,
 // everything else is a \x, \u or \U escape.
 func pyString(s string) string {
@@ -212,21 +198,6 @@ func pyTierMap(table map[string]Tier) string {
 	b.WriteString("{\n")
 	for _, key := range sortedKeys(table) {
 		b.WriteString("    " + pyString(key) + ": " + pyString(string(table[key])) + ",\n")
-	}
-	b.WriteString("}")
-	return b.String()
-}
-
-// pyCaseMap maps each character other than itself whose Go case mapping is
-// an ASCII letter to that letter, as a str.translate table of code points.
-func pyCaseMap(mapping func(rune) rune) string {
-	var b strings.Builder
-	b.WriteString("{\n")
-	for r := rune(0); r <= unicode.MaxRune; r++ {
-		mapped := mapping(r)
-		if mapped != r && mapped <= unicode.MaxASCII && unicode.IsLetter(mapped) {
-			fmt.Fprintf(&b, "    0x%04X: 0x%02X,  # %s -> %s\n", r, mapped, pyString(string(r)), string(mapped))
-		}
 	}
 	b.WriteString("}")
 	return b.String()

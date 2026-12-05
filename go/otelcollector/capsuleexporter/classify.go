@@ -25,9 +25,11 @@ const (
 //  1. gen_ai.operation.name an inference operation, and no gen_ai.tool.name:
 //     Observation. A span naming a tool keeps the rules below.
 //  2. http.request.method: GET, HEAD and OPTIONS are Observation, any other
-//     method Effect.
+//     method Effect. A method with a non-ASCII character is Effect.
 //  3. db.operation.name, then messaging.operation.type, then rpc.method: a
 //     write is Effect, a read Observation, an unrecognized value undecided.
+//     A DB or messaging value is trimmed of ASCII whitespace and folded in
+//     ASCII case only; one holding any non-ASCII character is unrecognized.
 //  4. Nothing decided: Effect. Unknown is fail-safe, never fail-open.
 //
 // The order matches docs/whats-consequential.md and the Python port
@@ -40,7 +42,7 @@ func Classify(attributes map[string]any) Classification {
 		}
 	}
 	if method, ok := attributes[httpMethodAttribute].(string); ok && method != "" {
-		if readOnlyHTTPMethods[strings.ToUpper(method)] {
+		if isASCII(method) && readOnlyHTTPMethods[strings.ToUpper(method)] {
 			return Observation
 		}
 		return Effect
@@ -55,8 +57,8 @@ func Classify(attributes map[string]any) Classification {
 }
 
 func commitStep(attributes map[string]any) (write, decided bool) {
-	if op, ok := attributes[dbOperationAttribute].(string); ok {
-		normalized := strings.ToUpper(strings.TrimSpace(op))
+	if op, ok := attributes[dbOperationAttribute].(string); ok && isASCII(op) {
+		normalized := strings.ToUpper(strings.Trim(op, asciiSpace))
 		if writeDBOps[normalized] {
 			return true, true
 		}
@@ -64,8 +66,8 @@ func commitStep(attributes map[string]any) (write, decided bool) {
 			return false, true
 		}
 	}
-	if op, ok := attributes[messagingOperationAttribute].(string); ok {
-		normalized := strings.ToLower(strings.TrimSpace(op))
+	if op, ok := attributes[messagingOperationAttribute].(string); ok && isASCII(op) {
+		normalized := strings.ToLower(strings.Trim(op, asciiSpace))
 		if writeMessagingOps[normalized] {
 			return true, true
 		}
@@ -91,6 +93,20 @@ func hasAnyPrefix(value string, prefixes []string) bool {
 		}
 	}
 	return false
+}
+
+// isASCII reports whether s holds only ASCII characters. Semconv values are
+// ASCII enumerations, so a value with any other character is not one: it
+// stays unrecognized instead of being trimmed or case-mapped into a known
+// value (strings.ToUpper maps U+017F to "S", so "ſelect" would read SELECT).
+// On an ASCII string strings.ToUpper and ToLower change only ASCII letters.
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] > unicode.MaxASCII {
+			return false
+		}
+	}
+	return true
 }
 
 // isPythonSpace is Python's str.isspace for one rune: what the Python port's
