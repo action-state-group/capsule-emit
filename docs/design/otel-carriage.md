@@ -230,14 +230,18 @@ digest.
   and several tool calls in one trace. B groups them; it does not pair one
   decision with one effect. Pairing one to one needs a per-call id on both
   sides, which is not being built.
-- **Shown per effect in one of four states**, each about the trace export
+- **Shown per effect in one of six states**, each about the trace export
   the reviewer provides: *matched* (the export holds one LLM call in the
   trace before the effect), *unresolved* (it holds several), *unmatched* (the
   export holds the trace but no earlier LLM call in it; an export can miss
-  spans, so this never says that no decision preceded the effect), or *no
-  trace*, which has two causes the join names: the record carries no trace
-  context, or it does but the export does not hold that trace (unsampled or
-  not exported). Neither is shown as unmatched. This follows the
+  spans, so this never says that no decision preceded the effect), *no
+  trace* (the record carries no trace context), *trace not in export* (it
+  does, but the export does not hold that trace: unsampled or not exported)
+  or *can't place in time* (the export holds the trace, but no time at or
+  before the call's start is known, so nothing is counted). None of the last
+  three is shown as unmatched. An LLM call is a span the exporters classify
+  as model inference ([#580](https://github.com/action-state-group/capsule-emit/issues/580)), and each record is judged on its own block,
+  whatever produced it ([#581](https://github.com/action-state-group/capsule-emit/issues/581)). This follows the
   recommendation of best effort and #520's acceptance (best effort, trace
   level, never proof that a decision caused an effect); how the product
   presents it beyond this tool is decision 2.
@@ -246,11 +250,11 @@ digest.
   calls; the gRPC source makes the span id a real gateway span, not the trace
   id trustworthy. B is correlation for review, never proof that a decision
   caused an effect.
-- **"No trace" is not an error**: the agent did not propagate trace
-  context, gateway tracing was off or the request was not sampled, or (with
-  the header fallback) the call came over stdio; or the record names a trace
-  the provided export does not hold, because it was not sampled or not
-  exported.
+- **"No trace" and "trace not in export" are not errors**: for "no trace",
+  the agent did not propagate trace context, gateway tracing was off or the
+  request was not sampled, or (with the header fallback) the call came over
+  stdio; for "trace not in export", the record names a trace the provided
+  export does not hold, because it was not sampled or not exported.
 
 B is a small build in this repository (items 2 to 4) plus a configuration
 change on the adopter's side (item 1). It adds a block to agentgateway
