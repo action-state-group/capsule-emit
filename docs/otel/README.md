@@ -156,10 +156,7 @@ def otel_block(span: Any, name: str) -> dict[str, Any]:
 
 From [`otel/N-native/quickstart.py`, lines 58-67](https://github.com/action-state-group/capsule-examples/blob/35569e6bfab0e186e4f7d5cc8704322be3526a17/otel/N-native/quickstart.py#L58-L67).
 
-and seals the decision with it, then points the span at its record with the
-AAC telemetry-binding profile's reference (`receipt.digest`, `action.verb`
-and the guard's `decision`; the quickstart's `stamp` helper calls
-`stamp_capsule_reference` when the installed capsule-emit has it):
+and seals the decision with it:
 
 ```python
         capsule = seal(
@@ -168,13 +165,16 @@ and the guard's `decision`; the quickstart's `stamp` helper calls
             extra_compute={OTEL_BLOCK_KEY: otel_block(span, "claims.decide")},
             **common,
         )
-        stamp(span, capsule.capsule_id, "decide_claim", PROFILE_DECISION[decision.decision])
 ```
 
-From [`otel/N-native/quickstart.py`, lines 111-117](https://github.com/action-state-group/capsule-examples/blob/35569e6bfab0e186e4f7d5cc8704322be3526a17/otel/N-native/quickstart.py#L111-L117).
+From [`otel/N-native/quickstart.py`, lines 111-116](https://github.com/action-state-group/capsule-examples/blob/35569e6bfab0e186e4f7d5cc8704322be3526a17/otel/N-native/quickstart.py#L111-L116).
 
-It seals the payment the same way, as a confirmed effect over the payments
-tool's response, inside its own span, then the composition shown in section 2.
+Before each span ends, the quickstart points it at its record with
+`stamp_capsule_reference`, which sets the AAC telemetry-binding profile's
+`receipt.digest` and `action.verb` (on the 0.18.0 release it falls back to the
+earlier call). It seals the payment the same way, as a confirmed effect over
+the payments tool's response, inside its own span, then the composition shown
+in section 2.
 The decision is a Pydantic model with a `Decimal` payout: `seal()` refuses a
 float (`FloatInDigestError`). Run it from a capsule-examples checkout:
 
