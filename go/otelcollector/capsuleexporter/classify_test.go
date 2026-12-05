@@ -33,7 +33,7 @@ func TestClassify(t *testing.T) {
 		{"non-string method falls through", map[string]any{"http.request.method": int64(1), "db.operation.name": "SELECT"}, Observation},
 		{"db write", map[string]any{"db.operation.name": "merge"}, Effect},
 		{"db unknown falls to rpc", map[string]any{"db.operation.name": "VACUUM", "rpc.method": "ListThings"}, Observation},
-		{"messaging settle", map[string]any{"messaging.operation.type": " settle "}, Effect},
+		{"messaging settle over an rpc read", map[string]any{"messaging.operation.type": " settle ", "rpc.method": "GetOrder"}, Effect},
 		{"messaging process", map[string]any{"messaging.operation.type": "process"}, Observation},
 		{"rpc mutating", map[string]any{"rpc.method": "RevokeToken"}, Effect},
 		{"rpc prefix is case-sensitive", map[string]any{"rpc.method": "getOrder"}, Effect},

@@ -67,8 +67,8 @@ def test_every_entry_decides_over_a_lower_priority_opposite():
 
 
 @pytest.mark.parametrize("sep", ["\x1c", "\x1d", "\x1e", "\x1f"])
-def test_separators_go_does_not_trim_are_not_trimmed(sep):
-    # str.strip() would remove these; Go's strings.TrimSpace keeps them, so
+def test_separators_are_not_trimmed(sep):
+    # str.strip() would remove these; only ASCII whitespace is trimmed, so
     # the value is unrecognized and the span keeps the fail-safe default.
     assert classify({DB: sep + "SELECT"}) is EFFECT
     assert classify({DB: "SELECT" + sep}) is EFFECT
@@ -78,17 +78,56 @@ def test_separators_go_does_not_trim_are_not_trimmed(sep):
     assert classify({DB: sep + "INSERT", MSG: "receive"}) is OBSERVATION
 
 
-def test_whitespace_go_trims_is_trimmed():
-    assert classify({DB: "\t\u0085 select　 "}) is OBSERVATION
-    assert classify({MSG: " receive "}) is OBSERVATION
+@pytest.mark.parametrize("space", ["\t", "\n", "\v", "\f", "\r", " "])
+def test_each_ascii_whitespace_is_trimmed(space):
+    # Each known value, mixed-case and padded, over a lower-priority signal
+    # that decides the other way, so a missed trim changes the result.
+    assert classify({DB: space + "Select" + space, MSG: "send"}) is OBSERVATION
+    assert classify({DB: space + "iNSERT" + space, MSG: "receive"}) is EFFECT
+    assert classify({MSG: space + "ReCeive" + space, RPC: "CreateOrder"}) is OBSERVATION
+    assert classify({MSG: space + "SETTLE" + space, RPC: "GetOrder"}) is EFFECT
 
 
-def test_case_follows_go_not_python():
-    # str.lower() maps U+0130 to "i" plus a combining dot; Go maps it to "i".
-    assert "receİve".lower() != "receive"
-    assert classify({MSG: "receİve"}) is OBSERVATION
-    assert classify({DB: "ſelect"}) is OBSERVATION  # long s
-    assert classify({DB: "ınsert", MSG: "receive"}) is EFFECT  # dotless i
+@pytest.mark.parametrize("space", ["\x85", "\xa0", "\u2003", "\u3000"])
+def test_non_ascii_whitespace_leaves_the_value_unrecognized(space):
+    assert classify({DB: space + "SELECT"}) is EFFECT
+    assert classify({DB: "INSERT" + space, MSG: "receive"}) is OBSERVATION
+    assert classify({MSG: "receive" + space}) is EFFECT
+    assert classify({MSG: space + "send", RPC: "GetOrder"}) is OBSERVATION
+
+
+def test_non_ascii_letters_leave_the_value_unrecognized():
+    # str.upper/lower (and Go's strings.ToUpper/ToLower) would map these to
+    # a known value; only ASCII case is folded.
+    assert "\u017felect".upper() == "SELECT"
+    assert classify({DB: "\u017felect"}) is EFFECT  # long s
+    assert classify({MSG: "rece\u0130ve"}) is EFFECT  # capital I with dot
+    assert classify({DB: "\u0131nsert", MSG: "receive"}) is OBSERVATION  # dotless i
+    assert classify({MSG: "\u017fend", RPC: "GetOrder"}) is OBSERVATION
+
+
+def test_non_ascii_http_method_is_an_effect():
+    assert "OPTION\u017f".upper() == "OPTIONS"
+    assert classify({HTTP: "OPTION\u017f", DB: "SELECT"}) is EFFECT
+    assert classify({HTTP: "OPTION\u017f"}) is EFFECT
+    assert classify({HTTP: "G\u0415T"}) is EFFECT  # Cyrillic E
+    # A GenAI inference span still decides first.
+    assert classify({OP: "chat", HTTP: "OPTION\u017f"}) is OBSERVATION
+    # Empty falls through to the lower rules; blank is an unknown method.
+    assert classify({HTTP: "", DB: "SELECT"}) is OBSERVATION
+    assert classify({HTTP: " ", DB: "SELECT"}) is EFFECT
+
+
+def test_non_ascii_http_method_keeps_the_span_name_check():
+    with pytest.raises(ValueError):
+        classify_span_signal_1(" ", {HTTP: "OPTION\u017f"})
+
+
+def test_connector_keeps_its_http_method_rule():
+    # The ASCII guard is the OTel port's; the released connector rule is
+    # unchanged for its other callers.
+    event = connector.ConnectorEvent(name="fetch", http_method="OPTION\u017f")
+    assert connector.classify_signal_1(event) is OBSERVATION
 
 
 def test_tool_name_blank_rule_keeps_python_whitespace():

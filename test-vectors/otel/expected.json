@@ -402,19 +402,10 @@
           "classification": "OBSERVATION"
         },
         {
-          "name": "db write in Go-trimmed whitespace",
+          "name": "db write padded with non-ASCII whitespace falls through",
           "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
           "span_id": "c0de00000000000b",
-          "classification": "EFFECT",
-          "block": {
-            "resource": {
-              "service.name": "orders",
-              "service.version": "1.2.0",
-              "telemetry.sdk.version": "1.5"
-            },
-            "span_id": "6b6c0a04c2ee6028752ffe8968ad95ca96989d300ddb116fe517d6b548c00701",
-            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
-          }
+          "classification": "OBSERVATION"
         },
         {
           "name": "db write after U+001C falls through",
@@ -462,12 +453,6 @@
           "name": "db long s",
           "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
           "span_id": "c0de000000000010",
-          "classification": "OBSERVATION"
-        },
-        {
-          "name": "db dotless i over a messaging read",
-          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
-          "span_id": "c0de000000000011",
           "classification": "EFFECT",
           "block": {
             "resource": {
@@ -475,9 +460,15 @@
               "service.version": "1.2.0",
               "telemetry.sdk.version": "1.5"
             },
-            "span_id": "943580a87aa57b581b331167eededafd2b5603a1ed0323761f3b09f772441496",
+            "span_id": "3ca9fcc5e12988a6b0da616ec9d2303768e688e2c59bb78ce48a102e3457a73d",
             "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
           }
+        },
+        {
+          "name": "db dotless i over a messaging read",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000011",
+          "classification": "OBSERVATION"
         },
         {
           "name": "messaging create over an rpc query",
@@ -531,10 +522,19 @@
           "classification": "OBSERVATION"
         },
         {
-          "name": "messaging read in Go-trimmed whitespace",
+          "name": "messaging read padded with non-ASCII whitespace falls through",
           "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
           "span_id": "c0de000000000016",
-          "classification": "OBSERVATION"
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "3ca0637b50cf431cac5ff6c03eadf6e7b6bbe0d007f2d12ccf4f2f16a2aa2ccb",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
         },
         {
           "name": "messaging write after U+001E falls through",
@@ -582,7 +582,16 @@
           "name": "messaging capital I with dot",
           "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
           "span_id": "c0de00000000001b",
-          "classification": "OBSERVATION"
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c06e12fca3993d57f499ae339895737209ec0b1f094fbacc524e1f4b359dfde4",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
         },
         {
           "name": "rpc mutating",
@@ -613,6 +622,39 @@
             "span_id": "786182e16901b4dc434e37c4552aab23e1aad41154a86f2f5331c0098714e1fd",
             "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
           }
+        },
+        {
+          "name": "http OPTIONS with a long s",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000001e",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "af6191f7bd2bd23cf6663df09a7fa07c8bc1cf94c45409f3cabe1663545cf9fa",
+            "trace_id": "398acaee65c4e533cea249865ab1cee576445dc23178f8b39d5efdcedd57a829"
+          }
+        },
+        {
+          "name": "db read in ASCII whitespace over a messaging write",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000001f",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "messaging read in ASCII whitespace over an rpc write",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000020",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "chat over a non-ASCII http method",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000021",
+          "classification": "OBSERVATION"
         }
       ]
     },
@@ -1039,20 +1081,10 @@
           "classification": "OBSERVATION"
         },
         {
-          "name": "db write in Go-trimmed whitespace",
+          "name": "db write padded with non-ASCII whitespace falls through",
           "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
           "span_id": "c0de00000000000b",
-          "classification": "EFFECT",
-          "block": {
-            "resource": {
-              "service.name": "orders",
-              "service.version": "1.2.0",
-              "telemetry.sdk.version": "1.5"
-            },
-            "span_id": "c0de00000000000b",
-            "span_name": "db write in Go-trimmed whitespace",
-            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
-          }
+          "classification": "OBSERVATION"
         },
         {
           "name": "db write after U+001C falls through",
@@ -1102,12 +1134,6 @@
           "name": "db long s",
           "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
           "span_id": "c0de000000000010",
-          "classification": "OBSERVATION"
-        },
-        {
-          "name": "db dotless i over a messaging read",
-          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
-          "span_id": "c0de000000000011",
           "classification": "EFFECT",
           "block": {
             "resource": {
@@ -1115,10 +1141,16 @@
               "service.version": "1.2.0",
               "telemetry.sdk.version": "1.5"
             },
-            "span_id": "c0de000000000011",
-            "span_name": "db dotless i over a messaging read",
+            "span_id": "c0de000000000010",
+            "span_name": "db long s",
             "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
           }
+        },
+        {
+          "name": "db dotless i over a messaging read",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000011",
+          "classification": "OBSERVATION"
         },
         {
           "name": "messaging create over an rpc query",
@@ -1175,10 +1207,20 @@
           "classification": "OBSERVATION"
         },
         {
-          "name": "messaging read in Go-trimmed whitespace",
+          "name": "messaging read padded with non-ASCII whitespace falls through",
           "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
           "span_id": "c0de000000000016",
-          "classification": "OBSERVATION"
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de000000000016",
+            "span_name": "messaging read padded with non-ASCII whitespace falls through",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
         },
         {
           "name": "messaging write after U+001E falls through",
@@ -1228,7 +1270,17 @@
           "name": "messaging capital I with dot",
           "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
           "span_id": "c0de00000000001b",
-          "classification": "OBSERVATION"
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de00000000001b",
+            "span_name": "messaging capital I with dot",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
         },
         {
           "name": "rpc mutating",
@@ -1261,6 +1313,40 @@
             "span_name": "rpc prefix is case-sensitive",
             "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
           }
+        },
+        {
+          "name": "http OPTIONS with a long s",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000001e",
+          "classification": "EFFECT",
+          "block": {
+            "resource": {
+              "service.name": "orders",
+              "service.version": "1.2.0",
+              "telemetry.sdk.version": "1.5"
+            },
+            "span_id": "c0de00000000001e",
+            "span_name": "http OPTIONS with a long s",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          }
+        },
+        {
+          "name": "db read in ASCII whitespace over a messaging write",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de00000000001f",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "messaging read in ASCII whitespace over an rpc write",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000020",
+          "classification": "OBSERVATION"
+        },
+        {
+          "name": "chat over a non-ASCII http method",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "c0de000000000021",
+          "classification": "OBSERVATION"
         }
       ]
     }
