@@ -5,6 +5,7 @@ ones, show each record's declared top-level ``provenance`` as its own
 dimension, and count a padding leaf in no group."""
 from __future__ import annotations
 
+import io
 import json
 
 import pytest
@@ -48,8 +49,8 @@ def test_status_json_splits_by_mode_and_provenance(mixed_ledger, capsys):
     assert result["records_awaiting_checkpoint"] == 4
     assert result["capsule_count_by_mode"] == {"contemporaneous": 3, "backfilled": 1, "unrecognized": 0}
     assert result["capsule_count_by_provenance"] == [
-        {"provenance": "collector", "declared": True, "count": 1},
-        {"provenance": None, "declared": False, "count": 3},
+        {"provenance": "collector", "declared": True, "is_string": True, "count": 1},
+        {"provenance": None, "declared": False, "is_string": False, "count": 3},
     ]
     _sums_match(result)
 
@@ -140,9 +141,12 @@ def test_mode_outside_the_enum_is_counted_apart(tmp_path, capsys, provenance_mod
         ("gate", '"gate"'),
         ("not declared", '"not declared"'),
         ("a\nb", '"a\\nb"'),
+        ("a\u2028b", '"a\\u2028b"'),
+        ("café", '"café"'),
         (None, "null (not a string)"),
-        ({"x": 1}, '{"x": 1} (not a string)'),
+        ({"x": 1, "a": "é"}, '{"a":"é","x":1} (not a string)'),
         (["gate"], '["gate"] (not a string)'),
+        (float("nan"), "NaN (not a string)"),
     ],
 )
 def test_declared_provenance_is_shown_as_declared(tmp_path, capsys, value, label):
@@ -153,12 +157,17 @@ def test_declared_provenance_is_shown_as_declared(tmp_path, capsys, value, label
     _append(ledger_path, build_capsule(action_id="b", operator="acme", developer="agent@v1"))
 
     result = status.compute_status(str(ledger_path), offline=True)
+    is_string = isinstance(value, str)
+    shown = value if is_string else label.removesuffix(" (not a string)")
     assert result["capsule_count_by_provenance"] == [
-        {"provenance": value, "declared": True, "count": 1},
-        {"provenance": None, "declared": False, "count": 1},
+        {"provenance": shown, "declared": True, "is_string": is_string, "count": 1},
+        {"provenance": None, "declared": False, "is_string": False, "count": 1},
     ]
-    json.dumps(result)  # still serializable
+    json.dumps(result, allow_nan=False)  # strict JSON whatever the ledger holds
     _sums_match(result)
+
+    cli.main(["status", str(ledger_path), "--offline"])
+    assert f"    {'provenance ' + label:<27} 1\n" in capsys.readouterr().out
 
     cli.main(["verify", "--store", str(ledger_path)])
     out = capsys.readouterr().out
@@ -172,6 +181,7 @@ def test_padding_on_both_sides_of_a_checkpoint(tmp_path, monkeypatch):
     count past the covered leaves is of capsules only."""
     from test_status import _has_stamp, _wait_for
 
+    monkeypatch.delenv("CAPSULE_WITNESS", raising=False)  # the stamp must be written
     monkeypatch.setenv("CAPSULE_WITNESS_CADENCE_ENTRIES", "2")
     monkeypatch.setenv("CAPSULE_EMIT_ATEXIT_WITNESS_TIMEOUT", "2.0")
     ledger_path = tmp_path / "ledger.jsonl"
@@ -193,3 +203,7 @@ def test_padding_on_both_sides_of_a_checkpoint(tmp_path, monkeypatch):
     assert result["capsule_count"] == 2
     assert result["records_awaiting_checkpoint"] == 1
     _sums_match(result)
+    out = io.StringIO()
+    status.render_status(result, out=out)
+    assert "  receipts sealed               2\n" in out.getvalue()
+    assert "  awaiting witness              2\n" in out.getvalue()  # the checkpoint is self-attested

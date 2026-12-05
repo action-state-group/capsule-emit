@@ -333,12 +333,15 @@ being down never hid the others having already advanced.
 - **`capsule_count_by_mode`** — `{"contemporaneous": n, "backfilled": n,
   "unrecognized": n}`, by the record's `provenance_mode.mode`. A record with
   no `provenance_mode` is contemporaneous, as the AAC registry defines; a
-  backfilled record was sealed later from imported telemetry (for example by
-  `seal_otlp_file`). Any other mode value or shape counts as unrecognized.
+  backfilled record is a historical import sealed after the event, such as a
+  record `seal_otlp_file` seals from an exported trace. Any other mode value
+  or shape counts as unrecognized.
 - **`capsule_count_by_provenance`** — a list of `{"provenance", "declared",
-  "count"}`, one per top-level `provenance` value the records declare (for
-  example `"collector"`), the value exactly as declared. Records that declare
-  none are one entry with `"declared": false`, listed last.
+  "is_string", "count"}`, one per top-level `provenance` value the records
+  declare (for example `"collector"`). `provenance` is the declared string;
+  a declared value that is not a string (`"is_string": false`) is given as
+  its JSON text. Records that declare none are one entry with `"declared":
+  false` and `"provenance": null`, listed last.
 
 The text view prints both splits under "receipts sealed", a declared value in
 quotes and an absent one as `not declared`. `capsule-emit verify --store`

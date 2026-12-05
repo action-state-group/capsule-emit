@@ -111,6 +111,17 @@ def mode_group(record: dict) -> str:
     return "unrecognized"
 
 
+def _json_text(value: Any) -> str:
+    """One line of compact JSON with sorted keys, as capsule-verify-records
+    prints a value (which keeps a number's spelling): control characters and
+    line separators escaped, other characters as they are. ``NaN`` and the infinities, which the ledger
+    reader accepts, come out as those words."""
+    import json
+
+    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    return text.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
 def provenance_label(record: dict) -> str:
     """The record's declared top-level ``provenance``, as one line of text.
 
@@ -118,27 +129,36 @@ def provenance_label(record: dict) -> str:
     declared`` and a control character cannot break the line; any other
     declared value is its JSON text, marked as not a string.
     """
-    import json
-
     if "provenance" not in record:
         return "not declared"
     value = record["provenance"]
-    text = json.dumps(value, sort_keys=True)
+    text = _json_text(value)
     return text if isinstance(value, str) else f"{text} (not a string)"
 
 
 def provenance_counts(records: list[dict]) -> list[dict]:
-    """``[{"provenance", "declared", "count"}]``, one per declared value (the
-    value as the record declares it; ``declared`` false when absent), sorted by
-    label with the undeclared group last."""
+    """``[{"provenance", "declared", "is_string", "count"}]``, one per
+    declared value, sorted by label with the undeclared group last.
+
+    ``provenance`` is the declared string; for a declared value that is not a
+    string (``is_string`` false), its JSON text, so the output stays valid
+    JSON whatever the ledger holds; ``null`` with ``declared`` false when the
+    record declares none.
+    """
     groups: dict[str, dict] = {}
     for r in records:
         label = provenance_label(r)
-        group = groups.setdefault(
-            label,
-            {"provenance": r.get("provenance"), "declared": "provenance" in r, "count": 0},
-        )
-        group["count"] += 1
+        if label not in groups:
+            declared = "provenance" in r
+            value = r.get("provenance")
+            is_string = isinstance(value, str)
+            groups[label] = {
+                "provenance": value if is_string or not declared else _json_text(value),
+                "declared": declared,
+                "is_string": is_string,
+                "count": 0,
+            }
+        groups[label]["count"] += 1
     return [groups[k] for k in sorted(groups, key=lambda k: (not groups[k]["declared"], k))]
 
 
@@ -390,7 +410,12 @@ def _render_breakdown(status: dict, out: Any) -> None:
             label = "unrecognized mode" if group == "unrecognized" else group
             print(f"    {label:<27} {by_mode.get(group, 0)}", file=out)
     for entry in status.get("capsule_count_by_provenance", []):
-        label = "provenance " + provenance_label(entry if entry["declared"] else {})
+        if not entry["declared"]:
+            label = "provenance not declared"
+        elif entry.get("is_string", True):
+            label = "provenance " + _json_text(entry["provenance"])
+        else:
+            label = f"provenance {entry['provenance']} (not a string)"
         # At least one space, so a long declared value never runs into its count.
         print(f"    {label:<27} {entry['count']}", file=out)
 

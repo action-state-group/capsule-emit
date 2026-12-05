@@ -370,9 +370,9 @@ def test_render_golden_with_provenance_breakdown():
         records_awaiting_checkpoint=6,
         capsule_count_by_mode={"contemporaneous": 3, "backfilled": 2, "unrecognized": 1},
         capsule_count_by_provenance=[
-            {"provenance": "collector", "declared": True, "count": 2},
-            {"provenance": 7, "declared": True, "count": 1},
-            {"provenance": None, "declared": False, "count": 3},
+            {"provenance": "collector", "declared": True, "is_string": True, "count": 2},
+            {"provenance": "7", "declared": True, "is_string": False, "count": 1},
+            {"provenance": None, "declared": False, "is_string": False, "count": 3},
         ],
     )
     assert _render(result) == """

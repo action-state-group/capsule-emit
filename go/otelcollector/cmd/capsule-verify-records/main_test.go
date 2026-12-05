@@ -41,15 +41,15 @@ func TestRunVerifiesRecordsLargerThanAScannerLine(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "records.jsonl")
 	require.NoError(t, os.WriteFile(path, append(append(append(line, '\n'), small...), '\n'), 0o600))
-	require.Equal(t, 0, run(path, public))
+	require.Equal(t, 0, run(path, public, io.Discard))
 
 	other, _, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
-	require.Equal(t, 1, run(path, other), "records signed by another key fail")
+	require.Equal(t, 1, run(path, other, io.Discard), "records signed by another key fail")
 
 	empty := filepath.Join(t.TempDir(), "empty.jsonl")
 	require.NoError(t, os.WriteFile(empty, nil, 0o600))
-	require.Equal(t, 1, run(empty, public), "a file with no record fails")
+	require.Equal(t, 1, run(empty, public, io.Discard), "a file with no record fails")
 }
 
 // sealRecord seals a record in the exporter's ledger form (the Capsule's
@@ -78,21 +78,14 @@ func sealRecord(t *testing.T, private ed25519.PrivateKey, provenance emit.Proven
 	return line
 }
 
-// runCapture runs the command over lines and returns its exit code and stdout.
+// runCapture runs the command over lines and returns its exit code and output.
 func runCapture(t *testing.T, public ed25519.PublicKey, lines ...[]byte) (int, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "records.jsonl")
 	require.NoError(t, os.WriteFile(path, append(bytes.Join(lines, []byte("\n")), '\n'), 0o600))
-	reader, writer, err := os.Pipe()
-	require.NoError(t, err)
-	stdout := os.Stdout
-	os.Stdout = writer
-	code := run(path, public)
-	os.Stdout = stdout
-	require.NoError(t, writer.Close())
-	out, err := io.ReadAll(reader)
-	require.NoError(t, err)
-	return code, string(out)
+	var out bytes.Buffer
+	code := run(path, public, &out)
+	return code, out.String()
 }
 
 // TestRunShowsAndSplitsProvenance covers capsule-emit#583: each line names the
@@ -144,7 +137,13 @@ func TestProvenanceLabel(t *testing.T) {
 		`{"provenance":"a\nb<c>"}`:               `"a\nb<c>"`,
 		`{"provenance":null}`:                    "null (not a string)",
 		`{"provenance":""}`:                      `""`,
-		`{"provenance":{"x": 1}}`:                `{"x":1} (not a string)`,
+		`{"provenance":{"x": 1, "a": "\u00e9"}}`: `{"a":"é","x":1} (not a string)`,
+		`{"provenance":"caf\u00e9"}`:             `"café"`,
+		"{\"provenance\":\"a\u2028b\"}":          `"a\u2028b"`,
+		`{"provenance":1.50}`:                    "1.50 (not a string)",
+		`{"provenance":"gate"} {}`:               "unreadable",
+		`{"provenance":"gate"} x`:                "unreadable",
+		"{\"provenance\":\"gate\"} \t ":          `"gate"`,
 		`{"provenance":42}`:                      "42 (not a string)",
 		`{"Provenance":"collector"}`:             "not declared",
 		`{"a":{"provenance":"gate"}}`:            "not declared",
