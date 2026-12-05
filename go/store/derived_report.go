@@ -3,7 +3,6 @@
 package evidencebook
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -192,28 +191,7 @@ func (b *Book) ReportFromDerivation(ctx context.Context, responseRecordID string
 	if err != nil {
 		return Report{}, err
 	}
-	canonical, err := canonicalStatement(result)
-	if err != nil {
-		return Report{}, err
-	}
-	// SealResult leaves serializing a look-up and a seal to its caller, so
-	// two reports of one Result seal it once.
-	b.reportMu.Lock()
-	reuse := func() (Record, bool, error) {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		for _, record := range b.logLocked() {
-			if record.Header.RecordType != RecordTypeEvidenceResult || !slices.Contains(record.Header.LinksTo(Cites), responseRecordID) {
-				continue
-			}
-			if existing, err := canonicalStatement(record.Header.Statement); err == nil && bytes.Equal(existing, canonical) {
-				return record, true, nil
-			}
-		}
-		return Record{}, false, nil
-	}
-	sealed, _, _, err := b.SealResult(ctx, result, contract, []Link{{Type: Cites, Target: responseRecordID}}, reuse, func(entry Entry) (Record, error) { return b.Append(ctx, entry) })
-	b.reportMu.Unlock()
+	sealed, err := b.SealResultOnce(ctx, result, contract, []Link{{Type: Cites, Target: responseRecordID}})
 	if err != nil {
 		// A Result committed before the failure is returned with it, as
 		// SealResult does, so the caller does not lose its id.

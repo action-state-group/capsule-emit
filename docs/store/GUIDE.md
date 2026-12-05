@@ -7,15 +7,17 @@ it. The API reference is the package documentation on pkg.go.dev:
 
 - [`github.com/action-state-group/evidencebook`](https://pkg.go.dev/github.com/action-state-group/evidencebook)
 - [`github.com/action-state-group/evidencebook/report`](https://pkg.go.dev/github.com/action-state-group/evidencebook/report)
+- [`github.com/action-state-group/evidencebook/agentact`](https://pkg.go.dev/github.com/action-state-group/evidencebook/agentact), the root module's package that records your agent's acts and evaluates a capsule-engine rules pack over them; the examples that run capsule-engine live there, so the root package imports no engine
 
 Every Example below renders there with its output, from v0.9.0 for the root
 module and `report/v0.3.0` for the report module. Path 4's Example renders
-from v0.13.0, Path 5's from the first release after v0.13.3, and `ExampleBook_EvaluatePack`'s
+from v0.13.0, Path 5's from the first release after v0.13.3, and package `agentact`'s
 from the first release after v0.26.0. To run them from a
 checkout:
 
 ```bash
-go test -run 'ExampleBook_EvaluatePack|Example_joinTheLoop|ExampleBook_SealResult|ExampleBook_Respond|Example_staple|Example_admitAPeer' -v .
+go test -run 'Example_joinTheLoop|ExampleBook_SealResult|ExampleBook_Respond' -v .
+go test -run 'ExampleEvaluatePack|Example_staple|Example_admitAPeer' -v ./agentact
 ```
 
 Path 4's Mesh History also runs in Rust, from `rust/`:
@@ -24,7 +26,7 @@ Path 4's Mesh History also runs in Rust, from `rust/`:
 cargo test --locked -p evidencebook-interop --test mesh_history -- --nocapture
 ```
 
-Every Example but `ExampleBook_EvaluatePack` reads a corpus file from its module's `testdata/` by its path
+Every Example but `agentact`'s `ExampleEvaluatePack` reads a corpus file from its module's `testdata/` by its path
 and runs under `go test` in CI, so the guide, the CI run and the vectors are
 the same files.
 [VECTORS.md](../VECTORS.md) lists where each set comes from.
@@ -49,14 +51,14 @@ go get github.com/action-state-group/evidencebook/report@latest
 Three calls cover the common case: record an act, get the report, open a
 deal. This section only points to them; each is described where it lives.
 
-`Book.RecordAct` and `Book.EvaluatePack` are on `main` and ship in the first release
+`agentact.RecordAct` and `agentact.EvaluatePack` are on `main` and ship in the first release
 after v0.26.0; the v0.26.0 module does not have them. Until that release,
 `go get github.com/action-state-group/evidencebook@main` gets them.
 
 | Call | What it does | Where |
 |---|---|---|
-| record an act | `Book.RecordAct` seals one act of your agent, in capsule-engine's action form (the JSON `capsule-engine check --action` reads), as an `agent_act` record, a producer claim (your own word, which no one else has checked) | root module |
-| get the report | `Book.EvaluatePack` runs a capsule-engine rules pack over those acts, then seals the Evidence Result and returns the bundle rooted at it; `report.Build` renders that bundle under `report.View{Card: "obligation", ContractReport: true}`, and `report.SealPage` seals the page | root module, then the report module ([Path 1](#path-1-write-a-terms-pack-and-seal-a-result), [Path 2](#path-2-build-a-report)) |
+| record an act | `agentact.RecordAct` seals one act of your agent, in capsule-engine's action form (the JSON `capsule-engine check --action` reads), as an `agent_act` record, a producer claim (your own word, which no one else has checked) | root module (package `agentact`) |
+| get the report | `agentact.EvaluatePack` runs a capsule-engine rules pack over those acts, then seals the Evidence Result and returns the bundle rooted at it; `report.Build` renders that bundle under `report.View{Card: "obligation", ContractReport: true}`, and `report.SealPage` seals the page | root module (package `agentact`), then the report module ([Path 1](#path-1-write-a-terms-pack-and-seal-a-result), [Path 2](#path-2-build-a-report)) |
 | open a deal | `deal.Open` opens a deal store on your shelf; `Store.Offer` seals an offer to send whole; each side records what it receives from the other with `Shelf.Receive` and `Store.NoteReceived`; `Store.Agree` then seals the holder's agreement to the offer, which opens the deal book and cites the deal's admission decision (`Store.Admit`), the acceptor first and the offerer once it holds the acceptor's agreement ([package `deal`](https://pkg.go.dev/github.com/action-state-group/evidencebook/deal)); `capsulectl deal offer`, `deal receive` and `deal agree` do the same from the command line | root module (package `deal`) |
 
 After deal.open, the rest of the Deal API is package
@@ -80,8 +82,8 @@ Example: [a deal from offer to status](https://pkg.go.dev/github.com/action-stat
 approves and performs a delivery, and reads the deal's status, importing
 only this module.
 
-Example: [`Book.EvaluatePack`](https://pkg.go.dev/github.com/action-state-group/evidencebook#example-Book.EvaluatePack)
-(`example_frontdoor_test.go`). It records three purchases and evaluates them
+Example: [`EvaluatePack`](https://pkg.go.dev/github.com/action-state-group/evidencebook/agentact#example-EvaluatePack)
+(`agentact/example_frontdoor_test.go`). It records three purchases and evaluates them
 under capsule-engine's Everyday Rules 0.3.8 (`pack.LoadEveryday038()`). Its
 acts are written in the Example, not read from `testdata/`.
 
@@ -91,7 +93,10 @@ the agent sent, most rules do not apply. A rule that does not apply gives no
 claim and counts as excluded, never as met. Rows the engine reports that are
 no rule of the pack are left out. When no rule of the pack applies to any act,
 `EvaluatePack` reports that there is nothing to report (`ErrInvalid`) and
-seals nothing.
+seals nothing. `RecordAct` refuses an act the engine cannot read; the book
+itself does not check the `agent_act` type, so an act appended with
+`Book.Append` directly is not checked, and `EvaluatePack` refuses a book that
+holds one it cannot read (`ErrInvalid`, naming the record).
 
 The bundle `EvaluatePack` returns carries every act in the book in full:
 amount, currency, target, operator, developer and every other member. Share
@@ -131,8 +136,8 @@ check was not run, never that it passed or failed.
 ## Path 1: write a Terms Pack and seal a Result
 
 Writing a Terms Pack and the pack verbs are not part of this module. Of
-evaluation, it wraps one case: `Book.EvaluatePack` runs capsule-engine's rules
-engine (`guard`) over the acts `Book.RecordAct` sealed ("Start here" above).
+evaluation, it wraps one case: `agentact.EvaluatePack` runs capsule-engine's rules
+engine (`guard`) over the acts `agentact.RecordAct` sealed ("Start here" above).
 Everything else is outside this module:
 
 - **Packs and evaluation:** [capsule-engine](https://github.com/action-state-group/capsule-engine)
@@ -230,8 +235,8 @@ joining them on the deal id. Design note
 | each party's half | `Book.Bundle` gives an Evidence Bundle rooted at the party's record of the deal |
 | the staple | agent-action-capsule's `bundle.ComposedDigest` and `bundle.VerifyComposed` build and verify a `composed/v1` block (Evidence Bundle -02, "The composed/v1 Extension") whose members are the parties' Bundles |
 
-Example: [`Example (Staple)`](https://pkg.go.dev/github.com/action-state-group/evidencebook#example-package-Staple)
-(`example_staple_test.go`). A Goose agent buys inference from a Mesh node.
+Example: [`Example (Staple)`](https://pkg.go.dev/github.com/action-state-group/evidencebook/agentact#example-package-Staple)
+(`agentact/example_staple_test.go`). A Goose agent buys inference from a Mesh node.
 
 - **The Goose agent** keeps a book for the deal, a node book and the
   cadence. Each book answers `history_card/1`, and the agent's
@@ -326,7 +331,7 @@ and denominator, and the asks. The evaluator reads nothing but its inputs: it fe
 nothing, so a card that was not verified is passed as `unverifiable`, never
 guessed.
 
-Example: [`Example (AdmitAPeer)`](https://pkg.go.dev/github.com/action-state-group/evidencebook#example-package-AdmitAPeer) (`example_admit_test.go`). It runs
+Example: [`Example (AdmitAPeer)`](https://pkg.go.dev/github.com/action-state-group/evidencebook/agentact#example-package-AdmitAPeer) (`agentact/example_admit_test.go`). It runs
 `admission-baseline@1`'s fixtures (`testdata/admission-baseline/`, from
 capsule-engine) for a deal of 20,000 sat:
 

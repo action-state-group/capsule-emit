@@ -12,7 +12,7 @@ readme = "README.md"
 documentation = "https://docs.rs/evidencebook"
 # The library and the vendored schema it embeds; the tests, their vectors and
 # the vocabulary script stay in the repository.
-include = ["src/**/*.rs", "schemas/vendor/epistemic-types.json", "schemas/vendor/x-deal-v0/**/*.json", "schemas/vendor/x-deal-v1/*.json", "vendor/x-net-publicsuffix/*", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-APACHE"]
+include = ["src/**/*.rs", "schemas/vendor/epistemic-types.json", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-APACHE"]
 
 [lib]
 name = "evidencebook"
@@ -40,18 +40,6 @@ evidence-request = { version = "0.8.0", default-features = false, features = ["c
 # AAC's witness receipt verifier (`witness`, feature `strict`): the served
 # summary counts a checkpoint witnessed only on a receipt it verifies.
 agent-action-capsule = { version = "0.15.0", default-features = false, features = ["strict"] }
-# The `deal` feature's dependencies (the x-deal-v0 reference profile, module
-# `deal`): its schemas' validator, the normalization of counterparty
-# identifiers (Unicode normalization, case mapping, general categories, IDNA,
-# the scans' patterns) and the fingerprints' HMAC. None is built without the
-# feature.
-boon = { version = "0.6.1", optional = true }
-hmac = { version = "0.12", optional = true }
-icu_casemap = { version = "2", optional = true }
-icu_normalizer = { version = "2", optional = true }
-icu_properties = { version = "2", optional = true }
-idna = { version = "1.1", optional = true }
-regex = { version = "1", optional = true }
 # The `shelf` feature's dependencies (module `shelf`): the shelf's SQLite file
 # (the same rusqlite line checkpointed-local-log's and the artifact store's
 # `sqlite` features use), the artifact store that keeps every book's
@@ -64,14 +52,6 @@ libc = { version = "0.2", optional = true }
 
 [features]
 default = []
-# The x-deal-v0 deal record profile (module `deal`), an opt-in reference
-# profile.
-# Its record checks read numbers as written, as Go's json.Number does
-# (agent-action-capsule 0.15.0 already enables `arbitrary_precision` on its own
-# serde_json dependency, whatever its features; `deal` names it so it holds
-# without that).
-deal = ["agent-action-capsule/settlement", "dep:boon", "dep:hmac", "dep:icu_casemap", "dep:icu_normalizer", "dep:icu_properties", "dep:idna", "dep:regex", "serde_json/arbitrary_precision"]
-
 # The shelf (evidencebook#254 §2, module `shelf`): one subject key's books in
 # one SQLite file, its writer lock or a host-held one, host logs, the heartbeat
 # cadence and its witnessed chain, the same file Go and Python write.

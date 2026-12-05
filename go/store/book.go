@@ -539,13 +539,6 @@ func (b *Book) commitEntryLocked(ctx context.Context, entry Entry, originals []a
 	if entry.RecordType == RecordTypeBookClose && !b.closing {
 		return Record{}, fmt.Errorf("%w: a book_close record is written only by CloseForWindows", ErrInvalid)
 	}
-	if entry.RecordType == RecordTypeAgentAct {
-		// EvaluatePack reads every agent_act record; one it cannot read
-		// would stop it for good on this append-only book.
-		if err := checkAgentAct(entry.Statement); err != nil {
-			return Record{}, err
-		}
-	}
 	fieldOpenings, fieldCommitments, err := fieldOriginals(entry.Fields)
 	if err != nil {
 		return Record{}, err
@@ -756,6 +749,28 @@ func (b *Book) Sealed(ctx context.Context, recordID string) (StoredRecord, error
 	}
 	sr.Header, sr.Capsule, sr.Envelope = bytes.Clone(sr.Header), bytes.Clone(sr.Capsule), bytes.Clone(sr.Envelope)
 	return sr, nil
+}
+
+// QueryCommitted answers as Query does, after committing the record a
+// failed append left stored but not yet committed, if there is one, as the
+// next append would first, both under one hold of the book's lock: no append
+// can leave a record pending between the commit and the answer. A reader
+// that refuses a book holding a record it cannot read queries with it. An
+// error committing the pending record (an index failure after the commit
+// included) is returned and nothing is answered. Like Query, it answers from
+// the operational index, which may still lack a record whose indexing failed
+// at an earlier commit until Rebuild. A released book refuses it with
+// ErrReleased, as it refuses every write.
+func (b *Book) QueryCommitted(ctx context.Context, filter Filter) ([]Record, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.released {
+		return nil, ErrReleased
+	}
+	if err := b.flushPendingLocked(ctx); err != nil {
+		return nil, err
+	}
+	return b.queryLocked(ctx, filter)
 }
 
 // Query answers from the operational index. Its result is a local lookup,

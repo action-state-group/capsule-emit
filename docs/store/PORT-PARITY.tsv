@@ -160,7 +160,6 @@ package	kind	symbol	feature	rust	python
 .	type	Entry	originals-and-stores	ported	ported
 .	type	Envelope	request-reply-respond	ported	ported
 .	type	EpistemicType	originals-and-stores	ported	frozen #639
-.	type	EvaluateOptions	front-door	frozen #903	frozen #904
 .	type	Evidence	shelf	ported	ported
 .	type	EvidenceRef	deal-reconcile	frozen #631	frozen #630
 .	type	EvidenceRequest	request-reply-respond	frozen #131	ported
@@ -364,6 +363,9 @@ package	kind	symbol	feature	rust	python
 .	var	RefusalReasons	request-reply-respond	frozen #131	frozen #131
 .	var	SettingsFields	disclosure-policy	frozen #633	frozen #632
 .	var	SubjectForms	request-reply-respond	frozen #131	frozen #131
+agentact	func	EvaluatePack	front-door	frozen #903	frozen #904
+agentact	func	RecordAct	front-door	frozen #903	frozen #904
+agentact	type	Options	front-door	frozen #903	frozen #904
 dealprofile	func	AssetScale	x-deal-v0	frozen #652	frozen #651
 dealprofile	func	Check	x-deal-v0	ported	ported
 dealprofile	func	CheckChain	x-deal-v0	ported	frozen #651

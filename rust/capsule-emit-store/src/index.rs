@@ -288,6 +288,7 @@ fn interior(left: &[u8], right: &[u8]) -> [u8; 32] {
 
 /// The RFC 9162 Merkle tree hash over already-hashed leaves; the empty tree
 /// is `SHA-256("")`.
+#[cfg_attr(not(feature = "shelf"), allow(dead_code))] // outside tests, only the shelf calls it
 pub(crate) fn sorted_merkle_root(leaves: &[[u8; 32]]) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     match leaves.len() {

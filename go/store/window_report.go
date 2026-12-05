@@ -3,7 +3,6 @@
 package evidencebook
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -241,30 +240,11 @@ func (b *Book) ReportFromWindows(ctx context.Context, chainRecordID string, resp
 	if err != nil {
 		return Report{}, err
 	}
-	canonical, err := canonicalStatement(result)
-	if err != nil {
-		return Report{}, err
-	}
 	links := []Link{{Type: Cites, Target: chainRecordID}}
 	for _, id := range responseRecordIDs {
 		links = append(links, Link{Type: Cites, Target: id})
 	}
-	b.reportMu.Lock()
-	reuse := func() (Record, bool, error) {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		for _, record := range b.logLocked() {
-			if record.Header.RecordType != RecordTypeEvidenceResult || !slices.Contains(record.Header.LinksTo(Cites), chainRecordID) {
-				continue
-			}
-			if existing, err := canonicalStatement(record.Header.Statement); err == nil && bytes.Equal(existing, canonical) {
-				return record, true, nil
-			}
-		}
-		return Record{}, false, nil
-	}
-	sealed, _, _, err := b.SealResult(ctx, result, contract, links, reuse, func(entry Entry) (Record, error) { return b.Append(ctx, entry) })
-	b.reportMu.Unlock()
+	sealed, err := b.SealResultOnce(ctx, result, contract, links)
 	if err != nil {
 		return Report{Result: sealed}, err
 	}

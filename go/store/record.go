@@ -202,6 +202,10 @@ func (r Record) detached() Record {
 		correlation := *h.Correlation
 		h.Correlation = &correlation
 	}
+	if h.Reproduction != nil {
+		reproduction := *h.Reproduction
+		h.Reproduction = &reproduction
+	}
 	return r
 }
 

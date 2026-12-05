@@ -9,6 +9,12 @@
 //! it so the three implementations cannot drift apart silently.
 
 use crate::retention::RetentionState;
+
+/// SHA-256 of each member `record-header.schema.json` lists for a header's
+/// correlation, in the schema's order: the names a header's correlation may
+/// use, which a profile that reads headers (the crate `evidencebook-deal`)
+/// holds its own readers to.
+pub use crate::gojson::CORRELATION_NAMES;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;

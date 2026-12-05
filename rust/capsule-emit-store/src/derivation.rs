@@ -443,6 +443,7 @@ pub(crate) fn decode_strict(document: &[u8]) -> Result<Value, DerivationError> {
 /// canonicalized (a JSON-RPC message) is not refused for a number with no
 /// canonical form. An integer of at most 18 digits is an integer; any other
 /// number is a float, which no JSON-RPC id may be.
+#[cfg_attr(not(feature = "shelf"), allow(dead_code))] // the shelf's push reads it
 pub(crate) fn decode_syntax(document: &[u8]) -> Result<Value, DerivationError> {
     decode_numbers_as_written(document, false)
 }

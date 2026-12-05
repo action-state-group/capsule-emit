@@ -47,13 +47,9 @@
 //! | Privacy Considerations: What a Checkpoint Reveals | [`padding`] |
 //! | (record identity: JCS and JSON-DIGEST) | [`canonical`] |
 //!
-//! One module is not Evidence Layer semantics but an opt-in reference
-//! profile, built only with the cargo feature `deal`: `deal`, the x-deal-v0
-//! deal record profile (its names, identifier fingerprints, record checks
-//! and the members of the Capsules a deal's steps and reports are sealed
-//! with), byte for byte with the Go package `dealprofile`. Nothing else in
-//! the crate depends on it, and without the feature none of its dependencies
-//! is built.
+//! The x-deal-v0 and x-deal-v1 deal record profiles are not Evidence Layer
+//! semantics and are not in this crate: they are the crate `evidencebook-deal`
+//! (evidencebook#1282), built on this one.
 //!
 //! The cargo feature `shelf` adds [`shelf`] (evidencebook#254): one subject
 //! key's books in one SQLite file, the same file the Go and Python shelves write, with books that write, host logs, the writer lock and the
@@ -65,8 +61,6 @@ pub mod ask;
 pub mod bundle;
 pub mod canonical;
 pub mod card_registration;
-#[cfg(feature = "deal")]
-pub mod deal;
 pub mod derivation;
 pub mod derived;
 pub mod disclosure;

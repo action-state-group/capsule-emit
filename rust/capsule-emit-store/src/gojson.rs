@@ -25,9 +25,9 @@
 use serde_json::{Map, Value};
 
 /// SHA-256 of each member `record-header.schema.json` lists for a header's
-/// correlation; the digests of the schema's three names, in its order. `deal::v1::exact`'s tests
+/// correlation; the digests of the schema's three names, in its order. `evidencebook_deal::v1::exact`'s tests
 /// hold them to the schema.
-pub(crate) const CORRELATION_NAMES: [[u8; 32]; 3] = [
+pub const CORRELATION_NAMES: [[u8; 32]; 3] = [
     hex_digest(*b"78fa58ebf33f1392b50ce2fbe95a73a7588a0beaf4a007559517addc8912b355"),
     hex_digest(*b"50d465f4b00c1260e0b44e9449fc8e3fc9105959fa0c783c915c052af18e00ec"),
     hex_digest(*b"cf86218a8f3fc33a72b58976e2229b783f8a2ad4db1f33582347f88e587ff32b"),

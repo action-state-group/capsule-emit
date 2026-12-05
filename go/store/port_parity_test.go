@@ -20,7 +20,7 @@ import (
 
 // portParityPackages are the Go packages whose exported APIs docs/PORT-PARITY.tsv
 // covers. The adapter packages are Go-only carriage run by cmd/evidencebook.
-var portParityPackages = []string{".", "dealprofile", "dealprofile/xdealv1", "rowstatus"}
+var portParityPackages = []string{".", "agentact", "dealprofile", "dealprofile/xdealv1", "rowstatus"}
 
 var portParityStatus = regexp.MustCompile(`^(ported|not needed|(frozen|needed-by-mesh) #[1-9][0-9]*)$`)
 
