@@ -344,7 +344,8 @@ being down never hid the others having already advanced.
   such as `NaN` that strict JSON does not accept. Records that declare none are one entry with `"declared":
   false` and `"provenance": null`, listed last.
 
-The text view prints both splits under "receipts sealed", a declared value in
+The text view prints both splits under "receipts sealed", each under its own
+heading ("by provenance mode", "by declared provenance"), a declared value in
 quotes and an absent one as `not declared`. `capsule-emit verify --store`
 labels each record's line with the same two groups and splits its total by
 each.

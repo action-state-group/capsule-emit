@@ -82,7 +82,8 @@ and the totals are split by it, so records this exporter sealed
 ok   3f9c…e1 [provenance "collector"]
 ok   a07b…54 [provenance "collector"]
 2 records, 0 failed
-  provenance "collector": 2 records, 0 failed
+by declared provenance:
+  "collector": 2 records, 0 failed
 ```
 
 ## Configuration

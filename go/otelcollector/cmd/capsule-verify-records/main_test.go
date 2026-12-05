@@ -49,7 +49,9 @@ func TestRunVerifiesRecordsLargerThanAScannerLine(t *testing.T) {
 
 	empty := filepath.Join(t.TempDir(), "empty.jsonl")
 	require.NoError(t, os.WriteFile(empty, nil, 0o600))
-	require.Equal(t, 1, run(empty, public, io.Discard), "a file with no record fails")
+	var out bytes.Buffer
+	require.Equal(t, 1, run(empty, public, &out), "a file with no record fails")
+	require.Equal(t, "0 records, 0 failed\n", out.String())
 }
 
 // sealRecord seals a record in the exporter's ledger form (the Capsule's
@@ -102,15 +104,16 @@ func TestRunShowsAndSplitsProvenance(t *testing.T) {
 	code, out := runCapture(t, public, collector, gate, none, collector2)
 	assert.Equal(t, 0, code)
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	require.Len(t, lines, 8)
+	require.Len(t, lines, 9)
 	assert.Regexp(t, `^ok   [0-9a-f]{64} \[provenance "collector"\]$`, lines[0])
 	assert.Regexp(t, `^ok   [0-9a-f]{64} \[provenance "gate"\]$`, lines[1])
 	assert.Regexp(t, `^ok   [0-9a-f]{64} \[provenance not declared\]$`, lines[2])
 	assert.Equal(t, []string{
 		"4 records, 0 failed",
-		`  provenance "collector": 2 records, 0 failed`,
-		`  provenance "gate": 1 records, 0 failed`,
-		"  provenance not declared: 1 records, 0 failed",
+		"by declared provenance:",
+		`  "collector": 2 records, 0 failed`,
+		`  "gate": 1 record, 0 failed`,
+		"  not declared: 1 record, 0 failed",
 	}, lines[4:])
 
 	// A record whose signature no longer verifies keeps its declared
@@ -125,8 +128,9 @@ func TestRunShowsAndSplitsProvenance(t *testing.T) {
 	assert.Contains(t, out, `FAIL line 2 [provenance "collector"]: `)
 	assert.Contains(t, out, "FAIL line 3 [provenance unreadable]: ")
 	assert.True(t, strings.HasSuffix(out, "3 records, 2 failed\n"+
-		`  provenance "collector": 2 records, 1 failed`+"\n"+
-		"  provenance unreadable: 1 records, 1 failed\n"), out)
+		"by declared provenance:\n"+
+		`  "collector": 2 records, 1 failed`+"\n"+
+		"  unreadable: 1 record, 1 failed\n"), out)
 }
 
 func TestProvenanceLabel(t *testing.T) {

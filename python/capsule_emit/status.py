@@ -411,19 +411,23 @@ def _render_breakdown(status: dict, out: Any) -> None:
     by_mode = status.get("capsule_count_by_mode")
     if by_mode is None:
         return
+    # Each heading's lines sum to "receipts sealed"; the headings keep the two
+    # splits from reading as one list.
+    print("    by provenance mode", file=out)
     for group in MODE_GROUPS:
         if group != "unrecognized" or by_mode.get(group):
             label = "unrecognized mode" if group == "unrecognized" else group
-            print(f"    {label:<27} {by_mode.get(group, 0)}", file=out)
+            print(f"      {label:<25} {by_mode.get(group, 0)}", file=out)
+    print("    by declared provenance", file=out)
     for entry in status.get("capsule_count_by_provenance", []):
         if not entry["declared"]:
-            label = "provenance not declared"
+            label = "not declared"
         elif entry.get("is_string", True):
-            label = "provenance " + _json_text(entry["provenance"])
+            label = _json_text(entry["provenance"])
         else:
-            label = f"provenance {entry['provenance']} (not a string)"
+            label = f"{entry['provenance']} (not a string)"
         # At least one space, so a long declared value never runs into its count.
-        print(f"    {label:<27} {entry['count']}", file=out)
+        print(f"      {label:<25} {entry['count']}", file=out)
 
 
 def _render_checkpoint_detail(status: dict, out: Any) -> None:

@@ -379,12 +379,14 @@ def test_render_golden_with_provenance_breakdown():
 capsule-emit status: ledger.jsonl
 
   receipts sealed               6
-    contemporaneous             3
-    backfilled                  2
-    unrecognized mode           1
-    provenance "collector"      2
-    provenance 7 (not a string) 1
-    provenance not declared     3
+    by provenance mode
+      contemporaneous           3
+      backfilled                2
+      unrecognized mode         1
+    by declared provenance
+      "collector"               2
+      7 (not a string)          1
+      not declared              3
   witnessed                     none confirmed
   awaiting witness              6
   witnessing (this process)     on

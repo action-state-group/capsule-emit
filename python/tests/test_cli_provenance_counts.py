@@ -60,10 +60,12 @@ def test_status_text_shows_the_split(mixed_ledger, capsys):
     out = capsys.readouterr().out
     assert (
         "  receipts sealed               4\n"
-        "    contemporaneous             3\n"
-        "    backfilled                  1\n"
-        '    provenance "collector"      1\n'
-        "    provenance not declared     3\n"
+        "    by provenance mode\n"
+        "      contemporaneous           3\n"
+        "      backfilled                1\n"
+        "    by declared provenance\n"
+        '      "collector"               1\n'
+        "      not declared              3\n"
     ) in out
     assert "unrecognized" not in out
 
@@ -129,7 +131,7 @@ def test_mode_outside_the_enum_is_counted_apart(tmp_path, capsys, provenance_mod
     cli.main(["status", str(ledger_path), "--offline"])
     out = capsys.readouterr().out
     label = "unrecognized mode" if group == "unrecognized" else group
-    assert f"    {label:<28}1\n" in out
+    assert f"      {label:<25} 1\n" in out
 
     cli.main(["verify", "--store", str(ledger_path)])
     assert f"[{label}; provenance not declared]" in capsys.readouterr().out
@@ -169,7 +171,7 @@ def test_declared_provenance_is_shown_as_declared(tmp_path, capsys, value, label
     _sums_match(result)
 
     cli.main(["status", str(ledger_path), "--offline"])
-    assert f"    {'provenance ' + label:<27} 1\n" in capsys.readouterr().out
+    assert f"      {label:<25} 1\n" in capsys.readouterr().out
 
     cli.main(["verify", "--store", str(ledger_path)])
     out = capsys.readouterr().out

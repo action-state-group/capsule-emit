@@ -83,9 +83,12 @@ func run(path string, trusted ed25519.PublicKey, out io.Writer) int {
 			return 2
 		}
 	}
-	fmt.Fprintf(out, "%d records, %d failed\n", count, failed)
+	fmt.Fprintf(out, "%s, %d failed\n", records(count), failed)
+	if len(tallies) > 0 {
+		fmt.Fprintln(out, "by declared provenance:")
+	}
 	for _, label := range sortedLabels(tallies) {
-		fmt.Fprintf(out, "  provenance %s: %d records, %d failed\n", label, tallies[label].records, tallies[label].failed)
+		fmt.Fprintf(out, "  %s: %s, %d failed\n", label, records(tallies[label].records), tallies[label].failed)
 	}
 	if count == 0 || failed > 0 {
 		return 1
@@ -94,6 +97,13 @@ func run(path string, trusted ed25519.PublicKey, out io.Writer) int {
 }
 
 type tally struct{ records, failed int }
+
+func records(n int) string {
+	if n == 1 {
+		return "1 record"
+	}
+	return fmt.Sprintf("%d records", n)
+}
 
 // Labels that are not a declared value. A declared value is always shown as
 // its JSON text, so a declared string is quoted and never equals one of these.
