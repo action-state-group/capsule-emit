@@ -464,3 +464,15 @@ def test_core_writes_request_digest_on_a_dispatched_effect_and_leaves_old_record
     assert with_digest["effect"]["request_digest"] == DIGEST
     without = _emit(tmp_path, action="a", verdict="executed", effect={"type": "a", "status": "dispatched"})
     assert "request_digest" not in without["effect"]
+
+
+@pytest.mark.parametrize("chain", [{"relation": "supersedes", "parent_capsule_id": ["x"]},
+                                   {"relation": "resolves", "parent_capsule_id": {"a": 1}},
+                                   ["not", "a", "dict"]])
+def test_a_malformed_chain_link_closes_nothing_and_never_raises(tmp_path, chain):
+    blocked = _blocked(tmp_path)
+    bad = _emit(tmp_path, action="x", verdict="executed", effect={"type": "x", "status": "dispatched"})
+    rows = _rows(tmp_path)
+    next(r for r in rows if r["capsule_id"] == bad["capsule_id"])["chain"] = chain
+    _write(tmp_path, rows)
+    assert _pending_ids(tmp_path) == [blocked["capsule_id"]]

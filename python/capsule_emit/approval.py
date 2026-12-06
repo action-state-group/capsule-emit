@@ -405,10 +405,13 @@ def list_pending(ledger_path: str | os.PathLike) -> list[dict[str, Any]]:
     # binding applies and it keeps closing the carried parent id.
     resolved_ids: set[str] = set()
     for cap in capsules:
-        chain = cap.get("chain") or {}
+        chain = cap.get("chain")
+        if not isinstance(chain, dict):
+            continue
         relation = chain.get("relation")
         parent_id = chain.get("parent_capsule_id")
-        if not parent_id or relation not in RESOLVING_RELATIONS:
+        # A malformed link (a non-string parent id) closes nothing and never raises.
+        if not isinstance(parent_id, str) or not parent_id or relation not in RESOLVING_RELATIONS:
             continue
         if relation == LEGACY_RESOLVES:
             resolved_ids.add(parent_id)
