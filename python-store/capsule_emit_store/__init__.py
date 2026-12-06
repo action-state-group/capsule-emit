@@ -94,6 +94,7 @@ from .request import (
     Message,
     Reply,
     Subject,
+    checkpoint_range_subject,
     encode_request,
     parse_reply,
 )
@@ -105,7 +106,7 @@ from .store import FileStore, MemoryStore, Store, StoredRecord
 __all__ = [
     "Book", "CapsuleSealer", "Opening", "new_opening", "verify_opening", "RECORD_HEADER_MEMBER", "OPENING_PREFIX",
     "COMMIT_ALG_NONCE256", "Checkpoint", "Entry", "Header", "Link", "Correlation", "Record",
-    "EvidenceRequest", "Subject", "Coverage", "Message", "Reply", "SentRequest", "ResponderKeys",
+    "EvidenceRequest", "Subject", "checkpoint_range_subject", "Coverage", "Message", "Reply", "SentRequest", "ResponderKeys",
     "RespondOptions", "StandardHistorySource", "derive_standard_history", "SharePolicy", "ResponderPolicy", "RequestLimiter", "WindowLimiter", "DerivationDefinition",
     "Signer", "Ed25519Signer", "Store", "MemoryStore", "FileStore", "StoredRecord",
     "Shelf", "ShelfRecord", "ShelfRecords", "SqliteStore", "SqliteSubstrate", "HostLog", "HostLogStores", "HeldLock",

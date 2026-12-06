@@ -11,11 +11,11 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import cbor2
-from agent_action_capsule.canonical import jcs
+from agent_action_capsule.canonical import MAX_NESTING_DEPTH, jcs
 from agent_action_capsule.evidence_request import (
     DERIVATION_HISTORY_CARD,
     PROFILE,
@@ -39,6 +39,195 @@ from agent_action_capsule.interop_profile._common import is_profile_time, refusa
 from ._limits import MAX_REPLY_DEPTH, json_depth_over
 from .errors import InvalidError
 
+try:  # agent-action-capsule 0.19.0 and later (ER -03 §3.1)
+    from agent_action_capsule.evidence_request import SUBJECT_CHECKPOINT_RANGE
+except ImportError:  # 0.17.x names the ranged form `checkpoints` with content
+    SUBJECT_CHECKPOINT_RANGE = None
+
+#: The subject form the installed agent-action-capsule reads and writes for the
+#: checkpoints at positions a through b. ER -03 §3.1 gives it its own token,
+#: ``checkpoint_range``; 0.17.x (ER -02 plus an optional range) writes
+#: ``{"checkpoints": [a, b]}``.
+NATIVE_RANGE_FORM = SUBJECT_CHECKPOINT_RANGE or "checkpoints"
+#: The other version's token. Only an agent-action-capsule that still reads
+#: ``checkpoints`` with a range (0.17.x) leaves the book reading ``checkpoint_range``
+#: too (see ``_other_range_octets``); on 0.19.0 and later ``{"checkpoints": [a, b]}``
+#: is refused as ER -03 §3.1 says (Sherlock2, capsule-emit#603).
+OTHER_RANGE_FORM = "checkpoints" if SUBJECT_CHECKPOINT_RANGE else "checkpoint_range"
+
+
+def checkpoint_range_subject(first: int, last: int) -> Subject:
+    """The subject of a request for the checkpoints at positions ``first``
+    through ``last``, in the form the installed agent-action-capsule accepts."""
+    return Subject(NATIVE_RANGE_FORM, (first, last))
+
+
+def is_checkpoint_range(subject: Subject) -> bool:
+    """Whether ``subject`` names a range of checkpoints, in either version's form."""
+    return subject.form in ("checkpoints", "checkpoint_range") and subject.content is not None
+
+
+def native_subject(subject: Subject) -> Subject:
+    """``subject`` in the installed library's form, so the library's own checks
+    (``sign_envelope``) accept it."""
+    if is_checkpoint_range(subject) and subject.form != NATIVE_RANGE_FORM:
+        return Subject(NATIVE_RANGE_FORM, subject.content)
+    return subject
+
+
+_JSON_DECODER = json.JSONDecoder()
+_JSON_SPACE = re.compile(r"[ \t\n\r]*")
+
+
+def _json_top_level_subject(text: str) -> int | None:
+    """The offset of the value of the top-level ``subject`` member of the JSON
+    object ``text``, found by walking the top-level members only (a look-alike
+    inside another member is skipped with that member), or ``None``."""
+    i = _JSON_SPACE.match(text, 0).end()
+    if text[i : i + 1] != "{":
+        return None
+    i = _JSON_SPACE.match(text, i + 1).end()
+    try:
+        while text[i : i + 1] == '"':
+            key, i = _JSON_DECODER.raw_decode(text, i)
+            i = _JSON_SPACE.match(text, i).end()
+            if text[i : i + 1] != ":":
+                return None
+            i = _JSON_SPACE.match(text, i + 1).end()
+            if key == "subject":
+                return i
+            _, i = _JSON_DECODER.raw_decode(text, i)
+            i = _JSON_SPACE.match(text, i).end()
+            if text[i : i + 1] != ",":
+                return None
+            i = _JSON_SPACE.match(text, i + 1).end()
+    except (ValueError, RecursionError):
+        return None
+    return None
+
+
+def _cbor_head(data: bytes, i: int) -> tuple[int, int, int]:
+    """The major type, argument and next offset of the CBOR head at ``i``
+    (definite lengths only)."""
+    major, info = data[i] >> 5, data[i] & 31
+    i += 1
+    if info < 24:
+        return major, info, i
+    if info < 28:
+        width = 1 << (info - 24)
+        if i + width > len(data):
+            raise IndexError("short head")
+        return major, int.from_bytes(data[i : i + width], "big"), i + width
+    raise ValueError("indefinite length")
+
+
+def _cbor_skip(data: bytes, i: int, depth: int = 0) -> int:
+    """The offset after the CBOR item at ``i`` (definite lengths only);
+    ``IndexError`` or ``ValueError`` for anything else."""
+    if depth > MAX_NESTING_DEPTH:
+        raise ValueError("too deep")
+    major, arg, i = _cbor_head(data, i)
+    if major in (2, 3):
+        return i + arg
+    if major in (4, 5):
+        for _ in range(arg * (2 if major == 5 else 1)):
+            i = _cbor_skip(data, i, depth + 1)
+        return i
+    if major == 6:
+        return _cbor_skip(data, i, depth + 1)
+    return i
+
+
+def _cbor_top_level_subject(data: bytes) -> int | None:
+    """The offset of the value of the top-level ``subject`` member of the CBOR
+    map ``data``, or ``None``."""
+    try:
+        major, count, i = _cbor_head(data, 0)
+        if major != 5:
+            return None
+        for _ in range(count):
+            key_end = _cbor_skip(data, i)
+            if data[i] >> 5 != 3:
+                return None
+            if data[i:key_end] == b"\x67subject":
+                return key_end
+            i = _cbor_skip(data, key_end)
+    except (IndexError, ValueError, RecursionError):
+        return None
+    return None
+
+
+def _other_range_octets(octets: bytes, binding: str) -> bytes | None:
+    """``octets`` with the top-level subject's other-version range token renamed
+    to the installed library's, or ``None``. Only that one key changes: the
+    library then applies every check of the received octets (duplicate members,
+    integer range, CBOR core deterministic encoding), and a rename never makes a
+    malformed message well formed. Not a decode and re-encode, which would. The
+    subject member is located by walking the top-level members, so a look-alike
+    inside an extension member is never renamed. The token is matched as a JSON
+    key or a CBOR text in shortest form, which is how every writer here writes
+    it; another encoding is not read in the other version's form."""
+    if SUBJECT_CHECKPOINT_RANGE is not None:
+        return None  # ER -03: `checkpoints` with content is malformed; no compatibility window
+    old, new = OTHER_RANGE_FORM.encode(), NATIVE_RANGE_FORM.encode()
+    if binding == "json":
+        try:
+            text = octets.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        at = _json_top_level_subject(text)
+        match = None if at is None else re.compile(r'\{[ \t\n\r]*"' + OTHER_RANGE_FORM + '"').match(text, at)
+        if match is None:
+            return None
+        start = match.end() - len(OTHER_RANGE_FORM) - 2
+        text = text[:start] + '"' + NATIVE_RANGE_FORM + '"' + text[match.end():]
+        return text.encode("utf-8")
+    at = _cbor_top_level_subject(octets)
+    head = b"\xa1" + bytes([0x60 + len(old)]) + old
+    if at is None or octets[at : at + len(head)] != head:
+        return None
+    return octets[:at] + b"\xa1" + bytes([0x60 + len(new)]) + new + octets[at + len(head):]
+
+
+def _other_range_content(message: Message) -> tuple[int, int] | None:
+    """The bounds when the received top-level subject is exactly
+    ``{other form: [a, b]}`` by the store's own decoder, else ``None``, so a
+    rename is only ever read as the subject's."""
+    if message.media_type == MEDIA_TYPE_JSON and json_depth_over(message.octets, MAX_NESTING_DEPTH):
+        return None  # AAC refused it for depth; json.loads must not recurse into it
+    try:
+        subject = _decoded(message).get("subject")
+    except (ValueError, AttributeError, RecursionError, cbor2.CBORDecodeError):
+        return None
+    if not isinstance(subject, dict) or list(subject) != [OTHER_RANGE_FORM]:
+        return None
+    bounds = subject[OTHER_RANGE_FORM]
+    if isinstance(bounds, list) and len(bounds) == 2 and all(type(v) is int for v in bounds):
+        return bounds[0], bounds[1]
+    return None
+
+
+def _read_other_range(message: Message, read, errors: tuple, original: Exception):
+    """The result of ``read`` on ``message`` with its top-level subject's
+    other-version range token renamed. Raises ``original`` unless the subject is
+    exactly a well-shaped foreign range the library then accepts."""
+    binding = _BINDINGS[message.media_type]
+    content = _other_range_content(message)
+    if content is None:
+        raise original
+    renamed = _other_range_octets(message.octets, binding)
+    if renamed is None:
+        raise original
+    try:
+        return read(renamed, binding)
+    except errors as err:
+        # The library's reason for the range itself (coverage_unsatisfiable for a
+        # missing or double coverage) is the answer, as it is in the native form.
+        if getattr(err, "reason", None) not in (None, getattr(original, "reason", None)):
+            raise err from None
+        raise original from None
+
+
 #: history_card/2 (ER -03 §8.1.2): a logarithmic sample of the stream's
 #: checkpoints, where history_card/1 lists every one.
 DERIVATION_HISTORY_CARD_2 = "history_card/2"
@@ -60,6 +249,8 @@ __all__ = [
     "encode_request",
     "parse_reply",
     "refusal_conforming",
+    "checkpoint_range_subject",
+    "is_checkpoint_range",
 ]
 
 MEDIA_TYPE_JSON = "application/json"
@@ -102,7 +293,7 @@ class EvidenceRequest:
         try:
             parse_request(jcs({"subject": self.subject.to_wire(), "coverage": {"expected_pin": "0" * 64}}))
         except (RequestError, ValueError, TypeError):
-            raise InvalidError("subject is not one of the six forms with conforming content") from None
+            raise InvalidError("subject is not one of the forms the installed agent-action-capsule defines, with conforming content") from None
         coverage: dict[str, Any] = {}
         pin, floor = self.coverage.expected_pin, self.coverage.min_freshness
         if pin is not None:
@@ -251,13 +442,31 @@ def _decoded(message: Message) -> Any:
     return cbor2.loads(message.octets)
 
 
+def _parse_request(message: Message, binding: str):
+    """AAC's ``parse_request``. With agent-action-capsule 0.17.x, which reads a
+    range as ``{"checkpoints": [a, b]}``, a request naming ``checkpoint_range``
+    (ER -03 §3.1) is read as the range it names, with the subject it carried and
+    the digest over the received octets, and is answered in that form. With 0.19.0
+    and later the old form is refused ``request_malformed``, as -03 says."""
+    try:
+        return parse_request(message.octets, binding=binding)
+    except RequestError as err:
+        if err.reason != REASON_REQUEST_MALFORMED:
+            raise
+        parsed = _read_other_range(message, lambda octets, b: parse_request(octets, binding=b), (RequestError,), err)
+        content = parsed.subject.content
+        if not isinstance(content, tuple):  # `checkpoint_range: null` is not a range
+            raise err from None
+        return replace(parsed, subject=Subject(OTHER_RANGE_FORM, content))
+
+
 def read_request(message: Message) -> RequestCheck:
     """Validate received request octets, refusing as Go's ``ParseRequest`` does."""
     binding = _BINDINGS.get(message.media_type)
     if binding is None:
         return RequestCheck(reason=REASON_REQUEST_MALFORMED, why="not a request media type")
     try:
-        parsed = parse_request(message.octets, binding=binding)
+        parsed = _parse_request(message, binding)
     except RequestError as err:
         if err.reason == REASON_COVERAGE_UNSATISFIABLE:
             # The bytes decoded; a malformed member wins over the coverage rule.
@@ -314,6 +523,18 @@ def encode_envelope(envelope: Envelope, media_type: str) -> Reply:
     return Reply(Message(encode(media_type, envelope.to_value()), media_type), envelope=envelope)
 
 
+def _parse_reply_octets(message: Message, binding: str):
+    """AAC's reply reader; an envelope echoing a ranged request in the other
+    version's form keeps that subject (it is what the responder signed)."""
+    try:
+        return _parse_reply(message.octets, binding)
+    except (VerificationError, ValueError) as err:
+        parsed = _read_other_range(message, _parse_reply, (VerificationError, ValueError), err)
+        if not isinstance(parsed, Envelope) or not isinstance(parsed.subject.content, tuple):
+            raise err from None
+        return replace(parsed, subject=Subject(OTHER_RANGE_FORM, parsed.subject.content))
+
+
 def parse_reply(message: Message) -> Reply:
     """Read a received reply: exactly one of an envelope or a refusal. Every
     failure is :class:`InvalidError`. Parsing authenticates nothing. JSON
@@ -325,7 +546,7 @@ def parse_reply(message: Message) -> Reply:
     if message.media_type == MEDIA_TYPE_JSON and json_depth_over(message.octets, MAX_REPLY_DEPTH):
         raise InvalidError(f"limit: reply depth: over {MAX_REPLY_DEPTH}")
     try:
-        parsed = _parse_reply(message.octets, binding)
+        parsed = _parse_reply_octets(message, binding)
     except (VerificationError, ValueError) as err:
         raise InvalidError(f"reply: {err}") from None
     if isinstance(parsed, Refusal):
