@@ -46,8 +46,9 @@ fi
 go vet ./...
 go test -race ./...
 # Go's test cache does not recheck files outside the module, so a change to
-# only the generated Python table or the vectors could reuse a cached pass.
-go test -count=1 -run 'TestPythonTable|TestSharedVectors' ./capsuleexporter
+# only the generated Python table, the vectors or the Python join test's Go
+# Collector fixture could reuse a cached pass.
+go test -count=1 -run 'TestPythonTable|TestSharedVectors|TestGoCollectorFixture' ./capsuleexporter
 (cd "$repo/test-vectors/otel" && shasum -a 256 -c SHA256SUMS)
 
 echo "==> build"

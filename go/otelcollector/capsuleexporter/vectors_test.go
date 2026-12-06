@@ -18,7 +18,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
 
-var update = flag.Bool("update", false, "rewrite test-vectors/otel/expected.json from this implementation")
+var update = flag.Bool("update", false, "rewrite the pinned vectors and fixtures this package's tests compare with (test-vectors/otel and python/tests/fixtures/go_collector_record.json) from this implementation")
 
 var vectorsDir = filepath.Join("..", "..", "..", "test-vectors", "otel")
 
