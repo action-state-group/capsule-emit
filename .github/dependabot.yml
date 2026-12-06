@@ -19,3 +19,15 @@ updates:
       - "github.com/action-state-group/*"
     allow:
       - dependency-name: "github.com/action-state-group/*"
+  # The Python package's floor on agent-action-capsule (python/pyproject.toml):
+  # Dependabot raises it with each release, so a change that needs a newer entry
+  # point lands with CI on main and the floor follows the next release.
+  - package-ecosystem: "pip"
+    directory: "/python"
+    multi-ecosystem-group: "asg-libraries"
+    # The manifest holds a floor (>=), so raise the floor rather than only widen.
+    versioning-strategy: "increase"
+    patterns:
+      - "agent-action-capsule"
+    allow:
+      - dependency-name: "agent-action-capsule"
