@@ -24,12 +24,15 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
+import time
 import warnings
 
 import pytest
+from _stub_receipt import TEST_TS_PUBLIC_KEY_PEM, build_stub_receipt_b64
 
 from capsule_emit import seal
 
@@ -41,11 +44,49 @@ _WORKTREE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # ---------------------------------------------------------------------------
 
 
+def _stub_receipt(entry_hash: str, mode: str) -> tuple[str, str, bytes]:
+    """The receipt the stub serves for ``entry_hash`` under ``mode``, plus the
+    (leaf entry, public key PEM) pair it DOES verify under, so a test can show
+    each negative mode breaks exactly one thing."""
+    if mode == "valid":
+        return build_stub_receipt_b64(entry_hash), entry_hash, TEST_TS_PUBLIC_KEY_PEM
+    if mode == "wrong-entry":
+        other_entry = hashlib.sha256(entry_hash.encode()).hexdigest()
+        return build_stub_receipt_b64(other_entry), other_entry, TEST_TS_PUBLIC_KEY_PEM
+    if mode == "wrong-key":
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import (
+            Encoding,
+            NoEncryption,
+            PrivateFormat,
+            PublicFormat,
+        )
+        from scitt_cose import build_receipt
+
+        key = Ed25519PrivateKey.generate()
+        raw = build_receipt(
+            leaf_entry_hex=entry_hash,
+            leaf_index=0,
+            tree_entries_hex=[entry_hash],
+            alg="EdDSA",
+            log_private_key_pem=key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()),
+        )
+        pub = key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
+        return base64.b64encode(raw).decode(), entry_hash, pub
+    raise ValueError(mode)
+
+
 class _StubTSHandler(http.server.BaseHTTPRequestHandler):
     """Minimal stand-in for capsule-anchor's two submit_anchor()-facing routes."""
 
     pubkey_hex: str = ""
     received: list[dict] = []  # populated by the class the server was built with
+    # "valid": a receipt for the submitted entry under the log key the stub
+    # publishes. "wrong-entry": a receipt that is validly signed but covers a
+    # different entry. "wrong-key": a receipt for the entry signed by a key the
+    # stub does not publish. agent-action-capsule's submit_anchor verifies the
+    # receipt (agent-action-capsule#685), so the last two must not confirm.
+    receipt_mode: str = "valid"
 
     def log_message(self, *_args):  # silence stdlib access logging in test output
         pass
@@ -72,23 +113,33 @@ class _StubTSHandler(http.server.BaseHTTPRequestHandler):
             req = json.loads(raw)
             statement_bytes = base64.b64decode(req["signed_statement_b64"])
             entry_hash = hashlib.sha256(statement_bytes).hexdigest()
-            self.received.append({"entry_hash": entry_hash})
-            receipt_b64 = base64.b64encode(b"stub-receipt-not-a-real-cose-receipt").decode()
+            # Record the request before anything that can fail, so a stub
+            # error never reads as "the client did not submit".
+            entry: dict = {"entry_hash": entry_hash}
+            self.received.append(entry)
+            receipt_b64, entry["verifies_for_leaf"], entry["verifies_under"] = _stub_receipt(
+                entry_hash, self.receipt_mode
+            )
+            entry["receipt_b64"] = receipt_b64
             self._send_json(200, {"receipt_b64": receipt_b64, "entry_hash": entry_hash})
+            entry["served"] = True  # only after the response was written
         else:
             self.send_response(404)
             self.end_headers()
 
 
-def _start_stub_ts(*, delay: float = 0.0):
+def _start_stub_ts(*, delay: float = 0.0, receipt_mode: str = "valid"):
     """Start a hermetic local stub TS server. Returns (base_url, received_list, stop_fn)."""
-    pubkey_hex = os.urandom(32).hex()
+    # The log key the stub publishes is the one its receipts are signed with:
+    # the raw 32 bytes at the end of the SPKI PEM's DER.
+    der = base64.b64decode("".join(TEST_TS_PUBLIC_KEY_PEM.decode().splitlines()[1:-1]))
+    pubkey_hex = der[-32:].hex()
     received: list[dict] = []
 
     handler_cls = type(
         "_BoundStubTSHandler",
         (_StubTSHandler,),
-        {"pubkey_hex": pubkey_hex, "received": received},
+        {"pubkey_hex": pubkey_hex, "received": received, "receipt_mode": receipt_mode},
     )
 
     if delay:
@@ -184,6 +235,87 @@ def test_anchor_wait_returns_confirmed_result(stub_ts, tmp_ledger):
     assert result.anchored is True
     assert result.anchor_status == "confirmed"
     assert received, "stub TS never received a register-statement POST"
+
+
+# The commit of agent-action-capsule's python/v0.19.0 tag, the last release whose
+# submit_anchor accepts any receipt bytes (agent-action-capsule#685 added the
+# check after it, and main reports 0.19.0 until its next release).
+_AAC_V0_19_0_COMMIT = "8a9e6a77bfae5b979bb8e2aa6e66ca4f717d7db6"
+
+
+def _aac_is_release_without_receipt_verification() -> bool:
+    """True only for the known builds that predate agent-action-capsule#685: a
+    PyPI install (no direct_url.json) of version <= 0.19.0, or a git install
+    pinned to the 0.19.0 tag's commit. Everything else, main and any later
+    version included, runs the rejection cases, so the skip never depends on the
+    behaviour under test."""
+    from importlib import metadata
+
+    dist = metadata.distribution("agent-action-capsule")
+    # Only the numeric release segment, so a pre-release such as 0.20.0rc1 parses.
+    numeric = re.match(r"(\d+)\.(\d+)\.(\d+)", dist.version)
+    if tuple(int(n) for n in numeric.groups()) > (0, 19, 0):
+        return False
+    direct_url = dist.read_text("direct_url.json")
+    if direct_url is None:
+        return True
+    commit = json.loads(direct_url).get("vcs_info", {}).get("commit_id")
+    return commit == _AAC_V0_19_0_COMMIT
+
+
+@pytest.mark.skipif(
+    _aac_is_release_without_receipt_verification(),
+    reason="agent-action-capsule <= 0.19.0 does not verify receipts (agent-action-capsule#685)",
+)
+@pytest.mark.parametrize("receipt_mode", ["wrong-entry", "wrong-key"])
+def test_anchor_wait_rejects_unverifiable_receipt(receipt_mode, tmp_ledger):
+    """A receipt that does not verify for the submitted entry under the
+    published log key must not yield a confirmed anchor."""
+    base_url, received, stop = _start_stub_ts(receipt_mode=receipt_mode)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = seal(
+                None,
+                action=f"anchor-honesty/{receipt_mode}",
+                operator="o",
+                developer="d",
+                anchor=True,
+                anchor_url=base_url,
+                anchor_wait=10.0,
+                ledger=tmp_ledger,
+            )
+    finally:
+        stop()
+    # The stub really served a receipt (not a crash in building it), and that
+    # receipt does not verify for the submitted entry under the published key.
+    assert received, "stub TS never received a register-statement POST"
+    entry = received[-1]
+    # The handler marks the entry once its response is written; give its
+    # thread a moment, since the client can return first.
+    for _ in range(50):
+        if entry.get("served"):
+            break
+        time.sleep(0.05)
+    assert entry.get("served"), "stub TS never finished serving the receipt"
+    from scitt_cose import verify_receipt
+
+    checked = verify_receipt(
+        base64.b64decode(entry["receipt_b64"]),
+        leaf_entry_hex=entry["entry_hash"],
+        log_public_key_pem=TEST_TS_PUBLIC_KEY_PEM,
+    )
+    assert not checked.ok
+    # Control: it is a well-formed receipt that verifies for the one thing
+    # that was changed, so the rejection is about that and not a broken stub.
+    control = verify_receipt(
+        base64.b64decode(entry["receipt_b64"]),
+        leaf_entry_hex=entry["verifies_for_leaf"],
+        log_public_key_pem=entry["verifies_under"],
+    )
+    assert control.ok, control.errors
+    assert result.anchored is False
+    assert result.anchor_status == "failed"
 
 
 def test_anchor_false_never_submits(stub_ts, tmp_ledger):
