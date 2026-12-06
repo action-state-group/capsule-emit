@@ -7,6 +7,8 @@ on:
   pull_request:
     paths:
       - "go/**"
+      - "rust/capsule-emit-store/**"
+      - "docs/store/PORT-PARITY.tsv"
       - "test-vectors/artifact-store/**"
       - "test-vectors/number-canonicalization/**"
       - ".github/workflows/go.yml"
@@ -104,6 +106,10 @@ jobs:
           cache: true
       - name: Test with coverage
         run: scripts/check-coverage.sh 90.0
+      # Go's test cache does not recheck files outside the module, and these read
+      # the Rust crate and docs/store, so they run again uncached.
+      - name: Store tests that read files outside the module
+        run: go test -count=1 -run 'TestPortParity|TestRustCrateVendorsTheSameEpistemicTypes|TestRustFoldTableIsGos' ./store
 
   race:
     runs-on: ubuntu-latest

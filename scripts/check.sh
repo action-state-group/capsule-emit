@@ -5,6 +5,8 @@
 # asg-agent-team-ethan#409, with the same commands and flags:
 #
 #   scripts/check.sh          Go (quality, coverage, race), Python 3.9 and 3.12,
+#                             the store core's Python package (3.10 and 3.12)
+#                             and its Go, Python and Rust shelf interlock,
 #                             the inspect-ai tests, TypeScript on Node 22 and 24,
 #                             Rust (test, artifact store, conformance, package),
 #                             producer interoperability, clean-room install, the
@@ -339,7 +341,12 @@ go_quality() {
   (cd ../test-vectors/artifact-store && shasum -a 256 -c SHA256SUMS)
 }
 go_test() { go_env; db_exclusive go_test_run; }
-go_test_run() { reset_dbs postgres; scripts/check-coverage.sh 90.0; }
+go_test_run() {
+  reset_dbs postgres
+  scripts/check-coverage.sh 90.0
+  # go.yml: these read files outside the module, which the test cache does not recheck.
+  go test -count=1 -run 'TestPortParity|TestRustCrateVendorsTheSameEpistemicTypes|TestRustFoldTableIsGos' ./store
+}
 go_race() { go_env; db_exclusive go_race_run; }
 go_race_run() { reset_dbs postgres; go test -race ./...; }
 
@@ -414,6 +421,25 @@ ts_test() {
   node scripts/check-packed-consumer.mjs
 }
 
+# python.yml store, for one Python version.
+python_store() {
+  local py
+  py=$(venv "store$1" "$1")
+  cd "$repo"
+  "$py/bin/pip" install -q -e ./python -e "./python-store[test]" ruff
+  "$py/bin/python" -m ruff check --config python-store/pyproject.toml python-store
+  (cd python-store && "$py/bin/python" -m pytest -q)
+}
+
+# store-interlock.yml: the shelf written by one language and continued by
+# another, in every pair of Go, Python and Rust (needs Python 3.10+ on PATH).
+store_interlock() {
+  local py
+  py=$(venv storeinterlock 3.12)
+  cd "$repo"
+  PATH="$py/bin:$PATH" bash scripts/store-interlock.sh
+}
+
 # rust.yml test.
 rust_test() {
   cd "$repo/rust"
@@ -422,6 +448,8 @@ rust_test() {
   cargo clippy --locked --all-targets -- -D warnings
   cargo test --locked
   cargo test --locked -p capsule-emit
+  cargo clippy --locked -p capsule-emit-store --all-targets --all-features -- -D warnings
+  cargo test --locked -p capsule-emit-store --all-features
 }
 
 # rust.yml artifact-store.
@@ -654,7 +682,16 @@ dco() {
   cd "$repo"
   local base sha missing=0
   base=$(git merge-base HEAD origin/main)
+  local list=.github/dco-imported-history.txt exempt
+  if git cat-file -e "origin/main:$list" 2>/dev/null; then
+    exempt=$(git show "origin/main:$list")
+  else
+    exempt=$(cat "$list" 2>/dev/null || true)
+  fi
   while IFS= read -r sha; do
+    # Imported history without a sign-off is skipped by exact SHA, from the list as it
+    # is on origin/main (the head's own copy only while main has none), as dco.yml does.
+    if grep -qx "$sha" <<<"$exempt"; then continue; fi
     if ! git log --format=%B -n 1 "$sha" | grep -qiE "^Signed-off-by: .+ <.+@.+>"; then
       echo "missing DCO sign-off: $(git log --format='%h %s' -n 1 "$sha")" >&2
       missing=1
@@ -755,6 +792,14 @@ lane_interop() {
   repo=$(lane_tree interop) || return 1
   step "producer interoperability" producer_interop
 }
+lane_store() {
+  repo=$(lane_tree "store$1") || return 1
+  step "python store $1" python_store "$1"
+}
+lane_store_interlock() {
+  repo=$(lane_tree storeinterlock) || return 1
+  step "store interlock" store_interlock
+}
 lane_clean_room() {
   repo=$(lane_tree cleanroom) || return 1
   step "clean-room install" clean_room
@@ -796,7 +841,7 @@ lane_ts() {
 
 snapshot
 
-lanes=(lints go otel_collector python:3.9 python:3.12 inspect_ai rust interop clean_room interlock ts:22 ts:24)
+lanes=(lints go otel_collector python:3.9 python:3.12 store:3.10 store:3.12 store_interlock inspect_ai rust interop clean_room interlock ts:22 ts:24)
 while IFS= read -r entry; do lanes+=("example:$entry"); done < <(bash "$repo/.github/scripts/examples.sh" --list)
 if ((full)); then lanes+=(extras); fi
 pids=()

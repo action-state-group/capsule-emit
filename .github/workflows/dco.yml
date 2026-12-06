@@ -26,7 +26,18 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           missing=()
+          # Imported history without a sign-off is skipped by exact SHA, from the
+          # list as it is on the base branch, so a pull request cannot exempt its
+          # own commits. Only the pull request that introduces the list (the base
+          # has none yet) reads it from its head.
+          list=.github/dco-imported-history.txt
+          if git cat-file -e "$BASE_SHA:$list" 2>/dev/null; then
+            exempt=$(git show "$BASE_SHA:$list")
+          else
+            exempt=$(cat "$list" 2>/dev/null || true)
+          fi
           while IFS= read -r sha; do
+            if grep -qx "$sha" <<<"$exempt"; then continue; fi
             msg=$(git log --format=%B -n 1 "$sha")
             if ! echo "$msg" | grep -qiE "^Signed-off-by: .+ <.+@.+>"; then
               missing+=("$(git log --format='%h %s' -n 1 "$sha")")

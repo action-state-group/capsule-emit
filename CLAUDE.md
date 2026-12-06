@@ -24,6 +24,11 @@ python .github/messaging_guard.py .                   # forbidden repositioning 
 # (default ../../agent-action-capsule), as ts.yml does.
 npm ci && npm run format:check && npm run lint && npm run typecheck && npm test && npm run build
 
+# Store core: Python (python-store/, Python 3.10+) and the cross-language shelf interlock
+pip install -e ./python -e "./python-store[test]" && (cd python-store && python -m pytest -q)
+python -m ruff check --config python-store/pyproject.toml python-store
+scripts/store-interlock.sh   # Go, Python and Rust each write/continue/read one shelf; needs cargo, go, python with pip
+
 # Go (go/): see go/CLAUDE.md
 go vet ./... && go test ./...
 
@@ -36,6 +41,7 @@ cargo clippy --locked -p capsule-emit-artifact --all-targets --all-features -- -
 cargo test --locked
 cargo test --locked -p capsule-emit   # alone, without the workspace's serde_json features
 cargo test --locked -p capsule-emit-artifact --all-features
+cargo test --locked -p capsule-emit-store --all-features
 ```
 
 CI also runs hostname, leak and neutrality lints over public material, and
@@ -48,7 +54,9 @@ checks pinned vector sets against their `SHA256SUMS`.
 | `python/` | PyPI `capsule-emit` |
 | `ts/` | npm `@action-state-group/capsule-emit` |
 | `go/` | `github.com/action-state-group/capsule-emit/go` |
-| `rust/` | crates `capsule-emit` and `capsule-emit-artifact` |
+| `go/store/` | the store core (record, shelf, book, request answering), a package of the Go module; its shared vectors are `go/store/testdata` |
+| `python-store/` | PyPI `capsule-emit-store` (import `capsule_emit_store`), the store core's Python package |
+| `rust/` | crates `capsule-emit`, `capsule-emit-artifact`, `capsule-emit-store` and the unpublished `capsule-emit-store-interop` |
 | `docs/`, `examples/`, `skills/`, `flows/` | guides, runnable examples and the agent skill |
 | `test-vectors/`, `commitment-conformance-vectors/` | pinned vector sets the tests read |
 

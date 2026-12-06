@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# The shelf storage interlock of the store core (go/store, rust/capsule-emit-store,
+# python-store): one scripted shelf written by one process and continued, migrated,
+# handed over or recovered by another, in every pair of Go, Python and Rust, each dump
+# equal to go/store/testdata/shelf. Actions are pinned to full commit SHAs.
+name: Store interlock
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "go/store/**"
+      - "go/go.mod"
+      - "go/go.sum"
+      - "rust/**"
+      - "python/**"
+      - "python-store/**"
+      - "scripts/store-interlock.sh"
+      - "docs/store/PORT-PARITY.tsv"
+      - ".github/workflows/store-interlock.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  shelf-interlock:
+    # The shelf storage interlock (evidencebook#254): the scripted
+    # shelf written by one process and continued by another, in every pair of
+    # languages, each dump (by every language) equal to go/store/testdata/shelf, and
+    # two writers of one file excluding each other across languages: Go,
+    # Python and Rust.
+    name: Shelf storage interlock
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go/go.mod
+          cache: true
+          cache-dependency-path: go/go.sum
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: stable
+      - name: Run the interlock
+        run: bash scripts/store-interlock.sh
