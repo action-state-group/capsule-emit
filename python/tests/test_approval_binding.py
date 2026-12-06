@@ -476,3 +476,13 @@ def test_a_malformed_chain_link_closes_nothing_and_never_raises(tmp_path, chain)
     next(r for r in rows if r["capsule_id"] == bad["capsule_id"])["chain"] = chain
     _write(tmp_path, rows)
     assert _pending_ids(tmp_path) == [blocked["capsule_id"]]
+
+
+def test_an_item_an_old_release_closed_unbound_is_listed_and_can_be_resealed(tmp_path):
+    """The upgrade path: a fresh-action_id closure no longer closes; sealing again with seal_approval does."""
+    blocked = _blocked(tmp_path)
+    _supersede(tmp_path, blocked, verdict="denied", action_id="review_action/fresh")
+    assert _pending_ids(tmp_path) == [blocked["capsule_id"]]
+    cap = _seal(tmp_path, blocked).capsule
+    _check(tmp_path, cap)
+    assert _pending_ids(tmp_path) == []

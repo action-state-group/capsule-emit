@@ -91,18 +91,19 @@ is the registered terminal relation: the decision closes the blocked capsule's
 open state, whether it approves or denies.
 
 A `supersedes` over a blocked, deferred, escalated or `expired` capsule is
-bound to that capsule's action (agent-action-capsule spec -06, deferral binding
-rule). `seal_approval` therefore carries the parent's full `action_id`, and an
-approval carries the `effect.type` and `effect.request_digest` (when it has one)
-of the farthest Effect Record up the parent's `supersedes` path, so an
-escalation or expiry in between cannot change what was asked. It finds the
-parent and each ancestor by recomputing their `capsule_id`, not by a carried id;
-if the parent does not resolve, or an approval's path reaches a capsule that is
-missing or does not recompute, it raises `ValueError` and seals nothing. A
-denial carries no effect, so it needs only the parent to resolve. A planned
-Effect Record that carries `request_digest` is written by agent-action-capsule
-main; the 0.16.0 floor refuses it (and has no deferral binding check), though an
-approval's dispatched effect with the digest is accepted there.
+bound to that capsule's action (agent-action-capsule spec -06, section 5.4.4,
+deferral binding rule). `seal_approval` therefore carries the parent's full
+`action_id`, and an approval carries the `effect.type` and
+`effect.request_digest` (when it has one) of the farthest Effect Record up the
+parent's `supersedes` path (the original request), so an escalation or expiry in
+between cannot change what was asked. It finds the parent and each ancestor by
+recomputing their `capsule_id`, not by a carried id; if the parent does not
+resolve, or an approval's path reaches a capsule that is missing or does not
+recompute, it raises `ValueError` and seals nothing. A denial carries no effect,
+so it needs only the parent to resolve. No agent-action-capsule release through
+0.19.0 checks the deferral binding or accepts a planned Effect Record that
+carries `request_digest`; the dispatched effect an approval writes with the
+digest is accepted on 0.16.0 and later.
 
 `list_pending` applies the same rule: a `supersedes` closes its parent only when
 it meets the binding, so one with another `action_id`, or an executed closure
@@ -111,18 +112,18 @@ an `escalated` (or other open-item) capsule that no valid closure supersedes,
 even with no effect. Any other relation (a `confirms`, say) leaves an item
 pending. A parent with no verdict class, such as a `hold.reserve`, is not bound
 and is closed as before. A `supersedes` that an earlier release sealed with a
-fresh `action_id` no longer closes its blocked capsule here, as a verifier on
-agent-action-capsule main no longer counts it.
+fresh `action_id` no longer closes its blocked capsule here, because a verifier
+that checks the rule does not count it; sealing again with `seal_approval`
+closes it.
 
 **Deployed legacy alias: `resolves`.** Releases before this one wrote
 `relation: "resolves"` on approval capsules, with the same terminal meaning as
 `supersedes`. It is NOT a registered relation value: `supersedes` is the
 registered form, and `resolves` is a deployed legacy alias that nothing writes
-any more. `list_pending` still lets a `resolves` record already in a ledger close its
-pending item, with no binding check, since `resolves` is not a registered
-relation. A verifier that meets
-`resolves` handles it like any unregistered value: an informational finding,
-never a rejection.
+any more. The binding rule is defined for `supersedes`, so `list_pending` still
+lets a `resolves` record already in a ledger close its pending item, unchecked,
+as before. A verifier that meets `resolves` handles it like any unregistered
+value: an informational finding, never a rejection.
 
 ## Unregistered tokens in older records
 
