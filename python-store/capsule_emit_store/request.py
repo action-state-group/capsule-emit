@@ -73,32 +73,111 @@ def native_subject(subject: Subject) -> Subject:
     return subject
 
 
-_MAX_RENAME_CANDIDATES = 8
+_JSON_DECODER = json.JSONDecoder()
+_JSON_SPACE = re.compile(r"[ \t\n\r]*")
+_CBOR_MAX_DEPTH = 64
 
 
-def _other_range_candidates(octets: bytes, binding: str) -> list[bytes]:
-    """``octets`` with one occurrence of the subject's other-version range token
-    renamed to the installed library's, one candidate per occurrence (the
-    top-level ``subject`` is the one whose rename the library accepts; an
-    extension member may hold a look-alike). Only a key changes: the library
-    then applies every check of the received octets (duplicate members, integer
-    range, CBOR core deterministic encoding), and a rename never makes a
-    malformed message well formed. Not a decode and re-encode, which would.
-    CBOR is matched in its shortest form, which is how every writer here
-    encodes; another encoding is not read in the other version's form."""
+def _json_top_level_subject(text: str) -> int | None:
+    """The offset of the value of the top-level ``subject`` member of the JSON
+    object ``text``, found by walking the top-level members only (a look-alike
+    inside another member is skipped with that member), or ``None``."""
+    i = _JSON_SPACE.match(text, 0).end()
+    if text[i : i + 1] != "{":
+        return None
+    i = _JSON_SPACE.match(text, i + 1).end()
+    try:
+        while text[i : i + 1] == '"':
+            key, i = _JSON_DECODER.raw_decode(text, i)
+            i = _JSON_SPACE.match(text, i).end()
+            if text[i : i + 1] != ":":
+                return None
+            i = _JSON_SPACE.match(text, i + 1).end()
+            if key == "subject":
+                return i
+            _, i = _JSON_DECODER.raw_decode(text, i)
+            i = _JSON_SPACE.match(text, i).end()
+            if text[i : i + 1] != ",":
+                return None
+            i = _JSON_SPACE.match(text, i + 1).end()
+    except ValueError:
+        return None
+    return None
+
+
+def _cbor_skip(data: bytes, i: int, depth: int = 0) -> int:
+    """The offset after the CBOR item at ``i`` (definite lengths only);
+    ``IndexError`` or ``ValueError`` for anything else."""
+    if depth > _CBOR_MAX_DEPTH:
+        raise ValueError("too deep")
+    major, info = data[i] >> 5, data[i] & 31
+    i += 1
+    if info < 24:
+        arg = info
+    elif info < 28:
+        width = 1 << (info - 24)
+        arg = int.from_bytes(data[i : i + width], "big")
+        i += width
+    else:
+        raise ValueError("indefinite length")
+    if major in (2, 3):
+        return i + arg
+    if major in (4, 5):
+        for _ in range(arg * (2 if major == 5 else 1)):
+            i = _cbor_skip(data, i, depth + 1)
+        return i
+    if major == 6:
+        return _cbor_skip(data, i, depth + 1)
+    return i
+
+
+def _cbor_top_level_subject(data: bytes) -> int | None:
+    """The offset of the value of the top-level ``subject`` member of the CBOR
+    map ``data``, or ``None``."""
+    try:
+        if data[0] >> 5 != 5 or data[0] & 31 >= 24:
+            return None
+        i = 1
+        for _ in range(data[0] & 31):
+            key_end = _cbor_skip(data, i)
+            if data[i] >> 5 != 3:
+                return None
+            if data[i:key_end] == b"\x67subject":
+                return key_end
+            i = _cbor_skip(data, key_end)
+    except (IndexError, ValueError):
+        return None
+    return None
+
+
+def _other_range_octets(octets: bytes, binding: str) -> bytes | None:
+    """``octets`` with the top-level subject's other-version range token renamed
+    to the installed library's, or ``None``. Only that one key changes: the
+    library then applies every check of the received octets (duplicate members,
+    integer range, CBOR core deterministic encoding), and a rename never makes a
+    malformed message well formed. Not a decode and re-encode, which would. The
+    subject member is located by walking the top-level members, so a look-alike
+    inside an extension member is never renamed. The token is matched as a JSON
+    key or a CBOR text in shortest form, which is how every writer here writes
+    it; another encoding is not read in the other version's form."""
     old, new = OTHER_RANGE_FORM.encode(), NATIVE_RANGE_FORM.encode()
     if binding == "json":
-        pattern = re.compile(rb'("subject"\s*:\s*\{\s*")' + re.escape(old) + rb'("\s*:)')
-        spans = [m.span() for m in pattern.finditer(octets)]
-        rewrite = lambda m: m.group(1) + new + m.group(2)  # noqa: E731
-        return [octets[:i] + pattern.sub(rewrite, octets[i:j], 1) + octets[j:] for i, j in spans[:_MAX_RENAME_CANDIDATES]]
-    needle = b"\x67subject\xa1" + bytes([0x60 + len(old)]) + old
-    swap = b"\x67subject\xa1" + bytes([0x60 + len(new)]) + new
-    out, at = [], octets.find(needle)
-    while at >= 0 and len(out) < _MAX_RENAME_CANDIDATES:
-        out.append(octets[:at] + swap + octets[at + len(needle):])
-        at = octets.find(needle, at + 1)
-    return out
+        try:
+            text = octets.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        at = _json_top_level_subject(text)
+        match = None if at is None else re.compile(r'\{[ \t\n\r]*"' + OTHER_RANGE_FORM + '"').match(text, at)
+        if match is None:
+            return None
+        start = match.end() - len(OTHER_RANGE_FORM) - 2
+        text = text[:start] + '"' + NATIVE_RANGE_FORM + '"' + text[match.end():]
+        return text.encode("utf-8")
+    at = _cbor_top_level_subject(octets)
+    head = b"\xa1" + bytes([0x60 + len(old)]) + old
+    if at is None or octets[at : at + len(head)] != head:
+        return None
+    return octets[:at] + b"\xa1" + bytes([0x60 + len(new)]) + new + octets[at + len(head):]
 
 
 def _other_range_content(message: Message) -> tuple[int, int] | None:
@@ -118,27 +197,24 @@ def _other_range_content(message: Message) -> tuple[int, int] | None:
 
 
 def _read_other_range(message: Message, read, errors: tuple, original: Exception):
-    """Read ``message`` with its other-version range token renamed: the result of
-    ``read`` on the first candidate the library accepts, else the error that
-    names why the range itself is refused (a reason the foreign form shares
-    with the native one, such as ``coverage_unsatisfiable``), else ``original``.
-    Raises ``original`` for anything that is not a well-shaped foreign range."""
+    """The result of ``read`` on ``message`` with its top-level subject's
+    other-version range token renamed. Raises ``original`` unless the subject is
+    exactly a well-shaped foreign range the library then accepts."""
     binding = _BINDINGS[message.media_type]
     content = _other_range_content(message)
     if content is None:
         raise original
-    failures = []
-    for renamed in _other_range_candidates(message.octets, binding):
-        try:
-            parsed = read(renamed, binding)
-        except errors as err:
-            failures.append(err)
-        else:
-            return parsed
-    for err in failures:
+    renamed = _other_range_octets(message.octets, binding)
+    if renamed is None:
+        raise original
+    try:
+        return read(renamed, binding)
+    except errors as err:
+        # The library's reason for the range itself (coverage_unsatisfiable for a
+        # missing or double coverage) is the answer, as it is in the native form.
         if getattr(err, "reason", None) not in (None, getattr(original, "reason", None)):
             raise err from None
-    raise original
+        raise original from None
 
 
 #: history_card/2 (ER -03 §8.1.2): a logarithmic sample of the stream's

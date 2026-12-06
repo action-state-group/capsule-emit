@@ -143,7 +143,13 @@ def test_an_extension_member_holding_a_look_alike_subject_does_not_hide_the_real
     pin = r.checkpoints()[-1].anchor_digest
     other = NEW if eb.request.NATIVE_RANGE_FORM == OLD else OLD
     good = raw_json(other, [4, 12], pin)
-    look_alike = good.replace(b'"nonce"', f'"ext":{{"subject":{{"{other}":[1,2]}}}},"nonce"'.encode(), 1)
+    ext = ",".join(f'"ext{i}":{{"subject":{{"{other}":[1,2]}}}}' for i in range(20))
+    look_alike = good.replace(b'"nonce"', ext.encode() + b',"nonce"', 1)
     assert look_alike != good
     reply, _ = r.respond(eb.Message(look_alike))
     assert reply.envelope is not None and json.loads(reply.message.octets)["subject"] == {other: [4, 12]}
+    # The same in CBOR: a look-alike in an extension member sorted before "subject".
+    cbor = cbor2.dumps({"subject": {other: [4, 12]}, "coverage": {"expected_pin": pin}, "profile": "evidence-interop/0",
+                        "ext": {"subject": {other: [1, 2]}}}, canonical=True)
+    reply, _ = r.respond(eb.Message(cbor, eb.MEDIA_TYPE_CBOR))
+    assert reply.envelope is not None and cbor2.loads(reply.message.octets)["subject"] == {other: [4, 12]}
