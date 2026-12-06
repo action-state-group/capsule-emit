@@ -6,6 +6,17 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Fixed (python): `seal_approval` seals a closure that meets the deferral binding rule, and `list_pending` counts only a bound closure as closing
+
+Changed behavior to check first: after upgrading, a blocked capsule that an earlier release's approval or denial closed (a `supersedes` with a fresh `action_id`) is listed by `list_pending` again. That closure does not meet the deferral binding rule (agent-action-capsule spec -06, section 5.4.4), so a verifier that checks the rule does not count it. Sealing the approval or denial again with `seal_approval` closes it.
+
+- `seal_approval`: an approval or denial over a blocked, deferred, escalated or expired capsule carries the parent's full `action_id`; an approval also carries the `effect.type` and `request_digest` (when present) of the farthest Effect Record up the parent's `supersedes` path (the original request); a denial carries no effect. The parent is found by recomputed `capsule_id`. It raises `ValueError` and seals nothing when the parent is missing or does not recompute, when an approval's path reaches a capsule that is missing or does not recompute (a denial needs only the parent), or when `effect_type=` disagrees with the original request's type. No argument is added.
+- `list_pending`: a `supersedes` counts as closing only when this binding holds, and an `escalated` (or `deferred`, `needs_decision`, `hitl_dispatched`) capsule with no valid closure is listed. A `hold.reserve` parent is closed as before, and a legacy `resolves` still closes its item, unchecked, as before.
+- `emit_capsule`'s effect takes an optional `request_digest`, written to the Effect Record; existing records are unchanged.
+- The `agent-action-capsule` floor stays 0.16.0. No release through 0.19.0 checks the deferral binding, and none accepts a planned Effect Record that carries `request_digest`, so a deferral that commits to a request digest needs a later release. Tested with 0.16.0 installed: it accepts the dispatched effect, with the digest, that an approval writes.
+
+([#604](https://github.com/action-state-group/capsule-emit/issues/604))
+
 ### Added (python): `capsule-emit disclose --policy FILE --recipient ID` builds one recipient's envelope from a plain disclosure policy file
 
 `disclose` (CLI, and `capsule_emit.disclose.disclose(policy_text=..., recipient=...)`) reads the plain disclosure policy file agent-action-capsule defines and builds each selected record's Disclosure Envelope for the one recipient named, by agent-action-capsule's `build_disclosure_envelope_from_policy`; nothing is selected or checked here. The recipient id is a label, not an identity, and becomes the disclosure record's `audience`; the completeness statement is `selected` and the fields the policy withholds are recorded as `suppressed_fields`. `--policy` is refused with `--audience`, `--payloads` and `--suppress`; `--reveal` still supplies the originals. An unknown, empty or repeated recipient, a malformed policy, or a named field with no original fails with agent-action-capsule's `policy_*` or `disclosure_*` code, writes nothing and appends no disclosure record. Without `--policy` nothing changes. (`capsulectl disclose` is unchanged: it builds an Evidence Bundle, not an envelope.) The vectors are vendored under `python/tests/data/disclosure-policy`.
