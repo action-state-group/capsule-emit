@@ -4,7 +4,7 @@ against Go's (checkpointed-local-log checkpoint.ParseRecord, as
 checkpointFromStatement applies it).
 
     python checkpoint_parity.py cases cases.json
-    go run ./test/interop/checkpoint-parity < cases.json > go.json
+    go -C go/store run ./interop/checkpoint-parity < cases.json > go.json
     python checkpoint_parity.py compare cases.json go.json
 
 Each case is one field of a real checkpoint statement changed by one rule
@@ -27,8 +27,8 @@ from datetime import datetime, timedelta, timezone
 
 import cbor2
 
-import evidencebook as eb
-from evidencebook._cll import read_checkpoint
+import capsule_emit_store as eb
+from capsule_emit_store._cll import read_checkpoint
 
 LOG_KEY = eb.Ed25519Signer(hashlib.sha256(b"checkpoint parity: log key").digest())
 

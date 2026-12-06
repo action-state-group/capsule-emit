@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The checkpoint reader's verdict on every case of the differential test
-(test/interop/python-evidencebook/checkpoint_parity.py) where the spec
+(python-store/interop/checkpoint_parity.py) where the spec
 decides against Go's reader. CI runs the whole differential against Go."""
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-_PATH = Path(__file__).resolve().parents[2] / "test" / "interop" / "python-evidencebook" / "checkpoint_parity.py"
+_PATH = Path(__file__).resolve().parents[1] / "interop" / "checkpoint_parity.py"
 _spec = importlib.util.spec_from_file_location("checkpoint_parity", _PATH)
 parity = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(parity)

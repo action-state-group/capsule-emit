@@ -33,7 +33,7 @@ VECTORS = ROOT / "go" / "store" / "testdata" / "shelf"
 
 
 def _load_script():
-    spec = importlib.util.spec_from_file_location("shelfscript", ROOT / "test" / "interop" / "python-evidencebook" / "shelf.py")
+    spec = importlib.util.spec_from_file_location("shelfscript", Path(__file__).resolve().parents[1] / "interop" / "shelf.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

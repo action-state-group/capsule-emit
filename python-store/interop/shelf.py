@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Python's side of the shelf storage interlock (evidencebook#254 §5 item
 2): the scripted shelf of testdata/shelf/script.json, run with this
-repository's Python package, as test/interop/shelf (Go) runs it.
+repository's Python package, as go/store/interop/shelf (Go) runs it.
 
     python shelf.py write DIR       the writer phase, on a new DIR/shelf.db
     python shelf.py continue DIR    the continuer phase, on DIR/shelf.db
     python shelf.py migrate DIR     the migrate phase (a shelf log of book facts,
                                     evidencebook#461), on DIR/shelf.db
     python shelf.py recover DIR     the recover phase: finish a crash Go's
-                                    test/interop/shelf plant-tick or
+                                    go/store/interop/shelf plant-tick or
                                     plant-migration left (#461 §7)
     python shelf.py dump DIR        the file's dump on stdout (it reads a copy)
     python shelf.py subject DIR     the subject phase on DIR/shelf.db, after continue;
@@ -50,19 +50,19 @@ from capsule_emit.artifact.sqlite import SqliteArtifactStore
 from cll.checkpoint.cose_wire import verify_checkpoint_cose_offline
 from cll.log import AppendInput
 
-from evidencebook import CITES, Correlation, Entry, Link, OBSERVED_EVENT
-from evidencebook._gojson import go_json_indent
-from evidencebook._random import deterministic_stream
-from evidencebook.cadence import CadenceConfig, WitnessReceipt, WITNESS_VERIFIED
-from evidencebook.errors import InvalidError, NotFoundError
-from evidencebook.shelf import JOURNAL_LOG_ID, SHELF_VERSION_FACTS, Shelf
-from evidencebook.shelf_handover import Handover, verify_handover
-from evidencebook.signer import Ed25519Signer
-from evidencebook.subject import SubjectRootStatement
+from capsule_emit_store import CITES, Correlation, Entry, Link, OBSERVED_EVENT
+from capsule_emit_store._gojson import go_json_indent
+from capsule_emit_store._random import deterministic_stream
+from capsule_emit_store.cadence import CadenceConfig, WitnessReceipt, WITNESS_VERIFIED
+from capsule_emit_store.errors import InvalidError, NotFoundError
+from capsule_emit_store.shelf import JOURNAL_LOG_ID, SHELF_VERSION_FACTS, Shelf
+from capsule_emit_store.shelf_handover import Handover, verify_handover
+from capsule_emit_store.signer import Ed25519Signer
+from capsule_emit_store.subject import SubjectRootStatement
 
-SCRIPT = json.loads((Path(__file__).resolve().parents[3] / "testdata" / "shelf" / "script.json").read_text())
-RECORD_TIME = json.loads((Path(__file__).resolve().parents[3] / "testdata" / "shelf" / "record-time.json").read_text())
-SUBJECT = json.loads((Path(__file__).resolve().parents[3] / "testdata" / "shelf" / "subject.json").read_text())
+SCRIPT = json.loads((Path(__file__).resolve().parents[2] / "go" / "store" / "testdata" / "shelf" / "script.json").read_text())
+RECORD_TIME = json.loads((Path(__file__).resolve().parents[2] / "go" / "store" / "testdata" / "shelf" / "record-time.json").read_text())
+SUBJECT = json.loads((Path(__file__).resolve().parents[2] / "go" / "store" / "testdata" / "shelf" / "subject.json").read_text())
 HOST = SCRIPT["host_parameters"]
 CADENCE = HOST["cadence"]
 KEYS = SCRIPT["keys"]

@@ -33,7 +33,7 @@ START = datetime(2026, 10, 19, 12, 0, 30, tzinfo=timezone.utc)
 
 def _load_script():
     spec = importlib.util.spec_from_file_location("shelfscript_stamp",
-                                                  ROOT / "test" / "interop" / "python-evidencebook" / "shelf.py")
+                                                  Path(__file__).resolve().parents[1] / "interop" / "shelf.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
