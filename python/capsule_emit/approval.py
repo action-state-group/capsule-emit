@@ -12,15 +12,22 @@ Two public helpers:
     - ``disposition.decision`` — ``"approve"`` | ``"deny"``
     - ``disposition.verdict_class`` — ``"executed"`` if approved, ``"denied"`` if denied
     - ``chain.parent_capsule_id`` — the blocked capsule's ID
+    - ``action_id`` — the blocked capsule's full ``action_id`` (a blocked,
+      deferred, escalated or expired parent binds its closure to its action;
+      agent-action-capsule spec -06 section 5.4.4)
+    - ``effect`` (approve only) — the ``type`` and ``request_digest`` (when it
+      has one) of the farthest Effect Record up the blocked capsule's
+      ``supersedes`` path; a denial carries no effect
     - ``chain.relation`` — ``"supersedes"`` (the registered terminal relation:
       an approval or a denial closes the blocked capsule's open state; every
       path through ``seal_approval`` does, so none uses ``"confirms"``)
 
 ``list_pending(ledger_path)``
-    Returns every capsule in the ledger whose ``verdict_class == "blocked"`` or
-    ``effect.status == "planned"`` and for which no downstream capsule carries
-    a resolving relation pointing at it: ``"supersedes"``, or the deployed
-    legacy alias ``"resolves"`` (see :data:`LEGACY_RESOLVES`).
+    Returns every capsule in the ledger in an open-item verdict class
+    (``blocked``, ``escalated``, ...) or with ``effect.status == "planned"``
+    and for which no downstream capsule closes it: a ``"supersedes"`` that
+    meets the deferral binding rule, or the deployed legacy alias
+    ``"resolves"`` (see :data:`LEGACY_RESOLVES`).
 
     Fail-closed: absence of a chained approval capsule means the action is still
     pending.  Nothing is ever marked resolved unless an explicit resolving
@@ -39,6 +46,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from .canonicalization import compute_capsule_id
 from .core import EmitResult, _emit_capsule
 from .ledger import read_ledger
 
@@ -56,6 +64,110 @@ LEGACY_RESOLVES = "resolves"
 
 #: Relations that close a blocked capsule's pending state.
 RESOLVING_RELATIONS = frozenset({SUPERSEDES, LEGACY_RESOLVES})
+
+#: The open-item verdict classes (agent-action-capsule spec -06 section 5.4.4,
+#: the open-items predicate). A capsule in one of them is pending until a valid
+#: closing capsule supersedes it.
+_OPEN_ITEM_CLASSES = frozenset({"deferred", "needs_decision", "hitl_dispatched", "escalated", "blocked"})
+
+#: Parent classes whose ``supersedes`` child is bound to the parent's action
+#: (the deferral binding rule, section 5.4.4): the open-item classes plus
+#: ``expired``. A parent with no verdict class (a ``hold.reserve``) is not bound.
+_BOUND_PARENT_CLASSES = _OPEN_ITEM_CLASSES | {"expired"}
+
+
+def _verdict_class(capsule: dict[str, Any]) -> str | None:
+    disposition = capsule.get("disposition")
+    value = disposition.get("verdict_class") if isinstance(disposition, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def _resolve(capsules: list[dict[str, Any]], capsule_id: str) -> dict[str, Any] | None:
+    """The first record that recomputes to ``capsule_id``, or ``None``.
+
+    A carried ``capsule_id`` alone never selects a record: a row whose contents
+    changed under the same id, or that cannot be recomputed, is skipped, as the
+    verifier does (agent-action-capsule ``verify._store_capsule``).
+    """
+    for item in capsules:
+        if not isinstance(item, dict) or item.get("capsule_id") != capsule_id:
+            continue
+        if item.get("format_version") != "4":
+            continue
+        try:
+            if compute_capsule_id(dict(item)) == capsule_id:
+                return item
+        except Exception:  # noqa: BLE001 -- an uncomputable candidate is not the parent
+            continue
+    return None
+
+
+def _effect_anchor(
+    parent: dict[str, Any], capsules: list[dict[str, Any]],
+) -> tuple[dict[str, Any] | None, bool]:
+    """The Effect Record farthest up the bound path from ``parent``, and whether
+    the walk reached the end of that path.
+
+    The bound path starts at the parent and follows ``supersedes`` links upward
+    while each record on it is in a bound parent class; the anchor is the last
+    Effect Record met (the first commitment made in the chain). The walk is
+    incomplete when an earlier record is absent or does not recompute. Mirrors
+    agent-action-capsule ``verify._effect_anchor``.
+    """
+    seen: set[str] = set()
+    anchor: dict[str, Any] | None = None
+    node = parent
+    while _verdict_class(node) in _BOUND_PARENT_CLASSES:
+        effect = node.get("effect")
+        if isinstance(effect, dict):
+            anchor = effect
+        chain = node.get("chain")
+        if not isinstance(chain, dict) or chain.get("relation") != SUPERSEDES:
+            break
+        up = chain.get("parent_capsule_id")
+        if not isinstance(up, str) or up in seen:
+            break
+        seen.add(up)
+        upper = _resolve(capsules, up)
+        if upper is None:
+            return anchor, False
+        node = upper
+    return anchor, True
+
+
+def _binding_holds(
+    child: dict[str, Any], parent: dict[str, Any], capsules: list[dict[str, Any]],
+) -> bool:
+    """Whether a ``supersedes`` ``child`` over the resolved ``parent`` meets the
+    deferral binding rule (agent-action-capsule spec -06 section 5.4.4, check 6).
+
+    The child must carry the parent's ``action_id``; and when it is ``executed``
+    or carries an Effect Record, its ``effect.type`` and ``effect.request_digest``
+    (when the anchor has one) must equal the anchor's. An anchor that cannot be
+    determined because an ancestor does not resolve fails closed.
+    """
+    if _verdict_class(parent) not in _BOUND_PARENT_CLASSES:
+        return True
+    parent_action = parent.get("action_id")
+    if isinstance(parent_action, str) and child.get("action_id") != parent_action:
+        return False
+    effect = child.get("effect")
+    child_effect = effect if isinstance(effect, dict) else None
+    if _verdict_class(child) != "executed" and child_effect is None:
+        return True
+    anchor, complete = _effect_anchor(parent, capsules)
+    if not complete:
+        return False
+    if anchor is None:
+        return True
+    child_effect = child_effect or {}
+    anchor_type = anchor.get("type")
+    if isinstance(anchor_type, str) and child_effect.get("type") != anchor_type:
+        return False
+    anchor_request = anchor.get("request_digest")
+    if isinstance(anchor_request, str) and child_effect.get("request_digest") != anchor_request:
+        return False
+    return True
 
 
 def seal_approval(
@@ -89,7 +201,9 @@ def seal_approval(
             ``"review_action"``).
         operator: Tenant/org identifier.
         developer: Agent name + version.
-        effect_type: Effect type override.  Defaults to *action*.
+        effect_type: Effect type for an approval with no Effect Record up the
+            blocked capsule's path.  Defaults to *action*.  When one exists the
+            closure must carry its type, so a different value raises.
         resume_ok: When an action that was blocked pending approval had a
             budget hold reserved for it, the caller re-checks the hold's
             *current* status (e.g. ``HoldEngine.hold_status()``) and reports
@@ -124,22 +238,31 @@ def seal_approval(
         :class:`~capsule_emit.core.EmitResult` with the sealed approval capsule.
 
     Raises:
-        ValueError: When *decision* is not ``"approve"`` or ``"deny"``, or
-            when ``resume_ok`` is left ``None`` for a blocked capsule that is
-            itself a hold reserve.
+        ValueError: When *decision* is not ``"approve"`` or ``"deny"``; when
+            no record in *ledger* recomputes to *blocked_capsule_id*; when an
+            approval's ``supersedes`` path reaches a capsule that is missing or
+            does not recompute; when *effect_type* disagrees with the effect
+            type to carry; or when ``resume_ok`` is left ``None`` for a blocked
+            capsule that is itself a hold reserve. Nothing is written in any of
+            these cases.
     """
     if decision not in ("approve", "deny"):
         raise ValueError(
             f"decision must be 'approve' or 'deny', got {decision!r}"
         )
 
+    capsules = read_ledger(ledger)
+    # The parent is the record that recomputes to the id, never a carried id alone
+    # (spec -06 section 5.4.4); without it nothing is sealed and the item stays pending.
+    blocked_record = _resolve(capsules, blocked_capsule_id)
+    if blocked_record is None:
+        raise ValueError(
+            f"blocked capsule {blocked_capsule_id[:16]}… is not in the ledger, or no record in it "
+            "recomputes to that capsule_id; nothing is sealed"
+        )
+
     if resume_ok is None:
-        blocked_record = next(
-            (c for c in read_ledger(ledger) if c.get("capsule_id") == blocked_capsule_id), None,
-        )
-        chains_from_reserve = bool(blocked_record) and (blocked_record.get("action_id") or "").startswith(
-            "hold.reserve/"
-        )
+        chains_from_reserve = (blocked_record.get("action_id") or "").startswith("hold.reserve/")
         if chains_from_reserve:
             raise ValueError(
                 f"resume_ok must be explicitly True or False -- blocked capsule "
@@ -155,15 +278,42 @@ def seal_approval(
     verdict = "executed" if decision == "approve" else "denied"
     _effect_type = effect_type or action
 
+    # Deferral binding rule (spec -06 section 5.4.4): a supersedes over a blocked,
+    # deferred, escalated or expired parent carries the parent's full action_id, and
+    # an executed closure carries the effect type and request_digest of the farthest
+    # Effect Record on the bound path. A parent with no verdict class (a hold
+    # reserve) is not bound and keeps a fresh action id.
+    bound = _verdict_class(blocked_record) in _BOUND_PARENT_CLASSES
+    parent_action_id = blocked_record.get("action_id")
+    action_id = parent_action_id if bound and isinstance(parent_action_id, str) else None
+
     # Denied verdicts are in NEVER_DISPATCH_VERDICT_CLASSES (§5.4.2) — the spec
     # forbids pairing them with effect.status "dispatched" / "confirmed" / etc.
     # A denial means the action never runs, so there is no effect to record.
     # Approved resolutions carry status="dispatched" (the action is now cleared to run).
-    _effect = (
-        {"type": _effect_type, "status": "dispatched"}
-        if decision == "approve"
-        else None
-    )
+    _effect: dict[str, Any] | None = None
+    if decision == "approve":
+        _effect = {"type": _effect_type, "status": "dispatched"}
+        if bound:
+            anchor, complete = _effect_anchor(blocked_record, capsules)
+            if not complete:
+                raise ValueError(
+                    f"cannot seal an approval over {blocked_capsule_id[:16]}…: an earlier capsule on its "
+                    "supersedes path is missing from the ledger or does not recompute, so the effect to "
+                    "carry cannot be determined; nothing is sealed"
+                )
+            if anchor is not None:
+                anchor_type = anchor.get("type")
+                if isinstance(anchor_type, str):
+                    if effect_type is not None and effect_type != anchor_type:
+                        raise ValueError(
+                            f"effect_type={effect_type!r} disagrees with {anchor_type!r}, the first Effect "
+                            "Record up the supersedes path; a closure must carry the anchor's type"
+                        )
+                    _effect["type"] = anchor_type
+                anchor_request = anchor.get("request_digest")
+                if isinstance(anchor_request, str):
+                    _effect["request_digest"] = anchor_request
 
     extra_compute: dict[str, Any] = {
         "human_disposed": True,
@@ -187,6 +337,7 @@ def seal_approval(
         relation=SUPERSEDES,
         # Effect (only for approvals; denied actions have no dispatched effect)
         effect=_effect,
+        action_id=action_id,
         # Ledger + anchor
         ledger=ledger,
         anchor=anchor,
@@ -200,12 +351,19 @@ def list_pending(ledger_path: str | os.PathLike) -> list[dict[str, Any]]:
 
     A capsule is *pending* when:
 
-    1. Its ``disposition.verdict_class == "blocked"`` OR its
-       ``effect.status == "planned"``
-    2. No other capsule in the same ledger has a ``chain.relation`` in
-       :data:`RESOLVING_RELATIONS` (``"supersedes"``, or the legacy
-       ``"resolves"`` older releases wrote) **and**
-       ``chain.parent_capsule_id == <this capsule's capsule_id>``
+    1. Its ``disposition.verdict_class`` is an open-item class (``blocked``,
+       ``escalated``, ``deferred``, ``needs_decision``, ``hitl_dispatched``) OR
+       its ``effect.status == "planned"``
+    2. No other capsule in the same ledger closes it: one with
+       ``chain.relation == "supersedes"`` and ``chain.parent_capsule_id ==
+       <this capsule's capsule_id>`` that meets the deferral binding rule
+       (agent-action-capsule spec -06 section 5.4.4: it carries the parent's
+       ``action_id``, and an executed closure carries the effect type and
+       ``request_digest`` of the farthest Effect Record up the ``supersedes``
+       path), with the parent and each ancestor resolved by recomputed
+       ``capsule_id``; or one with the legacy ``"resolves"`` older releases
+       wrote, which no binding applies to. A parent with no verdict class (a
+       ``hold.reserve``) is closed by either, unbound.
 
     Fail-closed semantics: if the resolution capsule is absent (e.g. the
     process crashed before :func:`seal_approval` ran), the blocked capsule
@@ -224,26 +382,34 @@ def list_pending(ledger_path: str | os.PathLike) -> list[dict[str, Any]]:
     if not capsules:
         return []
 
-    # Collect the set of capsule_ids that have been explicitly resolved
+    # Collect the capsule_ids that have been validly closed. A "supersedes" closes
+    # its parent only when the parent resolves by recomputed capsule_id and the
+    # deferral binding rule holds (spec -06 section 5.4.4); one that fails does
+    # not count. The legacy "resolves" alias is not a registered relation, so no
+    # binding applies and it keeps closing the carried parent id.
     resolved_ids: set[str] = set()
     for cap in capsules:
         chain = cap.get("chain") or {}
-        # "resolves" is the legacy alias older releases wrote; read as supersedes.
-        if chain.get("relation") in RESOLVING_RELATIONS:
-            parent = chain.get("parent_capsule_id")
-            if parent:
-                resolved_ids.add(parent)
+        relation = chain.get("relation")
+        parent_id = chain.get("parent_capsule_id")
+        if not parent_id or relation not in RESOLVING_RELATIONS:
+            continue
+        if relation == LEGACY_RESOLVES:
+            resolved_ids.add(parent_id)
+            continue
+        parent = _resolve(capsules, parent_id)
+        if parent is not None and _binding_holds(cap, parent, capsules):
+            resolved_ids.add(parent_id)
 
-    # Find all blocked/planned capsules that have not been resolved
+    # Find all open-item or planned capsules that have not been closed
     pending: list[dict[str, Any]] = []
     for cap in capsules:
-        disp = cap.get("disposition") or {}
         eff = cap.get("effect") or {}
-        is_blocked = (
-            disp.get("verdict_class") == "blocked"
+        is_open = (
+            _verdict_class(cap) in _OPEN_ITEM_CLASSES
             or eff.get("status") == "planned"
         )
-        if not is_blocked:
+        if not is_open:
             continue
         cid = cap.get("capsule_id", "")
         if cid not in resolved_ids:

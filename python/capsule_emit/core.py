@@ -698,7 +698,10 @@ def _emit_capsule_at(
         agent_output: The agent's output. Digest-committed.
         model: Dict with ``"provider"`` and ``"model_id"`` keys.
         verdict: Disposition verdict_class (e.g. ``"executed"``, ``"confirmed"``).
-        effect: Effect dict with ``"type"`` and ``"status"`` (and optional ``"autonomy"``).
+        effect: Effect dict with ``"type"`` and ``"status"`` (and optional ``"autonomy"``
+            and ``"request_digest"``, the digest of the request a decider is asked to dispose;
+            agent-action-capsule's Effect Record carries it and a ``supersedes`` closure must
+            repeat it, see :func:`capsule_emit.approval.seal_approval`).
         confirms: capsule_id of the prior capsule this one follows up. A
             capsule already in ``ledger`` is this stream's own record, so it
             becomes ``chain.parent_capsule_id``. Any other capsule belongs to
@@ -950,6 +953,7 @@ def _emit_capsule_at(
         effect_record = EffectRecord(
             type=effect.get("type", action),
             status=eff_status,
+            request_digest=effect.get("request_digest"),
             response_digest=response_digest,
         )
 
