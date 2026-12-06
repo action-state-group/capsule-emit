@@ -42,31 +42,35 @@ _WORKTREE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # ---------------------------------------------------------------------------
 
 
-def _stub_receipt_b64(entry_hash: str, mode: str) -> str:
+def _stub_receipt(entry_hash: str, mode: str) -> tuple[str, str, bytes]:
+    """The receipt the stub serves for ``entry_hash`` under ``mode``, plus the
+    (leaf entry, public key PEM) pair it DOES verify under, so a test can show
+    each negative mode breaks exactly one thing."""
     if mode == "valid":
-        return build_stub_receipt_b64(entry_hash)
+        return build_stub_receipt_b64(entry_hash), entry_hash, TEST_TS_PUBLIC_KEY_PEM
     if mode == "wrong-entry":
-        return build_stub_receipt_b64(hashlib.sha256(entry_hash.encode()).hexdigest())
+        other_entry = hashlib.sha256(entry_hash.encode()).hexdigest()
+        return build_stub_receipt_b64(other_entry), other_entry, TEST_TS_PUBLIC_KEY_PEM
     if mode == "wrong-key":
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         from cryptography.hazmat.primitives.serialization import (
             Encoding,
             NoEncryption,
             PrivateFormat,
+            PublicFormat,
         )
         from scitt_cose import build_receipt
 
-        other_key = Ed25519PrivateKey.generate().private_bytes(
-            Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()
-        )
+        key = Ed25519PrivateKey.generate()
         raw = build_receipt(
             leaf_entry_hex=entry_hash,
             leaf_index=0,
             tree_entries_hex=[entry_hash],
             alg="EdDSA",
-            log_private_key_pem=other_key,
+            log_private_key_pem=key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()),
         )
-        return base64.b64encode(raw).decode()
+        pub = key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
+        return base64.b64encode(raw).decode(), entry_hash, pub
     raise ValueError(mode)
 
 
@@ -107,8 +111,14 @@ class _StubTSHandler(http.server.BaseHTTPRequestHandler):
             req = json.loads(raw)
             statement_bytes = base64.b64decode(req["signed_statement_b64"])
             entry_hash = hashlib.sha256(statement_bytes).hexdigest()
-            receipt_b64 = _stub_receipt_b64(entry_hash, self.receipt_mode)
-            self.received.append({"entry_hash": entry_hash, "receipt_b64": receipt_b64})
+            # Record the request before anything that can fail, so a stub
+            # error never reads as "the client did not submit".
+            entry: dict = {"entry_hash": entry_hash}
+            self.received.append(entry)
+            receipt_b64, entry["verifies_for_leaf"], entry["verifies_under"] = _stub_receipt(
+                entry_hash, self.receipt_mode
+            )
+            entry["receipt_b64"] = receipt_b64
             self._send_json(200, {"receipt_b64": receipt_b64, "entry_hash": entry_hash})
         else:
             self.send_response(404)
@@ -225,16 +235,21 @@ def test_anchor_wait_returns_confirmed_result(stub_ts, tmp_ledger):
 
 
 def _aac_is_release_without_receipt_verification() -> bool:
-    """True for a PyPI release of agent-action-capsule up to 0.19.0, whose
-    submit_anchor accepts any receipt bytes (agent-action-capsule#685 added the
-    check after 0.19.0). A git install (main reports 0.19.0 until its next
-    release) and every later version run the rejection cases."""
+    """True for agent-action-capsule up to 0.19.0 whose submit_anchor does not
+    verify the receipt: agent-action-capsule#685 added the check after 0.19.0,
+    and main reports 0.19.0 until its next release, so the version alone cannot
+    tell them apart. Any later version always runs the rejection cases."""
+    import importlib
+    import inspect
     from importlib import metadata
 
-    dist = metadata.distribution("agent-action-capsule")
-    from_git = dist.read_text("direct_url.json") is not None
-    version = tuple(int(part) for part in dist.version.split(".")[:3])
-    return not from_git and version <= (0, 19, 0)
+    version = tuple(int(part) for part in metadata.version("agent-action-capsule").split(".")[:3])
+    if version > (0, 19, 0):
+        return False
+    # The package re-exports a function named ``anchor``, so import the module
+    # by its dotted name.
+    anchor_module = importlib.import_module("agent_action_capsule.anchor")
+    return "verify_receipt" not in inspect.getsource(anchor_module.submit_anchor)
 
 
 @pytest.mark.skipif(
@@ -273,6 +288,14 @@ def test_anchor_wait_rejects_unverifiable_receipt(receipt_mode, tmp_ledger):
         log_public_key_pem=TEST_TS_PUBLIC_KEY_PEM,
     )
     assert not checked.ok
+    # Control: it is a well-formed receipt that verifies for the one thing
+    # that was changed, so the rejection is about that and not a broken stub.
+    control = verify_receipt(
+        base64.b64decode(entry["receipt_b64"]),
+        leaf_entry_hex=entry["verifies_for_leaf"],
+        log_public_key_pem=entry["verifies_under"],
+    )
+    assert control.ok, control.errors
     assert result.anchored is False
     assert result.anchor_status == "failed"
 
