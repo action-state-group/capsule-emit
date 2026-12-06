@@ -1,0 +1,151 @@
+{
+  "format_version": "1",
+  "tooling": "non-normative: no specification owns the disclosure policy file",
+  "count": 24,
+  "cases": [
+    {
+      "name": "pos-two-recipients-auditor",
+      "kind": "positive",
+      "description": "one Capsule, the auditor recipient gets both eligible fields",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "pos-two-recipients-customer",
+      "kind": "positive",
+      "description": "the same Capsule and record, the customer recipient gets only agent_output",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "pos-empty-disclose",
+      "kind": "positive",
+      "description": "a recipient with an empty disclose list gets the Capsule and no disclosure",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "pos-null-preimage",
+      "kind": "positive",
+      "description": "a record member that is present and null is disclosed when the Capsule commits to its digest",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-unknown-recipient",
+      "kind": "negative",
+      "description": "a recipient id that is not named exactly (case differs) builds no envelope",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-empty-recipient",
+      "kind": "negative",
+      "description": "an empty recipient id builds no envelope",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-duplicate-recipient-key",
+      "kind": "negative",
+      "description": "a recipient id repeated as an object name is ambiguous and refuses the policy",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-duplicate-root-key",
+      "kind": "negative",
+      "description": "a repeated object name at the top level refuses the policy",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-member-not-in-record",
+      "kind": "negative",
+      "description": "a member the recipient is allowed but the record does not hold refuses the whole build",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-malformed-json",
+      "kind": "negative",
+      "description": "text that is not JSON builds no envelope",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-unknown-key",
+      "kind": "negative",
+      "description": "an unknown top-level key refuses the policy",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-unknown-recipient-key",
+      "kind": "negative",
+      "description": "an unknown key inside a recipient refuses the policy",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-bad-format-version",
+      "kind": "negative",
+      "description": "an unsupported format_version refuses the policy",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-empty-recipients",
+      "kind": "negative",
+      "description": "a policy with no recipients refuses",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-ineligible-member",
+      "kind": "negative",
+      "description": "a member outside the disclosure-eligibility table refuses the policy",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-duplicate-member",
+      "kind": "negative",
+      "description": "a member repeated in one disclose list refuses the policy",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-duplicate-member-before-ineligible",
+      "kind": "negative",
+      "description": "a member repeated in a list is refused as malformed even when the name is also outside the registry",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-first-invalid-recipient-in-sorted-order",
+      "kind": "negative",
+      "description": "with two invalid recipients the refusal is the first by recipient id in sorted order",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-duplicate-then-syntax-error",
+      "kind": "negative",
+      "description": "a repeated object name followed by a syntax error is refused as malformed",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-no-committed-digest",
+      "kind": "negative",
+      "description": "DE-2 still runs: the Capsule commits no digest for an allowed member",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-digest-mismatch",
+      "kind": "negative",
+      "description": "DE-3 still runs: the record's preimage does not match the committed digest",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-first-refusal-in-member-order",
+      "kind": "negative",
+      "description": "with two failing members the first refusal is the one for agent_input, the first in sorted order",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-byte-order-mark",
+      "kind": "negative",
+      "description": "a leading byte order mark refuses the policy",
+      "provenance": "spec-derived"
+    },
+    {
+      "name": "neg-lone-surrogate",
+      "kind": "negative",
+      "description": "a lone surrogate escape in a recipient id refuses the policy",
+      "provenance": "spec-derived"
+    }
+  ]
+}

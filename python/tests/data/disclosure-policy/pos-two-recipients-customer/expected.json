@@ -1,0 +1,10 @@
+{
+  "description": "the same Capsule and record, the customer recipient gets only agent_output",
+  "kind": "positive",
+  "ok": true,
+  "members": [
+    "agent_output"
+  ],
+  "provenance": "spec-derived",
+  "error_code": null
+}

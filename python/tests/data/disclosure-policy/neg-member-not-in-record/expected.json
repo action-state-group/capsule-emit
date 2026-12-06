@@ -1,0 +1,8 @@
+{
+  "description": "a member the recipient is allowed but the record does not hold refuses the whole build",
+  "kind": "negative",
+  "ok": false,
+  "error_code": "policy_member_not_in_record",
+  "provenance": "spec-derived",
+  "members": null
+}

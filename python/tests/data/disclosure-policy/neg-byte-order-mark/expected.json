@@ -1,0 +1,8 @@
+{
+  "description": "a leading byte order mark refuses the policy",
+  "kind": "negative",
+  "ok": false,
+  "error_code": "policy_malformed",
+  "provenance": "spec-derived",
+  "members": null
+}

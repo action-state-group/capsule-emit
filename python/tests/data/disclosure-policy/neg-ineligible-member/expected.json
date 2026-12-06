@@ -1,0 +1,8 @@
+{
+  "description": "a member outside the disclosure-eligibility table refuses the policy",
+  "kind": "negative",
+  "ok": false,
+  "error_code": "disclosure_ineligible_field",
+  "provenance": "spec-derived",
+  "members": null
+}

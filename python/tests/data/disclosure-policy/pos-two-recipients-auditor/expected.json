@@ -1,0 +1,11 @@
+{
+  "description": "one Capsule, the auditor recipient gets both eligible fields",
+  "kind": "positive",
+  "ok": true,
+  "members": [
+    "agent_input",
+    "agent_output"
+  ],
+  "provenance": "spec-derived",
+  "error_code": null
+}

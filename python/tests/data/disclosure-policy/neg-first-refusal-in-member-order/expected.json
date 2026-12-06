@@ -1,0 +1,8 @@
+{
+  "description": "with two failing members the first refusal is the one for agent_input, the first in sorted order",
+  "kind": "negative",
+  "ok": false,
+  "error_code": "disclosure_mismatch",
+  "provenance": "spec-derived",
+  "members": null
+}

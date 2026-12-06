@@ -37,7 +37,8 @@ Four rendering levels for the ledger:
                                                     log proof
 
     capsule-emit disclose <path> <id|range>      — bundle plus selected
-      --audience NAME [--payloads all|selected]    payload content, a
+      (--audience NAME | --policy FILE --recipient ID)  payload content, a
+      [--payloads all|selected]
       [--reveal SELECTOR:FIELD=payload.json ...]    completeness statement,
       [--suppress FIELD ...]                        and its own sealed
                                                       disclosure record —
@@ -558,13 +559,33 @@ def _build_parser() -> argparse.ArgumentParser:
         "id1,id2,... list ('producer-selected' completeness)",
     )
     disclose_p.add_argument(
-        "--audience", required=True, metavar="NAME", help="who this disclosure is for"
+        "--audience",
+        default=None,
+        metavar="NAME",
+        help="who this disclosure is for (required without --policy; with --policy the "
+        "recipient id is the audience)",
+    )
+    disclose_p.add_argument(
+        "--policy",
+        metavar="FILE",
+        default=None,
+        help="a disclosure policy file (JSON) saying which recipient gets which fields; with "
+        "--recipient ID builds that recipient's envelope and no other. The id is a label you "
+        "choose, not an identity. The policy is the allowlist: not with --audience, --payloads "
+        "or --suppress; --reveal supplies the originals it names",
+    )
+    disclose_p.add_argument(
+        "--recipient",
+        metavar="ID",
+        default=None,
+        help="the recipient id in the --policy file to build for (a label you choose, not an "
+        "identity); requires --policy",
     )
     disclose_p.add_argument(
         "--payloads",
         choices=("all", "selected"),
-        default="all",
-        help="'all' (default) requires a --reveal payload for every eligible field not "
+        default=None,
+        help="'all' (the default) requires a --reveal payload for every eligible field not "
         "in --suppress on every selected record, refusing to under-disclose silently; "
         "'selected' discloses exactly the --reveal payloads supplied, nothing implied",
     )
@@ -1263,6 +1284,14 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
         print(f"disclose: {args.path} — empty or not found", file=sys.stderr)
         return 1
 
+    policy_text = None
+    if args.policy is not None:
+        try:
+            policy_text = Path(args.policy).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"disclose: cannot read policy file {args.policy}: {exc}", file=sys.stderr)
+            return 1
+
     reveal = None
     if args.reveal:
         try:
@@ -1270,7 +1299,9 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
         except PermalinkError as exc:
             print(f"disclose: {exc}", file=sys.stderr)
             return 1
-        mismatches = _check_reveal_digests_per_capsule(capsules, reveal)
+        # With a policy, only the members it names are checked, by agent-action-capsule's
+        # builder; a payload for a withheld field is never read, so it cannot refuse.
+        mismatches = [] if policy_text is not None else _check_reveal_digests_per_capsule(capsules, reveal)
         if mismatches:
             print(
                 "disclose --reveal: disclosed payload does not match the committed "
@@ -1289,6 +1320,8 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
             payloads=args.payloads,
             reveal=reveal,
             suppress=args.suppress,
+            policy_text=policy_text,
+            recipient=args.recipient,
         )
     except DiscloseError as exc:
         print(f"disclose: {exc}", file=sys.stderr)
@@ -1312,6 +1345,18 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
     if args.out:
         print(f"  wrote {args.out}")
     return 0
+
+
+def _check_disclose_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Usage errors for ``disclose`` that argparse cannot state; nothing is read or written."""
+    if args.policy is None and args.recipient is None:
+        if args.audience is None:
+            parser.error("the following arguments are required: --audience")
+        return
+    if args.policy is None or args.recipient is None:
+        parser.error("--policy and --recipient go together")
+    if args.audience is not None or args.payloads is not None or args.suppress:
+        parser.error("--policy is the allowlist: do not combine it with --audience, --payloads or --suppress")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1346,6 +1391,7 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_evidence(args)
 
     if args.command == "disclose":
+        _check_disclose_options(parser, args)
         return _cmd_disclose(args)
 
     if args.command == "bundle":
