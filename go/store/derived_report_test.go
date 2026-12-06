@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package evidencebook
+package store
 
 import (
 	"context"
@@ -147,13 +147,13 @@ func TestTermsPackReportEndToEnd(t *testing.T) {
 	// The report module renders the committed bundle, so the bundle this
 	// producer builds must be that file, byte for byte: a producer change that
 	// breaks rendering shows here. EB_WRITE_DERIVED_REPORT_FIXTURE=1 rewrites it.
-	fixture := filepath.Join("report", "testdata", "derived-report", "bundle.json")
+	fixture := filepath.Join("testdata", "derived-report", "bundle.json")
 	if os.Getenv("EB_WRITE_DERIVED_REPORT_FIXTURE") != "" {
 		require.NoError(t, os.WriteFile(fixture, report.Bundle.JSON, 0o644))
 	}
 	committed, err := os.ReadFile(fixture)
 	require.NoError(t, err)
-	assert.Equal(t, string(committed), string(report.Bundle.JSON), "report/testdata/derived-report/bundle.json differs from what the producer builds")
+	assert.Equal(t, string(committed), string(report.Bundle.JSON), "testdata/derived-report/bundle.json differs from what the producer builds")
 
 	// The Result's verdicts, one per row of the pack.
 	var result struct {
@@ -544,7 +544,7 @@ func TestSettlementReceiptsFixture(t *testing.T) {
 	require.NoError(t, err)
 	built["subject-bundle.json"] = three.JSON
 	built["subject-member.txt"] = []byte(member.RecordID + "\n")
-	dir := filepath.Join("report", "testdata", "settlement-receipts")
+	dir := filepath.Join("testdata", "settlement-receipts")
 	if os.Getenv("EB_WRITE_SETTLEMENT_RECEIPTS_FIXTURE") != "" {
 		require.NoError(t, os.RemoveAll(dir))
 		require.NoError(t, os.MkdirAll(dir, 0o755))

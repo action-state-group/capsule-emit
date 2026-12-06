@@ -20,8 +20,8 @@ import (
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 
-	"github.com/action-state-group/evidencebook/adapter"
-	"github.com/action-state-group/evidencebook/adapter/internal/ijson"
+	"github.com/action-state-group/capsule-emit/go/store/adapter"
+	"github.com/action-state-group/capsule-emit/go/store/adapter/internal/ijson"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata fixtures")

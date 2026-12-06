@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	evidencebook "github.com/action-state-group/evidencebook"
+	"github.com/action-state-group/capsule-emit/go/store"
 )
 
 // The subject vectors (evidencebook#116 design note section 4; the Rust and
@@ -63,20 +63,20 @@ type SubjectStep struct {
 var SubjectPhase = []SubjectStep{
 	{Op: "open", Stream: SubjectStream, At: 9000},
 	{Op: "append", Book: "deal/s", Subject: "s", Payload: "s1"},
-	{Op: "subject_root", Book: "deal/s", SubjectKind: "exchange", SubjectID: "x-1", Membership: evidencebook.MembershipExchangeID},
+	{Op: "subject_root", Book: "deal/s", SubjectKind: "exchange", SubjectID: "x-1", Membership: store.MembershipExchangeID},
 	{Op: "member", Book: "deal/s", SubjectID: "x-1", Exchange: "x-1", Payload: "m1"},
 	{Op: "member", Book: "deal/s", SubjectID: "x-1", Exchange: "x-2", Payload: "bad"},
 	{Op: "checkpoint", Book: "deal/s"},
 	{Op: "member", Book: "deal/s", SubjectID: "x-1", Exchange: "x-1", Payload: "m2"},
-	{Op: "subject_root", Book: "deal/s", SubjectKind: "exchange", SubjectID: "x-1", Membership: evidencebook.MembershipExchangeID},
-	{Op: "subject_root", Book: "deal/s", SubjectKind: "deal", SubjectID: "l-2", Membership: evidencebook.MembershipLog},
+	{Op: "subject_root", Book: "deal/s", SubjectKind: "exchange", SubjectID: "x-1", Membership: store.MembershipExchangeID},
+	{Op: "subject_root", Book: "deal/s", SubjectKind: "deal", SubjectID: "l-2", Membership: store.MembershipLog},
 	{Op: "close", Book: "deal/s", SubjectID: "x-1"},
 	{Op: "member", Book: "deal/s", SubjectID: "x-1", Exchange: "x-1", Payload: "late"},
 	{Op: "close", Book: "deal/s", SubjectID: "x-1"},
 	{Op: "checkpoint", Book: "deal/s"},
-	{Op: "subject_root", Book: "deal/l", SubjectKind: "deal", SubjectID: "l-1", Membership: evidencebook.MembershipLog},
+	{Op: "subject_root", Book: "deal/l", SubjectKind: "deal", SubjectID: "l-1", Membership: store.MembershipLog},
 	{Op: "append", Book: "deal/l", Subject: "l", Payload: "l1"},
-	{Op: "subject_root", Book: "deal/l", SubjectKind: "exchange", SubjectID: "x-3", Membership: evidencebook.MembershipExchangeID},
+	{Op: "subject_root", Book: "deal/l", SubjectKind: "exchange", SubjectID: "x-3", Membership: store.MembershipExchangeID},
 	{Op: "close", Book: "deal/l", SubjectID: "l-1"},
 	{Op: "append", Book: "deal/l", Subject: "l", Payload: "l2"},
 	{Op: "checkpoint", Book: "deal/l"},
@@ -121,14 +121,14 @@ func SubjectJSON(ctx context.Context, dir string) ([]byte, error) {
 			case "append":
 				_, err = book.Append(ctx, observation(step.Subject, step.Payload))
 			case "subject_root":
-				var root evidencebook.Record
-				root, err = book.SealSubjectRoot(ctx, evidencebook.SubjectRootStatement{SubjectKind: step.SubjectKind, SubjectID: step.SubjectID, Membership: step.Membership}, evidencebook.Entry{})
+				var root store.Record
+				root, err = book.SealSubjectRoot(ctx, store.SubjectRootStatement{SubjectKind: step.SubjectKind, SubjectID: step.SubjectID, Membership: step.Membership}, store.Entry{})
 				if err == nil {
 					roots[step.SubjectID] = root.RecordID
 				}
 			case "member":
-				_, err = book.Append(ctx, evidencebook.Entry{RecordType: "observation", EpistemicType: evidencebook.ObservedEvent,
-					Correlation: evidencebook.Correlation{ExchangeID: step.Exchange}, Links: []evidencebook.Link{{Type: evidencebook.Cites, Target: roots[step.SubjectID]}},
+				_, err = book.Append(ctx, store.Entry{RecordType: "observation", EpistemicType: store.ObservedEvent,
+					Correlation: store.Correlation{ExchangeID: step.Exchange}, Links: []store.Link{{Type: store.Cites, Target: roots[step.SubjectID]}},
 					Payloads: [][]byte{[]byte(step.Payload)}})
 			case "close":
 				_, err = book.CloseSubject(ctx, roots[step.SubjectID])
@@ -138,7 +138,7 @@ func SubjectJSON(ctx context.Context, dir string) ([]byte, error) {
 				return fmt.Errorf("unknown step %q", step.Op)
 			}
 			switch {
-			case errors.Is(err, evidencebook.ErrInvalid):
+			case errors.Is(err, store.ErrInvalid):
 				step.Expect = "invalid"
 			case err != nil:
 				return err

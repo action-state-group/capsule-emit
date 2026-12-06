@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"math/big"
 
-	"github.com/action-state-group/evidencebook/adapter/internal/ijson"
+	"github.com/action-state-group/capsule-emit/go/store/adapter/internal/ijson"
 )
 
 var b64url = base64.RawURLEncoding.Strict()

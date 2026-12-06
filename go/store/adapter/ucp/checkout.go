@@ -12,8 +12,8 @@ import (
 	"fmt"
 	"regexp"
 
-	"github.com/action-state-group/evidencebook/adapter"
-	"github.com/action-state-group/evidencebook/adapter/internal/ijson"
+	"github.com/action-state-group/capsule-emit/go/store/adapter"
+	"github.com/action-state-group/capsule-emit/go/store/adapter/internal/ijson"
 )
 
 // The §3(e) properties of the AP2-signed checkout, in declaration order.

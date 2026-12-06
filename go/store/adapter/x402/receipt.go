@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"math/big"
 
-	"github.com/action-state-group/evidencebook/adapter"
-	"github.com/action-state-group/evidencebook/adapter/internal/ijson"
+	"github.com/action-state-group/capsule-emit/go/store/adapter"
+	"github.com/action-state-group/capsule-emit/go/store/adapter/internal/ijson"
 )
 
 // Receipt variants. Payload version 2 has two open upstream proposals with

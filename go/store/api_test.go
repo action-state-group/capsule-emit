@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package evidencebook
+package store
 
 import (
 	"go/ast"
@@ -54,7 +54,7 @@ func typeCheckPackage() (*types.Package, error) {
 		files = append(files, file)
 	}
 	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
-	pkg, err := conf.Check("github.com/action-state-group/evidencebook", fset, files, nil)
+	pkg, err := conf.Check("github.com/action-state-group/capsule-emit/go/store", fset, files, nil)
 	if err != nil {
 		return nil, err
 	}

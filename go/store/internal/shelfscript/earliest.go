@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/action-state-group/capsule-emit/go/store"
 	"github.com/action-state-group/checkpointed-local-log/go/mmr"
-	evidencebook "github.com/action-state-group/evidencebook"
 )
 
 // The earliest-receipt-not-anchor vector (evidencebook#461,
@@ -87,31 +87,31 @@ func EarliestReceiptJSON(ctx context.Context, dir string) ([]byte, error) {
 
 // earliestStep appends payload to deal/a, stamps, and witnesses the stamp
 // later than every receipt before it.
-func earliestStep(ctx context.Context, e *env, payload string) (evidencebook.HandoverCheckpoint, time.Time, error) {
+func earliestStep(ctx context.Context, e *env, payload string) (store.HandoverCheckpoint, time.Time, error) {
 	if err := e.append(ctx, "deal/a", observation("a", payload)); err != nil {
-		return evidencebook.HandoverCheckpoint{}, time.Time{}, err
+		return store.HandoverCheckpoint{}, time.Time{}, err
 	}
 	at := Start.Add(14640 * time.Second)
 	e.clock.set(at)
 	if _, err := e.cadence.Stamp(ctx, at); err != nil {
-		return evidencebook.HandoverCheckpoint{}, time.Time{}, err
+		return store.HandoverCheckpoint{}, time.Time{}, err
 	}
 	tick, ok, err := e.cadence.Last(ctx)
 	if err != nil || !ok {
-		return evidencebook.HandoverCheckpoint{}, time.Time{}, errors.Join(err, errors.New("no tick to witness"))
+		return store.HandoverCheckpoint{}, time.Time{}, errors.Join(err, errors.New("no tick to witness"))
 	}
 	anchorTime := Start.Add(14700 * time.Second)
 	receipt, err := MintReceiptAt(tick.Checkpoint, anchorTime)
 	if err != nil {
-		return evidencebook.HandoverCheckpoint{}, time.Time{}, err
+		return store.HandoverCheckpoint{}, time.Time{}, err
 	}
 	if _, err := e.cadence.Witnessed(ctx, tick.N, receipt); err != nil {
-		return evidencebook.HandoverCheckpoint{}, time.Time{}, err
+		return store.HandoverCheckpoint{}, time.Time{}, err
 	}
-	return evidencebook.HandoverCheckpoint{Checkpoint: tick.Checkpoint, Receipts: []evidencebook.WitnessReceipt{receipt}}, anchorTime, nil
+	return store.HandoverCheckpoint{Checkpoint: tick.Checkpoint, Receipts: []store.WitnessReceipt{receipt}}, anchorTime, nil
 }
 
-func earliest(ctx context.Context, e *env, forked evidencebook.HandoverCheckpoint) ([]byte, error) {
+func earliest(ctx context.Context, e *env, forked store.HandoverCheckpoint) ([]byte, error) {
 	anchor, anchorTime, err := earliestStep(ctx, e, "a9")
 	if err != nil {
 		return nil, err
@@ -127,7 +127,7 @@ func earliest(ctx context.Context, e *env, forked evidencebook.HandoverCheckpoin
 		return nil, errors.New("the handover carries no witnessed checkpoint before its anchor")
 	}
 	// Every book's positions, one past its last, by the holder's RecordTime.
-	rows, err := e.db.QueryContext(ctx, `SELECT book_id, log_id, MAX(json_extract(doc, '$.size')) FROM shelf_entries WHERE kind = ? GROUP BY book_id, log_id ORDER BY log_id, book_id`, evidencebook.FactKindBook)
+	rows, err := e.db.QueryContext(ctx, `SELECT book_id, log_id, MAX(json_extract(doc, '$.size')) FROM shelf_entries WHERE kind = ? GROUP BY book_id, log_id ORDER BY log_id, book_id`, store.FactKindBook)
 	if err != nil {
 		return nil, err
 	}

@@ -15,7 +15,7 @@ import (
 	"sort"
 	"time"
 
-	evidencebook "github.com/action-state-group/evidencebook"
+	"github.com/action-state-group/capsule-emit/go/store"
 )
 
 // Dump is everything the contract fixes in the scripted shelf's file: the
@@ -118,7 +118,7 @@ func Dump(ctx context.Context, dir string) ([]byte, error) {
 	// A shelf of book facts (version 2) also dumps its entry documents and
 	// its migration row; the backup's digest is left out, since the backup
 	// file is SQLite's own bytes, which no contract fixes.
-	if version == evidencebook.ShelfVersionFacts {
+	if version == store.ShelfVersionFacts {
 		tables = append(tables, []struct {
 			name, query string
 			row         func(*sql.Rows) (any, error)
@@ -280,7 +280,7 @@ func (e *env) derive(ctx context.Context) (map[string]any, error) {
 			key := fmt.Sprintf("%d %s", n, id)
 			chain, err := e.cadence.Chain(ctx, statement)
 			switch {
-			case errors.Is(err, evidencebook.ErrNotFound):
+			case errors.Is(err, store.ErrNotFound):
 				chains[key] = map[string]any{"error": "not_found"}
 			case err != nil:
 				return nil, fmt.Errorf("chain of %s: %w", key, err)

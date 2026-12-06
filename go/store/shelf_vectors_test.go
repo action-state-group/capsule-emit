@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package evidencebook
+package store
 
 import (
 	"bytes"
@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/action-state-group/evidencebook/internal/detrand"
+	"github.com/action-state-group/capsule-emit/go/store/internal/detrand"
 )
 
 // testdata/shelf/tree.json: the cadence's constructions and the shelf's

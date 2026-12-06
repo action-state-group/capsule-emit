@@ -32,8 +32,8 @@ import (
 	artifactsqlite "github.com/action-state-group/capsule-emit/go/artifact/sqlite"
 	"github.com/action-state-group/checkpointed-local-log/go/cll"
 
-	evidencebook "github.com/action-state-group/evidencebook"
-	"github.com/action-state-group/evidencebook/internal/detrand"
+	"github.com/action-state-group/capsule-emit/go/store"
+	"github.com/action-state-group/capsule-emit/go/store/internal/detrand"
 )
 
 // The host parameters (evidencebook#254 §2.2): every process that writes the
@@ -99,8 +99,8 @@ func (c *clock) set(t time.Time) {
 type env struct {
 	clock   *clock
 	db      *sql.DB
-	shelf   *evidencebook.Shelf
-	cadence *evidencebook.Cadence
+	shelf   *store.Shelf
+	cadence *store.Cadence
 }
 
 func openDB(path string) (*sql.DB, error) {
@@ -141,12 +141,12 @@ func open(ctx context.Context, path, stream string, at time.Time) (*env, error) 
 	if err := originals.Init(ctx); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	signer, err := evidencebook.NewEd25519Signer(SignerKey)
+	signer, err := store.NewEd25519Signer(SignerKey)
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
 	c := &clock{t: at}
-	shelf, err := evidencebook.OpenSQLiteShelf(ctx, evidencebook.ShelfConfig{
+	shelf, err := store.OpenSQLiteShelf(ctx, store.ShelfConfig{
 		Path: path, Operator: Operator, Signer: signer, CheckpointKey: CheckpointKey,
 		Originals: originals, Now: c.Now, Random: detrand.New(stream),
 	})
@@ -157,7 +157,7 @@ func open(ctx context.Context, path, stream string, at time.Time) (*env, error) 
 	if err != nil {
 		return nil, errors.Join(err, shelf.Release(), db.Close())
 	}
-	cadence, err := shelf.Cadence(ctx, evidencebook.CadenceConfig{
+	cadence, err := shelf.Cadence(ctx, store.CadenceConfig{
 		LogID: CadenceLogID, Interval: Interval, Jitter: Jitter, PadBucket: PadBucket,
 		WitnessIDs: []string{WitnessID}, Witnesses: directory,
 		Ended: func(_ context.Context, id string) (bool, error) { return slices.Contains(Ended, id), nil },
@@ -174,20 +174,20 @@ func (e *env) release() error {
 
 // observation is the script's book record: an observed event about subject
 // with one payload.
-func observation(subject, payload string) evidencebook.Entry {
-	return evidencebook.Entry{RecordType: "observation", EpistemicType: evidencebook.ObservedEvent, SubjectRef: subject, Payloads: [][]byte{[]byte(payload)}}
+func observation(subject, payload string) store.Entry {
+	return store.Entry{RecordType: "observation", EpistemicType: store.ObservedEvent, SubjectRef: subject, Payloads: [][]byte{[]byte(payload)}}
 }
 
 // pendingEntry is the record a crash leaves stored and not in its log. It
 // carries no payload, so no original is left behind in the artifact store.
-func pendingEntry(subject string) evidencebook.Entry {
-	return evidencebook.Entry{RecordType: "observation", EpistemicType: evidencebook.ObservedEvent, SubjectRef: subject}
+func pendingEntry(subject string) store.Entry {
+	return store.Entry{RecordType: "observation", EpistemicType: store.ObservedEvent, SubjectRef: subject}
 }
 
-func (e *env) append(ctx context.Context, bookID string, entry evidencebook.Entry) error {
+func (e *env) append(ctx context.Context, bookID string, entry store.Entry) error {
 	open := e.shelf.Open
-	if bookID == evidencebook.JournalLogID {
-		open = func(ctx context.Context, _ string) (*evidencebook.Book, error) { return e.shelf.Journal(ctx) }
+	if bookID == store.JournalLogID {
+		open = func(ctx context.Context, _ string) (*store.Book, error) { return e.shelf.Journal(ctx) }
 	}
 	book, err := open(ctx, bookID)
 	if err != nil {
@@ -209,32 +209,32 @@ func (e *env) appendHost(ctx context.Context, n byte) error {
 	if err != nil {
 		return err
 	}
-	return host.Write(ctx, func(stores evidencebook.HostLogStores) error {
+	return host.Write(ctx, func(stores store.HostLogStores) error {
 		_, err := stores.Log.Append(ctx, cll.AppendInput{Value: HostValue(n), AppendedAt: e.clock.Now().UTC()})
 		return err
 	})
 }
 
 // tick cuts the next tick at its due time (the first at Start + 30s).
-func (e *env) tick(ctx context.Context) (evidencebook.CadenceTick, error) {
+func (e *env) tick(ctx context.Context) (store.CadenceTick, error) {
 	now := Start.Add(30 * time.Second)
 	if last, ok, err := e.cadence.Last(ctx); err != nil {
-		return evidencebook.CadenceTick{}, err
+		return store.CadenceTick{}, err
 	} else if ok {
 		now = last.DueNext
 	}
 	e.clock.set(now)
 	result, err := e.cadence.Tick(ctx, now)
 	if err != nil {
-		return evidencebook.CadenceTick{}, err
+		return store.CadenceTick{}, err
 	}
 	if !result.Ticked {
-		return evidencebook.CadenceTick{}, fmt.Errorf("no tick due at %s (due %s)", now, result.DueNext)
+		return store.CadenceTick{}, fmt.Errorf("no tick due at %s (due %s)", now, result.DueNext)
 	}
 	return result.Tick, nil
 }
 
-func (e *env) witness(ctx context.Context, tick evidencebook.CadenceTick) error {
+func (e *env) witness(ctx context.Context, tick store.CadenceTick) error {
 	receipt, err := MintReceipt(tick.Checkpoint)
 	if err != nil {
 		return err
@@ -243,7 +243,7 @@ func (e *env) witness(ctx context.Context, tick evidencebook.CadenceTick) error 
 	if err != nil {
 		return err
 	}
-	if check.State != evidencebook.WitnessVerified {
+	if check.State != store.WitnessVerified {
 		return fmt.Errorf("tick %d's receipt is %s: %s", tick.N, check.State, check.Reason)
 	}
 	return nil
@@ -422,7 +422,7 @@ func Hold(ctx context.Context, dir string) (release func() error, err error) {
 // crash between the two writes does. The record is the one bookID's next
 // append at `at` would seal, made on a copy of the file; only its row (and
 // the standing the same transaction writes) is copied back.
-func plantPending(ctx context.Context, path, bookID string, entry evidencebook.Entry, at time.Time) error {
+func plantPending(ctx context.Context, path, bookID string, entry store.Entry, at time.Time) error {
 	scratch, err := os.MkdirTemp(filepath.Dir(path), "pending-")
 	if err != nil {
 		return err

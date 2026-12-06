@@ -1,4 +1,4 @@
-package evidencebook
+package store
 
 import (
 	"context"

@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
-	evidencebook "github.com/action-state-group/evidencebook"
+	"github.com/action-state-group/capsule-emit/go/store"
 )
 
 // The whole-shelf handover (evidencebook#461, docs/design/461-shelf-facts.md
@@ -52,7 +52,7 @@ func HandoverJSON(ctx context.Context, dir string) ([]byte, error) {
 // VerifyHandoverJSON replays a handover under the script's checkpoint key
 // and witness directory, and returns its result in marshal's encoding.
 func VerifyHandoverJSON(raw []byte) ([]byte, error) {
-	var h evidencebook.Handover
+	var h store.Handover
 	if err := json.Unmarshal(raw, &h); err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func VerifyHandoverJSON(raw []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	result, err := evidencebook.VerifyHandover(h, hex.EncodeToString(CheckpointKey.Public().(ed25519.PublicKey)), directory)
+	result, err := store.VerifyHandover(h, hex.EncodeToString(CheckpointKey.Public().(ed25519.PublicKey)), directory)
 	if err != nil {
 		return nil, err
 	}

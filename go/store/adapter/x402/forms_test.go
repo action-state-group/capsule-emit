@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/action-state-group/evidencebook/adapter"
+	"github.com/action-state-group/capsule-emit/go/store/adapter"
 )
 
 var legKeys = []string{

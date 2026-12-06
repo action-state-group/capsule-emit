@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	evidencebook "github.com/action-state-group/evidencebook"
+	"github.com/action-state-group/capsule-emit/go/store"
 )
 
 // FieldsBookID is the book PlantFields adds: its one record commits a field
@@ -30,7 +30,7 @@ func PlantFields(ctx context.Context, dir string) error {
 	if err != nil {
 		return errors.Join(err, e.release())
 	}
-	_, err = book.Append(ctx, evidencebook.Entry{RecordType: "observation", EpistemicType: evidencebook.ObservedEvent,
+	_, err = book.Append(ctx, store.Entry{RecordType: "observation", EpistemicType: store.ObservedEvent,
 		Fields: map[string]string{"note": "a field and no payload"}})
 	return errors.Join(err, e.release())
 }

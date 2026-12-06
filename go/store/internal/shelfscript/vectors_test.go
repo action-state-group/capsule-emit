@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	evidencebook "github.com/action-state-group/evidencebook"
+	"github.com/action-state-group/capsule-emit/go/store"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/stretchr/testify/require"
@@ -160,5 +160,5 @@ func TestPlantFieldsHasARetentionState(t *testing.T) {
 	require.Len(t, recs.Records, 1)
 	assert.Empty(t, recs.Records[0].Header.PayloadCommitments)
 	assert.Len(t, recs.Records[0].Header.FieldCommitments, 1)
-	assert.Equal(t, evidencebook.Available, recs.Records[0].Retention)
+	assert.Equal(t, store.Available, recs.Records[0].Retention)
 }

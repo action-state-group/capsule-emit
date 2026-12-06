@@ -9,7 +9,7 @@ import (
 
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
 
-	"github.com/action-state-group/evidencebook/adapter/internal/ijson"
+	"github.com/action-state-group/capsule-emit/go/store/adapter/internal/ijson"
 )
 
 // For every input the Capsule profile of RFC 8785 accepts, the full

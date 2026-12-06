@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/action-state-group/evidencebook/adapter"
+	"github.com/action-state-group/capsule-emit/go/store/adapter"
 )
 
 // Trust policy names this adapter reads (adapter.TrustPolicy is shared data).

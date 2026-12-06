@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package evidencebook
+package store
 
 import (
 	"go/ast"
@@ -19,8 +19,8 @@ import (
 )
 
 // portParityPackages are the Go packages whose exported APIs docs/PORT-PARITY.tsv
-// covers. The adapter packages are Go-only carriage run by cmd/evidencebook.
-var portParityPackages = []string{".", "agentact", "dealprofile", "dealprofile/xdealv1", "rowstatus"}
+// covers. The adapter packages are Go-only carriage carriage.
+var portParityPackages = []string{"."}
 
 var portParityStatus = regexp.MustCompile(`^(ported|not needed|(frozen|needed-by-mesh) #[1-9][0-9]*)$`)
 
@@ -73,7 +73,7 @@ func exportedAPIs(t *testing.T, dir string) map[string]bool {
 // Rust or Python status is not ported, not needed, frozen #N or needed-by-mesh #N.
 // A frozen row names its "Port to ..." issue; see docs/PORT-PARITY.md.
 func TestPortParity(t *testing.T) {
-	data, err := os.ReadFile("docs/PORT-PARITY.tsv")
+	data, err := os.ReadFile("../../docs/store/PORT-PARITY.tsv")
 	require.NoError(t, err)
 	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 	require.Equal(t, "package\tkind\tsymbol\tfeature\trust\tpython", lines[0])

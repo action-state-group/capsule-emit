@@ -2,7 +2,7 @@
 
 //go:build unix
 
-package evidencebook
+package store
 
 import (
 	"context"

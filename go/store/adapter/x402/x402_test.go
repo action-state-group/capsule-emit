@@ -15,7 +15,7 @@ import (
 
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 
-	"github.com/action-state-group/evidencebook/adapter"
+	"github.com/action-state-group/capsule-emit/go/store/adapter"
 )
 
 func mustHex(t *testing.T, s string) []byte {

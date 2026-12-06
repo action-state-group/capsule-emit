@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/action-state-group/evidencebook/adapter"
-	"github.com/action-state-group/evidencebook/adapter/internal/ijson"
+	"github.com/action-state-group/capsule-emit/go/store/adapter"
+	"github.com/action-state-group/capsule-emit/go/store/adapter/internal/ijson"
 )
 
 // PropResponseSignature is the RFC 9421 signature on an operation response

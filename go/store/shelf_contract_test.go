@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package evidencebook
+package store
 
 import (
 	"bytes"
@@ -18,7 +18,7 @@ import (
 	"github.com/action-state-group/checkpointed-local-log/go/cll"
 	cllsqlite "github.com/action-state-group/checkpointed-local-log/go/store/sqlite"
 
-	"github.com/action-state-group/evidencebook/internal/detrand"
+	"github.com/action-state-group/capsule-emit/go/store/internal/detrand"
 )
 
 // The shelf contract's additions (evidencebook#254 §2.2, §2.4, §2.7, §5).

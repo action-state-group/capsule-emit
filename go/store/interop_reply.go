@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package evidencebook
+package store
 
 import "github.com/action-state-group/agent-action-capsule/go/evidencerequest"
 

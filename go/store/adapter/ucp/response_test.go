@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/action-state-group/evidencebook/adapter"
+	"github.com/action-state-group/capsule-emit/go/store/adapter"
 )
 
 // A signed response is reported beside the body's checks, never inside

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package evidencebook
+package store
 
 import (
 	"os"
@@ -14,10 +14,10 @@ import (
 
 // The Rust crate refuses keys that differ only by case with Go's own simple
 // folding (rejectFoldedKeys), from a table of Go's Unicode data
-// (rust/evidencebook/src/gojson_fold.rs). This fails when Go's tables, after
+// (rust/capsule-emit-store/src/gojson_fold.rs). This fails when Go's tables, after
 // a Go upgrade, no longer give that table; regenerate it from foldKey.
 func TestRustFoldTableIsGos(t *testing.T) {
-	text, err := os.ReadFile("rust/evidencebook/src/gojson_fold.rs")
+	text, err := os.ReadFile("../../rust/capsule-emit-store/src/gojson_fold.rs")
 	require.NoError(t, err)
 	var want [][2]rune
 	for r := rune(0); r <= unicode.MaxRune; r++ {

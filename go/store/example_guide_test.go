@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package evidencebook_test
+package store_test
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/action-state-group/agent-action-capsule/go/evidencerequest"
-	"github.com/action-state-group/evidencebook"
+	"github.com/action-state-group/capsule-emit/go/store"
 )
 
 // The Examples below are the paths of docs/GUIDE.md. Each reads a corpus
@@ -25,8 +25,8 @@ import (
 
 // node is one party's book with the keys a counterparty pins for it.
 type node struct {
-	book *evidencebook.Book
-	keys evidencebook.ResponderKeys
+	book *store.Book
+	keys store.ResponderKeys
 }
 
 // openNode opens a book in dir with keys derived from seed. Real deployments
@@ -40,33 +40,33 @@ func openNode(ctx context.Context, dir, id string, seed byte) node {
 		return ed25519.NewKeyFromSeed(s)
 	}
 	recordKey, checkpointKey := key(seed), key(seed+100)
-	store, err := evidencebook.OpenFileStore(filepath.Join(dir, "records"))
+	records, err := store.OpenFileStore(filepath.Join(dir, "records"))
 	if err != nil {
 		log.Fatal(err)
 	}
-	substrate, err := evidencebook.OpenCLL(filepath.Join(dir, "cll.jsonl"), id+"-log", checkpointKey)
+	substrate, err := store.OpenCLL(filepath.Join(dir, "cll.jsonl"), id+"-log", checkpointKey)
 	if err != nil {
 		log.Fatal(err)
 	}
-	signer, err := evidencebook.NewEd25519Signer(recordKey)
+	signer, err := store.NewEd25519Signer(recordKey)
 	if err != nil {
 		log.Fatal(err)
 	}
-	originals, err := evidencebook.OpenOriginalsFile(ctx, filepath.Join(dir, "originals.jsonl"), id, signer.PublicKey())
+	originals, err := store.OpenOriginalsFile(ctx, filepath.Join(dir, "originals.jsonl"), id, signer.PublicKey())
 	if err != nil {
 		log.Fatal(err)
 	}
 	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
-	book, err := evidencebook.Open(ctx, evidencebook.Config{
+	book, err := store.Open(ctx, store.Config{
 		BookID: id, Operator: id + "-operator",
-		Store: store, Substrate: substrate, Originals: originals, Signer: signer,
+		Store: records, Substrate: substrate, Originals: originals, Signer: signer,
 		Now: func() time.Time { return now },
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
-	return node{book: book, keys: evidencebook.ResponderKeys{
-		Signer:     evidencebook.KeyID(signer),
+	return node{book: book, keys: store.ResponderKeys{
+		Signer:     store.KeyID(signer),
 		Checkpoint: hex.EncodeToString(checkpointKey.Public().(ed25519.PublicKey)),
 	}}
 }
@@ -125,9 +125,9 @@ func Example_joinTheLoop() {
 	defer bob.book.Release()
 
 	// record: seal one action into alice's book and checkpoint it.
-	if _, err := alice.book.Append(ctx, evidencebook.Entry{
+	if _, err := alice.book.Append(ctx, store.Entry{
 		RecordType:    "observation",
-		EpistemicType: evidencebook.ObservedEvent,
+		EpistemicType: store.ObservedEvent,
 		SubjectRef:    "order-17",
 		Payloads:      [][]byte{[]byte(`{"status":"approved"}`)},
 	}); err != nil {
@@ -139,21 +139,21 @@ func Example_joinTheLoop() {
 
 	// request: bob reads the vector's request map and records that he asks.
 	vector := requestCaseByID("pos-derivation-history-card")
-	parsed := evidencerequest.ParseRequest(evidencebook.Message{Octets: []byte(vector.RequestJSON), MediaType: evidencebook.MediaTypeJSON})
+	parsed := evidencerequest.ParseRequest(store.Message{Octets: []byte(vector.RequestJSON), MediaType: store.MediaTypeJSON})
 	if parsed.Reason != "" {
 		log.Fatal(parsed.Reason)
 	}
 	req := parsed.Request
 	one := uint64(1)
-	req.Coverage = evidencebook.Coverage{MinFreshness: &evidencebook.Freshness{Size: &one}}
+	req.Coverage = store.Coverage{MinFreshness: &store.Freshness{Size: &one}}
 	sent, err := bob.book.Request(ctx, req, "alice")
 	if err != nil {
 		log.Fatal(err)
 	}
 
 	// alice answers bob as a stranger: no transport authentication.
-	policy := evidencebook.DefaultSharePolicy()
-	reply, _, err := alice.book.Respond(ctx, sent.Message(), evidencebook.RespondOptions{Policy: policy})
+	policy := store.DefaultSharePolicy()
+	reply, _, err := alice.book.Respond(ctx, sent.Message(), store.RespondOptions{Policy: policy})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func Example_joinTheLoop() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	var outcome evidencebook.ResponseStatement
+	var outcome store.ResponseStatement
 	if err := json.Unmarshal(received.Header.Statement, &outcome); err != nil {
 		log.Fatal(err)
 	}
@@ -171,10 +171,10 @@ func Example_joinTheLoop() {
 	fmt.Println("outcome:", outcome.Outcome)
 
 	// doctor --probe: alice asks her own responder through the public path.
-	findings, err := alice.book.Doctor(ctx, evidencebook.DoctorOptions{
+	findings, err := alice.book.Doctor(ctx, store.DoctorOptions{
 		Policy: policy,
-		Probe: func(ctx context.Context, request evidencebook.Message) (evidencebook.Message, error) {
-			reply, _, err := alice.book.Respond(ctx, request, evidencebook.RespondOptions{Policy: policy})
+		Probe: func(ctx context.Context, request store.Message) (store.Message, error) {
+			reply, _, err := alice.book.Respond(ctx, request, store.RespondOptions{Policy: policy})
 			return reply.Message, err
 		},
 	})
@@ -245,8 +245,8 @@ func ExampleBook_SealResult() {
 
 	// A first run finds no earlier seal; a caller re-running the same
 	// evaluation looks its earlier record up here instead.
-	none := func() (evidencebook.Record, bool, error) { return evidencebook.Record{}, false, nil }
-	add := func(e evidencebook.Entry) (evidencebook.Record, error) { return alice.book.Append(ctx, e) }
+	none := func() (store.Record, bool, error) { return store.Record{}, false, nil }
+	add := func(e store.Entry) (store.Record, error) { return alice.book.Append(ctx, e) }
 	sealed, already, checkpoint, err := alice.book.SealResult(ctx, result, corpus.Contract.Ref, nil, none, add)
 	if err != nil {
 		log.Fatal(err)
@@ -279,8 +279,8 @@ func ExampleBook_Respond() {
 	defer os.RemoveAll(dir)
 	holder := openNode(ctx, dir, "holder", 1)
 	defer holder.book.Release()
-	if _, err := holder.book.Append(ctx, evidencebook.Entry{
-		RecordType: "observation", EpistemicType: evidencebook.ObservedEvent,
+	if _, err := holder.book.Append(ctx, store.Entry{
+		RecordType: "observation", EpistemicType: store.ObservedEvent,
 		SubjectRef: "order-17", Payloads: [][]byte{[]byte(`{"status":"approved"}`)},
 	}); err != nil {
 		log.Fatal(err)
@@ -288,10 +288,10 @@ func ExampleBook_Respond() {
 	if _, err := holder.book.Checkpoint(ctx); err != nil {
 		log.Fatal(err)
 	}
-	policy := evidencebook.DefaultSharePolicy()
-	respond := func(octets []byte, authenticated string) evidencebook.Reply {
-		reply, _, err := holder.book.Respond(ctx, evidencebook.Message{Octets: octets, MediaType: evidencebook.MediaTypeJSON},
-			evidencebook.RespondOptions{AuthenticatedRequester: authenticated, Policy: policy})
+	policy := store.DefaultSharePolicy()
+	respond := func(octets []byte, authenticated string) store.Reply {
+		reply, _, err := holder.book.Respond(ctx, store.Message{Octets: octets, MediaType: store.MediaTypeJSON},
+			store.RespondOptions{AuthenticatedRequester: authenticated, Policy: policy})
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -326,12 +326,12 @@ func ExampleBook_Respond() {
 	}
 	var corpus struct {
 		Definitions []struct {
-			Name      string                     `json:"name"`
-			Document  string                     `json:"document"`
-			ID        string                     `json:"id"`
-			Recipient string                     `json:"recipient"`
-			Forms     []evidencebook.SubjectKind `json:"forms"`
-			Fields    []string                   `json:"fields"`
+			Name      string              `json:"name"`
+			Document  string              `json:"document"`
+			ID        string              `json:"id"`
+			Recipient string              `json:"recipient"`
+			Forms     []store.SubjectKind `json:"forms"`
+			Fields    []string            `json:"fields"`
 		} `json:"definitions"`
 	}
 	if err := json.Unmarshal(data, &corpus); err != nil {
@@ -341,7 +341,7 @@ func ExampleBook_Respond() {
 		if d.Name != "for-alice" {
 			continue
 		}
-		id, err := holder.book.RegisterDerivation(evidencebook.DerivationDefinition{
+		id, err := holder.book.RegisterDerivation(store.DerivationDefinition{
 			Document: []byte(d.Document), Recipient: d.Recipient, Forms: d.Forms, Fields: d.Fields,
 		})
 		if err != nil {
@@ -350,12 +350,12 @@ func ExampleBook_Respond() {
 		fmt.Println("derivation id matches the vector:", id == d.ID)
 
 		one := uint64(1)
-		history, err := evidencebook.EncodeRequest(evidencebook.EvidenceRequest{
-			Subject:    evidencebook.Subject{Kind: evidencebook.SubjectCorrelation, Correlation: "order-17"},
-			Coverage:   evidencebook.Coverage{MinFreshness: &evidencebook.Freshness{Size: &one}},
+		history, err := store.EncodeRequest(store.EvidenceRequest{
+			Subject:    store.Subject{Kind: store.SubjectCorrelation, Correlation: "order-17"},
+			Coverage:   store.Coverage{MinFreshness: &store.Freshness{Size: &one}},
 			Derivation: id,
-			Profile:    evidencebook.ProfileID,
-		}, evidencebook.MediaTypeJSON)
+			Profile:    store.ProfileID,
+		}, store.MediaTypeJSON)
 		if err != nil {
 			log.Fatal(err)
 		}

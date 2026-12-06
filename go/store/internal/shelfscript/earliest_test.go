@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	evidencebook "github.com/action-state-group/evidencebook"
+	"github.com/action-state-group/capsule-emit/go/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,19 +21,19 @@ func TestEarliestReceiptVectorReplays(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(vectorDir, "handover", "earliest-receipt-not-anchor.json"))
 	require.NoError(t, err)
 	var v struct {
-		PinnedKey string                          `json:"pinned_key"`
-		Handover  evidencebook.Handover           `json:"handover"`
-		Queries   []EarliestQuery                 `json:"queries"`
-		Forked    evidencebook.HandoverCheckpoint `json:"forked"`
+		PinnedKey string                   `json:"pinned_key"`
+		Handover  store.Handover           `json:"handover"`
+		Queries   []EarliestQuery          `json:"queries"`
+		Forked    store.HandoverCheckpoint `json:"forked"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &v))
 	directory, err := Directory()
 	require.NoError(t, err)
-	times, err := evidencebook.VerifyHandoverTimes(v.Handover, v.PinnedKey, directory)
+	times, err := store.VerifyHandoverTimes(v.Handover, v.PinnedKey, directory)
 	require.NoError(t, err)
 	anchorOnly := v.Handover
 	anchorOnly.Witnessed = nil
-	without, err := evidencebook.VerifyHandoverTimes(anchorOnly, v.PinnedKey, directory)
+	without, err := store.VerifyHandoverTimes(anchorOnly, v.PinnedKey, directory)
 	require.NoError(t, err)
 	differs := false
 	for _, q := range v.Queries {
@@ -54,10 +54,10 @@ func TestEarliestReceiptVectorReplays(t *testing.T) {
 	// The holder's key, the shelf log, a size within the anchor and a
 	// receipt, but another root: refused.
 	forked := v.Handover
-	forked.Witnessed = append([]evidencebook.HandoverCheckpoint{v.Forked}, v.Handover.Witnessed[1:]...)
-	_, err = evidencebook.VerifyHandover(forked, v.PinnedKey, directory)
-	assert.ErrorIs(t, err, evidencebook.ErrInvalid)
+	forked.Witnessed = append([]store.HandoverCheckpoint{v.Forked}, v.Handover.Witnessed[1:]...)
+	_, err = store.VerifyHandover(forked, v.PinnedKey, directory)
+	assert.ErrorIs(t, err, store.ErrInvalid)
 	assert.ErrorContains(t, err, "do not recompute witnessed checkpoint", "refused for its root, not an earlier check")
-	_, err = evidencebook.VerifyHandoverTimes(forked, v.PinnedKey, directory)
-	assert.ErrorIs(t, err, evidencebook.ErrInvalid)
+	_, err = store.VerifyHandoverTimes(forked, v.PinnedKey, directory)
+	assert.ErrorIs(t, err, store.ErrInvalid)
 }

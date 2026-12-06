@@ -15,8 +15,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/action-state-group/evidencebook/adapter"
-	"github.com/action-state-group/evidencebook/adapter/internal/ijson"
+	"github.com/action-state-group/capsule-emit/go/store/adapter"
+	"github.com/action-state-group/capsule-emit/go/store/adapter/internal/ijson"
 )
 
 // The §4(e) properties of the Order Event Webhook, in declaration order.

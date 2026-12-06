@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/action-state-group/evidencebook/adapter"
-	"github.com/action-state-group/evidencebook/adapter/internal/ijson"
+	"github.com/action-state-group/capsule-emit/go/store/adapter"
+	"github.com/action-state-group/capsule-emit/go/store/adapter/internal/ijson"
 )
 
 // Wrapped entry types for ACP objects in a settlement-records leg. These are

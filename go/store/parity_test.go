@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package evidencebook
+package store
 
 import (
 	"bytes"
@@ -98,11 +98,11 @@ func TestRustCrateVendorsTheSameEpistemicTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rust, err := os.ReadFile("rust/evidencebook/schemas/vendor/epistemic-types.json")
+	rust, err := os.ReadFile("../../rust/capsule-emit-store/schemas/vendor/epistemic-types.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(ours, rust) {
-		t.Fatal("rust/evidencebook/schemas/vendor/epistemic-types.json differs from schemas/vendor/epistemic-types.json")
+		t.Fatal("../../rust/capsule-emit-store/schemas/vendor/epistemic-types.json differs from schemas/vendor/epistemic-types.json")
 	}
 }

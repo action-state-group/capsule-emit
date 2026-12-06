@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/action-state-group/evidencebook/adapter"
+	"github.com/action-state-group/capsule-emit/go/store/adapter"
 )
 
 // The agent-action-capsule vectors for this adapter, vectors/adapters/x402/,

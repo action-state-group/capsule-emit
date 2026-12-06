@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
-	evidencebook "github.com/action-state-group/evidencebook"
+	"github.com/action-state-group/capsule-emit/go/store"
 )
 
 // The record time vectors (evidencebook#461, docs/design/461-shelf-facts.md
@@ -41,18 +41,18 @@ const RecordTimeStream = "evidencebook shelf vectors/record-time"
 //   - "handover": hand the shelf over at its newest stamp and verify it under
 //     the script's checkpoint key and directory; Expect is {"witnessed": bool}.
 type RecordTimeStep struct {
-	Op        string                       `json:"op"`
-	Stream    string                       `json:"stream,omitempty"`
-	At        int64                        `json:"at,omitempty"`
-	Book      string                       `json:"book,omitempty"`
-	BookID    string                       `json:"book_id,omitempty"`
-	Subject   string                       `json:"subject,omitempty"`
-	Payload   string                       `json:"payload,omitempty"`
-	Position  uint64                       `json:"position,omitempty"`
-	Witnesses []string                     `json:"witnesses,omitempty"`
-	IAT       int64                        `json:"-"`
-	Receipt   *evidencebook.WitnessReceipt `json:"receipt,omitempty"`
-	Expect    map[string]any               `json:"expect,omitempty"`
+	Op        string                `json:"op"`
+	Stream    string                `json:"stream,omitempty"`
+	At        int64                 `json:"at,omitempty"`
+	Book      string                `json:"book,omitempty"`
+	BookID    string                `json:"book_id,omitempty"`
+	Subject   string                `json:"subject,omitempty"`
+	Payload   string                `json:"payload,omitempty"`
+	Position  uint64                `json:"position,omitempty"`
+	Witnesses []string              `json:"witnesses,omitempty"`
+	IAT       int64                 `json:"-"`
+	Receipt   *store.WitnessReceipt `json:"receipt,omitempty"`
+	Expect    map[string]any        `json:"expect,omitempty"`
 }
 
 // RecordTimePhase is the phase before its outcomes (positions are the book
@@ -67,7 +67,7 @@ type RecordTimeStep struct {
 var RecordTimePhase = []RecordTimeStep{
 	{Op: "open", Stream: RecordTimeStream, At: 14400},
 	{Op: "record_time", Book: "deal/a", Position: 17, Witnesses: []string{WitnessURL}},
-	{Op: "record_time", Book: evidencebook.JournalLogID, Position: 1, Witnesses: []string{WitnessURL}},
+	{Op: "record_time", Book: store.JournalLogID, Position: 1, Witnesses: []string{WitnessURL}},
 	{Op: "handover"},
 	{Op: "append", Book: "deal/a", Subject: "a", Payload: "a8"},
 	{Op: "stamp", At: 14460},
@@ -77,7 +77,7 @@ var RecordTimePhase = []RecordTimeStep{
 	{Op: "record_time", Book: "deal/a", Position: 20, Witnesses: []string{UnnamedWitnessURL}},
 	{Op: "record_time", Book: "deal/a", Position: 21, Witnesses: []string{WitnessURL}},
 	{Op: "record_time", Book: "deal/a", Position: 0, Witnesses: []string{WitnessURL}},
-	{Op: "record_time", Book: evidencebook.JournalLogID, Position: 6, Witnesses: []string{WitnessURL}},
+	{Op: "record_time", Book: store.JournalLogID, Position: 6, Witnesses: []string{WitnessURL}},
 	{Op: "witness", IAT: 14490},
 	{Op: "record_time", Book: "deal/a", Position: 20, Witnesses: []string{WitnessURL}},
 	{Op: "witness"},
@@ -141,7 +141,7 @@ func RecordTimeJSON(ctx context.Context, dir string) ([]byte, error) {
 				}
 				t, ok, err := e.shelf.RecordTime(ctx, step.BookID, step.Position, step.Witnesses)
 				switch {
-				case errors.Is(err, evidencebook.ErrInvalid):
+				case errors.Is(err, store.ErrInvalid):
 					step.Expect = map[string]any{"error": "invalid"}
 				case err != nil:
 					return err
@@ -160,7 +160,7 @@ func RecordTimeJSON(ctx context.Context, dir string) ([]byte, error) {
 				if err != nil {
 					return err
 				}
-				result, err := evidencebook.VerifyHandover(h, hex.EncodeToString(CheckpointKey.Public().(ed25519.PublicKey)), directory)
+				result, err := store.VerifyHandover(h, hex.EncodeToString(CheckpointKey.Public().(ed25519.PublicKey)), directory)
 				if err != nil {
 					return err
 				}

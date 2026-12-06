@@ -8,8 +8,8 @@ import (
 	"math/big"
 	"strings"
 
-	"github.com/action-state-group/evidencebook/adapter"
-	"github.com/action-state-group/evidencebook/adapter/internal/ijson"
+	"github.com/action-state-group/capsule-emit/go/store/adapter"
+	"github.com/action-state-group/capsule-emit/go/store/adapter/internal/ijson"
 )
 
 // RecordedLookup is the TrustPolicy.Recorded key of the relying party's
