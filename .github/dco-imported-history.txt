@@ -1,0 +1,21 @@
+# Commits imported from evidencebook's history (#537) that carry no Signed-off-by line.
+# The DCO check skips exactly these SHAs; every other commit is still checked. A sign-off is
+# not added for an author who did not give one.
+2a542ab99f93a4ec2ce532bce60920dfe8b765a6
+fa2bca7ba843e02601e6d9ff55096bafe246e2e9
+addae12ae0c8734c03caa87a7d152e22423229b1
+ca8f32b2c5c41e3109806aad96082bf47e9f7ea0
+9bd5aec121d5376d69ba8b16b74c226b77940124
+c4d8b0874f1dd1a3ad884545372b079d6ac6a2bd
+340e7c4c885d1f171be8f39e1ca84e9b54e558c1
+00604e32de324d31abde9be9d07e7f6db8de3c63
+516cf22a73c19cf8a17416d9b26822c1ace8c7ef
+cbf0d6a786b86c1dbdb2ee5282bb94c428ea8e80
+61fdf3db3e9bd54de2f4a04e61b1f7ef8e999e5e
+82fc1bad27dd3ee29e963c7b158e940eb899a6b5
+ed64944904dce58272774bdd74dcc7608ce1f45d
+e203e0a5ad079c7822a2abb5710de09ab11292f6
+6bd7b378d62362e972b863b9db1432a4858585b4
+e55d268447d44eadc8df7a427b60215d71292dca
+59f0b863ed9a0cacf697c903ed1a79beb314e505
+c8d2d38fb3095e5c157095bcd6e048a218b16e47

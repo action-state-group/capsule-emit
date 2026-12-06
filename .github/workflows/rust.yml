@@ -9,9 +9,9 @@ name: Rust CI
 on:
   push:
     branches: [main]
-    paths: ["rust/**", ".github/workflows/rust.yml", "scripts/check.sh", ".github/scripts/check_crate_metadata.py", "python/**", "test-vectors/artifact-store/**", "go/artifact/*/schema.sql", "go/testdata/capsule-emit/format4-interop-v05/**", "go/testdata/produce-cross-check/**", "test-vectors/settlement-records/**", "test-vectors/store-backed-ledger/**"]
+    paths: ["rust/**", ".github/workflows/rust.yml", "scripts/check.sh", ".github/scripts/check_crate_metadata.py", "python/**", "test-vectors/artifact-store/**", "go/artifact/*/schema.sql", "go/testdata/capsule-emit/format4-interop-v05/**", "go/testdata/produce-cross-check/**", "go/store/testdata/**", "test-vectors/settlement-records/**", "test-vectors/store-backed-ledger/**"]
   pull_request:
-    paths: ["rust/**", ".github/workflows/rust.yml", "scripts/check.sh", ".github/scripts/check_crate_metadata.py", "python/**", "test-vectors/artifact-store/**", "go/artifact/*/schema.sql", "go/testdata/capsule-emit/format4-interop-v05/**", "go/testdata/produce-cross-check/**", "test-vectors/settlement-records/**", "test-vectors/store-backed-ledger/**"]
+    paths: ["rust/**", ".github/workflows/rust.yml", "scripts/check.sh", ".github/scripts/check_crate_metadata.py", "python/**", "test-vectors/artifact-store/**", "go/artifact/*/schema.sql", "go/testdata/capsule-emit/format4-interop-v05/**", "go/testdata/produce-cross-check/**", "go/store/testdata/**", "test-vectors/settlement-records/**", "test-vectors/store-backed-ledger/**"]
   # The macOS test leg runs on main (when the inputs above change), nightly
   # and on dispatch, not on pull requests; the Linux leg runs on both.
   schedule:
@@ -84,6 +84,12 @@ jobs:
       # capsule-emit as published, without it.
       - name: Tests, capsule-emit alone
         run: cargo test --locked -p capsule-emit
+
+      # The store core's `shelf` feature is not in the default build above.
+      - name: Clippy and tests, the store core with its shelf feature
+        run: |
+          cargo clippy --locked -p capsule-emit-store --all-targets --all-features -- -D warnings
+          cargo test --locked -p capsule-emit-store --all-features
 
   # The artifact store with every backend, including MySQL against a real
   # MySQL 8.4, through the shared conformance suite.

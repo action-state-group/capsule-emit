@@ -9,6 +9,8 @@ on:
   pull_request:
     paths:
       - "python/**"
+      - "python-store/**"
+      - "go/store/testdata/**"
       - "**.py"
       - "test-vectors/**"
       - "commitment-conformance-vectors/**"
@@ -101,6 +103,41 @@ jobs:
 
       - name: release helper tests
         run: python -m pytest -q ../.github/test_release.py
+
+  # The store core (python-store, distribution capsule-emit-store): its tests read
+  # the vectors under go/store/testdata and load the interop scripts beside it.
+  store:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "${{ matrix.python-version }}"
+
+      - name: install capsule-emit and the store core from this checkout
+        working-directory: .
+        run: pip install -e ./python -e "./python-store[test]" ruff
+
+      - name: ruff
+        working-directory: .
+        run: python -m ruff check --config python-store/pyproject.toml python-store
+
+      - name: pytest
+        working-directory: python-store
+        run: python -m pytest -q
+
+      - name: the wheel builds and imports
+        working-directory: .
+        run: |
+          pip install build
+          python -m build --wheel --outdir "$RUNNER_TEMP/store-dist" python-store
+          python -m venv "$RUNNER_TEMP/store-venv"
+          "$RUNNER_TEMP/store-venv/bin/pip" install -q ./python "$RUNNER_TEMP"/store-dist/*.whl
+          "$RUNNER_TEMP/store-venv/bin/python" -c "import capsule_emit_store"
 
   # seal_eval_log drives a real inspect_ai eval; its tests importorskip the
   # package, so they only run where the inspect-ai extra is installed. This

@@ -45,3 +45,12 @@ packages = ["capsule_emit_store"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 140
+
+[tool.ruff.lint]
+# The imported code predates this repository's import-order and style rules;
+# CI checks it for what changes behavior (undefined names, syntax errors).
+select = ["E9", "F"]
+ignore = ["F401", "F811"] # pytest fixtures shadow their parameters; re-exports

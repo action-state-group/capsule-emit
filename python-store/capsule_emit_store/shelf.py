@@ -42,7 +42,7 @@ from ._gojson import Ordered, go_json
 from ._random import RandomSource, Reader
 from ._time import parse_ns, utc
 from .errors import CorruptError, InvalidError, NotFoundError, ReleasedError, UnsupportedError
-from .record import AVAILABLE, CITES, RECORD_TYPE_RETENTION_COMMITMENT, Header
+from .record import AVAILABLE, CITES, RECORD_TYPE_RETENTION_COMMITMENT, Entry, Header
 from .signer import Signer
 from .store import StoredRecord
 
