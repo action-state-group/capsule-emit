@@ -145,7 +145,7 @@ def test_the_card_checks_refuse(name: str, change, match: str) -> None:
 def ranged(b, a: int, z: int, derivation: str | None = None):
     pin = b.checkpoints()[-1].anchor_digest
     request = eb.Message(eb.encode_request(eb.EvidenceRequest(
-        eb.Subject("checkpoints", (a, z)), eb.Coverage(expected_pin=pin), derivation=derivation)))
+        eb.checkpoint_range_subject(a, z), eb.Coverage(expected_pin=pin), derivation=derivation)))
     return b.respond(request)[0]
 
 
@@ -177,11 +177,11 @@ def test_a_requester_verifies_a_ranged_answer_and_a_card() -> None:
     b = many(20)
     key = b.checkpoints()[0].key_id
     e = ranged(b, 4, 12).envelope
-    req = eb.EvidenceRequest(eb.Subject("checkpoints", (4, 12)), eb.Coverage(expected_pin=e.anchor_digest))
+    req = eb.EvidenceRequest(eb.checkpoint_range_subject(4, 12), eb.Coverage(expected_pin=e.anchor_digest))
     _verify_anchor_inclusion(req, e, key)
     with pytest.raises(eb.InvalidError):
         _verify_anchor_inclusion(req, e, "00" * 32)
-    wrong = eb.EvidenceRequest(eb.Subject("checkpoints", (4, 13)), eb.Coverage(expected_pin=e.anchor_digest))
+    wrong = eb.EvidenceRequest(eb.checkpoint_range_subject(4, 13), eb.Coverage(expected_pin=e.anchor_digest))
     with pytest.raises(eb.InvalidError):
         _verify_anchor_inclusion(wrong, e, key)
     card = ask(b, eb.DERIVATION_HISTORY_CARD_2).envelope
@@ -196,7 +196,7 @@ def test_a_ranged_answer_must_reach_its_anchor() -> None:
     key = b.checkpoints()[0].key_id
     e = ranged(b, 4, 12).envelope
     other = ranged(b, 4, 14).envelope
-    req = eb.EvidenceRequest(eb.Subject("checkpoints", (4, 12)), eb.Coverage(expected_pin=e.anchor_digest))
+    req = eb.EvidenceRequest(eb.checkpoint_range_subject(4, 12), eb.Coverage(expected_pin=e.anchor_digest))
     _verify_checkpoint_range(req, e, key)
 
     def tampered(**changes):
@@ -217,7 +217,7 @@ def test_freshness_and_unread_receipts_are_refused() -> None:
     b = many(20)
     key = b.checkpoints()[0].key_id
     e = ranged(b, 4, 12).envelope
-    req = eb.EvidenceRequest(eb.Subject("checkpoints", (4, 12)), eb.Coverage(expected_pin=e.anchor_digest))
+    req = eb.EvidenceRequest(eb.checkpoint_range_subject(4, 12), eb.Coverage(expected_pin=e.anchor_digest))
     with pytest.raises(eb.InvalidError, match="freshness"):
         _verify_checkpoint_range(req, replace(e, freshness=1 << 40), key)
     card = ask(b, eb.DERIVATION_HISTORY_CARD_2).envelope

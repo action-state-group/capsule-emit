@@ -28,7 +28,7 @@ from agent_action_capsule.evidence_request import (
 )
 
 from ._time import parse_ns
-from .request import EvidenceRequest
+from .request import EvidenceRequest, is_checkpoint_range
 
 _SECOND = 1_000_000_000
 
@@ -153,7 +153,7 @@ def resolve_subject(view: View, req: EvidenceRequest, r: Resolution, now: int) -
         return _refuse(REASON_COVERAGE_UNSATISFIABLE)
     covered = anchors[r.anchor].entries
     form = subject.form
-    if form == "checkpoints":
+    if form == "checkpoints" or is_checkpoint_range(subject):
         # Anchors are the checkpoints oldest first, so an anchor's index is
         # its checkpoint position: a range past it is not covered (ER -03 §8.1.3).
         if subject.content is not None and subject.content[1] > r.anchor:
@@ -204,7 +204,7 @@ def decide(view: View, req: EvidenceRequest, p: Policy, now: int) -> Resolution:
             return _refuse(REASON_DEADLINE_UNMET)
     forms: Collection[str] = ()
     registered = False
-    ranged = req.subject.form == "checkpoints" and req.subject.content is not None
+    ranged = is_checkpoint_range(req.subject)
     if req.derivation in (DERIVATION_HISTORY_CARD, DERIVATION_HISTORY_CARD_2):
         # A history card answers checkpoints only without a range (ER -03 §8.1).
         if req.subject.form not in ("full_history", "checkpoints") or ranged:

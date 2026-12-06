@@ -106,6 +106,8 @@ from .record import (
 )
 from .request import (
     DERIVATION_HISTORY_CARD_2,
+    is_checkpoint_range,
+    native_subject,
     PROFILE,
     PROFILE_V1,
     MEDIA_TYPE_CBOR,
@@ -1515,7 +1517,7 @@ class _Answer:
             return self.refuse(check.reason, check.detail)
         req = check.request
         relationship = self.log._relationship(requester)
-        self.statement = {"request_digest": self.digest, "subject_kind": req.subject.form, "relationship": relationship}
+        self.statement = {"request_digest": self.digest, "subject_kind": "checkpoints" if is_checkpoint_range(req.subject) else req.subject.form, "relationship": relationship}
         self.seal = relationship != RELATIONSHIP_STRANGER
         view = _View(self.log)
         d = self._decide(view, req, may_issue=self.seal)
@@ -1543,11 +1545,20 @@ class _Answer:
         floor = req.coverage.min_freshness
         if floor is not None:
             freshness = anchor.tree_size if isinstance(floor, int) else profile_time_ns(anchor.issued_at_ns)
+        signer = EvidenceSigner(self.log._signer)
         envelope = sign_envelope(
-            self.request.octets, req.subject, req.coverage.expected_pin if d.half_pin else anchor.anchor_digest,
-            artifact, signer=EvidenceSigner(self.log._signer), issued_at=profile_time(self.now),
+            self.request.octets, native_subject(req.subject),
+            req.coverage.expected_pin if d.half_pin else anchor.anchor_digest,
+            artifact, signer=signer, issued_at=profile_time(self.now),
             derivation=req.derivation, freshness=freshness, verification=material, profile=req.profile,
         )
+        if envelope.subject != req.subject:
+            # A range asked for in the other version's form is answered in it
+            # (a 0.17.x requester reads no checkpoint_range): sign the same
+            # envelope over the subject as asked. sign_envelope checked the rest.
+            stub = replace(envelope, subject=req.subject, sig="")
+            sig, _ = signer.sign(stub.signing_body())
+            envelope = replace(stub, sig=sig)
         self.statement.update(outcome=OUTCOME_ARTIFACT, anchor=envelope.anchor_digest,
                               artifact_digest=_digest(envelope.artifact))
         return encode_envelope(envelope, self.request.media_type)
@@ -1584,7 +1595,7 @@ class _Answer:
             return None if entry is None else entry.forms
 
         def authorize(r: EvidenceRequest) -> bool:
-            if r.subject.form == "checkpoints" and r.derivation is None or r.derivation in (DERIVATION_HISTORY_CARD, DERIVATION_HISTORY_CARD_2):
+            if (r.subject.form == "checkpoints" or is_checkpoint_range(r.subject)) and r.derivation is None or r.derivation in (DERIVATION_HISTORY_CARD, DERIVATION_HISTORY_CARD_2):
                 return True  # public: commitments only
             if r.derivation == DERIVATION_STANDARD_HISTORY:
                 # Counts only, the same for every requester it is answered to
@@ -1631,7 +1642,7 @@ class _Answer:
         head: dict[str, Any] = {"anchor": anchor.anchor_digest, "evidence_stream": anchor.log_id,
                                 "subject": req.subject.to_wire()}
         definition = book._derivations.get(req.derivation) if req.derivation is not None else None
-        if req.derivation is None and req.subject.form == "checkpoints" and req.subject.content is not None:
+        if req.derivation is None and is_checkpoint_range(req.subject):
             # The checkpoints at positions a through b (ER -03 §8.1.3): the
             # artifact is the entries alone.
             first, last = req.subject.content
@@ -1909,7 +1920,7 @@ def _verify_anchor_inclusion(req: EvidenceRequest, e: Envelope, checkpoint_key: 
     half_pin = req.subject.form == "exchange" and req.coverage.expected_pin == req.subject.content
     if req.subject.form == "record" and req.derivation is None:
         return [], _verify_record_inclusion(e, checkpoint_key)
-    if req.subject.form == "checkpoints" and req.subject.content is not None and req.derivation is None:
+    if is_checkpoint_range(req.subject) and req.derivation is None:
         return [], _verify_checkpoint_range(req, e, checkpoint_key)
     if req.derivation == DERIVATION_HISTORY_CARD_2:
         last = check_history_card_2(e.artifact, e.anchor_digest, checkpoint_key)

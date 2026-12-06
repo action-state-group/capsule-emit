@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import cbor2
@@ -39,6 +39,71 @@ from agent_action_capsule.interop_profile._common import is_profile_time, refusa
 from ._limits import MAX_REPLY_DEPTH, json_depth_over
 from .errors import InvalidError
 
+try:  # agent-action-capsule 0.19.0 and later (ER -03 §3.1)
+    from agent_action_capsule.evidence_request import SUBJECT_CHECKPOINT_RANGE
+except ImportError:  # 0.17.x names the ranged form `checkpoints` with content
+    SUBJECT_CHECKPOINT_RANGE = None
+
+#: The subject form the installed agent-action-capsule reads and writes for the
+#: checkpoints at positions a through b. ER -03 §3.1 gives it its own token,
+#: ``checkpoint_range``; 0.17.x (ER -02 plus an optional range) writes
+#: ``{"checkpoints": [a, b]}``.
+NATIVE_RANGE_FORM = SUBJECT_CHECKPOINT_RANGE or "checkpoints"
+#: The other version's token. The book reads it too (see ``_other_range_octets``)
+#: and echoes it back to a requester that used it.
+OTHER_RANGE_FORM = "checkpoints" if SUBJECT_CHECKPOINT_RANGE else "checkpoint_range"
+
+
+def checkpoint_range_subject(first: int, last: int) -> Subject:
+    """The subject of a request for the checkpoints at positions ``first``
+    through ``last``, in the form the installed agent-action-capsule accepts."""
+    return Subject(NATIVE_RANGE_FORM, (first, last))
+
+
+def is_checkpoint_range(subject: Subject) -> bool:
+    """Whether ``subject`` names a range of checkpoints, in either version's form."""
+    return subject.form == "checkpoint_range" or subject.form == "checkpoints" and subject.content is not None
+
+
+def native_subject(subject: Subject) -> Subject:
+    """``subject`` in the installed library's form, so the library's own checks
+    (``sign_envelope``) accept it."""
+    if is_checkpoint_range(subject) and subject.form != NATIVE_RANGE_FORM:
+        return Subject(NATIVE_RANGE_FORM, subject.content)
+    return subject
+
+
+def _other_range_octets(octets: bytes, binding: str) -> bytes | None:
+    """``octets`` with the subject's other-version range token renamed to the
+    installed library's, or ``None`` unless exactly one subject member carries
+    it. Only that member's key changes: the library then applies every check of
+    the received octets (duplicate members, integer range, CBOR core
+    deterministic encoding), and a rename never makes a malformed message
+    well formed. Not a decode and re-encode, which would."""
+    old, new = OTHER_RANGE_FORM.encode(), NATIVE_RANGE_FORM.encode()
+    if binding == "json":
+        pattern = re.compile(rb'("subject"\s*:\s*\{\s*")' + re.escape(old) + rb'("\s*:)')
+        if len(pattern.findall(octets)) != 1:
+            return None
+        return pattern.sub(lambda m: m.group(1) + new + m.group(2), octets)
+    prefix = b"\x67subject\xa1"
+    if octets.count(prefix + bytes([0x60 + len(old)]) + old) != 1:
+        return None
+    return octets.replace(prefix + bytes([0x60 + len(old)]) + old, prefix + bytes([0x60 + len(new)]) + new)
+
+
+def _other_range_member(message: Message, content: Any) -> bool:
+    """Whether the received subject is exactly ``{other form: content}``, read by
+    the store's own decoder, so the rename above is the subject's and no
+    other member's."""
+    if not isinstance(content, tuple):  # `checkpoint_range: null` is not a range
+        return False
+    try:
+        subject = _decoded(message).get("subject")
+    except (ValueError, AttributeError, cbor2.CBORDecodeError):
+        return False
+    return subject == {OTHER_RANGE_FORM: list(content)}
+
 #: history_card/2 (ER -03 §8.1.2): a logarithmic sample of the stream's
 #: checkpoints, where history_card/1 lists every one.
 DERIVATION_HISTORY_CARD_2 = "history_card/2"
@@ -60,6 +125,8 @@ __all__ = [
     "encode_request",
     "parse_reply",
     "refusal_conforming",
+    "checkpoint_range_subject",
+    "is_checkpoint_range",
 ]
 
 MEDIA_TYPE_JSON = "application/json"
@@ -102,7 +169,7 @@ class EvidenceRequest:
         try:
             parse_request(jcs({"subject": self.subject.to_wire(), "coverage": {"expected_pin": "0" * 64}}))
         except (RequestError, ValueError, TypeError):
-            raise InvalidError("subject is not one of the six forms with conforming content") from None
+            raise InvalidError("subject is not one of the forms the installed agent-action-capsule defines, with conforming content") from None
         coverage: dict[str, Any] = {}
         pin, floor = self.coverage.expected_pin, self.coverage.min_freshness
         if pin is not None:
@@ -251,13 +318,34 @@ def _decoded(message: Message) -> Any:
     return cbor2.loads(message.octets)
 
 
+def _parse_request(message: Message, binding: str):
+    """AAC's ``parse_request``; a ranged request in the other version's form is
+    read as the range it names, with the subject it carried (the digest the
+    answer binds is over the received octets either way). ER -03 §3.1 refuses
+    ``{"checkpoints": [a, b]}``; the book still reads it because released
+    0.17.x clients send it, and answers in the form it was asked in."""
+    try:
+        return parse_request(message.octets, binding=binding)
+    except RequestError as err:
+        renamed = _other_range_octets(message.octets, binding) if err.reason == REASON_REQUEST_MALFORMED else None
+        if renamed is None:
+            raise
+        try:
+            parsed = parse_request(renamed, binding=binding)
+        except RequestError:
+            raise err from None
+        if not _other_range_member(message, parsed.subject.content):
+            raise err from None
+        return replace(parsed, subject=Subject(OTHER_RANGE_FORM, parsed.subject.content))
+
+
 def read_request(message: Message) -> RequestCheck:
     """Validate received request octets, refusing as Go's ``ParseRequest`` does."""
     binding = _BINDINGS.get(message.media_type)
     if binding is None:
         return RequestCheck(reason=REASON_REQUEST_MALFORMED, why="not a request media type")
     try:
-        parsed = parse_request(message.octets, binding=binding)
+        parsed = _parse_request(message, binding)
     except RequestError as err:
         if err.reason == REASON_COVERAGE_UNSATISFIABLE:
             # The bytes decoded; a malformed member wins over the coverage rule.
@@ -314,6 +402,24 @@ def encode_envelope(envelope: Envelope, media_type: str) -> Reply:
     return Reply(Message(encode(media_type, envelope.to_value()), media_type), envelope=envelope)
 
 
+def _parse_reply_octets(message: Message, binding: str):
+    """AAC's reply reader; an envelope echoing a ranged request in the other
+    version's form keeps that subject (it is what the responder signed)."""
+    try:
+        return _parse_reply(message.octets, binding)
+    except (VerificationError, ValueError) as err:
+        renamed = _other_range_octets(message.octets, binding)
+        if renamed is None:
+            raise
+        try:
+            parsed = _parse_reply(renamed, binding)
+        except (VerificationError, ValueError):
+            raise err from None
+        if not isinstance(parsed, Envelope) or not _other_range_member(message, parsed.subject.content):
+            raise err from None
+        return replace(parsed, subject=Subject(OTHER_RANGE_FORM, parsed.subject.content))
+
+
 def parse_reply(message: Message) -> Reply:
     """Read a received reply: exactly one of an envelope or a refusal. Every
     failure is :class:`InvalidError`. Parsing authenticates nothing. JSON
@@ -325,7 +431,7 @@ def parse_reply(message: Message) -> Reply:
     if message.media_type == MEDIA_TYPE_JSON and json_depth_over(message.octets, MAX_REPLY_DEPTH):
         raise InvalidError(f"limit: reply depth: over {MAX_REPLY_DEPTH}")
     try:
-        parsed = _parse_reply(message.octets, binding)
+        parsed = _parse_reply_octets(message, binding)
     except (VerificationError, ValueError) as err:
         raise InvalidError(f"reply: {err}") from None
     if isinstance(parsed, Refusal):
