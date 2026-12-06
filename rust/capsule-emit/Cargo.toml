@@ -37,7 +37,8 @@ spki = { version = "0.7", features = ["pem"] }
 anyhow = "1"
 thiserror = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-ureq = { version = "2", features = ["json"] }
+# 3.6.0 is the first release whose default rustls provider is aws-lc-rs.
+ureq = { version = "3.6.0", features = ["json"] }
 base64 = "0.22"
 # The artifact store a store-backed `ledger::Ledger` keeps its records in, and
 # the `Store` the legacy ledger implements.
@@ -45,6 +46,10 @@ capsule-emit-artifact = { version = "0.0.4", path = "../capsule-emit-artifact" }
 
 [dev-dependencies]
 tempfile = "3"
+# A local HTTPS server under a test certificate authority, for the anchor
+# client's trust tests; both stay on the aws-lc-rs provider.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std"] }
 cll = { package = "checkpointed-local-log", version = "0.6.2", features = ["sqlite"] }
 capsule-emit-artifact = { version = "0.0.4", path = "../capsule-emit-artifact", features = ["sqlite"] }
 # The Evidence Bundle producer, to check that a store-backed log is a CLL
