@@ -2,10 +2,12 @@
 
 agent-action-capsule 0.17.x reads ``{"checkpoints": [a, b]}``; 0.19.0 and later
 (ER -03 §3.1) read ``{"checkpoint_range": [a, b]}`` and refuse the first. The
-book reads either on whichever it has installed, binds the digest of the octets
-as received, and answers in the form it was asked in. The raw octets below are
-written by hand, not built by the library, so each run covers the form the
-installed library does not write."""
+book answers a ``checkpoint_range`` request on either library, binds the digest of
+the octets as received and answers in the form it was asked in. The old form is
+read only by a 0.17.x library; on 0.19.0 and later the book refuses it
+``request_malformed`` as ER -03 says (Sherlock2's ruling on capsule-emit#603).
+The raw octets below are written by hand, not built by the library, so each run
+covers the form the installed library does not write."""
 
 from __future__ import annotations
 
@@ -21,6 +23,13 @@ from capsule_emit_store.request import is_checkpoint_range
 from test_book import Clock, book, key, keys_of
 
 OLD, NEW = "checkpoints", "checkpoint_range"
+#: A library that reads the old form natively (0.17.x); with 0.19.0 and later it is malformed.
+OLD_READ = eb.request.NATIVE_RANGE_FORM == OLD
+renamed_only = pytest.mark.skipif(not OLD_READ, reason="the rename runs only where the library lacks checkpoint_range")
+
+
+def reads(form: str) -> bool:
+    return form == NEW or OLD_READ
 
 
 def many(n: int = 20):
@@ -53,6 +62,11 @@ def test_either_form_is_answered_in_the_form_asked_and_verified_by_a_requester(f
     pin = r.checkpoints()[-1].anchor_digest
     octets = raw_json(form, [4, 12], pin)
     reply, _ = r.respond(eb.Message(octets))
+    if not reads(form):
+        assert reply.refusal is not None and reply.refusal.reason == "request_malformed"
+        with pytest.raises(eb.InvalidError):
+            q.request_sent(eb.Message(octets))
+        return
     e = reply.envelope
     assert e is not None, reply.refusal
     # The answer binds the received octets and the signed subject is the one asked.
@@ -72,6 +86,9 @@ def test_either_form_is_read_as_cbor_too(form: str) -> None:
     pin = r.checkpoints()[-1].anchor_digest
     octets = raw_cbor(form, [4, 12], pin)
     reply, _ = r.respond(eb.Message(octets, eb.MEDIA_TYPE_CBOR))
+    if not reads(form):
+        assert reply.refusal is not None and reply.refusal.reason == "request_malformed"
+        return
     assert reply.envelope is not None, reply.refusal
     assert reply.envelope.request_digest == hashlib.sha256(octets).hexdigest()
     assert cbor2.loads(reply.message.octets)["subject"] == {form: [4, 12]}
@@ -81,7 +98,8 @@ def test_either_form_is_read_as_cbor_too(form: str) -> None:
 def test_a_range_past_the_anchor_is_refused_in_either_form(form: str) -> None:
     r = many()
     reply, _ = r.respond(eb.Message(raw_json(form, [5, 21], r.checkpoints()[-1].anchor_digest)))
-    assert reply.refusal is not None and reply.refusal.reason == "coverage_unsatisfiable"
+    assert reply.refusal is not None
+    assert reply.refusal.reason == ("coverage_unsatisfiable" if reads(form) else "request_malformed")
 
 
 @pytest.mark.parametrize("form", [OLD, NEW])
@@ -95,15 +113,16 @@ def test_a_bad_range_is_malformed_in_either_form(form: str, content) -> None:
 def test_nulls_by_form() -> None:
     r = many()
     pin = r.checkpoints()[-1].anchor_digest
-    assert r.respond(eb.Message(raw_json(OLD, None, pin)))[0].envelope is not None  # every checkpoint
+    assert r.respond(eb.Message(raw_json(OLD, None, pin)))[0].envelope is not None  # every checkpoint, as -02 and -03
     reply, _ = r.respond(eb.Message(raw_json(NEW, None, pin)))
     assert reply.refusal is not None and reply.refusal.reason == "request_malformed"
 
 
+@renamed_only
 def test_the_rename_keeps_every_check_on_the_received_octets() -> None:
     r = many()
     pin = r.checkpoints()[-1].anchor_digest
-    other = NEW if eb.request.NATIVE_RANGE_FORM == OLD else OLD
+    other = NEW
     good = raw_json(other, [4, 12], pin)
     duplicate = good.replace(b'"subject":', b'"subject":{"full_history":null},"subject":', 1)
     assert r.respond(eb.Message(duplicate))[0].refusal.reason == "request_malformed"
@@ -119,8 +138,18 @@ def test_the_rename_keeps_every_check_on_the_received_octets() -> None:
     assert reply.refusal is not None and reply.refusal.reason == "request_malformed"
 
 
+def test_the_old_form_is_refused_with_a_range_by_a_current_library() -> None:
+    if OLD_READ:
+        pytest.skip("this library reads the old form natively")
+    r = many()
+    pin = r.checkpoints()[-1].anchor_digest
+    for octets, media in ((raw_json(OLD, [4, 12], pin), eb.MEDIA_TYPE_JSON), (raw_cbor(OLD, [4, 12], pin), eb.MEDIA_TYPE_CBOR)):
+        reply, _ = r.respond(eb.Message(octets, media))
+        assert reply.refusal is not None and reply.refusal.reason == "request_malformed"
+
+
 def test_a_requester_sends_only_the_installed_libraries_form() -> None:
-    other = NEW if eb.request.NATIVE_RANGE_FORM == OLD else OLD
+    other = NEW if OLD_READ else OLD
     content = (4, 12)
     with pytest.raises(eb.InvalidError):
         eb.EvidenceRequest(eb.Subject(other, content), eb.Coverage(expected_pin="0" * 64)).value()
@@ -129,6 +158,8 @@ def test_a_requester_sends_only_the_installed_libraries_form() -> None:
 
 @pytest.mark.parametrize("form", [OLD, NEW])
 def test_the_refusal_reason_is_the_same_in_either_form(form: str) -> None:
+    if not reads(form):
+        pytest.skip("refused as malformed, not read")
     r = many()
     pin = r.checkpoints()[-1].anchor_digest
     subject = json.dumps({form: [4, 12]}, separators=(",", ":"))
@@ -139,10 +170,11 @@ def test_the_refusal_reason_is_the_same_in_either_form(form: str) -> None:
         assert r.respond(eb.Message(octets))[0].refusal.reason == "coverage_unsatisfiable"
 
 
+@renamed_only
 def test_an_extension_member_holding_a_look_alike_subject_does_not_hide_the_real_one() -> None:
     r = many()
     pin = r.checkpoints()[-1].anchor_digest
-    other = NEW if eb.request.NATIVE_RANGE_FORM == OLD else OLD
+    other = NEW
     good = raw_json(other, [4, 12], pin)
     ext = ",".join(f'"ext{i}":{{"subject":{{"{other}":[1,2]}}}}' for i in range(20))
     look_alike = good.replace(b'"nonce"', ext.encode() + b',"nonce"', 1)
@@ -156,10 +188,11 @@ def test_an_extension_member_holding_a_look_alike_subject_does_not_hide_the_real
     assert reply.envelope is not None and cbor2.loads(reply.message.octets)["subject"] == {other: [4, 12]}
 
 
+@renamed_only
 def test_a_wide_cbor_map_and_a_deep_json_request() -> None:
     r = many()
     pin = r.checkpoints()[-1].anchor_digest
-    other = NEW if eb.request.NATIVE_RANGE_FORM == OLD else OLD
+    other = NEW
     wide = {"subject": {other: [4, 12]}, "coverage": {"expected_pin": pin}}
     wide.update({f"x{i:02d}": i for i in range(30)})  # a top-level map head of two bytes
     reply, _ = r.respond(eb.Message(cbor2.dumps(wide, canonical=True), eb.MEDIA_TYPE_CBOR))
@@ -170,6 +203,7 @@ def test_a_wide_cbor_map_and_a_deep_json_request() -> None:
     assert reply.refusal is not None and reply.refusal.reason == "request_malformed"
 
 
+@renamed_only
 @pytest.mark.parametrize("form", [OLD, NEW])
 def test_a_request_nested_to_the_librarys_limit_reads_the_same_in_either_form(form: str) -> None:
     from agent_action_capsule.canonical import MAX_NESTING_DEPTH

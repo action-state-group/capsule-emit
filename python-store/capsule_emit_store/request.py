@@ -49,8 +49,10 @@ except ImportError:  # 0.17.x names the ranged form `checkpoints` with content
 #: ``checkpoint_range``; 0.17.x (ER -02 plus an optional range) writes
 #: ``{"checkpoints": [a, b]}``.
 NATIVE_RANGE_FORM = SUBJECT_CHECKPOINT_RANGE or "checkpoints"
-#: The other version's token. The book reads it too (see ``_other_range_octets``)
-#: and echoes it back to a requester that used it.
+#: The other version's token. Only an agent-action-capsule that still reads
+#: ``checkpoints`` with a range (0.17.x) leaves the book reading ``checkpoint_range``
+#: too (see ``_other_range_octets``); on 0.19.0 and later ``{"checkpoints": [a, b]}``
+#: is refused as ER -03 §3.1 says (Sherlock2, capsule-emit#603).
 OTHER_RANGE_FORM = "checkpoints" if SUBJECT_CHECKPOINT_RANGE else "checkpoint_range"
 
 
@@ -165,6 +167,8 @@ def _other_range_octets(octets: bytes, binding: str) -> bytes | None:
     inside an extension member is never renamed. The token is matched as a JSON
     key or a CBOR text in shortest form, which is how every writer here writes
     it; another encoding is not read in the other version's form."""
+    if SUBJECT_CHECKPOINT_RANGE is not None:
+        return None  # ER -03: `checkpoints` with content is malformed; no compatibility window
     old, new = OTHER_RANGE_FORM.encode(), NATIVE_RANGE_FORM.encode()
     if binding == "json":
         try:
@@ -439,11 +443,11 @@ def _decoded(message: Message) -> Any:
 
 
 def _parse_request(message: Message, binding: str):
-    """AAC's ``parse_request``; a ranged request in the other version's form is
-    read as the range it names, with the subject it carried (the digest the
-    answer binds is over the received octets either way). ER -03 §3.1 refuses
-    ``{"checkpoints": [a, b]}``; the book still reads it because released
-    0.17.x clients send it, and answers in the form it was asked in."""
+    """AAC's ``parse_request``. With agent-action-capsule 0.17.x, which reads a
+    range as ``{"checkpoints": [a, b]}``, a request naming ``checkpoint_range``
+    (ER -03 §3.1) is read as the range it names, with the subject it carried and
+    the digest over the received octets, and is answered in that form. With 0.19.0
+    and later the old form is refused ``request_malformed``, as -03 says."""
     try:
         return parse_request(message.octets, binding=binding)
     except RequestError as err:
