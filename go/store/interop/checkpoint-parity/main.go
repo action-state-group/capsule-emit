@@ -7,7 +7,7 @@
 //	go run ./test/interop/checkpoint-parity < cases.json > verdicts.json
 //
 // cases.json is a JSON array of {"name", "statement_hex"}; the output maps
-// each name to "accept" or the error. test/interop/python-evidencebook/
+// each name to "accept" or the error. python-store/interop/
 // checkpoint_parity.py writes the cases and compares the Python package's
 // verdicts with these.
 package main

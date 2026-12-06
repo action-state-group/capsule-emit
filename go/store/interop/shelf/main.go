@@ -93,7 +93,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		want, err := os.ReadFile(filepath.Join("testdata", "shelf", "record-time.json"))
+		want, err := os.ReadFile(filepath.Join("go", "store", "testdata", "shelf", "record-time.json"))
 		if err != nil {
 			return err
 		}
@@ -110,7 +110,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		want, err := os.ReadFile(filepath.Join("testdata", "shelf", "subject.json"))
+		want, err := os.ReadFile(filepath.Join("go", "store", "testdata", "shelf", "subject.json"))
 		if err != nil {
 			return err
 		}
