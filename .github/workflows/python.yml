@@ -82,6 +82,8 @@ jobs:
 
       - name: install agent-action-capsule from main (internal CI follows main, standing rule 3; the commit is printed)
         run: |
+          # An installed release of the same version counts as satisfied; remove it so main is what runs.
+          pip uninstall -y agent-action-capsule
           pip install --upgrade "agent-action-capsule[anchor,envelope] @ git+https://github.com/action-state-group/agent-action-capsule.git@main#subdirectory=python"
           python -c "import importlib.metadata as m, json; d = json.loads(m.distribution('agent-action-capsule').read_text('direct_url.json')); print('agent-action-capsule main', d['vcs_info']['commit_id'])"
 
@@ -130,6 +132,8 @@ jobs:
       - name: install agent-action-capsule from main (internal CI follows main, standing rule 3; the commit is printed)
         working-directory: .
         run: |
+          # An installed release of the same version counts as satisfied; remove it so main is what runs.
+          pip uninstall -y agent-action-capsule
           pip install --upgrade "agent-action-capsule[anchor,envelope] @ git+https://github.com/action-state-group/agent-action-capsule.git@main#subdirectory=python"
           python -c "import importlib.metadata as m, json; d = json.loads(m.distribution('agent-action-capsule').read_text('direct_url.json')); print('agent-action-capsule main', d['vcs_info']['commit_id'])"
 
@@ -168,6 +172,8 @@ jobs:
 
       - name: install agent-action-capsule from main (internal CI follows main, standing rule 3; the commit is printed)
         run: |
+          # An installed release of the same version counts as satisfied; remove it so main is what runs.
+          pip uninstall -y agent-action-capsule
           pip install --upgrade "agent-action-capsule[anchor,envelope] @ git+https://github.com/action-state-group/agent-action-capsule.git@main#subdirectory=python"
           python -c "import importlib.metadata as m, json; d = json.loads(m.distribution('agent-action-capsule').read_text('direct_url.json')); print('agent-action-capsule main', d['vcs_info']['commit_id'])"
 
@@ -208,6 +214,8 @@ jobs:
 
       - name: install agent-action-capsule from main (internal CI follows main, standing rule 3; the commit is printed)
         run: |
+          # An installed release of the same version counts as satisfied; remove it so main is what runs.
+          pip uninstall -y agent-action-capsule
           pip install --upgrade "agent-action-capsule[anchor,envelope] @ git+https://github.com/action-state-group/agent-action-capsule.git@main#subdirectory=python"
           python -c "import importlib.metadata as m, json; d = json.loads(m.distribution('agent-action-capsule').read_text('direct_url.json')); print('agent-action-capsule main', d['vcs_info']['commit_id'])"
 
