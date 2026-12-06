@@ -31,3 +31,14 @@ updates:
       - "agent-action-capsule"
     allow:
       - dependency-name: "agent-action-capsule"
+  # The store core's range on agent-action-capsule (python-store/pyproject.toml,
+  # an upper bound included): Dependabot widens it with each release.
+  - package-ecosystem: "pip"
+    directory: "/python-store"
+    multi-ecosystem-group: "asg-libraries"
+    # The manifest holds a bounded range, so move it to include the new release.
+    versioning-strategy: "increase"
+    patterns:
+      - "agent-action-capsule"
+    allow:
+      - dependency-name: "agent-action-capsule"
