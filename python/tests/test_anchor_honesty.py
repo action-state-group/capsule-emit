@@ -237,24 +237,30 @@ def test_anchor_wait_returns_confirmed_result(stub_ts, tmp_ledger):
     assert received, "stub TS never received a register-statement POST"
 
 
+# The commit of agent-action-capsule's python/v0.19.0 tag, the last release whose
+# submit_anchor accepts any receipt bytes (agent-action-capsule#685 added the
+# check after it, and main reports 0.19.0 until its next release).
+_AAC_V0_19_0_COMMIT = "8a9e6a77bfae5b979bb8e2aa6e66ca4f717d7db6"
+
+
 def _aac_is_release_without_receipt_verification() -> bool:
-    """True for agent-action-capsule up to 0.19.0 whose submit_anchor does not
-    verify the receipt: agent-action-capsule#685 added the check after 0.19.0,
-    and main reports 0.19.0 until its next release, so the version alone cannot
-    tell them apart. Any later version always runs the rejection cases."""
-    import importlib
-    import inspect
+    """True only for the known builds that predate agent-action-capsule#685: a
+    PyPI install (no direct_url.json) of version <= 0.19.0, or a git install
+    pinned to the 0.19.0 tag's commit. Everything else, main and any later
+    version included, runs the rejection cases, so the skip never depends on the
+    behaviour under test."""
     from importlib import metadata
 
+    dist = metadata.distribution("agent-action-capsule")
     # Only the numeric release segment, so a pre-release such as 0.20.0rc1 parses.
-    numeric = re.match(r"(\d+)\.(\d+)\.(\d+)", metadata.version("agent-action-capsule"))
-    release = tuple(int(n) for n in numeric.groups())
-    if release > (0, 19, 0):
+    numeric = re.match(r"(\d+)\.(\d+)\.(\d+)", dist.version)
+    if tuple(int(n) for n in numeric.groups()) > (0, 19, 0):
         return False
-    # The package re-exports a function named ``anchor``, so import the module
-    # by its dotted name.
-    anchor_module = importlib.import_module("agent_action_capsule.anchor")
-    return "verify_receipt" not in inspect.getsource(anchor_module.submit_anchor)
+    direct_url = dist.read_text("direct_url.json")
+    if direct_url is None:
+        return True
+    commit = json.loads(direct_url).get("vcs_info", {}).get("commit_id")
+    return commit == _AAC_V0_19_0_COMMIT
 
 
 @pytest.mark.skipif(
