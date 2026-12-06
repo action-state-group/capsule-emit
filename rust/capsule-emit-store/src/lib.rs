@@ -1,4 +1,4 @@
-//! `evidencebook` -- evidence semantics over an embedded commitment history.
+//! `capsule-emit-store` -- evidence semantics over an embedded commitment history.
 //!
 //! This crate implements the store-level semantics of the Evidence Layer
 //! Internet-Draft, `draft-mih-agent-evidence-layer-00` ("the I-D"; source:
@@ -48,7 +48,7 @@
 //! | (record identity: JCS and JSON-DIGEST) | [`canonical`] |
 //!
 //! The x-deal-v0 and x-deal-v1 deal record profiles are not Evidence Layer
-//! semantics and are not in this crate: they are the crate `evidencebook-deal`
+//! semantics and are not in this crate: they live outside this crate
 //! (evidencebook#1282), built on this one.
 //!
 //! The cargo feature `shelf` adds [`shelf`] (evidencebook#254): one subject
@@ -75,7 +75,6 @@ pub mod record;
 pub mod request;
 pub mod respond;
 pub mod retention;
-pub mod row_status;
 pub mod seal;
 pub mod served_summary;
 #[cfg(feature = "shelf")]

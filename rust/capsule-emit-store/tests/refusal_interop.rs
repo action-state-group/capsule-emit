@@ -5,10 +5,10 @@
 //! checks in its own refusal interop test, read in place so the
 //! implementations agree on the signing body.
 
-use evidencebook::request::{Refusal, RefusalError};
+use capsule_emit_store::request::{Refusal, RefusalError};
 
 fn vector() -> Refusal {
-    let text = include_str!("../../../testdata/refusal-interop/refusal.json");
+    let text = include_str!("../../../go/store/testdata/refusal-interop/refusal.json");
     serde_json::from_str(text).expect("refusal vector parses")
 }
 

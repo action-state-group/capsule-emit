@@ -1,18 +1,18 @@
-//! The Go holder's answer in `report/testdata/derived-report/bundle.json`
+//! The Go holder's answer in `go/store/testdata/derived-report/bundle.json`
 //! (`TestTermsPackReportEndToEnd`, evidencebook#606): the reply octets Go's
 //! responder signed for a Terms Pack with proofs, carried whole in the
 //! requester's bundle. This crate's requester reads it as Go's does.
 
 use base64::Engine;
+use capsule_emit_store::derived::{derived_inputs, verify_set_inclusion};
 use evidence_request::envelope::{parse_reply, Binding, Envelope, Reply};
 use evidence_request::request::{Coverage, Request};
-use evidencebook::derived::{derived_inputs, verify_set_inclusion};
 use serde_json::Value;
 
 /// The reply the bundle carries, as the holder signed it.
 fn go_reply() -> Envelope {
     let bundle: Value = serde_json::from_str(include_str!(
-        "../../../report/testdata/derived-report/bundle.json"
+        "../../../go/store/testdata/derived-report/bundle.json"
     ))
     .unwrap();
     let payloads = bundle["extensions"]["evidencebook/payloads"]

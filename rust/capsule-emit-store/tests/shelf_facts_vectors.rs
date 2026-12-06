@@ -3,13 +3,13 @@
 //! testdata/shelf/facts/vectors.json, which Go writes: every entry document,
 //! entry id and opening, byte for byte.
 
-use evidencebook::shelf_facts::{self as sf, FactInput, Opening};
+use capsule_emit_store::shelf_facts::{self as sf, FactInput, Opening};
 use serde_json::Value;
 
 fn vectors() -> Value {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../testdata/shelf/facts/vectors.json"
+        "/../../go/store/testdata/shelf/facts/vectors.json"
     );
     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
 }

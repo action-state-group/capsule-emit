@@ -2,13 +2,13 @@
 //! against the vectors the Go side runs (`testdata/card-registration/`, a copy
 //! of AAC's `card-registration-v0`) and the Go tests' cases.
 
-use ciborium::value::Value as Cbor;
-use ed25519_dalek::SigningKey;
-use evidence_request::envelope::{Anchor, Envelope, Signer};
-use evidencebook::card_registration::{
+use capsule_emit_store::card_registration::{
     attach_card_receipt, build_card_statement, check_card_registered, register_card,
     CardRegistrationError, CardStatementRegistrar, CARD_REGISTERED_METHOD, MAX_CARD_RECEIPTS,
 };
+use ciborium::value::Value as Cbor;
+use ed25519_dalek::SigningKey;
+use evidence_request::envelope::{Anchor, Envelope, Signer};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
@@ -16,7 +16,7 @@ use std::cell::RefCell;
 fn corpus() -> Value {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../testdata/card-registration/vectors.json"
+        "/../../go/store/testdata/card-registration/vectors.json"
     );
     serde_json::from_slice(&std::fs::read(path).expect("vectors")).expect("valid JSON")
 }
@@ -268,7 +268,7 @@ fn attach_refuses() {
     trailing.push(0x00);
     attach_err(&card, holder, anchor, &trailing, &receipts[0], &policy);
     // A statement over the size bound.
-    let big = vec![0u8; evidencebook::card_registration::CARD_STATEMENT_MAX_LEN + 1];
+    let big = vec![0u8; capsule_emit_store::card_registration::CARD_STATEMENT_MAX_LEN + 1];
     assert!(attach_err(&card, holder, anchor, &big, &receipts[0], &policy).contains("over"));
 
     let extra = find(&corpus, "unprotected-extra");
@@ -366,7 +366,7 @@ fn register_card_cases() {
 fn recorded_anchor_receipt() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../testdata/card-registration/capsule-anchor-receipt.json"
+        "/../../go/store/testdata/card-registration/capsule-anchor-receipt.json"
     );
     let rec: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let env = envelope(
@@ -603,7 +603,7 @@ fn attach_malformed_and_merged_size() {
 
     // An input under the bound whose merge with a passing Receipt is over it.
     let items = parts(&bare);
-    let max = evidencebook::card_registration::CARD_STATEMENT_MAX_LEN;
+    let max = capsule_emit_store::card_registration::CARD_STATEMENT_MAX_LEN;
     let with = |n: usize| {
         let mut items = items.clone();
         items[1] = Cbor::Map(vec![(
@@ -613,7 +613,7 @@ fn attach_malformed_and_merged_size() {
         rebuild(items)
     };
     let big = with(max - with(0).len() - 10);
-    assert!(big.len() <= evidencebook::card_registration::CARD_STATEMENT_MAX_LEN);
+    assert!(big.len() <= capsule_emit_store::card_registration::CARD_STATEMENT_MAX_LEN);
     let m = attach_err(&card, holder, anchor, &big, &receipts[0], &policy);
     assert!(m.contains("would be over"), "{m}");
 }

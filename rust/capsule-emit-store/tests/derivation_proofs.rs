@@ -7,6 +7,14 @@
 //! per record, and the consistency proof where the anchor extends an earlier
 //! checkpoint. The requester's check then runs over Go's answers.
 
+use capsule_emit_store::answer::{
+    anchors, build, select, Options, Record, RecordSource, MAX_RECORDS,
+};
+use capsule_emit_store::derivation::{DerivationDefinition, Derivations};
+use capsule_emit_store::derived::{derived_inputs, verify_set_inclusion};
+use capsule_emit_store::request::SubjectKind;
+use capsule_emit_store::store::{CheckpointedLog, ConsistencyParts};
+use capsule_emit_store::substrate::{Checkpoint, StatedCheckpoint, SubstrateError};
 use cll::checkpoint::verify_checkpoint_cose_offline;
 use cll::mmr::{add_leaf, consistency_proof, inclusion_proof, leaf_hash, MemoryNodeStore};
 use ed25519_dalek::SigningKey;
@@ -14,12 +22,6 @@ use evidence_request::envelope::{parse_reply, Binding, Reply, Signer as Envelope
 use evidence_request::registry::{Reason, SubjectForm};
 use evidence_request::request::{parse_json, Derivation};
 use evidence_request::resolve::{self, resolve, Resolution, Responder};
-use evidencebook::answer::{anchors, build, select, Options, Record, RecordSource, MAX_RECORDS};
-use evidencebook::derivation::{DerivationDefinition, Derivations};
-use evidencebook::derived::{derived_inputs, verify_set_inclusion};
-use evidencebook::request::SubjectKind;
-use evidencebook::store::{CheckpointedLog, ConsistencyParts};
-use evidencebook::substrate::{Checkpoint, StatedCheckpoint, SubstrateError};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -86,7 +88,7 @@ struct Material {
 
 fn vectors() -> Vectors {
     serde_json::from_str(include_str!(
-        "../../../testdata/derivation/proofs-vectors.json"
+        "../../../go/store/testdata/derivation/proofs-vectors.json"
     ))
     .unwrap()
 }

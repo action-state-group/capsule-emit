@@ -271,7 +271,7 @@ mod tests {
     fn vectors() -> Value {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../testdata/shelf/tree.json"
+            "/../../go/store/testdata/shelf/tree.json"
         );
         serde_json::from_slice(&std::fs::read(path).expect("testdata/shelf/tree.json")).unwrap()
     }

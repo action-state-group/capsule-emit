@@ -2,12 +2,12 @@
 //! `recorded_absence` when the window closes, against Go's `Request` and
 //! `RecordAbsence` (`request.go`, `request_test.go`).
 
-use evidencebook::answer::{Record, RecordSource};
-use evidencebook::ask::{
+use capsule_emit_store::answer::{Record, RecordSource};
+use capsule_emit_store::ask::{
     record_absence, request, request_sent, request_sent_with_commitment, AskError, AskedRequest,
     Book, Entry, SealError, Sealed,
 };
-use evidencebook::record::{EpistemicType, Link, LinkType};
+use capsule_emit_store::record::{EpistemicType, Link, LinkType};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -259,7 +259,7 @@ fn live16_requests_are_recorded_as_sent() {
         ("ex\u{63}hange", "evidence-interop/1"),
     ] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("../../testdata/live16-ask/{name}.json"));
+            .join(format!("../../go/store/testdata/live16-ask/{name}.json"));
         let fixture: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         let octets = jcs_of(&fixture["request"]);
         let text = String::from_utf8(octets.clone()).unwrap();

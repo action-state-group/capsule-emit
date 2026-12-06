@@ -1408,7 +1408,7 @@ mod vectors {
 
     fn corpus(name: &str) -> Value {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../testdata/evidence-request")
+            .join("../../go/store/testdata/evidence-request")
             .join(name);
         serde_json::from_slice(&std::fs::read(&path).unwrap_or_else(|e| panic!("{path:?}: {e}")))
             .unwrap()
@@ -1638,7 +1638,7 @@ mod vectors {
                 Some(file) => serde_json::from_slice(
                     &std::fs::read(
                         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                            .join("../../testdata/evidence-request")
+                            .join("../../go/store/testdata/evidence-request")
                             .join(file),
                     )
                     .unwrap(),

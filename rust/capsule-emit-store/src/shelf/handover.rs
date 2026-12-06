@@ -916,7 +916,7 @@ mod tests {
     /// `testdata/shelf/handover.json`, the scripted shelf's handover.
     fn vector() -> Handover {
         let path = format!(
-            "{}/../../testdata/shelf/handover.json",
+            "{}/../../go/store/testdata/shelf/handover.json",
             env!("CARGO_MANIFEST_DIR")
         );
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()

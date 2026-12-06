@@ -9,11 +9,11 @@
 
 use std::path::PathBuf;
 
-use evidencebook::subject_bundle::{subjects_of_bundle, verify_subject_bundle};
+use capsule_emit_store::subject_bundle::{subjects_of_bundle, verify_subject_bundle};
 use serde_json::Value;
 
 fn dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/subject")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../go/store/testdata/subject")
 }
 
 fn read(name: &str) -> Value {

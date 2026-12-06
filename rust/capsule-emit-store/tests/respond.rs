@@ -4,18 +4,18 @@
 //! Go's `Respond` (`interop_respond.go`, `requester_gate_test.go`,
 //! `interop_cost_test.go`, `interop_subject_scope_test.go`).
 
-use ed25519_dalek::SigningKey;
-use evidence_request::envelope::{parse_reply, Binding, Reply};
-use evidence_request::registry::Reason;
-use evidencebook::answer::{Record, RecordSource};
-use evidencebook::ask::{Book, Entry, SealError, Sealed};
-use evidencebook::derivation::Derivations;
-use evidencebook::respond::{
+use capsule_emit_store::answer::{Record, RecordSource};
+use capsule_emit_store::ask::{Book, Entry, SealError, Sealed};
+use capsule_emit_store::derivation::Derivations;
+use capsule_emit_store::respond::{
     respond, RefusalPolicy, RequestLimiter, RespondOptions, Responder, ResponderPolicy,
     SharePolicy, WindowLimiter, PROFILE_ID, PROFILE_V1,
 };
-use evidencebook::store::CheckpointedLog;
-use evidencebook::substrate::{CllSubstrate, Signer as CheckpointSigner};
+use capsule_emit_store::store::CheckpointedLog;
+use capsule_emit_store::substrate::{CllSubstrate, Signer as CheckpointSigner};
+use ed25519_dalek::SigningKey;
+use evidence_request::envelope::{parse_reply, Binding, Reply};
+use evidence_request::registry::Reason;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -112,7 +112,7 @@ impl Mem {
     }
 
     fn pin(&self, i: usize) -> String {
-        evidencebook::answer::anchor_digest(&self.substrate.stated_checkpoints().unwrap()[i])
+        capsule_emit_store::answer::anchor_digest(&self.substrate.stated_checkpoints().unwrap()[i])
     }
 
     fn answered(&self) -> Vec<Value> {
@@ -162,14 +162,14 @@ impl RecordSource for Mem {
 }
 
 impl CheckpointedLog for Mem {
-    fn leaf_count(&self) -> Result<u64, evidencebook::substrate::SubstrateError> {
+    fn leaf_count(&self) -> Result<u64, capsule_emit_store::substrate::SubstrateError> {
         self.substrate.leaf_count()
     }
     fn stated_checkpoints(
         &self,
     ) -> Result<
-        Vec<evidencebook::substrate::StatedCheckpoint>,
-        evidencebook::substrate::SubstrateError,
+        Vec<capsule_emit_store::substrate::StatedCheckpoint>,
+        capsule_emit_store::substrate::SubstrateError,
     > {
         self.substrate.stated_checkpoints()
     }
@@ -177,15 +177,17 @@ impl CheckpointedLog for Mem {
         &self,
         i: u64,
         size: u64,
-    ) -> Result<Vec<[u8; 32]>, evidencebook::substrate::SubstrateError> {
+    ) -> Result<Vec<[u8; 32]>, capsule_emit_store::substrate::SubstrateError> {
         self.substrate.inclusion_path(i, size)
     }
     fn consistency_parts(
         &self,
         from: u64,
         to: u64,
-    ) -> Result<evidencebook::store::ConsistencyParts, evidencebook::substrate::SubstrateError>
-    {
+    ) -> Result<
+        capsule_emit_store::store::ConsistencyParts,
+        capsule_emit_store::substrate::SubstrateError,
+    > {
         self.substrate.consistency_parts(from, to)
     }
 }
@@ -1273,7 +1275,7 @@ fn a_bad_member_wins_over_a_bad_coverage_count() {
 /// passed by the checker a reader runs; it grows no record.
 #[test]
 fn a_history_card_staple_is_the_books_own_answer_and_grows_no_record() {
-    use evidencebook::staple::{check_staple, staple_history_card};
+    use capsule_emit_store::staple::{check_staple, staple_history_card};
     let (mut b, _) = book();
     b.add("observation", Some("carol")); // past the last checkpoint: stapling cuts one
     let signer = key("responder");
@@ -1298,7 +1300,7 @@ fn a_history_card_staple_is_the_books_own_answer_and_grows_no_record() {
         check_staple(&second.request, &second.reply, &holder).unwrap(),
     );
     let newest = b.stated_checkpoints().unwrap().pop().unwrap();
-    assert_eq!(a.anchor, evidencebook::answer::anchor_digest(&newest));
+    assert_eq!(a.anchor, capsule_emit_store::answer::anchor_digest(&newest));
     assert_eq!(a.anchor, c.anchor);
     assert_ne!(a.nonce, c.nonce);
     assert!(check_staple(&first.request, &first.reply, &"00".repeat(32)).is_err());
@@ -1307,7 +1309,7 @@ fn a_history_card_staple_is_the_books_own_answer_and_grows_no_record() {
 /// The holder's own staple is not counted by the caller's limiter.
 #[test]
 fn a_history_card_staple_is_not_counted_by_the_limiter() {
-    use evidencebook::staple::{check_staple, staple_history_card};
+    use capsule_emit_store::staple::{check_staple, staple_history_card};
     let (mut b, _) = book();
     let signer = key("responder");
     let derivations = Derivations::new();
@@ -1362,8 +1364,8 @@ fn the_default_refusal_policy_is_uniform_and_specific_is_an_opt_in() {
 /// ER -03 §8.1.2: `history_card/2` over a book of many checkpoints.
 mod history_card_2 {
     use super::*;
+    use capsule_emit_store::staple::{check_history_card_2, check_staple, staple_history_card_2};
     use evidence_request::history_card::positions as history_card_positions;
-    use evidencebook::staple::{check_history_card_2, check_staple, staple_history_card_2};
 
     /// A book with `n + 1` checkpoints, positions 0 through `n`.
     fn many(n: usize) -> Mem {
@@ -1570,8 +1572,8 @@ mod history_card_2 {
 /// as the records do (Go `buildArtifact`).
 #[test]
 fn a_pack_with_proofs_counts_its_material_against_the_item_cap() {
-    use evidencebook::derivation::DerivationDefinition;
-    use evidencebook::request::SubjectKind;
+    use capsule_emit_store::derivation::DerivationDefinition;
+    use capsule_emit_store::request::SubjectKind;
     let (mut b, _) = book();
     let served = |b: &mut Mem, proofs: bool, cap: usize| {
         let mut derivations = Derivations::new();

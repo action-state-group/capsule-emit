@@ -18,7 +18,7 @@
 //! the I-D's rule made into a type error:
 //!
 //! ```compile_fail
-//! use evidencebook::index::{AuthenticatedIndex, Candidates, KeyRange};
+//! use capsule_emit_store::index::{AuthenticatedIndex, Candidates, KeyRange};
 //! fn prove<I: AuthenticatedIndex>(index: &I, found: Candidates) {
 //!     // A Candidates value is not a KeyRange: this does not compile.
 //!     let _ = index.prove_key_range(&found);

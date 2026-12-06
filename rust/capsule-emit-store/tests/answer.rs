@@ -4,6 +4,8 @@
 //! verifier: the signature and digests, and for a record the Checkpointed
 //! Local Log material (`anchor_inclusion` PASS).
 
+use capsule_emit_store::answer::{anchors, answer, AnswerError, Record, RecordSource, MAX_RECORDS};
+use capsule_emit_store::substrate::{CllSubstrate, Signer as CheckpointSigner};
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use evidence_request::cll_material::{check_anchor_inclusion, KeyDecision, LogKeyPolicy, Status};
 use evidence_request::envelope::{
@@ -12,8 +14,6 @@ use evidence_request::envelope::{
 use evidence_request::registry::SubjectForm;
 use evidence_request::request::{parse_json, Derivation, Request};
 use evidence_request::resolve::{self, resolve, Resolution, Responder};
-use evidencebook::answer::{anchors, answer, AnswerError, Record, RecordSource, MAX_RECORDS};
-use evidencebook::substrate::{CllSubstrate, Signer as CheckpointSigner};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;

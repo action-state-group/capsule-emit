@@ -1,21 +1,21 @@
 [package]
-name = "evidencebook"
-version = "0.0.26"
+name = "capsule-emit-store"
+version = "0.0.1"
 edition = "2021"
 rust-version = "1.88"
 license = "Apache-2.0"
 description = "Evidence book: records, epistemic types, typed links, retention, disclosure, index classes, request answers and reconcile/close over an embedded Checkpointed Local Log -- a Rust implementation of the Evidence Layer semantics."
-repository = "https://github.com/action-state-group/evidencebook"
+repository = "https://github.com/action-state-group/capsule-emit"
 keywords = ["evidence", "mmr", "checkpoint", "scitt"]
 categories = ["cryptography"]
 readme = "README.md"
-documentation = "https://docs.rs/evidencebook"
+documentation = "https://docs.rs/capsule-emit-store"
 # The library and the vendored schema it embeds; the tests, their vectors and
 # the vocabulary script stay in the repository.
 include = ["src/**/*.rs", "schemas/vendor/epistemic-types.json", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-APACHE"]
 
 [lib]
-name = "evidencebook"
+name = "capsule_emit_store"
 path = "src/lib.rs"
 
 [dependencies]
@@ -46,7 +46,7 @@ agent-action-capsule = { version = "0.15.0", default-features = false, features 
 # originals, base64 for the stored statements, and libc for the writer lock's
 # flock. None is built without the feature.
 rusqlite = { version = "0.40", features = ["bundled"], optional = true }
-capsule-emit-artifact = { version = "0.0.4", features = ["sqlite"], optional = true }
+capsule-emit-artifact = { version = "0.0.4", path = "../capsule-emit-artifact", features = ["sqlite"], optional = true }
 base64 = { version = "0.22", optional = true }
 libc = { version = "0.2", optional = true }
 

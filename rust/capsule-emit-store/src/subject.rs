@@ -654,7 +654,7 @@ mod tests {
     fn admission_vectors() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../testdata/subject/admission.json"
+            "/../../go/store/testdata/subject/admission.json"
         );
         let vectors: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         let mut steps = 0;

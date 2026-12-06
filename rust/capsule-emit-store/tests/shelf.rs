@@ -10,19 +10,19 @@
 
 use capsule_emit_artifact::sqlite::SqliteStore as ArtifactSqlite;
 use capsule_emit_artifact::Store as _;
+use capsule_emit_store::answer::{anchors, answer, MAX_RECORDS};
+use capsule_emit_store::record::EpistemicType;
+use capsule_emit_store::shelf::{
+    BookEntry, Cadence, CadenceConfig, HeldLock, Indexes, LegacyCadence, SeededStream, Shelf,
+    ShelfBook, ShelfConfig, ShelfError, Time, WitnessReceipt, SHELF_VERSION,
+};
+use capsule_emit_store::store::{CheckpointedLog, RecordSource};
 use cll::log::EntryStore as _;
 use ed25519_dalek::SigningKey;
 use evidence_request::envelope::Signer as EnvelopeSigner;
 use evidence_request::registry::SubjectForm;
 use evidence_request::request::{parse_json, Derivation};
 use evidence_request::resolve::{self, resolve, Resolution, Responder};
-use evidencebook::answer::{anchors, answer, MAX_RECORDS};
-use evidencebook::record::EpistemicType;
-use evidencebook::shelf::{
-    BookEntry, Cadence, CadenceConfig, HeldLock, Indexes, LegacyCadence, SeededStream, Shelf,
-    ShelfBook, ShelfConfig, ShelfError, Time, WitnessReceipt, SHELF_VERSION,
-};
-use evidencebook::store::{CheckpointedLog, RecordSource};
 use rusqlite::Connection;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -649,7 +649,7 @@ fn a_cadence_configuration_is_checked() {
     ));
 }
 
-fn tick(cadence: &Cadence, clock: &Clock) -> evidencebook::shelf::CadenceTick {
+fn tick(cadence: &Cadence, clock: &Clock) -> capsule_emit_store::shelf::CadenceTick {
     let now = cadence
         .last()
         .unwrap()
@@ -664,7 +664,7 @@ fn tick(cadence: &Cadence, clock: &Clock) -> evidencebook::shelf::CadenceTick {
 /// per finished tick through the anchor tick, linked by consistency proofs.
 #[test]
 fn the_cadence_history_card_is_a_staple_over_the_ticks() {
-    use evidencebook::staple::check_staple;
+    use capsule_emit_store::staple::check_staple;
     let dir = tempfile::tempdir().unwrap();
     let clock = Clock::new();
     let shelf = open(&file(&dir), &clock);
@@ -818,7 +818,7 @@ fn a_receipt_that_does_not_verify_witnesses_nothing() {
     };
     // No directory trusts the witness: not checked, nothing changes.
     let check = cadence.witnessed(t.n, receipt.clone()).unwrap();
-    assert_eq!(check.state, evidencebook::shelf::WITNESS_NOT_CHECKED);
+    assert_eq!(check.state, capsule_emit_store::shelf::WITNESS_NOT_CHECKED);
     assert!(!cadence.get(1).unwrap().witnessed);
     let empty = WitnessReceipt {
         receipt: Vec::new(),
@@ -1033,7 +1033,7 @@ fn a_failed_log_append_keeps_its_position_and_is_committed_first() {
 
 #[test]
 fn records_fold_retention_through_lifecycle_records_and_live_holds() {
-    use evidencebook::record::{Link, LinkType};
+    use capsule_emit_store::record::{Link, LinkType};
     let dir = tempfile::tempdir().unwrap();
     let clock = Clock::new();
     let shelf = open(&file(&dir), &clock);
@@ -1167,7 +1167,7 @@ fn an_unfinished_tick_is_finished_as_the_same_tick() {
 
 #[test]
 fn a_record_its_caller_sealed_with_its_header_inline_is_read() {
-    use evidencebook::canonical::{compute_capsule_id, jcs};
+    use capsule_emit_store::canonical::{compute_capsule_id, jcs};
     let dir = tempfile::tempdir().unwrap();
     let clock = Clock::new();
     // A book's record capsule, carrying its header in the record header
@@ -1183,7 +1183,7 @@ fn a_record_its_caller_sealed_with_its_header_inline_is_read() {
     let inline = |commit_too: bool| {
         let mut capsule: serde_json::Value = serde_json::from_slice(&sealed.capsule).unwrap();
         let header: serde_json::Value = serde_json::from_slice(&sealed.header_bytes).unwrap();
-        capsule[evidencebook::shelf::RECORD_HEADER_MEMBER] = header;
+        capsule[capsule_emit_store::shelf::RECORD_HEADER_MEMBER] = header;
         if !commit_too {
             capsule["model_attestation"]["compute_attestation"]["agent_input_digest"] = // vocabulary-gate: AAC capsule member, "model_attestation"
                 json!(hex::encode(Sha256::digest(b"the caller's own input")));
@@ -1227,7 +1227,7 @@ fn a_record_its_caller_sealed_with_its_header_inline_is_read() {
 
 #[test]
 fn the_cadence_history_card_is_bounded() {
-    use evidencebook::respond::DEFAULT_MAX_ANSWER_ITEMS;
+    use capsule_emit_store::respond::DEFAULT_MAX_ANSWER_ITEMS;
     let dir = tempfile::tempdir().unwrap();
     let clock = Clock::new();
     let shelf = open(&file(&dir), &clock);
@@ -1297,7 +1297,7 @@ fn append_at_is_the_next_record_only_and_counts_a_pending_one() {
 /// (`NotFound`).
 #[test]
 fn resolve_payload_follows_the_records_retention() {
-    use evidencebook::record::{Link, LinkType};
+    use capsule_emit_store::record::{Link, LinkType};
     let dir = tempfile::tempdir().unwrap();
     let clock = Clock::new();
     let shelf = open(&file(&dir), &clock);

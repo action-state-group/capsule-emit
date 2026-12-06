@@ -643,7 +643,7 @@ mod tests {
     fn agrees_with_the_go_vectors() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../testdata/staple/staples.json"
+            "/../../go/store/testdata/staple/staples.json"
         );
         let vectors: Vec<Vector> =
             serde_json::from_slice(&std::fs::read(path).expect("vectors")).expect("parse");
@@ -662,7 +662,10 @@ mod tests {
     /// The `history_card/2` vectors Go writes (testdata/history-card-2).
     #[test]
     fn agrees_with_the_go_history_card_2_vectors() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/history-card-2");
+        let dir = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../go/store/testdata/history-card-2"
+        );
         let vectors: Vec<Vector> =
             serde_json::from_slice(&std::fs::read(format!("{dir}/staples.json")).unwrap()).unwrap();
         assert!(vectors.len() >= 10);
@@ -680,7 +683,7 @@ mod tests {
     fn agrees_with_the_go_standard_history_3_vectors() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../testdata/staple-3/staples.json"
+            "/../../go/store/testdata/staple-3/staples.json"
         );
         let vectors: Vec<Vector> =
             serde_json::from_slice(&std::fs::read(path).expect("vectors")).expect("parse");
