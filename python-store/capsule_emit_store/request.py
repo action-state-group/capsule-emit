@@ -100,9 +100,24 @@ def _json_top_level_subject(text: str) -> int | None:
             if text[i : i + 1] != ",":
                 return None
             i = _JSON_SPACE.match(text, i + 1).end()
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return None
+
+
+def _cbor_head(data: bytes, i: int) -> tuple[int, int, int]:
+    """The major type, argument and next offset of the CBOR head at ``i``
+    (definite lengths only)."""
+    major, info = data[i] >> 5, data[i] & 31
+    i += 1
+    if info < 24:
+        return major, info, i
+    if info < 28:
+        width = 1 << (info - 24)
+        if i + width > len(data):
+            raise IndexError("short head")
+        return major, int.from_bytes(data[i : i + width], "big"), i + width
+    raise ValueError("indefinite length")
 
 
 def _cbor_skip(data: bytes, i: int, depth: int = 0) -> int:
@@ -110,16 +125,7 @@ def _cbor_skip(data: bytes, i: int, depth: int = 0) -> int:
     ``IndexError`` or ``ValueError`` for anything else."""
     if depth > _CBOR_MAX_DEPTH:
         raise ValueError("too deep")
-    major, info = data[i] >> 5, data[i] & 31
-    i += 1
-    if info < 24:
-        arg = info
-    elif info < 28:
-        width = 1 << (info - 24)
-        arg = int.from_bytes(data[i : i + width], "big")
-        i += width
-    else:
-        raise ValueError("indefinite length")
+    major, arg, i = _cbor_head(data, i)
     if major in (2, 3):
         return i + arg
     if major in (4, 5):
@@ -135,17 +141,17 @@ def _cbor_top_level_subject(data: bytes) -> int | None:
     """The offset of the value of the top-level ``subject`` member of the CBOR
     map ``data``, or ``None``."""
     try:
-        if data[0] >> 5 != 5 or data[0] & 31 >= 24:
+        major, count, i = _cbor_head(data, 0)
+        if major != 5:
             return None
-        i = 1
-        for _ in range(data[0] & 31):
+        for _ in range(count):
             key_end = _cbor_skip(data, i)
             if data[i] >> 5 != 3:
                 return None
             if data[i:key_end] == b"\x67subject":
                 return key_end
             i = _cbor_skip(data, key_end)
-    except (IndexError, ValueError):
+    except (IndexError, ValueError, RecursionError):
         return None
     return None
 
@@ -184,9 +190,11 @@ def _other_range_content(message: Message) -> tuple[int, int] | None:
     """The bounds when the received top-level subject is exactly
     ``{other form: [a, b]}`` by the store's own decoder, else ``None``, so a
     rename is only ever read as the subject's."""
+    if message.media_type == MEDIA_TYPE_JSON and json_depth_over(message.octets, MAX_REPLY_DEPTH):
+        return None  # AAC refused it for depth; json.loads must not recurse into it
     try:
         subject = _decoded(message).get("subject")
-    except (ValueError, AttributeError, cbor2.CBORDecodeError):
+    except (ValueError, AttributeError, RecursionError, cbor2.CBORDecodeError):
         return None
     if not isinstance(subject, dict) or list(subject) != [OTHER_RANGE_FORM]:
         return None

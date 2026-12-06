@@ -153,3 +153,17 @@ def test_an_extension_member_holding_a_look_alike_subject_does_not_hide_the_real
                         "ext": {"subject": {other: [1, 2]}}}, canonical=True)
     reply, _ = r.respond(eb.Message(cbor, eb.MEDIA_TYPE_CBOR))
     assert reply.envelope is not None and cbor2.loads(reply.message.octets)["subject"] == {other: [4, 12]}
+
+
+def test_a_wide_cbor_map_and_a_deep_json_request() -> None:
+    r = many()
+    pin = r.checkpoints()[-1].anchor_digest
+    other = NEW if eb.request.NATIVE_RANGE_FORM == OLD else OLD
+    wide = {"subject": {other: [4, 12]}, "coverage": {"expected_pin": pin}}
+    wide.update({f"x{i:02d}": i for i in range(30)})  # a top-level map head of two bytes
+    reply, _ = r.respond(eb.Message(cbor2.dumps(wide, canonical=True), eb.MEDIA_TYPE_CBOR))
+    assert reply.envelope is not None, reply.refusal
+    deep = (b'{"coverage":{"expected_pin":"' + pin.encode() + b'"},"ext":' + b"[" * 20_000 + b"]" * 20_000
+            + b',"subject":{"' + other.encode() + b'":[4,12]}}')
+    reply, _ = r.respond(eb.Message(deep))
+    assert reply.refusal is not None and reply.refusal.reason == "request_malformed"
