@@ -19,8 +19,8 @@ import (
 )
 
 // The Examples below are the paths of evidencebook's docs/GUIDE.md. Each reads a corpus
-// file by its pinned path under testdata/ (VECTORS.md lists where each set
-// comes from), so the guide, the CI run and the vector index are the same
+// file by its pinned path under testdata/ (evidencebook's VECTORS.md lists where each
+// set comes from), so the guide, the CI run and the vector index are the same
 // files.
 
 // node is one party's book with the keys a counterparty pins for it.
