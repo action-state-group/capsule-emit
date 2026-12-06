@@ -692,6 +692,67 @@ disclosure. The ledger itself keeps no originals, whether it is `./capsule-ledge
 selection, plus `reveal`. The `capsule-emit disclose` command takes no store
 yet: it reads originals only from `--reveal`.
 
+**One file says who sees which fields.** Instead of `--audience` and
+`--suppress`, a plain disclosure policy file names each recipient and the
+fields it gets. The format, its schema and the code that builds the envelope
+belong to agent-action-capsule
+([`docs/disclosure-policy.md`](https://github.com/action-state-group/agent-action-capsule/blob/main/docs/disclosure-policy.md));
+`disclose` reads the file and calls it, and adds no selection or check of its
+own:
+
+```json
+{
+  "format_version": "1",
+  "recipients": {
+    "auditor": { "disclose": ["agent_input", "agent_output"] },
+    "customer": { "disclose": ["agent_output"] }
+  }
+}
+```
+
+```bash
+capsule-emit disclose capsule-ledger <id> --policy policy.json --recipient customer \
+  --reveal <id>:agent_output=output.json --out customer.json
+```
+
+Share `customer.json`: it is the whole disclosure (record proofs, completeness
+statement and the signed disclosure record), and its `envelopes` field carries
+the released originals. A range or list needs the originals the policy names for
+every selected record, or the whole call is refused.
+
+```python
+d = disclose("capsule-ledger", capsule_id, policy_text=policy_json, recipient="customer", reveal=...)
+```
+
+- `--policy FILE` and `--recipient ID` go together and build that recipient's
+  Disclosure Envelope for every selected record, and no other recipient's.
+  A recipient id is a label you choose, not an identity: the file binds no id
+  to a key or an organization.
+- The output is the usual disclosure (envelopes, completeness statement and
+  the sealed disclosure record appended to the ledger). The recipient id is
+  its `audience`; the completeness statement is `selected`, and the fields the
+  policy does not give that recipient are recorded as `suppressed_fields`. The
+  policy file itself is not recorded.
+- The policy is the allowlist, so `--policy` is refused with `--audience`,
+  `--payloads` and `--suppress` (usage error, exit 2), and `--policy` and
+  `--recipient` may each be given only once. `--reveal` (or `store`, from
+  Python) supplies the originals. An original for a field the policy does not
+  name is never digest-checked by the policy builder and never enters the
+  envelope or the record, so a `--reveal` payload that fails its digest for a
+  withheld field does not refuse; a `--reveal` file that is missing or is not
+  JSON still does, and an Artifact Store `store` still verifies the whole record
+  it returns, so a bad stored original of a withheld field also refuses.
+- An unknown, empty or repeated recipient, a malformed policy, a field the
+  policy names that no original was supplied for, or a payload that does not
+  match its committed digest fails with agent-action-capsule's code as the
+  first word (`policy_unknown_recipient`, `policy_recipient_required`,
+  `policy_malformed`, `policy_member_not_in_record`,
+  `disclosure_ineligible_field`, `disclosure_no_committed_digest`,
+  `disclosure_mismatch`), for example
+  `disclose: policy_unknown_recipient: auditor2`. Nothing is written to
+  `--out` or stdout and no disclosure record is appended; the check runs on
+  every selected record before anything is sealed.
+
 **The act seals its own receipt.** `disclose()` builds one
 `capsule_emit.disclosure.build_disclosure_envelope` per selected record
 (the existing single-capsule payload primitive — see `disclosure.py`), then

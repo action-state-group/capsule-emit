@@ -1,0 +1,8 @@
+{
+  "description": "a recipient id repeated as an object name is ambiguous and refuses the policy",
+  "kind": "negative",
+  "ok": false,
+  "error_code": "policy_malformed",
+  "provenance": "spec-derived",
+  "members": null
+}

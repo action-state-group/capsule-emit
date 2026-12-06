@@ -1,0 +1,8 @@
+{
+  "description": "an empty recipient id builds no envelope",
+  "kind": "negative",
+  "ok": false,
+  "error_code": "policy_recipient_required",
+  "provenance": "spec-derived",
+  "members": null
+}

@@ -1,0 +1,8 @@
+{
+  "description": "a recipient with an empty disclose list gets the Capsule and no disclosure",
+  "kind": "positive",
+  "ok": true,
+  "members": [],
+  "provenance": "spec-derived",
+  "error_code": null
+}

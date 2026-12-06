@@ -1,0 +1,8 @@
+{
+  "description": "with two invalid recipients the refusal is the first by recipient id in sorted order",
+  "kind": "negative",
+  "ok": false,
+  "error_code": "policy_malformed",
+  "provenance": "spec-derived",
+  "members": null
+}

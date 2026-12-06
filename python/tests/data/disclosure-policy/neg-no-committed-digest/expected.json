@@ -1,0 +1,8 @@
+{
+  "description": "DE-2 still runs: the Capsule commits no digest for an allowed member",
+  "kind": "negative",
+  "ok": false,
+  "error_code": "disclosure_no_committed_digest",
+  "provenance": "spec-derived",
+  "members": null
+}

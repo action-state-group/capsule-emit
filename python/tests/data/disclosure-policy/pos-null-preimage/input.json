@@ -1,0 +1,40 @@
+{
+  "capsule": {
+    "action_id": "po-001",
+    "action_type": "decide",
+    "assurance": {
+      "attestation_mode": "self_attested",
+      "effect_mode": "confirmed",
+      "ledger_mode": "standalone"
+    },
+    "capsule_id": "ae6aed137a897b02bd522a24a87869447ca98e29e8765dbf3890c099e5c01ca6",
+    "developer": "agent@v1",
+    "disposition": {
+      "approver": "human",
+      "decision": "accept",
+      "human_disposed": true
+    },
+    "effect": {
+      "effect_attestation": "gate_executed",
+      "irreversibility_class": "two_way",
+      "response_digest": "1111111111111111111111111111111111111111111111111111111111111111",
+      "status": "confirmed",
+      "type": "write_order"
+    },
+    "format_version": "4",
+    "model_attestation": {
+      "compute_attestation": {
+        "agent_input_digest": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+      }
+    },
+    "operator": "ACME-CO",
+    "spec_version": "draft-mih-scitt-agent-action-capsule-04",
+    "timestamp": "2026-06-13T00:00:00Z",
+    "canonicalization_id": "jcs"
+  },
+  "record": {
+    "agent_input": null
+  },
+  "policy": "{\n  \"format_version\": \"1\",\n  \"recipients\": {\n    \"auditor\": {\n      \"disclose\": [\n        \"agent_input\"\n      ]\n    }\n  }\n}",
+  "recipient": "auditor"
+}

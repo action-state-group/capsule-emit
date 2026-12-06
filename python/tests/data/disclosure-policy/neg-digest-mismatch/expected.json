@@ -1,0 +1,8 @@
+{
+  "description": "DE-3 still runs: the record's preimage does not match the committed digest",
+  "kind": "negative",
+  "ok": false,
+  "error_code": "disclosure_mismatch",
+  "provenance": "spec-derived",
+  "members": null
+}

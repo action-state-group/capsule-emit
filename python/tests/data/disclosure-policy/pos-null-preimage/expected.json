@@ -1,0 +1,10 @@
+{
+  "description": "a record member that is present and null is disclosed when the Capsule commits to its digest",
+  "kind": "positive",
+  "ok": true,
+  "members": [
+    "agent_input"
+  ],
+  "provenance": "spec-derived",
+  "error_code": null
+}

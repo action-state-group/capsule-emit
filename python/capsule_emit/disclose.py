@@ -86,6 +86,9 @@ NOT_STORED = "not_stored"  # the store holds no record for the capsule_id
 UNDECLARED = "undeclared"  # the record declares no original bound to the field
 
 
+_UNSET: Any = object()  # "payloads not given": policy mode refuses any value, the default mode reads it as "all"
+
+
 class DiscloseError(RuntimeError):
     """A disclosure cannot be honestly built as requested — bad selector,
     an unbundle-able record, a payload/suppress contradiction, or an
@@ -316,13 +319,15 @@ def disclose(
     path: Any,
     selector: str,
     *,
-    audience: str,
-    payloads: str = "all",
+    audience: str | None = None,
+    payloads: Any = _UNSET,
     reveal: dict[str, dict[str, Any]] | None = None,
     suppress: list[str] | tuple[str, ...] | None = None,
     signer: Any = None,
     signing_key_path: Any = None,
     store: Store | None = None,
+    policy_text: str | None = None,
+    recipient: str | None = None,
 ) -> Disclosure:
     """Build and seal a :class:`Disclosure` for ``selector`` against the
     JSONL ledger at ``path``: bundle + selected payload content +
@@ -351,6 +356,20 @@ def disclose(
     payload for a suppressed field is a contradiction and raises
     :class:`DiscloseError`.
 
+    ``policy_text`` and ``recipient`` select **policy mode**: ``policy_text`` is
+    a plain disclosure policy file (agent-action-capsule's
+    ``disclosure-policy`` format) and each selected record's envelope is built
+    by ``agent_action_capsule.build_disclosure_envelope_from_policy`` for the
+    one ``recipient`` named, from the originals ``reveal`` and ``store``
+    supply. The policy is the allowlist, so ``audience`` (the record's
+    audience becomes the recipient id, a label the producer chose and not an
+    identity), ``payloads`` and ``suppress`` must not be given, and the
+    completeness statement is ``"selected"`` with the eligible fields the
+    policy withholds recorded as ``suppressed_fields``. Any refusal (a
+    ``policy_*`` or ``disclosure_*`` code, as agent-action-capsule states it)
+    raises :class:`DiscloseError` with that message before anything is sealed
+    or appended.
+
     Raises :class:`DiscloseError` if: ``payloads`` is not ``"all"``/``"selected"``;
     the selector doesn't resolve; ``store`` is a ``LegacyLedger`` (which keeps
     no originals) or fails a read other than ``not_found``;
@@ -372,6 +391,22 @@ def disclose(
     from .record_proof import RecordProofError
     from .record_proof import record_proof as _record_proof
 
+    policy_mode = policy_text is not None or recipient is not None
+    if policy_mode:
+        if policy_text is None or recipient is None:
+            raise DiscloseError("policy mode needs both policy_text and recipient")
+        if audience is not None or payloads is not _UNSET or suppress:
+            raise DiscloseError(
+                "a policy file is the allowlist: do not pass audience (the recipient id is "
+                "the audience), payloads or suppress with it"
+            )
+        audience = recipient
+        payloads = "selected"
+    else:
+        if audience is None:
+            raise DiscloseError("audience is required without a policy file")
+        if payloads is _UNSET:
+            payloads = "all"
     if payloads not in _PAYLOAD_MODES:
         raise DiscloseError(f"payloads must be one of {_PAYLOAD_MODES!r}, got {payloads!r}")
 
@@ -380,6 +415,8 @@ def disclose(
         raise DiscloseError(f"{path}: empty or not found")
 
     selected, records_mode = _resolve_selector(records, selector)
+    if policy_mode and not selected:
+        raise DiscloseError(f"{selector!r} selects no record, so there is nothing to build an envelope for")
     selected_ids = {r["capsule_id"] for r in selected}
 
     reveal = reveal or {}
@@ -415,8 +452,12 @@ def disclose(
         originals, unavailable = _store_originals(store, selected, reveal, suppress_set)
         for cid, fields in originals.items():
             supplied.setdefault(cid, {}).update(fields)
+        if policy_mode:
+            # A field the policy withholds is withheld, not unavailable; a listed
+            # field the store cannot supply refuses as policy_member_not_in_record.
+            unavailable = {}
 
-    if payloads == "all":
+    if payloads == "all" and not policy_mode:
         missing = _missing_for_all(selected, supplied, suppress_set)
         if missing:
             detail = ", ".join(
@@ -431,12 +472,22 @@ def disclose(
 
     envelopes: dict[str, dict] = {}
     bundles: dict[str, Any] = {}
+    if policy_mode:
+        # Every envelope first, so a policy refusal is the error reported even for a
+        # record that cannot be bundled yet, and nothing is sealed or appended.
+        for r in selected:
+            envelopes[r["capsule_id"]] = _policy_envelope(
+                r, supplied.get(r["capsule_id"], {}), policy_text, recipient
+            )
     for r in selected:
         cid = r["capsule_id"]
         try:
             bundles[cid] = _record_proof(path, cid)
         except RecordProofError as exc:
             raise DiscloseError(f"{cid}: cannot bundle — {exc}") from exc
+
+        if policy_mode:
+            continue
 
         fields = dict(supplied.get(cid, {}))
         for suppressed_field in suppress_set:
@@ -458,6 +509,12 @@ def disclose(
                 if ca.get(DISCLOSURE_ELIGIBLE_FIELDS[field]) != json_digest(None):
                     raise DiscloseError(f"{cid}: {field} does not match the committed digest")
                 envelopes[cid]["disclosures"][field] = None
+
+    if policy_mode:
+        # What the policy withholds, from the envelopes it built: the same set on
+        # every record, since a listed member missing from any record refuses.
+        released = set().union(*(env["disclosures"].keys() for env in envelopes.values()))
+        suppress_set = frozenset(DISCLOSURE_ELIGIBLE_FIELDS) - released
 
     completeness = _completeness(selected, records_mode, payloads, tuple(sorted(suppress_set)), unavailable)
 
@@ -486,6 +543,17 @@ def disclose(
         suppressed_fields=tuple(sorted(suppress_set)),
         disclosure_record=record,
     )
+
+
+def _policy_envelope(capsule: dict, record: dict[str, Any], policy_text: str, recipient: str) -> dict:
+    """One record's envelope from the policy, by agent-action-capsule's entry
+    point; its refusal (code before the first colon) is passed on verbatim."""
+    from agent_action_capsule import build_disclosure_envelope_from_policy
+
+    try:
+        return build_disclosure_envelope_from_policy(capsule, record, policy_text, recipient)
+    except ValueError as exc:
+        raise DiscloseError(str(exc)) from exc
 
 
 def _now_iso() -> str:

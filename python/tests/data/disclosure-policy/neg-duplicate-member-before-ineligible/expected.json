@@ -1,0 +1,8 @@
+{
+  "description": "a member repeated in a list is refused as malformed even when the name is also outside the registry",
+  "kind": "negative",
+  "ok": false,
+  "error_code": "policy_malformed",
+  "provenance": "spec-derived",
+  "members": null
+}
