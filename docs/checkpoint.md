@@ -715,8 +715,9 @@ capsule-emit disclose capsule-ledger <id> --policy policy.json --recipient custo
   --reveal <id>:agent_output=output.json --out customer.json
 ```
 
-`customer.json` holds the disclosure, whose `envelopes` entry is what the
-customer receives. A range or list needs the originals the policy names for
+Share `customer.json`: it is the whole disclosure (record proofs, completeness
+statement and the signed disclosure record), and its `envelopes` field carries
+the released originals. A range or list needs the originals the policy names for
 every selected record, or the whole call is refused.
 
 ```python
@@ -736,9 +737,11 @@ d = disclose("capsule-ledger", capsule_id, policy_text=policy_json, recipient="c
   `--payloads` and `--suppress` (usage error, exit 2), and `--policy` and
   `--recipient` may each be given only once. `--reveal` (or `store`, from
   Python) supplies the originals. An original for a field the policy does not
-  name is never digest-checked and never enters the envelope or the record, so
-  a payload that fails its digest for a withheld field does not refuse; a
-  `--reveal` file that is missing or is not JSON still does.
+  name is never digest-checked by the policy builder and never enters the
+  envelope or the record, so a `--reveal` payload that fails its digest for a
+  withheld field does not refuse; a `--reveal` file that is missing or is not
+  JSON still does, and an Artifact Store `store` still verifies the whole record
+  it returns, so a bad stored original of a withheld field also refuses.
 - An unknown, empty or repeated recipient, a malformed policy, a field the
   policy names that no original was supplied for, or a payload that does not
   match its committed digest fails with agent-action-capsule's code as the
