@@ -4,10 +4,11 @@ Go is the full implementation. The Rust crate follows the Go APIs the Mesh
 plugin calls, and the Python package is frozen (no new verbs except the
 shelf's; see [#191](https://github.com/action-state-group/evidencebook/issues/191)).
 [PORT-PARITY.tsv](PORT-PARITY.tsv) lists, for every exported top-level Go func,
-type and var of the root package, `dealprofile`, `dealprofile/xdealv1` and
-`rowstatus`, where its Rust and Python twin stands. Constants and methods
-belong to their type's or feature's row. The `adapter` packages are Go-only
-carriage run by `cmd/evidencebook` and are not listed.
+type and var of the store package (`go/store`), where its Rust and Python twin
+stands. Constants and methods belong to their type's or feature's row. The
+`adapter` packages are Go-only carriage and are not listed. The rows for the
+deal profile and row-status packages stay in evidencebook, which keeps those
+packages.
 
 | Status | Meaning |
 |---|---|

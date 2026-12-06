@@ -16,6 +16,8 @@ on:
       - "rust/**"
       - "python/**"
       - "python-store/**"
+      - "scripts/store-interlock.sh"
+      - "docs/store/PORT-PARITY.tsv"
       - ".github/workflows/store-interlock.yml"
 
 permissions:

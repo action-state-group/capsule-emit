@@ -1,4 +1,4 @@
-# evidencebook (Rust)
+# capsule-emit-store (Rust)
 
 Evidence semantics over an embedded Checkpointed Local Log: record headers,
 epistemic types, typed links, retention states, disclosure records, the three
@@ -69,15 +69,11 @@ names and content comparators come from the calling profile.
   `checkpoint-conformance-vectors/ed25519-vectors.json`, which every CLL
   implementation runs. The unit tests in `src/ed25519.rs` check its SHA-256
   and decide every case.
-- `../interop` (the workspace member `evidencebook-interop`, not published)
-  makes the Go book's Personal-Agent History run and answers the
-  interop-profile vectors with this crate. The Rust CI job `interop` checks
-  the first against the corpus's `run_sha256` and the second with the
-  profile's reference verifier, and compares both with the Go runs. Its
-  `shelf` module and bin run the scripted shelf of `testdata/shelf` (at the
-  repository root): `tests/shelf_vectors.rs` compares each phase's dump with
-  the Go vectors byte for byte, and CI's `shelf-interlock` job has Go and
-  Rust continue each other's files and exclude each other's writers.
+- `../capsule-emit-store-interop` (the workspace member, not published) runs
+  the scripted shelf of `go/store/testdata/shelf`: `tests/shelf_vectors.rs`
+  compares each phase's dump with the Go vectors byte for byte, and the
+  `store-interlock.yml` workflow has Go, Python and Rust continue each
+  other's files and exclude each other's writers.
 
 ## Changes
 

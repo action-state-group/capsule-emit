@@ -198,7 +198,7 @@ jobs:
     # (asg-agent-team-ethan#409). A dispatch or a cancelled run is not reported.
     name: report a red main or nightly run
     if: failure() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule')
-    needs: [test, inspect-ai, extras]
+    needs: [test, store, inspect-ai, extras]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

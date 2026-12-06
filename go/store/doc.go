@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package evidencebook is a reference implementation of the Evidence Layer:
+// Package store is a reference implementation of the Evidence Layer:
 // a local evidence store that records evidence and the typed links between
 // records, keeps payload digests committed while payload bytes are resolved
 // separately, maintains three distinct classes of index, and answers requests
@@ -19,7 +19,8 @@
 // the SCITT stub, which keeps no ordered log, that verifier reports interval
 // coverage as withheld.
 //
-// The SDK guide, https://github.com/action-state-group/evidencebook/blob/main/docs/GUIDE.md,
+// The SDK guide, https://github.com/action-state-group/evidencebook/blob/main/docs/GUIDE.md
+// (it stays in evidencebook with the paths that use its company-side packages),
 // walks this package as four paths; each has a runnable Example here on a
 // corpus vector.
 package store

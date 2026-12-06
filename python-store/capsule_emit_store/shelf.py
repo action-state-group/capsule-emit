@@ -12,7 +12,7 @@ holds. Host logs are logs whose records the host seals itself; the cadence
 The file is the Go implementation's (``shelf.go``, ``store_sqlite.go``,
 ``substrate_cll.go``), table for table and byte for byte: a shelf any
 language writes, every other opens, continues and verifies, as the storage
-interlock (``test/interop/shelf``) checks. CLL's tables are CLL's
+interlock (``go/store/interop/shelf``) checks. CLL's tables are CLL's
 (``cll.log.sqlite``); the artifact store's are capsule-emit's.
 """
 from __future__ import annotations

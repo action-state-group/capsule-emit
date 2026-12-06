@@ -4,7 +4,7 @@
 // each, whether this module accepts it: the checks checkpointFromStatement
 // makes (checkpoint.ParseRecord, VerifySignature, a complete MMR size).
 //
-//	go run ./test/interop/checkpoint-parity < cases.json > verdicts.json
+//	go -C go/store run ./interop/checkpoint-parity < cases.json > verdicts.json
 //
 // cases.json is a JSON array of {"name", "statement_hex"}; the output maps
 // each name to "accept" or the error. python-store/interop/

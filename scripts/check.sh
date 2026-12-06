@@ -341,7 +341,12 @@ go_quality() {
   (cd ../test-vectors/artifact-store && shasum -a 256 -c SHA256SUMS)
 }
 go_test() { go_env; db_exclusive go_test_run; }
-go_test_run() { reset_dbs postgres; scripts/check-coverage.sh 90.0; }
+go_test_run() {
+  reset_dbs postgres
+  scripts/check-coverage.sh 90.0
+  # go.yml: these read files outside the module, which the test cache does not recheck.
+  go test -count=1 -run 'TestPortParity|TestRustCrateVendorsTheSameEpistemicTypes|TestRustFoldTableIsGos' ./store
+}
 go_race() { go_env; db_exclusive go_race_run; }
 go_race_run() { reset_dbs postgres; go test -race ./...; }
 
@@ -677,9 +682,16 @@ dco() {
   cd "$repo"
   local base sha missing=0
   base=$(git merge-base HEAD origin/main)
+  local list=.github/dco-imported-history.txt exempt
+  if git cat-file -e "origin/main:$list" 2>/dev/null; then
+    exempt=$(git show "origin/main:$list")
+  else
+    exempt=$(cat "$list" 2>/dev/null || true)
+  fi
   while IFS= read -r sha; do
-    # Imported history without a sign-off is skipped by exact SHA, as dco.yml does.
-    if grep -qx "$sha" .github/dco-imported-history.txt 2>/dev/null; then continue; fi
+    # Imported history without a sign-off is skipped by exact SHA, from the list as it
+    # is on origin/main (the head's own copy only while main has none), as dco.yml does.
+    if grep -qx "$sha" <<<"$exempt"; then continue; fi
     if ! git log --format=%B -n 1 "$sha" | grep -qiE "^Signed-off-by: .+ <.+@.+>"; then
       echo "missing DCO sign-off: $(git log --format='%h %s' -n 1 "$sha")" >&2
       missing=1

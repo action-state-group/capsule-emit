@@ -6,7 +6,7 @@
 // that the contract fixes. Its vectors are testdata/shelf/script.json (the
 // host parameters and both phases, Script) and after-write.json and
 // after-continue.json (the dumps after each phase). The storage interlock
-// (test/interop/shelf) runs the phases in separate processes, one language
+// (interop/shelf) runs the phases in separate processes, one language
 // each, and compares each dump with them byte for byte. Rust and Python run
 // the same script from script.json.
 package shelfscript

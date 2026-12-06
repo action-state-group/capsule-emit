@@ -12,7 +12,7 @@ import (
 )
 
 // appendEveryLinkType appends one record per link type and returns them in
-// order. test/interop/capsules builds the same book for the AAC registry
+// order. evidencebook's test/interop/capsules builds the same book for the AAC registry
 // conformance check in CI.
 func appendEveryLinkType(t *testing.T, book *Book) []Record {
 	t.Helper()
@@ -119,7 +119,7 @@ func TestRecordCapsulesCarryNoLinkTypeAsCitationPurpose(t *testing.T) {
 // covers what was sealed, an unregistered citation_purpose is informational
 // to a verifier (never a rejection), and evidencebook reads link types only
 // from the header. testdata/legacy-citation-purpose holds a book and a
-// bundle written by test/interop/capsules against the previous writer
+// bundle written by evidencebook's test/interop/capsules against the previous writer
 // (book.go at db4e312).
 func TestLegacyCitationPurposeRecordsStillVerify(t *testing.T) {
 	ctx := context.Background()

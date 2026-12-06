@@ -1,9 +1,9 @@
-# capsule-evidencebook
+# capsule-emit-store
 
 An evidence book over a Checkpointed Local Log, and the evidence request
 interaction (`draft-mih-agent-evidence-request-00`, profiles
 `evidence-interop/0` and `evidence-interop/1`) on both sides of it, in Python. Import it as
-`evidencebook`.
+`capsule_emit_store`.
 
 It implements the same semantics as the Go module in this repository: for
 the same calls it seals the same records, issues the same checkpoints and
@@ -12,7 +12,7 @@ answers with the same reply octets.
 ## Asking, receiving and responding
 
 ```python
-import evidencebook as eb
+import capsule_emit_store as eb
 
 book = eb.Book("my-book", "my-operator", signer=eb.Ed25519Signer(seed),
                log_id="my-log", log_key=eb.Ed25519Signer(log_seed),
@@ -123,12 +123,7 @@ python -m venv .venv && .venv/bin/pip install -e ".[test]"
 .venv/bin/python -m pytest -q
 ```
 
-The interoperability programs in `../test/interop/python-evidencebook/`
-reproduce the Go runs byte for byte; CI runs them (jobs `python` and, for
-the shelf, `shelf-interlock`).
+The interoperability scripts in `interop/` reproduce the Go runs byte for byte;
+CI runs them (`store-interlock.yml` and the `store` job of `python.yml`).
 
-## Deal record profiles
-
-The x-deal-v0 and x-deal-v1 deal record profiles are a separate distribution,
-`capsule-evidencebook-deal` (import `evidencebook_deal`), in [`deal/`](deal/README.md).
-This package neither imports nor ships them, and needs neither `jsonschema` nor `idna`.
+The deal record profiles are not part of this package: it neither imports nor ships them.

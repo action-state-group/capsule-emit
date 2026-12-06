@@ -171,7 +171,9 @@ echo "==> Two writers of one file exclude each other, in every pair of languages
 (
 langs="go py rs"
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+pid=
+# A failed step must not leave a holder running with the shelf's lock.
+trap 'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -rf "$work"' EXIT
 "$RUNNER_TEMP/shelf-go" write "$work/s"
 for holder in $langs; do
   for trier in $langs; do
@@ -185,8 +187,18 @@ for holder in $langs; do
     test "$code" -eq 3
     kill "$pid"
     wait "$pid" || true
+    pid=
     "$RUNNER_TEMP/shelf-$trier" try "$work/s" 5000 < /dev/null
     echo "$holder holds, $trier waits"
   done
 done
+)
+
+echo "==> The checkpoint reader, Python's against Go's, on every one-field departure"
+(
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python python-store/interop/checkpoint_parity.py cases "$work/cases.json"
+go -C go/store run ./interop/checkpoint-parity < "$work/cases.json" > "$work/go.json"
+python python-store/interop/checkpoint_parity.py compare "$work/cases.json" "$work/go.json"
 )

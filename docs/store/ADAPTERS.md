@@ -1,5 +1,9 @@
 # Foreign-evidence adapters
 
+> The `adapt` command line shown below is `cmd/evidencebook`, which stays in
+> evidencebook; this repository holds the adapter packages themselves
+> (`go/store/adapter`).
+
 An adapter checks an object produced by another protocol under that
 protocol's own verification method, over the octets as the protocol delivered
 them. It never re-signs or re-encodes the object, and it canonicalizes the

@@ -18,7 +18,7 @@ import (
 	"github.com/action-state-group/capsule-emit/go/store"
 )
 
-// The Examples below are the paths of docs/GUIDE.md. Each reads a corpus
+// The Examples below are the paths of evidencebook's docs/GUIDE.md. Each reads a corpus
 // file by its pinned path under testdata/ (VECTORS.md lists where each set
 // comes from), so the guide, the CI run and the vector index are the same
 // files.

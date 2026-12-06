@@ -27,7 +27,10 @@ canonicalization, Capsule-ID, Class 1, and Producer Envelope verification rather
 than reimplementing them.
 
 The library does not execute actions, generate business IDs or timestamps,
-retry calls, persist Capsules, authorize signers, or maintain a ledger.
+retry calls, persist Capsules, authorize signers, or maintain a ledger. That
+holds for the root package; `store/` (the store core, moved in from evidencebook
+with its history) is a separate package that does persist and maintain books,
+and must stay free of engine, deal and report imports.
 
 ## Architecture
 
