@@ -17,10 +17,13 @@ Shows the full chain with real anchor inclusion evidence:
     Records the REAL rejection: verdict="blocked", effect.status="planned"
     (the action was gated; it never dispatched). Chained to capsule 1.
 
-  Capsule 3 — fyi (escalation, chained past the denial)
+  Capsule 3 — fyi (escalation of the denied order)
     The agent escalates to a manager instead of retrying the blocked
-    order. Chained to capsule 2, proving the chain continues past a
-    blocked action.
+    order. It is about the same order (it carries capsule 2's action_id,
+    as the deferral binding rule requires of a supersedes over a blocked
+    capsule), has verdict "escalated" and no effect, and supersedes
+    capsule 2: the order is still open, now with the manager. Chained to
+    capsule 2, proving the chain continues past a blocked action.
 
 All three are:
   - sealed offline (capsule_id committed)
@@ -336,7 +339,7 @@ with tempfile.TemporaryDirectory() as _tmp:
     print(f"  reason      : {approval_outcome['reason']}")
     print(f"  chained to  : {order1_id}")
 
-    # ── Step 4: fyi (escalation, chained past the denial) ─────────────────
+    # ── Step 4: fyi (escalation of the denied order) ─────────────────
     _section("Step 4 — escalate blocked order to manager")
 
     escalation_input = {
@@ -348,20 +351,31 @@ with tempfile.TemporaryDirectory() as _tmp:
         "escalated_to": "ap-manager@acme-co.com",
     }
     escalate1 = emitter.emit_capsule(
-        "escalate_to_manager",
+        "approve_large_order",
         tool_input=escalation_input,
         tool_output=escalation_output,
-        verdict="executed",
-        effect={"type": "escalate_to_manager", "status": "dispatched"},
+        # "escalated": the order is routed to a higher authority and stays an
+        # open item there. It seals no Effect Record (the notice to the manager
+        # is in tool_output); a capsule on the chain without one passes the
+        # parent's effect commitment through unchanged (spec -06, deferral
+        # binding rule).
+        verdict="escalated",
         action_type="fyi",
         runtime="mcp",
         prior_capsule_id=decide1_id,
-        # An escalation closes the blocked order's open state and replaces it
-        # with a manager's review: the registered terminal relation.
+        # The escalation supersedes the blocked capsule (registered terminal
+        # relation), so it must be about the same action: it carries the
+        # blocked capsule's action_id (agent-action-capsule spec -06,
+        # deferral binding rule).
         relation="supersedes",
+        action_id=decide1.capsule["action_id"],
     )
     escalate1_id = escalate1.capsule_id
     assert escalate1.capsule["chain"]["parent_capsule_id"] == decide1_id
+    assert escalate1.capsule["chain"]["relation"] == "supersedes"
+    assert escalate1.capsule["action_id"] == decide1.capsule["action_id"]
+    assert escalate1.capsule["disposition"]["verdict_class"] == "escalated"
+    assert "effect" not in escalate1.capsule  # seals no Effect Record
     print(f"  capsule_id  : {escalate1_id}")
     print(f"  chained to  : {decide1_id}")
 
@@ -426,7 +440,7 @@ with tempfile.TemporaryDirectory() as _tmp:
             _seal_and_anchor("2 decide/approve_large_order(REJECTED)", decide1_id, decide1.capsule, log_pem, ledger)
         )
         chain_records.append(
-            _seal_and_anchor("3 fyi/escalate_to_manager", escalate1_id, escalate1.capsule, log_pem, ledger)
+            _seal_and_anchor("3 fyi/approve_large_order(ESCALATED)", escalate1_id, escalate1.capsule, log_pem, ledger)
         )
         assert all(r["verify_ok"] and r["receipt_ok"] for r in chain_records)
 
@@ -436,7 +450,7 @@ with tempfile.TemporaryDirectory() as _tmp:
             print(f"  [{r['label']}] leaf={r['leaf_index']}")
             print(f"    {link}")
         bundle_link = _bundle_permalink(chain_records)
-        print("\n  Bundle permalink (Chain Navigation table, VERDICT column executed → blocked → executed):")
+        print("\n  Bundle permalink (Chain Navigation table, VERDICT column executed → blocked → escalated):")
         print(f"    {bundle_link}")
     else:
         print("\n[step 8] --no-anchor passed: skipping live anchor + permalinks (offline mode)")
@@ -444,6 +458,6 @@ with tempfile.TemporaryDirectory() as _tmp:
     print("\n" + "=" * 60)
     print("Demo complete.")
     print(f"  ledger path: {ledger}  (temp; deleted on exit)")
-    print("  Chain: write_order → decide(BLOCKED) → fyi (escalation).")
+    print("  Chain: write_order → decide(BLOCKED) → fyi (escalated to the manager, still open).")
     print("  To use with real Goose: see examples/goose-capsule/server.py")
     print("=" * 60)
