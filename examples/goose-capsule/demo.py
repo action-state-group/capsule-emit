@@ -355,8 +355,10 @@ with tempfile.TemporaryDirectory() as _tmp:
         tool_input=escalation_input,
         tool_output=escalation_output,
         # "escalated": the order is routed to a higher authority and stays an
-        # open item there. No Effect Record: nothing was dispatched, and the
-        # blocked capsule's planned approve_large_order effect carries through.
+        # open item there. It seals no Effect Record (the notice to the manager
+        # is in tool_output); a capsule on the chain without one passes the
+        # parent's effect commitment through unchanged (spec -06, deferral
+        # binding rule).
         verdict="escalated",
         action_type="fyi",
         runtime="mcp",
@@ -373,7 +375,7 @@ with tempfile.TemporaryDirectory() as _tmp:
     assert escalate1.capsule["chain"]["relation"] == "supersedes"
     assert escalate1.capsule["action_id"] == decide1.capsule["action_id"]
     assert escalate1.capsule["disposition"]["verdict_class"] == "escalated"
-    assert "effect" not in escalate1.capsule  # no Effect Record: the blocked capsule's planned effect carries through
+    assert "effect" not in escalate1.capsule  # seals no Effect Record
     print(f"  capsule_id  : {escalate1_id}")
     print(f"  chained to  : {decide1_id}")
 

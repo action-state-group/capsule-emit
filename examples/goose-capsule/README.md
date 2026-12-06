@@ -41,7 +41,9 @@ https://verify.agentactioncapsule.org/v/f708b92a34b15b582db60042619c37b380f0b64b
 ```
 
 A fresh run of `demo.py` now ends `executed` → `blocked` → `escalated` (the escalation carries the
-blocked capsule's `action_id`); the permalink above still shows the recorded run.
+blocked capsule's `action_id`); the permalink above still shows the recorded run, and so does every other permalink on this page
+(the disclosed ones below included): they are all of that earlier run, whose third capsule a
+verifier that enforces the rule marks INVALID.
 
 This is the **withheld/bundle** permalink — the JSON-array fragment that always renders the
 Chain Navigation table. It was reproduced byte-for-byte at the time with the `capsule-emit

@@ -140,11 +140,12 @@ class CapsuleEmitterBase:
         backfill importer sets it, never a live adapter.
 
         ``action_id`` is for a capsule that records a disposition of an
-        earlier action: a ``supersedes`` over a parent whose verdict class is
-        open (``deferred``, ``needs_decision``, ``hitl_dispatched``,
-        ``escalated``, ``blocked``) or ``expired`` must carry that parent's
-        full ``action_id``. Leave it ``None`` otherwise and a fresh one is
-        minted; never reuse an id across unrelated actions.
+        earlier action, such as a ``supersedes`` closure; never reuse an id
+        across unrelated actions. The deferral binding rule (agent-action-capsule
+        spec -06) requires a ``supersedes`` over a parent in an open-item
+        verdict class or ``expired`` to carry the parent's full ``action_id``;
+        the value is not checked here, and a wrong one makes a verifier mark
+        the chain INVALID. Leave it ``None`` otherwise and a fresh one is minted.
         """
         result = _emit_capsule(
             action=action,
