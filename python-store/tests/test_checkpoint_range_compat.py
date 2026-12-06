@@ -167,3 +167,20 @@ def test_a_wide_cbor_map_and_a_deep_json_request() -> None:
             + b',"subject":{"' + other.encode() + b'":[4,12]}}')
     reply, _ = r.respond(eb.Message(deep))
     assert reply.refusal is not None and reply.refusal.reason == "request_malformed"
+
+
+@pytest.mark.parametrize("form", [OLD, NEW])
+def test_a_request_nested_to_the_librarys_limit_reads_the_same_in_either_form(form: str) -> None:
+    from agent_action_capsule.canonical import MAX_NESTING_DEPTH
+    r = many()
+    pin = r.checkpoints()[-1].anchor_digest
+    inside = MAX_NESTING_DEPTH - 2  # the request map and the ext member are two levels
+    ext_json = b"[" * inside + b"]" * inside
+    octets = (b'{"coverage":{"expected_pin":"' + pin.encode() + b'"},"ext":' + ext_json + b',"subject":{"'
+              + form.encode() + b'":[4,12]}}')
+    assert r.respond(eb.Message(octets))[0].envelope is not None
+    nested: list = []
+    for _ in range(inside - 1):
+        nested = [nested]
+    cbor = cbor2.dumps({"subject": {form: [4, 12]}, "coverage": {"expected_pin": pin}, "ext": nested}, canonical=True)
+    assert r.respond(eb.Message(cbor, eb.MEDIA_TYPE_CBOR))[0].envelope is not None

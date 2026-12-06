@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 import cbor2
-from agent_action_capsule.canonical import jcs
+from agent_action_capsule.canonical import MAX_NESTING_DEPTH, jcs
 from agent_action_capsule.evidence_request import (
     DERIVATION_HISTORY_CARD,
     PROFILE,
@@ -75,7 +75,6 @@ def native_subject(subject: Subject) -> Subject:
 
 _JSON_DECODER = json.JSONDecoder()
 _JSON_SPACE = re.compile(r"[ \t\n\r]*")
-_CBOR_MAX_DEPTH = 64
 
 
 def _json_top_level_subject(text: str) -> int | None:
@@ -123,7 +122,7 @@ def _cbor_head(data: bytes, i: int) -> tuple[int, int, int]:
 def _cbor_skip(data: bytes, i: int, depth: int = 0) -> int:
     """The offset after the CBOR item at ``i`` (definite lengths only);
     ``IndexError`` or ``ValueError`` for anything else."""
-    if depth > _CBOR_MAX_DEPTH:
+    if depth > MAX_NESTING_DEPTH:
         raise ValueError("too deep")
     major, arg, i = _cbor_head(data, i)
     if major in (2, 3):
@@ -190,7 +189,7 @@ def _other_range_content(message: Message) -> tuple[int, int] | None:
     """The bounds when the received top-level subject is exactly
     ``{other form: [a, b]}`` by the store's own decoder, else ``None``, so a
     rename is only ever read as the subject's."""
-    if message.media_type == MEDIA_TYPE_JSON and json_depth_over(message.octets, MAX_REPLY_DEPTH):
+    if message.media_type == MEDIA_TYPE_JSON and json_depth_over(message.octets, MAX_NESTING_DEPTH):
         return None  # AAC refused it for depth; json.loads must not recurse into it
     try:
         subject = _decoded(message).get("subject")
