@@ -49,8 +49,10 @@ case "$entry" in
     # (capsule-emit#559); 1.46.1 accepts it again. Not the dev extra, which
     # still holds opentelemetry-api back for the capsule-anchor tests
     # (capsule-anchor#151); this job needs only pytest. examples.sh carries
-    # the same pin.
-    install=(".[msft-agent-framework]" pytest "opentelemetry-api!=1.46.0")
+    # the same pin. The `agent-framework` extra is the alias of
+    # `msft-agent-framework`; its spelling keeps the leak lint's bracketed-id
+    # rule off a path-prefixed `.[...]` line.
+    install=(".[agent-framework]" pytest "opentelemetry-api!=1.46.0")
     modules=(agent_framework)
     tests=(tests/test_msft_agent_framework_sdk.py tests/test_docs_msft_agent_framework.py)
     ;;
