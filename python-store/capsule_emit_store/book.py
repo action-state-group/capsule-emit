@@ -1477,6 +1477,16 @@ def _limit_reason(profile: str) -> str:
     return REASON_CAPACITY_EXCEEDED if profile == PROFILE_V1 else REASON_POLICY_DECLINED
 
 
+class _Unsigned:
+    """A signer that signs nothing, for an envelope that is signed afterwards."""
+
+    def __init__(self, key_id: str):
+        self.key_id = key_id
+
+    def sign(self, body: bytes) -> tuple[str, str]:
+        return "00" * 64, self.key_id
+
+
 class _Answer:
     def __init__(self, book: Book, request: Message, options: RespondOptions, own: bool = False):
         self.book = book
@@ -1546,19 +1556,21 @@ class _Answer:
         if floor is not None:
             freshness = anchor.tree_size if isinstance(floor, int) else profile_time_ns(anchor.issued_at_ns)
         signer = EvidenceSigner(self.log._signer)
+        # A range asked for in the other version's form is answered in it (a
+        # 0.17.x requester reads no checkpoint_range), but sign_envelope checks
+        # the subject against the installed library's forms. So the library
+        # checks and builds the envelope under a signer that signs nothing, and
+        # the one signature is made over the subject as asked.
+        as_asked = native_subject(req.subject) != req.subject
         envelope = sign_envelope(
             self.request.octets, native_subject(req.subject),
             req.coverage.expected_pin if d.half_pin else anchor.anchor_digest,
-            artifact, signer=signer, issued_at=profile_time(self.now),
+            artifact, signer=_Unsigned(signer.key_id) if as_asked else signer, issued_at=profile_time(self.now),
             derivation=req.derivation, freshness=freshness, verification=material, profile=req.profile,
         )
-        if envelope.subject != req.subject:
-            # A range asked for in the other version's form is answered in it
-            # (a 0.17.x requester reads no checkpoint_range): sign the same
-            # envelope over the subject as asked. sign_envelope checked the rest.
+        if as_asked:
             stub = replace(envelope, subject=req.subject, sig="")
-            sig, _ = signer.sign(stub.signing_body())
-            envelope = replace(stub, sig=sig)
+            envelope = replace(stub, sig=signer.sign(stub.signing_body())[0])
         self.statement.update(outcome=OUTCOME_ARTIFACT, anchor=envelope.anchor_digest,
                               artifact_digest=_digest(envelope.artifact))
         return encode_envelope(envelope, self.request.media_type)

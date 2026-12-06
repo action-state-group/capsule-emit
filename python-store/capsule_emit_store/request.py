@@ -73,36 +73,73 @@ def native_subject(subject: Subject) -> Subject:
     return subject
 
 
-def _other_range_octets(octets: bytes, binding: str) -> bytes | None:
-    """``octets`` with the subject's other-version range token renamed to the
-    installed library's, or ``None`` unless exactly one subject member carries
-    it. Only that member's key changes: the library then applies every check of
-    the received octets (duplicate members, integer range, CBOR core
-    deterministic encoding), and a rename never makes a malformed message
-    well formed. Not a decode and re-encode, which would."""
+_MAX_RENAME_CANDIDATES = 8
+
+
+def _other_range_candidates(octets: bytes, binding: str) -> list[bytes]:
+    """``octets`` with one occurrence of the subject's other-version range token
+    renamed to the installed library's, one candidate per occurrence (the
+    top-level ``subject`` is the one whose rename the library accepts; an
+    extension member may hold a look-alike). Only a key changes: the library
+    then applies every check of the received octets (duplicate members, integer
+    range, CBOR core deterministic encoding), and a rename never makes a
+    malformed message well formed. Not a decode and re-encode, which would.
+    CBOR is matched in its shortest form, which is how every writer here
+    encodes; another encoding is not read in the other version's form."""
     old, new = OTHER_RANGE_FORM.encode(), NATIVE_RANGE_FORM.encode()
     if binding == "json":
         pattern = re.compile(rb'("subject"\s*:\s*\{\s*")' + re.escape(old) + rb'("\s*:)')
-        if len(pattern.findall(octets)) != 1:
-            return None
-        return pattern.sub(lambda m: m.group(1) + new + m.group(2), octets)
-    prefix = b"\x67subject\xa1"
-    if octets.count(prefix + bytes([0x60 + len(old)]) + old) != 1:
-        return None
-    return octets.replace(prefix + bytes([0x60 + len(old)]) + old, prefix + bytes([0x60 + len(new)]) + new)
+        spans = [m.span() for m in pattern.finditer(octets)]
+        rewrite = lambda m: m.group(1) + new + m.group(2)  # noqa: E731
+        return [octets[:i] + pattern.sub(rewrite, octets[i:j], 1) + octets[j:] for i, j in spans[:_MAX_RENAME_CANDIDATES]]
+    needle = b"\x67subject\xa1" + bytes([0x60 + len(old)]) + old
+    swap = b"\x67subject\xa1" + bytes([0x60 + len(new)]) + new
+    out, at = [], octets.find(needle)
+    while at >= 0 and len(out) < _MAX_RENAME_CANDIDATES:
+        out.append(octets[:at] + swap + octets[at + len(needle):])
+        at = octets.find(needle, at + 1)
+    return out
 
 
-def _other_range_member(message: Message, content: Any) -> bool:
-    """Whether the received subject is exactly ``{other form: content}``, read by
-    the store's own decoder, so the rename above is the subject's and no
-    other member's."""
-    if not isinstance(content, tuple):  # `checkpoint_range: null` is not a range
-        return False
+def _other_range_content(message: Message) -> tuple[int, int] | None:
+    """The bounds when the received top-level subject is exactly
+    ``{other form: [a, b]}`` by the store's own decoder, else ``None``, so a
+    rename is only ever read as the subject's."""
     try:
         subject = _decoded(message).get("subject")
     except (ValueError, AttributeError, cbor2.CBORDecodeError):
-        return False
-    return subject == {OTHER_RANGE_FORM: list(content)}
+        return None
+    if not isinstance(subject, dict) or list(subject) != [OTHER_RANGE_FORM]:
+        return None
+    bounds = subject[OTHER_RANGE_FORM]
+    if isinstance(bounds, list) and len(bounds) == 2 and all(type(v) is int for v in bounds):
+        return bounds[0], bounds[1]
+    return None
+
+
+def _read_other_range(message: Message, read, errors: tuple, original: Exception):
+    """Read ``message`` with its other-version range token renamed: the result of
+    ``read`` on the first candidate the library accepts, else the error that
+    names why the range itself is refused (a reason the foreign form shares
+    with the native one, such as ``coverage_unsatisfiable``), else ``original``.
+    Raises ``original`` for anything that is not a well-shaped foreign range."""
+    binding = _BINDINGS[message.media_type]
+    content = _other_range_content(message)
+    if content is None:
+        raise original
+    failures = []
+    for renamed in _other_range_candidates(message.octets, binding):
+        try:
+            parsed = read(renamed, binding)
+        except errors as err:
+            failures.append(err)
+        else:
+            return parsed
+    for err in failures:
+        if getattr(err, "reason", None) not in (None, getattr(original, "reason", None)):
+            raise err from None
+    raise original
+
 
 #: history_card/2 (ER -03 §8.1.2): a logarithmic sample of the stream's
 #: checkpoints, where history_card/1 lists every one.
@@ -327,16 +364,13 @@ def _parse_request(message: Message, binding: str):
     try:
         return parse_request(message.octets, binding=binding)
     except RequestError as err:
-        renamed = _other_range_octets(message.octets, binding) if err.reason == REASON_REQUEST_MALFORMED else None
-        if renamed is None:
+        if err.reason != REASON_REQUEST_MALFORMED:
             raise
-        try:
-            parsed = parse_request(renamed, binding=binding)
-        except RequestError:
+        parsed = _read_other_range(message, lambda octets, b: parse_request(octets, binding=b), (RequestError,), err)
+        content = parsed.subject.content
+        if not isinstance(content, tuple):  # `checkpoint_range: null` is not a range
             raise err from None
-        if not _other_range_member(message, parsed.subject.content):
-            raise err from None
-        return replace(parsed, subject=Subject(OTHER_RANGE_FORM, parsed.subject.content))
+        return replace(parsed, subject=Subject(OTHER_RANGE_FORM, content))
 
 
 def read_request(message: Message) -> RequestCheck:
@@ -408,14 +442,8 @@ def _parse_reply_octets(message: Message, binding: str):
     try:
         return _parse_reply(message.octets, binding)
     except (VerificationError, ValueError) as err:
-        renamed = _other_range_octets(message.octets, binding)
-        if renamed is None:
-            raise
-        try:
-            parsed = _parse_reply(renamed, binding)
-        except (VerificationError, ValueError):
-            raise err from None
-        if not isinstance(parsed, Envelope) or not _other_range_member(message, parsed.subject.content):
+        parsed = _read_other_range(message, _parse_reply, (VerificationError, ValueError), err)
+        if not isinstance(parsed, Envelope) or not isinstance(parsed.subject.content, tuple):
             raise err from None
         return replace(parsed, subject=Subject(OTHER_RANGE_FORM, parsed.subject.content))
 

@@ -124,3 +124,26 @@ def test_a_requester_sends_only_the_installed_libraries_form() -> None:
     with pytest.raises(eb.InvalidError):
         eb.EvidenceRequest(eb.Subject(other, content), eb.Coverage(expected_pin="0" * 64)).value()
     assert eb.EvidenceRequest(eb.checkpoint_range_subject(*content), eb.Coverage(expected_pin="0" * 64)).value()
+
+
+@pytest.mark.parametrize("form", [OLD, NEW])
+def test_the_refusal_reason_is_the_same_in_either_form(form: str) -> None:
+    r = many()
+    pin = r.checkpoints()[-1].anchor_digest
+    subject = json.dumps({form: [4, 12]}, separators=(",", ":"))
+    missing = f'{{"profile":"evidence-interop/0","subject":{subject}}}'.encode()
+    both = (f'{{"coverage":{{"expected_pin":"{pin}","min_freshness":1}},'
+            f'"profile":"evidence-interop/0","subject":{subject}}}').encode()
+    for octets in (missing, both):
+        assert r.respond(eb.Message(octets))[0].refusal.reason == "coverage_unsatisfiable"
+
+
+def test_an_extension_member_holding_a_look_alike_subject_does_not_hide_the_real_one() -> None:
+    r = many()
+    pin = r.checkpoints()[-1].anchor_digest
+    other = NEW if eb.request.NATIVE_RANGE_FORM == OLD else OLD
+    good = raw_json(other, [4, 12], pin)
+    look_alike = good.replace(b'"nonce"', f'"ext":{{"subject":{{"{other}":[1,2]}}}},"nonce"'.encode(), 1)
+    assert look_alike != good
+    reply, _ = r.respond(eb.Message(look_alike))
+    assert reply.envelope is not None and json.loads(reply.message.octets)["subject"] == {other: [4, 12]}

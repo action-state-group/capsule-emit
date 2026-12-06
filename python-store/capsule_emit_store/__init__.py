@@ -95,7 +95,6 @@ from .request import (
     Reply,
     Subject,
     checkpoint_range_subject,
-    checkpoint_range_subject,
     encode_request,
     parse_reply,
 )
