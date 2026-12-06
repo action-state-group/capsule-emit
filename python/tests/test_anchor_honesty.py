@@ -24,9 +24,11 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
+import time
 import warnings
 
 import pytest
@@ -120,6 +122,7 @@ class _StubTSHandler(http.server.BaseHTTPRequestHandler):
             )
             entry["receipt_b64"] = receipt_b64
             self._send_json(200, {"receipt_b64": receipt_b64, "entry_hash": entry_hash})
+            entry["served"] = True  # only after the response was written
         else:
             self.send_response(404)
             self.end_headers()
@@ -243,8 +246,10 @@ def _aac_is_release_without_receipt_verification() -> bool:
     import inspect
     from importlib import metadata
 
-    version = tuple(int(part) for part in metadata.version("agent-action-capsule").split(".")[:3])
-    if version > (0, 19, 0):
+    # Only the numeric release segment, so a pre-release such as 0.20.0rc1 parses.
+    numeric = re.match(r"(\d+)\.(\d+)\.(\d+)", metadata.version("agent-action-capsule"))
+    release = tuple(int(n) for n in numeric.groups())
+    if release > (0, 19, 0):
         return False
     # The package re-exports a function named ``anchor``, so import the module
     # by its dotted name.
@@ -280,6 +285,13 @@ def test_anchor_wait_rejects_unverifiable_receipt(receipt_mode, tmp_ledger):
     # receipt does not verify for the submitted entry under the published key.
     assert received, "stub TS never received a register-statement POST"
     entry = received[-1]
+    # The handler marks the entry once its response is written; give its
+    # thread a moment, since the client can return first.
+    for _ in range(50):
+        if entry.get("served"):
+            break
+        time.sleep(0.05)
+    assert entry.get("served"), "stub TS never finished serving the receipt"
     from scitt_cose import verify_receipt
 
     checked = verify_receipt(
