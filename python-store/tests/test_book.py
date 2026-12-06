@@ -441,6 +441,7 @@ def test_a_recipient_specific_derivation_answers_only_its_recipient(clock):
                                                       fields=("record_type",), recipient="bob"))
     for bad in (eb.DerivationDefinition(b"[]", ("correlation",), ("seq",)),
                 eb.DerivationDefinition(b"{}", ("checkpoints",), ("seq",)),
+                eb.DerivationDefinition(b"{}", ("checkpoint_range",), ("seq",)),
                 eb.DerivationDefinition(b"{}", ("correlation",), ("secret",)),
                 eb.DerivationDefinition(b"{}", (), ("seq",))):
         with pytest.raises(eb.InvalidError):

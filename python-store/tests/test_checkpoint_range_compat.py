@@ -16,6 +16,7 @@ import cbor2
 import pytest
 
 import capsule_emit_store as eb
+from capsule_emit_store.request import is_checkpoint_range
 
 from test_book import Clock, book, key, keys_of
 
@@ -184,3 +185,9 @@ def test_a_request_nested_to_the_librarys_limit_reads_the_same_in_either_form(fo
         nested = [nested]
     cbor = cbor2.dumps({"subject": {form: [4, 12]}, "coverage": {"expected_pin": pin}, "ext": nested}, canonical=True)
     assert r.respond(eb.Message(cbor, eb.MEDIA_TYPE_CBOR))[0].envelope is not None
+
+
+def test_a_null_content_range_is_no_range_in_either_spelling() -> None:
+    for form in (OLD, NEW):
+        assert not is_checkpoint_range(eb.Subject(form))
+        assert is_checkpoint_range(eb.Subject(form, (1, 2)))

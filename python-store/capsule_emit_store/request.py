@@ -62,7 +62,7 @@ def checkpoint_range_subject(first: int, last: int) -> Subject:
 
 def is_checkpoint_range(subject: Subject) -> bool:
     """Whether ``subject`` names a range of checkpoints, in either version's form."""
-    return subject.form == "checkpoint_range" or subject.form == "checkpoints" and subject.content is not None
+    return subject.form in ("checkpoints", "checkpoint_range") and subject.content is not None
 
 
 def native_subject(subject: Subject) -> Subject:
