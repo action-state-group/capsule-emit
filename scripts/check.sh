@@ -361,6 +361,8 @@ python_test() {
     "$py/bin/pip" install -q "git+https://github.com/action-state-group/capsule-anchor.git"
   fi
   "$py/bin/pip" install -q -e ".[dev,agentgateway,langchain,agno,otel]"
+  "$py/bin/pip" install -q --upgrade -e "$aac_main/python[anchor,envelope]"
+  echo "used  python: action-state-group/agent-action-capsule main $(git -C "$aac_main" rev-parse HEAD)" >> "$tmp/results/$lane"
   "$py/bin/python" -c "import agent_action_capsule as a;
 assert a.DEFAULT_SPEC_VERSION == 'draft-mih-scitt-agent-action-capsule-05', a.DEFAULT_SPEC_VERSION;
 print(a.__file__, a.DEFAULT_SPEC_VERSION)"
@@ -383,6 +385,8 @@ python_inspect_ai() {
   export PATH="$py/bin:$PATH"
   cd "$repo/python"
   "$py/bin/pip" install -q -e ".[dev,inspect-ai]"
+  "$py/bin/pip" install -q --upgrade -e "$aac_main/python[anchor,envelope]"
+  echo "used  python: action-state-group/agent-action-capsule main $(git -C "$aac_main" rev-parse HEAD)" >> "$tmp/results/$lane"
   "$py/bin/python" -c "import agent_action_capsule as a;
 assert a.DEFAULT_SPEC_VERSION == 'draft-mih-scitt-agent-action-capsule-05', a.DEFAULT_SPEC_VERSION;
 print(a.__file__, a.DEFAULT_SPEC_VERSION)"
@@ -396,6 +400,8 @@ python_extras() {
   py=$(venv "extras-$1" 3.12)
   export PATH="$py/bin:$PATH"
   cd "$repo/python"
+  "$py/bin/pip" install -q --upgrade -e "$aac_main/python[anchor,envelope]"
+  echo "used  python: action-state-group/agent-action-capsule main $(git -C "$aac_main" rev-parse HEAD)" >> "$tmp/results/$lane"
   bash ../.github/scripts/python_extras_tests.sh "$1" "$py/bin/python"
 }
 
@@ -427,6 +433,8 @@ python_store() {
   py=$(venv "store$1" "$1")
   cd "$repo"
   "$py/bin/pip" install -q -e ./python -e "./python-store[test]" ruff
+  "$py/bin/pip" install -q --upgrade -e "$aac_main/python[anchor,envelope]"
+  echo "used  python: action-state-group/agent-action-capsule main $(git -C "$aac_main" rev-parse HEAD)" >> "$tmp/results/$lane"
   "$py/bin/python" -m ruff check --config python-store/pyproject.toml python-store
   (cd python-store && "$py/bin/python" -m pytest -q)
 }

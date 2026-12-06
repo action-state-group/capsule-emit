@@ -80,6 +80,11 @@ jobs:
       - name: install capsule-emit
         run: pip install -e ".[dev,agentgateway,langchain,agno,otel]"
 
+      - name: install agent-action-capsule from main (internal CI follows main, standing rule 3; the commit is printed)
+        run: |
+          pip install --upgrade "agent-action-capsule[anchor,envelope] @ git+https://github.com/action-state-group/agent-action-capsule.git@main#subdirectory=python"
+          python -c "import importlib.metadata as m, json; d = json.loads(m.distribution('agent-action-capsule').read_text('direct_url.json')); print('agent-action-capsule main', d['vcs_info']['commit_id'])"
+
       - name: agent-action-capsule is the -05 build (so nothing below tests against -04)
         run: >
           python -c "import agent_action_capsule as a;
@@ -122,6 +127,12 @@ jobs:
         working-directory: .
         run: pip install -e ./python -e "./python-store[test]" ruff
 
+      - name: install agent-action-capsule from main (internal CI follows main, standing rule 3; the commit is printed)
+        working-directory: .
+        run: |
+          pip install --upgrade "agent-action-capsule[anchor,envelope] @ git+https://github.com/action-state-group/agent-action-capsule.git@main#subdirectory=python"
+          python -c "import importlib.metadata as m, json; d = json.loads(m.distribution('agent-action-capsule').read_text('direct_url.json')); print('agent-action-capsule main', d['vcs_info']['commit_id'])"
+
       - name: ruff
         working-directory: .
         run: python -m ruff check --config python-store/pyproject.toml python-store
@@ -154,6 +165,11 @@ jobs:
 
       - name: install capsule-emit with the inspect-ai extra
         run: pip install -e ".[dev,inspect-ai]"
+
+      - name: install agent-action-capsule from main (internal CI follows main, standing rule 3; the commit is printed)
+        run: |
+          pip install --upgrade "agent-action-capsule[anchor,envelope] @ git+https://github.com/action-state-group/agent-action-capsule.git@main#subdirectory=python"
+          python -c "import importlib.metadata as m, json; d = json.loads(m.distribution('agent-action-capsule').read_text('direct_url.json')); print('agent-action-capsule main', d['vcs_info']['commit_id'])"
 
       - name: agent-action-capsule is the -05 build (so nothing below tests against -04)
         run: >
@@ -189,6 +205,11 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
+
+      - name: install agent-action-capsule from main (internal CI follows main, standing rule 3; the commit is printed)
+        run: |
+          pip install --upgrade "agent-action-capsule[anchor,envelope] @ git+https://github.com/action-state-group/agent-action-capsule.git@main#subdirectory=python"
+          python -c "import importlib.metadata as m, json; d = json.loads(m.distribution('agent-action-capsule').read_text('direct_url.json')); print('agent-action-capsule main', d['vcs_info']['commit_id'])"
 
       - name: tests with the SDK installed
         run: bash ../.github/scripts/python_extras_tests.sh "${{ matrix.entry }}" python
