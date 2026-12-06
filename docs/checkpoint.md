@@ -711,9 +711,13 @@ own:
 ```
 
 ```bash
-capsule-emit disclose capsule-ledger <id|range> --policy policy.json --recipient customer \
-  --reveal <id>:agent_output=output.json
+capsule-emit disclose capsule-ledger <id> --policy policy.json --recipient customer \
+  --reveal <id>:agent_output=output.json --out customer.json
 ```
+
+`customer.json` holds the disclosure, whose `envelopes` entry is what the
+customer receives. A range or list needs the originals the policy names for
+every selected record, or the whole call is refused.
 
 ```python
 d = disclose("capsule-ledger", capsule_id, policy_text=policy_json, recipient="customer", reveal=...)
@@ -729,9 +733,12 @@ d = disclose("capsule-ledger", capsule_id, policy_text=policy_json, recipient="c
   policy does not give that recipient are recorded as `suppressed_fields`. The
   policy file itself is not recorded.
 - The policy is the allowlist, so `--policy` is refused with `--audience`,
-  `--payloads` and `--suppress` (usage error, exit 2). `--reveal` (or `store`,
-  from Python) supplies the originals; one the policy does not name is never
-  read, so a wrong payload for a withheld field does not refuse.
+  `--payloads` and `--suppress` (usage error, exit 2), and `--policy` and
+  `--recipient` may each be given only once. `--reveal` (or `store`, from
+  Python) supplies the originals. An original for a field the policy does not
+  name is never digest-checked and never enters the envelope or the record, so
+  a payload that fails its digest for a withheld field does not refuse; a
+  `--reveal` file that is missing or is not JSON still does.
 - An unknown, empty or repeated recipient, a malformed policy, a field the
   policy names that no original was supplied for, or a payload that does not
   match its committed digest fails with agent-action-capsule's code as the

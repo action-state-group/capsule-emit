@@ -86,6 +86,9 @@ NOT_STORED = "not_stored"  # the store holds no record for the capsule_id
 UNDECLARED = "undeclared"  # the record declares no original bound to the field
 
 
+_UNSET: Any = object()  # "payloads not given": policy mode refuses any value, the default mode reads it as "all"
+
+
 class DiscloseError(RuntimeError):
     """A disclosure cannot be honestly built as requested — bad selector,
     an unbundle-able record, a payload/suppress contradiction, or an
@@ -317,7 +320,7 @@ def disclose(
     selector: str,
     *,
     audience: str | None = None,
-    payloads: str | None = None,
+    payloads: Any = _UNSET,
     reveal: dict[str, dict[str, Any]] | None = None,
     suppress: list[str] | tuple[str, ...] | None = None,
     signer: Any = None,
@@ -392,7 +395,7 @@ def disclose(
     if policy_mode:
         if policy_text is None or recipient is None:
             raise DiscloseError("policy mode needs both policy_text and recipient")
-        if audience is not None or payloads is not None or suppress:
+        if audience is not None or payloads is not _UNSET or suppress:
             raise DiscloseError(
                 "a policy file is the allowlist: do not pass audience (the recipient id is "
                 "the audience), payloads or suppress with it"
@@ -402,7 +405,7 @@ def disclose(
     else:
         if audience is None:
             raise DiscloseError("audience is required without a policy file")
-        if payloads is None:
+        if payloads is _UNSET:
             payloads = "all"
     if payloads not in _PAYLOAD_MODES:
         raise DiscloseError(f"payloads must be one of {_PAYLOAD_MODES!r}, got {payloads!r}")
@@ -412,6 +415,8 @@ def disclose(
         raise DiscloseError(f"{path}: empty or not found")
 
     selected, records_mode = _resolve_selector(records, selector)
+    if policy_mode and not selected:
+        raise DiscloseError(f"{selector!r} selects no record, so there is nothing to build an envelope for")
     selected_ids = {r["capsule_id"] for r in selected}
 
     reveal = reveal or {}
@@ -467,6 +472,13 @@ def disclose(
 
     envelopes: dict[str, dict] = {}
     bundles: dict[str, Any] = {}
+    if policy_mode:
+        # Every envelope first, so a policy refusal is the error reported even for a
+        # record that cannot be bundled yet, and nothing is sealed or appended.
+        for r in selected:
+            envelopes[r["capsule_id"]] = _policy_envelope(
+                r, supplied.get(r["capsule_id"], {}), policy_text, recipient
+            )
     for r in selected:
         cid = r["capsule_id"]
         try:
@@ -475,7 +487,6 @@ def disclose(
             raise DiscloseError(f"{cid}: cannot bundle — {exc}") from exc
 
         if policy_mode:
-            envelopes[cid] = _policy_envelope(r, supplied.get(cid, {}), policy_text, recipient)
             continue
 
         fields = dict(supplied.get(cid, {}))

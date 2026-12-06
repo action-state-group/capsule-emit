@@ -1069,6 +1069,17 @@ def _reveal_files(ledger_path, caps, payloads, index=0):
     ]
 
 
+def _contains_value(node, needle):
+    """True when ``needle`` is, or is nested in, ``node`` at any depth (keys included as strings)."""
+    if node == needle:
+        return True
+    if isinstance(node, dict):
+        return any(_contains_value(v, needle) for v in node.values())
+    if isinstance(node, list):
+        return any(_contains_value(v, needle) for v in node)
+    return False
+
+
 def _policy_cli(ledger_path, selector, policy, recipient, *extra):
     from capsule_emit.cli import main
 
@@ -1101,9 +1112,11 @@ def test_policy_cli_output_carries_only_the_recipients_fields(three_record_ledge
     assert record["audience"] == "customer"
     assert record["disclosed_fields"] == {cid: ["agent_output"]}
     assert record["suppressed_fields"] == ["agent_input"]
-    # The withheld original appears nowhere in the output or the sealed record.
-    assert json.dumps(payloads[0][0]) not in stdout
-    assert json.dumps(payloads[0][0]) not in json.dumps(record)
+    # The withheld original appears nowhere in the output (stdout or --out) or the sealed record.
+    assert not _contains_value(json.loads(stdout), payloads[0][0])
+    assert not _contains_value(json.loads(out_file.read_text()), payloads[0][0])
+    assert not _contains_value(record, payloads[0][0])
+    assert _contains_value(json.loads(stdout), payloads[0][1])  # the helper does find a released one
     ok, errors = verify_disclosure(d)
     assert ok, errors
 
@@ -1253,6 +1266,8 @@ def test_policy_cli_one_refused_record_stops_the_whole_range(three_record_ledger
         "customer",
         *_reveal_files(ledger_path, caps, payloads, index=0),
         "--json",
+        "--out",
+        str(out_file),
     )
     captured = capsys.readouterr()
     assert rc == 1
@@ -1320,3 +1335,64 @@ def test_without_a_policy_disclose_is_unchanged(three_record_ledger, capsys):
     )
     assert rc == 1
     assert "does not match" in capsys.readouterr().err
+
+
+def test_policy_mode_empty_selection_is_refused(three_record_ledger, tmp_path, capsys):
+    ledger_path, caps, _payloads = three_record_ledger
+    before = _ledger_entries(ledger_path)
+    out_file = tmp_path / "never.json"
+    rc = _policy_cli(ledger_path, ",", _policy_file(tmp_path), "customer", "--out", str(out_file))
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "selects no record" in captured.err
+    assert captured.out == "" and not out_file.exists()
+    assert _ledger_entries(ledger_path) == before
+
+
+@pytest.mark.parametrize("flag", ["--recipient", "--policy"])
+def test_policy_options_may_be_given_only_once(three_record_ledger, tmp_path, capsys, flag):
+    from capsule_emit.cli import main
+
+    ledger_path, caps, payloads = three_record_ledger
+    cid = caps[0]["capsule_id"]
+    policy = str(_policy_file(tmp_path))
+    before = _ledger_entries(ledger_path)
+    argv = ["disclose", str(ledger_path), cid, "--policy", policy, "--recipient", "customer"]
+    argv += [flag, "customer" if flag == "--recipient" else policy]
+    with pytest.raises(SystemExit) as exc:
+        main(argv + _reveal_files(ledger_path, caps, payloads))
+    assert exc.value.code == 2
+    assert f"{flag} may be given only once" in capsys.readouterr().err
+    assert _ledger_entries(ledger_path) == before
+
+
+def test_policy_file_that_is_not_utf8_is_refused_with_the_policy_code(three_record_ledger, tmp_path, capsys):
+    ledger_path, caps, _payloads = three_record_ledger
+    policy = tmp_path / "policy.json"
+    policy.write_bytes(b'{"format_version": "1", "recipients": \xff}')
+    before = _ledger_entries(ledger_path)
+    rc = _policy_cli(ledger_path, caps[0]["capsule_id"], policy, "customer")
+    assert rc == 1
+    assert capsys.readouterr().err.startswith("disclose: policy_malformed")
+    assert _ledger_entries(ledger_path) == before
+
+
+def test_policy_refusal_is_reported_before_an_unbundleable_record(tmp_path, stub_ts, monkeypatch):
+    monkeypatch.setenv("CAPSULE_WITNESS_CADENCE_ENTRIES", "100")
+    ts_url, _received = stub_ts
+    ledger_path = tmp_path / "ledger.jsonl"
+    result = seal(None, action="lonely", operator="acme", anchor=False, ledger=ledger_path, witness_url=ts_url)
+    with pytest.raises(DiscloseError, match="policy_unknown_recipient"):
+        disclose(ledger_path, result.capsule["capsule_id"], policy_text=json.dumps(_POLICY), recipient="nobody")
+    # A valid policy and recipient but no original: the policy refusal still comes first.
+    with pytest.raises(DiscloseError, match="policy_member_not_in_record"):
+        disclose(ledger_path, result.capsule["capsule_id"], policy_text=json.dumps(_POLICY), recipient="auditor")
+
+
+def test_explicit_none_payloads_is_still_refused_without_a_policy(three_record_ledger):
+    ledger_path, caps, payloads = three_record_ledger
+    cid = caps[0]["capsule_id"]
+    with pytest.raises(DiscloseError, match="payloads must be one of"):
+        disclose(ledger_path, cid, audience="auditor", payloads=None, reveal=_reveal_all(caps, payloads))
+    with pytest.raises(DiscloseError, match="allowlist"):
+        disclose(ledger_path, cid, policy_text=json.dumps(_POLICY), recipient="customer", payloads="all")

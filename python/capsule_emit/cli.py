@@ -223,6 +223,16 @@ def _cmd_ledger_export(args: argparse.Namespace) -> int:
     return 0
 
 
+class _StoreOnce(argparse.Action):
+    """Store a value once: naming the option twice is a usage error, so the last of two
+    recipients (or policy files) never silently wins."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error(f"{option_string} may be given only once")
+        setattr(namespace, self.dest, values)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="capsule-emit",
@@ -569,6 +579,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--policy",
         metavar="FILE",
         default=None,
+        action=_StoreOnce,
         help="a disclosure policy file (JSON) saying which recipient gets which fields; with "
         "--recipient ID builds that recipient's envelope and no other. The id is a label you "
         "choose, not an identity. The policy is the allowlist: not with --audience, --payloads "
@@ -578,6 +589,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--recipient",
         metavar="ID",
         default=None,
+        action=_StoreOnce,
         help="the recipient id in the --policy file to build for (a label you choose, not an "
         "identity); requires --policy",
     )
@@ -1287,8 +1299,10 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
     policy_text = None
     if args.policy is not None:
         try:
-            policy_text = Path(args.policy).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
+            # Bytes that are not UTF-8 become lone surrogates, which agent-action-capsule's
+            # reader refuses with its own code (policy_malformed) instead of a read error here.
+            policy_text = Path(args.policy).read_bytes().decode("utf-8", errors="surrogateescape")
+        except OSError as exc:
             print(f"disclose: cannot read policy file {args.policy}: {exc}", file=sys.stderr)
             return 1
 
@@ -1317,11 +1331,11 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
             args.path,
             args.selector,
             audience=args.audience,
-            payloads=args.payloads,
             reveal=reveal,
             suppress=args.suppress,
             policy_text=policy_text,
             recipient=args.recipient,
+            **({"payloads": args.payloads} if args.payloads is not None else {}),
         )
     except DiscloseError as exc:
         print(f"disclose: {exc}", file=sys.stderr)
