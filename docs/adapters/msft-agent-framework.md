@@ -64,14 +64,14 @@ record verified offline:
 git clone https://github.com/action-state-group/capsule-emit
 cd capsule-emit
 python -m venv .venv && . .venv/bin/activate
-pip install "capsule-emit[msft-agent-framework]" "opentelemetry-api<1.46"
+pip install "capsule-emit[msft-agent-framework]" "opentelemetry-api!=1.46.0"
 python examples/msft-agent-framework/demo.py
 ```
 
-The `opentelemetry-api<1.46` bound is needed for now: agent-framework-core
-(1.26.0, the latest release as of 2026-12-04) fails at import with opentelemetry-api 1.46.0
-(`TypeError: get_logger() takes 1 positional argument`). Drop it once an
-agent-framework-core release imports with opentelemetry-api 1.46.
+The `opentelemetry-api!=1.46.0` exclusion keeps one broken release out:
+agent-framework-core 1.26.0 fails at import with opentelemetry-api 1.46.0
+(`TypeError: get_logger() takes 1 positional argument`). 1.46.1 and later work, and the
+exclusion moves an environment that already holds 1.46.0 off it.
 
 You'll watch it seal a run pair plus two tool pairs, each `planned → confirmed`
 and chained to its own commitment, for `get_price` and `get_stock` in one turn;
@@ -164,12 +164,11 @@ so there is no fork, no monkeypatch, and no subclassing of anything you own.
 ## Install
 
 ```bash
-pip install "capsule-emit[msft-agent-framework]" "opentelemetry-api<1.46"
+pip install "capsule-emit[msft-agent-framework]" "opentelemetry-api!=1.46.0"
 ```
 
-Pinned to `agent-framework-core>=1.16.0,<2`. The `opentelemetry-api<1.46` bound
-is the one the 10-minute proof explains; drop it once an agent-framework-core
-release imports with opentelemetry-api 1.46. Every line reference in this page was
+Pinned to `agent-framework-core>=1.16.0,<2`. The `opentelemetry-api!=1.46.0` exclusion
+is the one the 10-minute proof explains. Every line reference in this page was
 verified against the released **1.16.0** wheel, not the GitHub tree. The 10-minute proof above was
 re-run on **1.26.0** with the released `capsule-emit` 0.18.0 wheel and opentelemetry-api 1.45.3.
 

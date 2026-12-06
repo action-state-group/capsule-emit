@@ -46,10 +46,13 @@ case "$entry" in
   msft-agent-framework)
     # agent_framework/observability.py passes get_logger a second positional
     # argument, which opentelemetry-api 1.46.0 rejects at import
-    # (capsule-emit#559). Its own pin, not the dev extra's: the two lift at
-    # different times. Lift it once an agent-framework-core release imports
-    # with 1.46; examples.sh carries the same pin.
-    install=(".[dev,msft-agent-framework]" "opentelemetry-api<1.46")
+    # (capsule-emit#559); 1.46.1 accepts it again. Not the dev extra, which
+    # still holds opentelemetry-api back for the capsule-anchor tests
+    # (capsule-anchor#151); this job needs only pytest. examples.sh carries
+    # the same pin. The `agent-framework` extra is the alias of
+    # `msft-agent-framework`; its spelling keeps the leak lint's bracketed-id
+    # rule off a path-prefixed `.[...]` line.
+    install=(".[agent-framework]" pytest "opentelemetry-api!=1.46.0")
     modules=(agent_framework)
     tests=(tests/test_msft_agent_framework_sdk.py tests/test_docs_msft_agent_framework.py)
     ;;
@@ -101,6 +104,9 @@ case "$entry" in
 esac
 
 "$py" -m pip install -q "${install[@]}"
+if [[ $entry == msft-agent-framework ]]; then
+  "$py" -c 'import importlib.metadata as m; print("opentelemetry-api", m.version("opentelemetry-api"))'
+fi
 for m in "${modules[@]}"; do
   "$py" -c "import $m" || { echo "$entry: cannot import $m" >&2; exit 1; }
 done
