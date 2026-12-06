@@ -121,6 +121,7 @@ class CapsuleEmitterBase:
         runtime: str | None = None,
         extra_compute: dict[str, Any] | None = None,
         provenance_mode: ProvenanceMode | None = None,
+        action_id: str | None = None,
     ) -> EmitResult:
         """Emit one capsule for a completed tool call.
 
@@ -137,6 +138,11 @@ class CapsuleEmitterBase:
 
         ``provenance_mode`` is passed to the capsule unchanged; only a
         backfill importer sets it, never a live adapter.
+
+        ``action_id`` is for a capsule that records a disposition of an
+        earlier action (a ``supersedes`` closure of a blocked, deferred,
+        escalated or expired capsule), which must carry the parent's
+        ``action_id``; leave it ``None`` otherwise and a fresh one is minted.
         """
         result = _emit_capsule(
             action=action,
@@ -161,6 +167,7 @@ class CapsuleEmitterBase:
             runtime=runtime,
             extra_compute=extra_compute,
             provenance_mode=provenance_mode,
+            action_id=action_id,
         )
         self._last = result
         self._results.append(result)
