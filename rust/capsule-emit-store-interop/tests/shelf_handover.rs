@@ -5,12 +5,15 @@
 //! genesis fact tied to the old witnessed tree), and
 //! the vectors `testdata/shelf/handover.json` and `handover-result.json`.
 
-use evidencebook::shelf::{verify_handover, Handover, HandoverResult, ShelfError};
-use evidencebook_interop::shelf;
+use capsule_emit_store::shelf::{verify_handover, Handover, HandoverResult, ShelfError};
+use capsule_emit_store_interop::shelf;
 use serde_json::{json, Value};
 
 fn vector(name: &str) -> String {
-    let path = format!("{}/../../testdata/shelf/{name}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/../../go/store/testdata/shelf/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
     std::fs::read_to_string(path).unwrap()
 }
 
@@ -182,7 +185,7 @@ fn the_handover_and_its_replay_are_the_vectors() {
 /// anchor some time would differ.
 #[test]
 fn the_earliest_receipt_vector_replays() {
-    use evidencebook::shelf::verify_handover_times;
+    use capsule_emit_store::shelf::verify_handover_times;
     let v: Value =
         serde_json::from_str(&vector("handover/earliest-receipt-not-anchor.json")).unwrap();
     let h: Handover = serde_json::from_value(v["handover"].clone()).unwrap();
@@ -206,7 +209,7 @@ fn the_earliest_receipt_vector_replays() {
         let got = times.record_time(book, position, &witnesses).unwrap();
         let want = q["time"]
             .as_str()
-            .map(|t| evidencebook::shelf::Time::parse(t).unwrap());
+            .map(|t| capsule_emit_store::shelf::Time::parse(t).unwrap());
         assert_eq!(got, want, "{} at {position}", q["log_id"]);
         differs |= without.record_time(book, position, &witnesses).unwrap() != got;
     }
@@ -231,7 +234,7 @@ fn a_bad_witnessed_checkpoint_is_refused() {
     let h: Handover = serde_json::from_value(v["handover"].clone()).unwrap();
     assert!(verify(&h).is_ok());
     assert!(h.witnessed.len() >= 2);
-    let forked: evidencebook::shelf::HandoverCheckpoint =
+    let forked: capsule_emit_store::shelf::HandoverCheckpoint =
         serde_json::from_value(v["forked"].clone()).unwrap();
     type Edit = Box<dyn Fn(&mut Handover)>;
     let edits: Vec<(&str, Edit)> = vec![

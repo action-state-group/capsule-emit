@@ -6,10 +6,13 @@
 //! runs the same phases in separate processes, Rust continuing Go's file and
 //! Go continuing Rust's.
 
-use evidencebook_interop::shelf;
+use capsule_emit_store_interop::shelf;
 
 fn vector(name: &str) -> String {
-    let path = format!("{}/../../testdata/shelf/{name}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/../../go/store/testdata/shelf/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
     std::fs::read_to_string(path).unwrap()
 }
 
@@ -61,9 +64,9 @@ fn the_minted_receipts_are_the_vectors() {
 
 #[test]
 fn a_correlation_subject_is_answered_as_go_answers_it() {
-    use evidencebook::record::EpistemicType;
-    use evidencebook::shelf::BookEntry;
-    use evidencebook::store::RecordSource;
+    use capsule_emit_store::record::EpistemicType;
+    use capsule_emit_store::shelf::BookEntry;
+    use capsule_emit_store::store::RecordSource;
     let v: serde_json::Value = serde_json::from_str(&vector("correlation.json")).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let env = shelf::open(

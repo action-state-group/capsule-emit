@@ -5,21 +5,25 @@
 //! (keys, clock, records) gives the same reply octets for each case, and a
 //! staple built from the book is one the staple checker accepts.
 
+use capsule_emit_store::answer::anchor_digest;
+use capsule_emit_store::ask::Entry;
+use capsule_emit_store::derivation::Derivations;
+use capsule_emit_store::record::EpistemicType;
+use capsule_emit_store::respond::{
+    respond, RespondOptions, Responder, ResponderPolicy, SharePolicy,
+};
+use capsule_emit_store::standard_history::{
+    Policy, StandardHistoryError, StandardHistorySource, Window,
+};
+use capsule_emit_store::staple::{check_staple, staple_standard_history};
+use capsule_emit_store_interop::{epoch, Clock, MemBook};
 use ed25519_dalek::SigningKey;
 use evidence_request::envelope::{parse_reply, Binding, Reply};
-use evidencebook::answer::anchor_digest;
-use evidencebook::ask::Entry;
-use evidencebook::derivation::Derivations;
-use evidencebook::record::EpistemicType;
-use evidencebook::respond::{respond, RespondOptions, Responder, ResponderPolicy, SharePolicy};
-use evidencebook::standard_history::{Policy, StandardHistoryError, StandardHistorySource, Window};
-use evidencebook::staple::{check_staple, staple_standard_history};
-use evidencebook_interop::{epoch, Clock, MemBook};
 use serde_json::{json, Value};
 
 fn vectors() -> Value {
     serde_json::from_str(include_str!(
-        "../../../testdata/standard-history-respond/vectors.json"
+        "../../../go/store/testdata/standard-history-respond/vectors.json"
     ))
     .unwrap()
 }
@@ -114,7 +118,7 @@ fn the_crate_answers_as_go_does() {
         let host = source(&v, scenario["holder_kind"].as_str().unwrap());
         let derivations = Derivations::new();
         let policy = ResponderPolicy {
-            refusal_policy: evidencebook::respond::RefusalPolicy::Specific,
+            refusal_policy: capsule_emit_store::respond::RefusalPolicy::Specific,
             ..Default::default()
         };
         let responder = Responder {
@@ -170,7 +174,7 @@ fn a_stranger_never_reaches_the_hosts_inputs() {
     };
     let derivations = Derivations::new();
     let policy = ResponderPolicy {
-        refusal_policy: evidencebook::respond::RefusalPolicy::Specific,
+        refusal_policy: capsule_emit_store::respond::RefusalPolicy::Specific,
         ..Default::default()
     };
     let responder = Responder {
@@ -208,7 +212,7 @@ fn inputs_that_make_no_standard_card_are_an_error_never_a_card() {
     };
     let derivations = Derivations::new();
     let policy = ResponderPolicy {
-        refusal_policy: evidencebook::respond::RefusalPolicy::Specific,
+        refusal_policy: capsule_emit_store::respond::RefusalPolicy::Specific,
         ..Default::default()
     };
     let responder = Responder {
@@ -237,7 +241,7 @@ fn a_responder_with_an_invalid_holder_kind_answers_nothing() {
     let host = source(&v, "agent");
     let derivations = Derivations::new();
     let policy = ResponderPolicy {
-        refusal_policy: evidencebook::respond::RefusalPolicy::Specific,
+        refusal_policy: capsule_emit_store::respond::RefusalPolicy::Specific,
         ..Default::default()
     };
     let responder = Responder {
@@ -276,7 +280,7 @@ fn a_staple_of_the_standard_card_passes_the_checker() {
     let host = source(&v, "node");
     let derivations = Derivations::new();
     let policy = ResponderPolicy {
-        refusal_policy: evidencebook::respond::RefusalPolicy::Specific,
+        refusal_policy: capsule_emit_store::respond::RefusalPolicy::Specific,
         ..Default::default()
     };
     let responder = Responder {

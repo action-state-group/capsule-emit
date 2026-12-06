@@ -6,12 +6,12 @@
 
 use capsule_emit_artifact::sqlite::SqliteStore as ArtifactSqlite;
 use capsule_emit_artifact::Store as _;
-use ed25519_dalek::SigningKey;
-use evidencebook::shelf::{
+use capsule_emit_store::shelf::{
     ReceiveBounds, ReceiveConfig, ReceiveProfile, ReceivedRecord, Shelf, ShelfConfig, ShelfError,
     StampProof, Time,
 };
-use evidencebook_interop::go_marshal_indent;
+use capsule_emit_store_interop::go_marshal_indent;
+use ed25519_dalek::SigningKey;
 use rusqlite::types::Value as Sql;
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
@@ -23,7 +23,7 @@ use std::time::Duration;
 
 fn vector(name: &str) -> String {
     let path = format!(
-        "{}/../../testdata/shelf/receive/{name}",
+        "{}/../../go/store/testdata/shelf/receive/{name}",
         env!("CARGO_MANIFEST_DIR")
     );
     std::fs::read_to_string(path).unwrap()
@@ -38,7 +38,7 @@ struct VectorProfile {
 }
 
 fn jcs(v: &Value) -> Vec<u8> {
-    evidencebook::canonical::jcs(v).unwrap()
+    capsule_emit_store::canonical::jcs(v).unwrap()
 }
 
 /// The vector record's members (Go `vectorRecord`), each with its JSON type.
@@ -287,7 +287,7 @@ fn dump(path: &Path, shelf: &Shelf) -> String {
     text
 }
 
-fn changes_of(c: &evidencebook::shelf::ReceiveChanges) -> Value {
+fn changes_of(c: &capsule_emit_store::shelf::ReceiveChanges) -> Value {
     json!({"grew": c.grew, "shrank": c.shrank, "forked": c.forked, "covered": c.covered})
 }
 

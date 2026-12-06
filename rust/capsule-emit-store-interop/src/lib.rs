@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The book the interop programs run: an in-memory record store over a
 //! `CllSubstrate` in a temporary directory, sealing every record with
-//! `evidencebook::seal`, and committing its index roots and checkpoints
+//! `capsule_emit_store::seal`, and committing its index roots and checkpoints
 //! exactly when the Go book does (evidencebook Go `book.go`,
 //! `checkpointAtLocked`), so a run's records, anchors and replies are Go's
 //! byte for byte. It is test code for those programs, not a store to reuse.
@@ -15,12 +15,12 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use capsule_emit_store::ask::{Book, Entry, SealError, Sealed};
+use capsule_emit_store::record::{record_types, EpistemicType, Header, LinkType};
+use capsule_emit_store::seal::{self, Producer, SealedRecord, DEFAULT_DEVELOPER};
+use capsule_emit_store::store::{CheckpointedLog, ConsistencyParts, Record, RecordSource};
+use capsule_emit_store::substrate::{CllSubstrate, StatedCheckpoint, SubstrateError};
 use ed25519_dalek::SigningKey;
-use evidencebook::ask::{Book, Entry, SealError, Sealed};
-use evidencebook::record::{record_types, EpistemicType, Header, LinkType};
-use evidencebook::seal::{self, Producer, SealedRecord, DEFAULT_DEVELOPER};
-use evidencebook::store::{CheckpointedLog, ConsistencyParts, Record, RecordSource};
-use evidencebook::substrate::{CllSubstrate, StatedCheckpoint, SubstrateError};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 

@@ -3,16 +3,16 @@
 //! the Go correlation index and the Rust and Python shelves also read
 //! (testdata/shelf/correlation.json).
 
-use evidencebook::ask::Entry;
-use evidencebook::record::EpistemicType;
-use evidencebook::store::RecordSource;
-use evidencebook_interop::{seeded, Clock, MemBook};
+use capsule_emit_store::ask::Entry;
+use capsule_emit_store::record::EpistemicType;
+use capsule_emit_store::store::RecordSource;
+use capsule_emit_store_interop::{seeded, Clock, MemBook};
 use serde_json::Value;
 
 #[test]
 fn a_membook_correlation_subject_is_answered_as_go_answers_it() {
     let path = format!(
-        "{}/../../testdata/shelf/correlation.json",
+        "{}/../../go/store/testdata/shelf/correlation.json",
         env!("CARGO_MANIFEST_DIR")
     );
     let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();

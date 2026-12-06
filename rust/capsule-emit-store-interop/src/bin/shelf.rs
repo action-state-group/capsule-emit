@@ -19,8 +19,8 @@
 //!                       holds the lock
 //! ```
 
-use evidencebook::shelf::ShelfError;
-use evidencebook_interop::shelf;
+use capsule_emit_store::shelf::ShelfError;
+use capsule_emit_store_interop::shelf;
 use std::io::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
