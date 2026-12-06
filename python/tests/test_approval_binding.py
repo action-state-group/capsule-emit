@@ -21,6 +21,7 @@ from pathlib import Path
 
 import agent_action_capsule  # noqa: F401  (loads agent_action_capsule.verify)
 import pytest
+from agent_action_capsule.contracts import InvariantError
 
 from capsule_emit.approval import list_pending, seal_approval
 from capsule_emit.core import _emit_capsule
@@ -55,7 +56,9 @@ def _blocked(tmp_path: Path, effect_type="write_po", digest: str | None = DIGEST
         return _emit(tmp_path, action="write_po", verdict="blocked", effect=effect)
     try:
         return _emit(tmp_path, action="write_po", verdict="blocked", effect={**effect, "request_digest": digest})
-    except Exception:  # noqa: BLE001 -- the floor's planned-effect invariant
+    except InvariantError:
+        if HAS_CHECK6:
+            raise  # main writes a planned effect with a digest; a refusal here is a regression
         # Only the 0.16.0 floor lands here. It cannot write a planned effect that carries a
         # digest, which agent-action-capsule main writes (and a stored row cannot be edited:
         # the ledger indexes records by capsule_id). So the record is written once with the
@@ -250,13 +253,13 @@ def test_a_parent_missing_from_the_ledger_seals_nothing(tmp_path):
 
 def test_an_uncomputable_copy_does_not_stop_the_scan(tmp_path):
     """A row that carries the id but cannot be recomputed is skipped; a later valid copy is used."""
-    from capsule_emit.approval import _resolve
+    from capsule_emit.approval import _Store
 
     blocked = _blocked(tmp_path)
     bad = json.loads(json.dumps(blocked))
     bad["effect"]["request_digest"] = 1.5  # a float cannot be canonicalized (the file reader would drop the line)
-    assert _resolve([bad, blocked], blocked["capsule_id"]) == blocked
-    assert _resolve([bad], blocked["capsule_id"]) is None
+    assert _Store([bad, blocked]).resolve(blocked["capsule_id"]) == blocked
+    assert _Store([bad]).resolve(blocked["capsule_id"]) is None
 
 
 # ---- denial -----------------------------------------------------------------
@@ -314,26 +317,94 @@ def test_an_escalated_capsule_with_no_effect_is_pending(tmp_path):
     assert _pending_ids(tmp_path) == [escalated["capsule_id"]]
 
 
-def test_a_supersedes_with_another_action_id_does_not_close(tmp_path):
+def _binding_codes(tmp_path: Path, capsule: dict) -> set[str]:
+    """The check-6 error codes agent-action-capsule reports for ``capsule`` over the ledger."""
+    result = verify_capsule(capsule, store=read_ledger(_ledger(tmp_path)))
+    return {f.code for f in result.findings if f.check == 6 and f.severity == "error"}
+
+
+@needs_check6
+@pytest.mark.parametrize(
+    ("kw", "code"),
+    [
+        ({"verdict": "denied", "action_id": "review_action/fresh"}, "supersedes_action_mismatch"),
+        (
+            {"verdict": "executed", "effect": {"type": "wrong_type", "status": "dispatched", "request_digest": DIGEST}},
+            "supersedes_effect_type_mismatch",
+        ),
+        (
+            {"verdict": "executed", "effect": {"type": "write_po", "status": "dispatched"}},
+            "supersedes_request_digest_mismatch",
+        ),
+        (
+            {"verdict": "executed",
+             "effect": {"type": "write_po", "status": "dispatched", "request_digest": OTHER_DIGEST}},
+            "supersedes_request_digest_mismatch",
+        ),
+        (
+            {"verdict": "denied", "effect": {"type": "wrong_type", "status": "planned"}},
+            "supersedes_effect_type_mismatch",
+        ),
+    ],
+    ids=["action-id", "wrong-type", "missing-digest", "wrong-digest", "non-executed-wrong-effect"],
+)
+def test_what_list_pending_refuses_the_checker_rejects_with_a_binding_code(tmp_path, kw, code):
+    """Each effect comparison alone, against the checker: the same closure fails check 6 and does not close."""
     blocked = _blocked(tmp_path)
-    _supersede(tmp_path, blocked, verdict="denied", action_id="review_action/fresh")
-    assert _pending_ids(tmp_path) == [blocked["capsule_id"]]
+    bad = _supersede(tmp_path, blocked, **kw)
+    assert code in _binding_codes(tmp_path, bad)
+    assert blocked["capsule_id"] in _pending_ids(tmp_path)
 
 
 @pytest.mark.parametrize(
-    "effect",
+    "kw",
     [
-        {"type": "wrong_type", "status": "dispatched", "request_digest": DIGEST},
-        {"type": "write_po", "status": "dispatched"},
-        {"type": "write_po", "status": "dispatched", "request_digest": OTHER_DIGEST},
+        {"verdict": "denied", "action_id": "review_action/fresh"},
+        {"verdict": "executed", "effect": {"type": "wrong_type", "status": "dispatched", "request_digest": DIGEST}},
+        {"verdict": "executed", "effect": {"type": "write_po", "status": "dispatched"}},
+        {"verdict": "executed", "effect": {"type": "write_po", "status": "dispatched", "request_digest": OTHER_DIGEST}},
+        {"verdict": "denied", "effect": {"type": "wrong_type", "status": "planned"}},
     ],
-    ids=["wrong-type", "missing-digest", "wrong-digest"],
+    ids=["action-id", "wrong-type", "missing-digest", "wrong-digest", "non-executed-wrong-effect"],
 )
-def test_each_effect_comparison_alone_keeps_the_item_pending(tmp_path, effect):
-    """Matching action_id, executed, and one effect field off: the closure is not valid."""
+def test_each_effect_comparison_alone_keeps_the_item_pending(tmp_path, kw):
+    """Runs on the floor too (no checker needed): the closure fails one comparison and does not close."""
     blocked = _blocked(tmp_path)
-    _supersede(tmp_path, blocked, verdict="executed", effect=effect)
+    _supersede(tmp_path, blocked, **kw)
+    assert blocked["capsule_id"] in _pending_ids(tmp_path)
+
+
+def test_a_closure_whose_row_changed_under_its_id_closes_nothing(tmp_path):
+    """A bad closure whose action_id is edited to match, keeping its old id, fails check 2 and must not close."""
+    blocked = _blocked(tmp_path)
+    bad = _supersede(tmp_path, blocked, verdict="denied", action_id="review_action/fresh")
+    rows = _rows(tmp_path)
+    rows[-1]["action_id"] = blocked["action_id"]
+    _write(tmp_path, rows)
+    assert bad["capsule_id"] == rows[-1]["capsule_id"]
     assert _pending_ids(tmp_path) == [blocked["capsule_id"]]
+
+
+@pytest.mark.parametrize("anchor", [True, False])
+@pytest.mark.parametrize("decision", ["approve", "deny"])
+def test_the_callers_anchor_choice_reaches_the_emitter(tmp_path, monkeypatch, anchor, decision):
+    """``anchor`` is the caller's network switch; the effect walk must not shadow it."""
+    from capsule_emit import approval
+
+    blocked = _blocked(tmp_path)
+    seen: dict = {}
+    real = approval._emit_capsule
+
+    def spy(**kw):
+        seen.update(kw)
+        return real(**{**kw, "anchor": False})
+
+    monkeypatch.setattr(approval, "_emit_capsule", spy)
+    seal_approval(
+        blocked["capsule_id"], "alice@org.example", decision, "abc123",
+        ledger=_ledger(tmp_path), anchor=anchor, operator="test-org", developer="approver@v1",
+    )
+    assert seen["anchor"] is anchor
 
 
 def test_a_non_executed_closure_carrying_a_wrong_effect_does_not_close(tmp_path):

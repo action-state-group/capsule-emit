@@ -82,28 +82,43 @@ def _verdict_class(capsule: dict[str, Any]) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _resolve(capsules: list[dict[str, Any]], capsule_id: str) -> dict[str, Any] | None:
-    """The first record that recomputes to ``capsule_id``, or ``None``.
+def _recomputes(item: Any) -> bool:
+    """Whether ``item`` is a format-4 record whose recomputed id equals its carried one."""
+    if not isinstance(item, dict) or item.get("format_version") != "4":
+        return False
+    try:
+        return compute_capsule_id(dict(item)) == item.get("capsule_id")
+    except Exception:  # noqa: BLE001 -- an uncomputable record is not a resolvable one
+        return False
+
+
+class _Store:
+    """A ledger's records, indexed by carried ``capsule_id`` and resolved by recomputing.
 
     A carried ``capsule_id`` alone never selects a record: a row whose contents
-    changed under the same id, or that cannot be recomputed, is skipped, as the
-    verifier does (agent-action-capsule ``verify._store_capsule``).
+    changed under the same id, or that cannot be recomputed, is skipped and a
+    later valid copy is used, as the verifier does (agent-action-capsule
+    ``verify._store_capsule``). Each id is recomputed at most once per store.
     """
-    for item in capsules:
-        if not isinstance(item, dict) or item.get("capsule_id") != capsule_id:
-            continue
-        if item.get("format_version") != "4":
-            continue
-        try:
-            if compute_capsule_id(dict(item)) == capsule_id:
-                return item
-        except Exception:  # noqa: BLE001 -- an uncomputable candidate is not the parent
-            continue
-    return None
+
+    def __init__(self, capsules: list[dict[str, Any]]) -> None:
+        self._by_id: dict[str, list[dict[str, Any]]] = {}
+        for item in capsules:
+            if isinstance(item, dict) and isinstance(item.get("capsule_id"), str):
+                self._by_id.setdefault(item["capsule_id"], []).append(item)
+        self._resolved: dict[str, dict[str, Any] | None] = {}
+
+    def resolve(self, capsule_id: str) -> dict[str, Any] | None:
+        """The first record that recomputes to ``capsule_id``, or ``None``."""
+        if capsule_id not in self._resolved:
+            self._resolved[capsule_id] = next(
+                (c for c in self._by_id.get(capsule_id, ()) if _recomputes(c)), None,
+            )
+        return self._resolved[capsule_id]
 
 
 def _effect_anchor(
-    parent: dict[str, Any], capsules: list[dict[str, Any]],
+    parent: dict[str, Any], store: _Store,
 ) -> tuple[dict[str, Any] | None, bool]:
     """The Effect Record farthest up the bound path from ``parent``, and whether
     the walk reached the end of that path.
@@ -128,7 +143,7 @@ def _effect_anchor(
         if not isinstance(up, str) or up in seen:
             break
         seen.add(up)
-        upper = _resolve(capsules, up)
+        upper = store.resolve(up)
         if upper is None:
             return anchor, False
         node = upper
@@ -136,7 +151,7 @@ def _effect_anchor(
 
 
 def _binding_holds(
-    child: dict[str, Any], parent: dict[str, Any], capsules: list[dict[str, Any]],
+    child: dict[str, Any], parent: dict[str, Any], store: _Store,
 ) -> bool:
     """Whether a ``supersedes`` ``child`` over the resolved ``parent`` meets the
     deferral binding rule (agent-action-capsule spec -06 section 5.4.4, check 6).
@@ -155,7 +170,7 @@ def _binding_holds(
     child_effect = effect if isinstance(effect, dict) else None
     if _verdict_class(child) != "executed" and child_effect is None:
         return True
-    anchor, complete = _effect_anchor(parent, capsules)
+    anchor, complete = _effect_anchor(parent, store)
     if not complete:
         return False
     if anchor is None:
@@ -251,10 +266,10 @@ def seal_approval(
             f"decision must be 'approve' or 'deny', got {decision!r}"
         )
 
-    capsules = read_ledger(ledger)
+    store = _Store(read_ledger(ledger))
     # The parent is the record that recomputes to the id, never a carried id alone
     # (spec -06 section 5.4.4); without it nothing is sealed and the item stays pending.
-    blocked_record = _resolve(capsules, blocked_capsule_id)
+    blocked_record = store.resolve(blocked_capsule_id)
     if blocked_record is None:
         raise ValueError(
             f"blocked capsule {blocked_capsule_id[:16]}… is not in the ledger, or no record in it "
@@ -295,15 +310,15 @@ def seal_approval(
     if decision == "approve":
         _effect = {"type": _effect_type, "status": "dispatched"}
         if bound:
-            anchor, complete = _effect_anchor(blocked_record, capsules)
+            effect_anchor, complete = _effect_anchor(blocked_record, store)
             if not complete:
                 raise ValueError(
                     f"cannot seal an approval over {blocked_capsule_id[:16]}…: an earlier capsule on its "
                     "supersedes path is missing from the ledger or does not recompute, so the effect to "
                     "carry cannot be determined; nothing is sealed"
                 )
-            if anchor is not None:
-                anchor_type = anchor.get("type")
+            if effect_anchor is not None:
+                anchor_type = effect_anchor.get("type")
                 if isinstance(anchor_type, str):
                     if effect_type is not None and effect_type != anchor_type:
                         raise ValueError(
@@ -311,7 +326,7 @@ def seal_approval(
                             "Record up the supersedes path; a closure must carry the anchor's type"
                         )
                     _effect["type"] = anchor_type
-                anchor_request = anchor.get("request_digest")
+                anchor_request = effect_anchor.get("request_digest")
                 if isinstance(anchor_request, str):
                     _effect["request_digest"] = anchor_request
 
@@ -381,6 +396,7 @@ def list_pending(ledger_path: str | os.PathLike) -> list[dict[str, Any]]:
     capsules = read_ledger(ledger_path)
     if not capsules:
         return []
+    store = _Store(capsules)
 
     # Collect the capsule_ids that have been validly closed. A "supersedes" closes
     # its parent only when the parent resolves by recomputed capsule_id and the
@@ -397,8 +413,10 @@ def list_pending(ledger_path: str | os.PathLike) -> list[dict[str, Any]]:
         if relation == LEGACY_RESOLVES:
             resolved_ids.add(parent_id)
             continue
-        parent = _resolve(capsules, parent_id)
-        if parent is not None and _binding_holds(cap, parent, capsules):
+        # The closure itself must be the record its id says (a changed row fails
+        # check 2 and closes nothing), and its parent must resolve.
+        parent = store.resolve(parent_id)
+        if parent is not None and _recomputes(cap) and _binding_holds(cap, parent, store):
             resolved_ids.add(parent_id)
 
     # Find all open-item or planned capsules that have not been closed

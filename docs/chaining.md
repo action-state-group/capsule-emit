@@ -99,7 +99,10 @@ escalation or expiry in between cannot change what was asked. It finds the
 parent and each ancestor by recomputing their `capsule_id`, not by a carried id;
 if the parent does not resolve, or an approval's path reaches a capsule that is
 missing or does not recompute, it raises `ValueError` and seals nothing. A
-denial carries no effect.
+denial carries no effect, so it needs only the parent to resolve. A planned
+Effect Record that carries `request_digest` is written by agent-action-capsule
+main; the 0.16.0 floor refuses it (and has no deferral binding check), though an
+approval's dispatched effect with the digest is accepted there.
 
 `list_pending` applies the same rule: a `supersedes` closes its parent only when
 it meets the binding, so one with another `action_id`, or an executed closure
