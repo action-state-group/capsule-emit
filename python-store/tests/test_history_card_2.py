@@ -8,17 +8,17 @@ from pathlib import Path
 
 import pytest
 
-import evidencebook as eb
-from evidencebook.book import (
+import capsule_emit_store as eb
+from capsule_emit_store.book import (
     DEFAULT_HISTORY_WINDOW,
     check_history_card_2,
     history_card_positions,
 )
-from evidencebook.staple import Staple, check_staple, staple
+from capsule_emit_store.staple import Staple, check_staple, staple
 
 from test_book import Clock, book
 
-DIR = Path(__file__).resolve().parents[2] / "testdata" / "history-card-2"
+DIR = Path(__file__).resolve().parents[2] / "go" / "store" / "testdata" / "history-card-2"
 STAPLES = json.loads((DIR / "staples.json").read_text())
 
 
@@ -173,7 +173,7 @@ def test_a_ranged_checkpoints_request_is_refused_by_reason() -> None:
 
 
 def test_a_requester_verifies_a_ranged_answer_and_a_card() -> None:
-    from evidencebook.book import _verify_anchor_inclusion
+    from capsule_emit_store.book import _verify_anchor_inclusion
     b = many(20)
     key = b.checkpoints()[0].key_id
     e = ranged(b, 4, 12).envelope
@@ -191,7 +191,7 @@ def test_a_requester_verifies_a_ranged_answer_and_a_card() -> None:
 
 def test_a_ranged_answer_must_reach_its_anchor() -> None:
     from dataclasses import replace
-    from evidencebook.book import _verify_checkpoint_range
+    from capsule_emit_store.book import _verify_checkpoint_range
     b = many(20)
     key = b.checkpoints()[0].key_id
     e = ranged(b, 4, 12).envelope
@@ -213,7 +213,7 @@ def test_a_ranged_answer_must_reach_its_anchor() -> None:
 
 def test_freshness_and_unread_receipts_are_refused() -> None:
     from dataclasses import replace
-    from evidencebook.book import _verify_anchor_inclusion, _verify_checkpoint_range
+    from capsule_emit_store.book import _verify_anchor_inclusion, _verify_checkpoint_range
     b = many(20)
     key = b.checkpoints()[0].key_id
     e = ranged(b, 4, 12).envelope
@@ -235,7 +235,7 @@ def test_freshness_and_unread_receipts_are_refused() -> None:
 @pytest.mark.parametrize("derivation", [eb.DERIVATION_HISTORY_CARD, None])
 def test_a_card_one_or_checkpoints_answer_cannot_misstate_freshness(derivation) -> None:
     from dataclasses import replace
-    from evidencebook.book import _verify_anchor_inclusion
+    from capsule_emit_store.book import _verify_anchor_inclusion
     b = many(20)
     key = b.checkpoints()[0].key_id
     e = ask(b, derivation).envelope

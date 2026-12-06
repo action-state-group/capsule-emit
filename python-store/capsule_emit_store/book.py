@@ -538,7 +538,7 @@ class Book:
     every commit, checkpoint and answer reads.
 
     By default the log is in memory, rebuilt from ``store`` when the book
-    opens. A durable ``substrate`` (a shelf's :class:`~evidencebook.shelf.SqliteSubstrate`)
+    opens. A durable ``substrate`` (a shelf's :class:`~capsule_emit_store.shelf.SqliteSubstrate`)
     replaces ``log_id`` and ``log_key``: the open then checks every stored
     record against the log position it claims and appends a record stored
     but not yet in the log (a crash between the two writes) at its
@@ -597,7 +597,7 @@ class Book:
         self._order: list[str] = []
         self._indexes = default_indexes() if indexes is None else list(indexes)
         # The subjects the book holds, in the order of their roots (the
-        # subject convention v0, :mod:`evidencebook.subject`).
+        # subject convention v0, :mod:`capsule_emit_store.subject`).
         self._subjects = Subjects()
         # A record stored whose log append failed: it keeps its seq and is
         # appended first, before anything new (Go's flushPendingLocked).

@@ -7,7 +7,7 @@ id, with its records and checkpoints in the shelf's ``book_records`` and
 the same file, holds every book's originals. An exclusive advisory lock makes
 the shelf the profile's only writer, or the host passes a lock it already
 holds. Host logs are logs whose records the host seals itself; the cadence
-(:mod:`evidencebook.cadence`) checkpoints every live log on time alone.
+(:mod:`capsule_emit_store.cadence`) checkpoints every live log on time alone.
 
 The file is the Go implementation's (``shelf.go``, ``store_sqlite.go``,
 ``substrate_cll.go``), table for table and byte for byte: a shelf any
@@ -509,7 +509,7 @@ def _checkpoint_json(cp: Checkpoint) -> bytes:
 
 
 class SqliteStore:
-    """One book's :class:`~evidencebook.store.Store` in the shelf's file,
+    """One book's :class:`~capsule_emit_store.store.Store` in the shelf's file,
     every row keyed by its book id. FileStore's semantics: a record is
     stored once (the same record again is a no-op, another under its id is
     corrupt), records list in seq order, checkpoints in the order kept, and
@@ -913,7 +913,7 @@ class Shelf:
         fresh file or a shelf from v0.12.0 or earlier and gets version 1,
         with ``shelf_logs`` filled from what it holds (§2.2). ``receive`` is
         the store of what the other side pushes
-        (:class:`~evidencebook.shelf_receive.ReceiveConfig`; :meth:`receive`)."""
+        (:class:`~capsule_emit_store.shelf_receive.ReceiveConfig`; :meth:`receive`)."""
         path = os.fspath(path)
         if not path or not operator or signer is None or checkpoint_key is None or originals is None:
             raise InvalidError("path, operator, signer, checkpoint key and originals are required")
@@ -1038,7 +1038,7 @@ class Shelf:
         members of that Capsule only (Go ``SealSent``; the journal record's
         Capsule carries none). ``entry`` carries exactly one payload, the
         record's canonical JSON (JCS) bytes. Returns a
-        :class:`~evidencebook.shelf_sent.SealedSent`. An exception left no
+        :class:`~capsule_emit_store.shelf_sent.SealedSent`. An exception left no
         journal record, and the call may be retried; a result whose ``error``
         is set holds a record that was stored and whose log append is
         pending: it is in the journal, so the caller sends its Capsule and
@@ -1216,7 +1216,7 @@ class Shelf:
     # -- the cadence --------------------------------------------------------------------
 
     def cadence(self, config):
-        """Open the shelf's cadence (:class:`evidencebook.cadence.CadenceConfig`),
+        """Open the shelf's cadence (:class:`capsule_emit_store.cadence.CadenceConfig`),
         creating its log when absent. One cadence per shelf; its log is never
         a book or a host log."""
         from .cadence import Cadence
@@ -1249,7 +1249,7 @@ class Shelf:
     def openings(self, book_id: str, audience: str) -> list:
         """Every fact of a book (by its book id) with the openings
         ``audience`` may have (Go ``Shelf.Openings``); see
-        :func:`evidencebook.shelf_stamp.openings`."""
+        :func:`capsule_emit_store.shelf_stamp.openings`."""
         from .shelf_stamp import openings
 
         return openings(self, book_id, audience)
@@ -1280,10 +1280,10 @@ class Shelf:
 
     def receive(self, record: bytes | None = None, proof: Any = None) -> Any:
         """Take a pushed record, a stamp proof
-        (:class:`~evidencebook.shelf_stamp_proof.StampProof`), or both (§3; Go
+        (:class:`~capsule_emit_store.shelf_stamp_proof.StampProof`), or both (§3; Go
         ``Shelf.Receive``), each part on its own, the record first: a record
         sent again with a proof it lacked the first time still delivers the
-        proof. Returns a :class:`~evidencebook.shelf_receive.ReceiveResult`.
+        proof. Returns a :class:`~capsule_emit_store.shelf_receive.ReceiveResult`.
         A part refused is reported in its outcome (``refused``) and in
         ``ReceiveResult.refusals``, beside the other part's result; it is
         not raised. Any other exception is the store's or the profile's: one
@@ -1304,7 +1304,7 @@ class Shelf:
         set, only once ``settled(deal_id)`` reports the deal settled, and only
         the records received at least the retention before ``now``. Each
         leaves a tombstone, so reading it reports
-        :class:`~evidencebook.errors.DeletedError`. The deal's proofs,
+        :class:`~capsule_emit_store.errors.DeletedError`. The deal's proofs,
         evidence and forks stay. Returns the digests deleted."""
         from . import shelf_receive
 

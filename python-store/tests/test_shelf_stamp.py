@@ -17,17 +17,17 @@ import pytest
 from capsule_emit.artifact.sqlite import SqliteArtifactStore
 from cll.log import AppendInput
 
-from evidencebook import Entry, OBSERVED_EVENT
-from evidencebook import shelf_stamp
-from evidencebook.cadence import CadenceConfig, TickLeaves, WITNESS_VERIFIED
-from evidencebook.cadence import _rfc3339 as rfc3339
-from evidencebook.errors import InvalidError, ReleasedError
-from evidencebook.shelf import SHELF_VERSION, SHELF_VERSION_FACTS, Shelf
-from evidencebook.shelf_facts import (ENTRY_KIND_FORMAT_SWITCH, ENTRY_KIND_STAMP, FACT_KIND_BOOK, openings_for,
+from capsule_emit_store import Entry, OBSERVED_EVENT
+from capsule_emit_store import shelf_stamp
+from capsule_emit_store.cadence import CadenceConfig, TickLeaves, WITNESS_VERIFIED
+from capsule_emit_store.cadence import _rfc3339 as rfc3339
+from capsule_emit_store.errors import InvalidError, ReleasedError
+from capsule_emit_store.shelf import SHELF_VERSION, SHELF_VERSION_FACTS, Shelf
+from capsule_emit_store.shelf_facts import (ENTRY_KIND_FORMAT_SWITCH, ENTRY_KIND_STAMP, FACT_KIND_BOOK, openings_for,
                                       verify_openings)
 
 ROOT = Path(__file__).resolve().parents[2]
-VECTORS = ROOT / "testdata" / "shelf"
+VECTORS = ROOT / "go" / "store" / "testdata" / "shelf"
 START = datetime(2026, 10, 19, 12, 0, 30, tzinfo=timezone.utc)
 
 
@@ -360,7 +360,7 @@ def test_checkpoint_whole_cuts_one_checkpoint_over_a_long_batch(tmp_path):
     is at the full size (Go TestCheckpointWholeCutsOneCheckpointOverALongBatch)."""
     from cll.log import MAX_SCAN_LIMIT
 
-    from evidencebook.shelf import SqliteSubstrate, mmr_size
+    from capsule_emit_store.shelf import SqliteSubstrate, mmr_size
 
     log = SqliteSubstrate.open(str(tmp_path / "log.db"), "deal-cadence/0123456789abcdef", script.CHECKPOINT_KEY,
                                ["test-witness"])
@@ -594,7 +594,7 @@ def test_a_book_status_reads_the_stamp_the_book_and_the_journal(fx):
 
 
 def test_a_status_error_leaves_the_books_last_fact(fx):
-    from evidencebook.shelf_facts import FACT_KIND_BOOK
+    from capsule_emit_store.shelf_facts import FACT_KIND_BOOK
 
     def facts_of(shelf, log_id):
         with shelf._read() as db:
@@ -663,7 +663,7 @@ def test_verify_witness_receipt_for_a_reader(fx):
     and a receipt with none gives none."""
     from dataclasses import replace
 
-    from evidencebook.cadence import (WITNESS_INVALID, verify_witness_receipt_for_reader,
+    from capsule_emit_store.cadence import (WITNESS_INVALID, verify_witness_receipt_for_reader,
                                       verify_witness_receipt_time)
 
     with fx.open() as shelf:

@@ -13,13 +13,13 @@ from pathlib import Path
 import pytest
 from agent_action_capsule.canonical import jcs
 
-from evidencebook._gojson import Ordered, go_json_indent
-from evidencebook.shelf_receive import ReceiveBounds, ReceiveConfig, ReceivedRecord
-from evidencebook.shelf_stamp_proof import StampProof
+from capsule_emit_store._gojson import Ordered, go_json_indent
+from capsule_emit_store.shelf_receive import ReceiveBounds, ReceiveConfig, ReceivedRecord
+from capsule_emit_store.shelf_stamp_proof import StampProof
 
 from receive_support import ReceiveFixture, error_class, joined_class
 
-VECTORS = Path(__file__).resolve().parents[2] / "testdata" / "shelf" / "receive"
+VECTORS = Path(__file__).resolve().parents[2] / "go" / "store" / "testdata" / "shelf" / "receive"
 _FIELDS = {"v": int, "sender": str, "log": str, "position": int, "prev": str, "digest": str, "deal": str, "offer": bool,
            "sig": str}
 

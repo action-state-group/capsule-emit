@@ -11,16 +11,16 @@ from datetime import timedelta
 
 import pytest
 
-from evidencebook import shelf_receive
-from evidencebook._gojson import Ordered
-from evidencebook.errors import (BusyError, DeletedError, InvalidError, NotFoundError, OverLimitError, RefusedError,
+from capsule_emit_store import shelf_receive
+from capsule_emit_store._gojson import Ordered
+from capsule_emit_store.errors import (BusyError, DeletedError, InvalidError, NotFoundError, OverLimitError, RefusedError,
                                  ReleasedError)
-from evidencebook.shelf import SHELF_VERSION
-from evidencebook.shelf_facts import FACT_KIND_BOOK, Opening
-from evidencebook.shelf_receive import (EVIDENCE_CHECKPOINT, EVIDENCE_CHECKPOINT_RECORDS, EVIDENCE_FORK, CountedPrefix,
+from capsule_emit_store.shelf import SHELF_VERSION
+from capsule_emit_store.shelf_facts import FACT_KIND_BOOK, Opening
+from capsule_emit_store.shelf_receive import (EVIDENCE_CHECKPOINT, EVIDENCE_CHECKPOINT_RECORDS, EVIDENCE_FORK, CountedPrefix,
                                         ReceiveBounds, ReceiveConfig, ReceivedRecord)
-from evidencebook.shelf_stamp_proof import verify_stamp_proof
-from evidencebook.cadence import CadenceConfig
+from capsule_emit_store.shelf_stamp_proof import verify_stamp_proof
+from capsule_emit_store.cadence import CadenceConfig
 
 from receive_support import START, ReceiveFixture
 from test_shelf_stamp import Fixture, obs, script, stamp_cadence
@@ -1001,7 +1001,7 @@ def test_after_receive_runs_on_every_call(make):
 def test_held_proofs_read_one_snapshot(make, holder, monkeypatch):
     # The counted prefix and the proofs' states come from one read: a
     # receive that commits between them is not seen by either.
-    from evidencebook import shelf_held
+    from capsule_emit_store import shelf_held
 
     h = holder("1", "2", "3")
     fx, s = make()
@@ -1038,7 +1038,7 @@ def test_counted_prefix_reads_one_snapshot(make, monkeypatch):
     # and the read of the recorded forks (the prefix grows to a2, then two
     # records at 5 fork it) are seen whole or not at all; two snapshots would
     # give the old size with the new fork, a state the store never held.
-    from evidencebook import shelf_receive
+    from capsule_emit_store import shelf_receive
 
     fx, s = make()
     ok(s, chain("alice", "deal/a", "deal-1", 1, "a1"))

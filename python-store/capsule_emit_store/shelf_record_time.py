@@ -36,7 +36,7 @@ def keep_receipt(db: sqlite3.Connection, statement: bytes, ts_url: str, encoded:
     """Store a receipt that verified for ``statement`` (Go ``keepReceipt``),
     in the caller's transaction. ``encoded`` is the text
     ``cadence_ticks.receipt`` holds; ``verified`` the
-    :class:`~evidencebook.cadence.VerifiedReceipt` its check gave."""
+    :class:`~capsule_emit_store.cadence.VerifiedReceipt` its check gave."""
     db.execute(_UPSERT_RECEIPT, (hashlib.sha256(statement).hexdigest(), ts_url, verified.key_id, encoded,
                                  verified.registered_at))
 
@@ -229,7 +229,7 @@ def _record_time(shelf: Any, book_id: str, position: int, witnesses: Sequence[st
 
 
 def record_time(shelf: Any, book_id: str, position: int, witnesses: Sequence[str]) -> int | None:
-    """Go ``Shelf.RecordTime``; see :meth:`evidencebook.shelf.Shelf.record_time`.
+    """Go ``Shelf.RecordTime``; see :meth:`capsule_emit_store.shelf.Shelf.record_time`.
     Unix seconds, not a datetime: a registration time may be any integer to
     2^53 - 1 (AAC's receipt verifier), past datetime's year 9999."""
     return _record_time(shelf, book_id, position, witnesses, _BY_URL)

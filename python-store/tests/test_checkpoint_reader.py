@@ -39,7 +39,7 @@ def test_cbor2_decodes_no_tag_semantically_beyond_the_kept_list():
     into a Python value would let it pass as the type it wraps."""
     import cbor2
 
-    from evidencebook._cll import SEMANTIC_TAGS
+    from capsule_emit_store._cll import SEMANTIC_TAGS
 
     found = []
     for n in range(0, 70000):

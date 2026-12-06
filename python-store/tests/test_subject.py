@@ -14,11 +14,11 @@ from pathlib import Path
 import pytest
 from agent_action_capsule.canonical import jcs
 
-import evidencebook as eb
-from evidencebook import _gostruct
-from evidencebook._index import SortedMerkleIndex, verify_key_range
-from evidencebook.book import _View
-from evidencebook.subject import (
+import capsule_emit_store as eb
+from capsule_emit_store import _gostruct
+from capsule_emit_store._index import SortedMerkleIndex, verify_key_range
+from capsule_emit_store.book import _View
+from capsule_emit_store.subject import (
     CLOSES,
     UNINDEXED,
     SubjectRefused,
@@ -38,7 +38,7 @@ from evidencebook.subject import (
     read_subject_root,
     subjects_of_record,
 )
-from evidencebook.subject_bundle import (
+from capsule_emit_store.subject_bundle import (
     SUBJECT_BUNDLE_PROJECTION,
     strict_header,
     verify_subject_bundle,
@@ -46,7 +46,7 @@ from evidencebook.subject_bundle import (
 
 from test_book import Clock, book
 
-VECTORS = Path(__file__).resolve().parents[2] / "testdata" / "subject"
+VECTORS = Path(__file__).resolve().parents[2] / "go" / "store" / "testdata" / "subject"
 SUBJECT = "exchange-1"
 
 
@@ -666,7 +666,7 @@ def test_a_deep_object_in_a_projection_is_read_without_recursion():
 ])
 def test_an_index_root_statement_is_read_by_exact_names(statement, ok):
     # Go readIndexRoot reads with decodeStrict (evidencebook#1072).
-    from evidencebook.subject_bundle import _read_index_root
+    from capsule_emit_store.subject_bundle import _read_index_root
     value = {"v": 1, "book_id": "b", "seq": 4, "record_type": "index_root", "epistemic_type": "derived_metric",
              "committed_at": "2026-11-28T00:00:00Z", "links": [], "statement": statement}
     r = PeerRecord(record_id=dg("ir"), seq=4, header=eb.Header.from_value(value), header_verified=True, header_value=value)

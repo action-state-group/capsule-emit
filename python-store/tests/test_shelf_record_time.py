@@ -12,11 +12,11 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from evidencebook.cadence import CadenceConfig, WITNESS_VERIFIED
-from evidencebook.errors import CorruptError, InvalidError, ReleasedError
-from evidencebook.shelf import JOURNAL_LOG_ID
-from evidencebook.shelf_handover import verify_handover
-from evidencebook.signer import Ed25519Signer
+from capsule_emit_store.cadence import CadenceConfig, WITNESS_VERIFIED
+from capsule_emit_store.errors import CorruptError, InvalidError, ReleasedError
+from capsule_emit_store.shelf import JOURNAL_LOG_ID
+from capsule_emit_store.shelf_handover import verify_handover
+from capsule_emit_store.signer import Ed25519Signer
 
 from test_shelf_stamp import START, VECTORS, fx, obs, script  # noqa: F401  (fx is a fixture)
 
@@ -354,7 +354,7 @@ def test_a_shelf_receipts_table_keyed_by_url_is_migrated(fx):
     the old key's receipt, the old table only the new key's: the backfill at
     the cadence's open restores the old key's beside it (Go
     TestAShelfReceiptsTableKeyedByURLIsMigrated)."""
-    from evidencebook.shelf import RECEIPTS_KEYED_BY_URL
+    from capsule_emit_store.shelf import RECEIPTS_KEYED_BY_URL
 
     with fx.open() as shelf:
         c, book_id, stamp = two_key_shelf(shelf)
@@ -481,7 +481,7 @@ def test_a_record_time_by_key_and_the_record_stamp(fx):
         size, genesis = scalar(shelf, "SELECT json_extract(doc, '$.size') FROM shelf_entries WHERE log_id = 'deal/a' "
                                       "ORDER BY entry_seq LIMIT 1"), scalar(
             shelf, "SELECT tick FROM shelf_entries WHERE log_id = 'deal/a' ORDER BY entry_seq LIMIT 1")
-        from evidencebook.shelf_receive import _leaf_count
+        from capsule_emit_store.shelf_receive import _leaf_count
 
         in_first = _leaf_count(size)
         assert genesis < first.n

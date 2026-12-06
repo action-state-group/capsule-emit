@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The authenticated indexes a book keeps by default, record_id, subject_ref
-and subject_id (the subject convention v0, :mod:`evidencebook.subject`), as
+and subject_id (the subject convention v0, :mod:`capsule_emit_store.subject`), as
 sorted Merkle trees (RFC 6962 shape) over ``(key, record id)`` leaves. A book
 commits each changed root as an ``index_root`` record before it checkpoints,
 so the roots are part of its log: they are computed exactly as Go's

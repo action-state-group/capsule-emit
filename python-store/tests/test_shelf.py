@@ -17,19 +17,19 @@ import pytest
 from capsule_emit.artifact.sqlite import SqliteArtifactStore
 from cll.log import AppendInput
 
-from evidencebook import Entry, OBSERVED_EVENT
-from evidencebook._gojson import go_json_indent
-from evidencebook._random import RandomSource, deterministic_stream
-from evidencebook.cadence import (
+from capsule_emit_store import Entry, OBSERVED_EVENT
+from capsule_emit_store._gojson import go_json_indent
+from capsule_emit_store._random import RandomSource, deterministic_stream
+from capsule_emit_store.cadence import (
     CADENCE_DEPTH, EMPTY, CadenceConfig, CadenceTick, LegacyCadence, TickLeaf, TickLeaves, WitnessReceipt,
     WitnessRejected, WITNESS_NOT_CHECKED, WITNESS_VERIFIED, cadence_fold, cadence_leaf, derived_fillers, filler_leaf,
     padding_record_id, random_position,
 )
-from evidencebook.errors import CorruptError, InvalidError, NotFoundError, ReleasedError, UnsupportedError
-from evidencebook.shelf import SHELF_VERSION, Shelf
+from capsule_emit_store.errors import CorruptError, InvalidError, NotFoundError, ReleasedError, UnsupportedError
+from capsule_emit_store.shelf import SHELF_VERSION, Shelf
 
 ROOT = Path(__file__).resolve().parents[2]
-VECTORS = ROOT / "testdata" / "shelf"
+VECTORS = ROOT / "go" / "store" / "testdata" / "shelf"
 
 
 def _load_script():
@@ -540,8 +540,8 @@ def test_the_standard_history_anchor(fx):
 
 
 def test_the_cadence_history_card_is_a_staple_over_the_ticks(fx):
-    from evidencebook.signer import key_id
-    from evidencebook.staple import check_staple
+    from capsule_emit_store.signer import key_id
+    from capsule_emit_store.staple import check_staple
 
     with fx.open() as shelf:
         c = cadence(shelf)
@@ -655,9 +655,9 @@ def test_a_record_with_field_commitments_opens(fx):
     lists here: the header keeps them, so its bytes stay canonical."""
     from agent_action_capsule.canonical import jcs
 
-    from evidencebook._capsule import seal_record
-    from evidencebook.record import Header
-    from evidencebook.store import StoredRecord
+    from capsule_emit_store._capsule import seal_record
+    from capsule_emit_store.record import Header
+    from capsule_emit_store.store import StoredRecord
 
     with fx.open() as shelf:
         book = shelf.open("deal/f")
@@ -714,7 +714,7 @@ def test_a_tick_and_a_chain_run_beside_appends_to_the_same_book(fx):
 
 
 def test_lifecycle_statements_list_as_go_reads_them(fx):
-    from evidencebook.record import CITES, Link
+    from capsule_emit_store.record import CITES, Link
 
     with fx.open() as shelf:
         book = shelf.open("deal/a")
@@ -788,8 +788,8 @@ def test_a_book_checkpoints_while_another_appends(fx):
 
 
 def test_a_correlation_subject_is_answered_as_go_answers_it(fx):
-    from evidencebook.book import _View
-    from evidencebook.record import Correlation
+    from capsule_emit_store.book import _View
+    from capsule_emit_store.record import Correlation
 
     v = json.loads((VECTORS / "correlation.json").read_text())
     with fx.open() as shelf:
@@ -804,8 +804,8 @@ def test_a_correlation_subject_is_answered_as_go_answers_it(fx):
 
 
 def test_the_cadence_history_card_is_bounded(fx):
-    from evidencebook import OverLimitError
-    from evidencebook.book import DEFAULT_MAX_ANSWER_ITEMS
+    from capsule_emit_store import OverLimitError
+    from capsule_emit_store.book import DEFAULT_MAX_ANSWER_ITEMS
 
     with fx.open() as shelf:
         c = cadence(shelf)
@@ -819,7 +819,7 @@ def test_the_cadence_history_card_is_bounded(fx):
 def test_append_at_is_the_next_record_only_and_counts_a_pending_one(fx):
     # Go AppendAt (#528): only the book's next record, and a stored record
     # awaiting its log append takes its place first.
-    from evidencebook.errors import BusyError
+    from capsule_emit_store.errors import BusyError
 
     with fx.open() as shelf:
         book = shelf.open("deal/a")
@@ -850,8 +850,8 @@ def test_resolve_payload_follows_the_records_retention(fx):
     # Go ResolvePayload: an available or held record's payload; a withheld or
     # deleted one's is unavailable; one the record does not commit is not
     # found; a readable record whose original is purged is corrupt.
-    from evidencebook.errors import UnavailableError
-    from evidencebook.record import CITES, Link
+    from capsule_emit_store.errors import UnavailableError
+    from capsule_emit_store.record import CITES, Link
 
     def digest(p: str) -> str:
         return hashlib.sha256(p.encode()).hexdigest()

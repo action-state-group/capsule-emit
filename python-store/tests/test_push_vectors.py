@@ -13,14 +13,14 @@ from pathlib import Path
 
 import pytest
 
-from evidencebook.push import (A2A_PUSH_EXTENSION_URI, MCP_PROTOCOL_VERSION, MCP_TOOL_RECORD_PUSH, PushA2AServer,
+from capsule_emit_store.push import (A2A_PUSH_EXTENSION_URI, MCP_PROTOCOL_VERSION, MCP_TOOL_RECORD_PUSH, PushA2AServer,
                                PushMCPServer, a2a_push_extension)
-from evidencebook.shelf_receive import ReceiveBounds, ReceiveConfig
+from capsule_emit_store.shelf_receive import ReceiveBounds, ReceiveConfig
 
 from receive_support import ReceiveFixture
 from test_shelf_receive_vectors import VectorProfile, _at
 
-ROOT = Path(__file__).resolve().parents[2] / "testdata" / "shelf"
+ROOT = Path(__file__).resolve().parents[2] / "go" / "store" / "testdata" / "shelf"
 _ID = re.compile(r"[0-9a-f]{32}")
 
 
@@ -159,7 +159,7 @@ def test_a_partial_fault_is_no_answer_and_a_retry_is_safe(tmp_path, carriage, fa
     (RP §2.3 rule 4)."""
     import base64
 
-    from evidencebook.shelf_stamp_proof import StampProof
+    from capsule_emit_store.shelf_stamp_proof import StampProof
 
     script = _script()
     profile = _FaultProfile(script["profile"])

@@ -813,8 +813,8 @@ class Cadence:
         """Hand the shelf over up to tick ``n``'s checkpoint, the newest
         finished tick when ``n`` is 0, which must be a stamp's (Go
         ``Cadence.Handover``, evidencebook#461 §2.7): the
-        :class:`~evidencebook.shelf_handover.Handover` a reader the holder
-        chooses replays with :func:`~evidencebook.shelf_handover.verify_handover`."""
+        :class:`~capsule_emit_store.shelf_handover.Handover` a reader the holder
+        chooses replays with :func:`~capsule_emit_store.shelf_handover.verify_handover`."""
         from . import shelf_handover
 
         with self._shelf._mu:

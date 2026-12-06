@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""evidencebook: an evidence book over a Checkpointed Local Log, and the
+"""capsule_emit_store: an evidence book over a Checkpointed Local Log, and the
 evidence request interaction (draft-mih-agent-evidence-request-00, profiles
 evidence-interop/0 and evidence-interop/1) on both sides of it.
 
@@ -63,7 +63,6 @@ from .cadence import (
     WitnessReceipt,
     WitnessRejected,
 )
-from . import evidence
 from .errors import (BookError, BusyError, CorruptError, DeletedError, InvalidError, NotCoveredError, NotFoundError,
                      OverLimitError, RefusedError, ReleasedError, UnavailableError, UnsupportedError)
 from .record import (
@@ -104,7 +103,6 @@ from .shelf import HeldLock, HostLog, HostLogStores, Shelf, ShelfRecord, ShelfRe
 from .store import FileStore, MemoryStore, Store, StoredRecord
 
 __all__ = [
-    "evidence",
     "Book", "CapsuleSealer", "Opening", "new_opening", "verify_opening", "RECORD_HEADER_MEMBER", "OPENING_PREFIX",
     "COMMIT_ALG_NONCE256", "Checkpoint", "Entry", "Header", "Link", "Correlation", "Record",
     "EvidenceRequest", "Subject", "Coverage", "Message", "Reply", "SentRequest", "ResponderKeys",

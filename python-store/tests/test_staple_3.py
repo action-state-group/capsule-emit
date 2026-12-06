@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-import evidencebook as eb
-from evidencebook.staple import DERIVATION_STANDARD_HISTORY_3, Staple, check_staple, staple
+import capsule_emit_store as eb
+from capsule_emit_store.staple import DERIVATION_STANDARD_HISTORY_3, Staple, check_staple, staple
 
 from test_book import Clock, book
 
-STAPLES = json.loads((Path(__file__).resolve().parents[2] / "testdata" / "staple-3" / "staples.json").read_text())
+STAPLES = json.loads((Path(__file__).resolve().parents[2] / "go" / "store" / "testdata" / "staple-3" / "staples.json").read_text())
 
 
 @pytest.mark.parametrize("v", STAPLES, ids=lambda v: v["name"])

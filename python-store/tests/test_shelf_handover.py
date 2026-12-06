@@ -11,12 +11,12 @@ from datetime import timedelta
 
 import pytest
 
-from evidencebook._gojson import go_json, go_json_indent
-from evidencebook.errors import InvalidError
-from evidencebook.shelf_facts import FACT_KIND_BOOK, Opening
-from evidencebook._cll import read_checkpoint
-from evidencebook._gojson import Ordered
-from evidencebook.shelf_handover import Handover, canonical_document, check_fact_chain, verify_handover
+from capsule_emit_store._gojson import go_json, go_json_indent
+from capsule_emit_store.errors import InvalidError
+from capsule_emit_store.shelf_facts import FACT_KIND_BOOK, Opening
+from capsule_emit_store._cll import read_checkpoint
+from capsule_emit_store._gojson import Ordered
+from capsule_emit_store.shelf_handover import Handover, canonical_document, check_fact_chain, verify_handover
 
 from test_shelf_stamp import START, VECTORS, Fixture, fx, obs, script, stamp_cadence  # noqa: F401  (fx is a fixture)
 
@@ -397,7 +397,7 @@ def test_the_earliest_receipt_vector_replays():
     anchor some time would differ."""
     from datetime import datetime, timezone
 
-    from evidencebook.shelf_handover import verify_handover_times
+    from capsule_emit_store.shelf_handover import verify_handover_times
 
     raw, h = _earliest_vector()
     assert raw["pinned_key"] == KEY
@@ -417,7 +417,7 @@ def test_the_earliest_receipt_vector_replays():
 
 
 def test_a_bad_witnessed_checkpoint_is_refused():
-    from evidencebook.shelf_handover import HandoverCheckpoint, verify_handover_times
+    from capsule_emit_store.shelf_handover import HandoverCheckpoint, verify_handover_times
 
     raw, h = _earliest_vector()
     forked = HandoverCheckpoint.from_value(raw["forked"])

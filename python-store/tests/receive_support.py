@@ -9,8 +9,8 @@ from pathlib import Path
 
 from capsule_emit.artifact.sqlite import SqliteArtifactStore
 
-from evidencebook.errors import BusyError, DeletedError, InvalidError, OverLimitError, RefusedError
-from evidencebook.shelf import Shelf
+from capsule_emit_store.errors import BusyError, DeletedError, InvalidError, OverLimitError, RefusedError
+from capsule_emit_store.shelf import Shelf
 
 from test_shelf_stamp import script
 

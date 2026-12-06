@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-import evidencebook as eb
-from evidencebook._limits import (
+import capsule_emit_store as eb
+from capsule_emit_store._limits import (
     carried_receipts,
     check_envelope_limits,
     check_reply_octets,
@@ -23,14 +23,14 @@ from evidencebook._limits import (
 )
 from agent_action_capsule.canonical import jcs
 
-from evidencebook.request import parse_reply, strict_json
+from capsule_emit_store.request import parse_reply, strict_json
 import cbor2
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cll.checkpoint.cose_wire import verify_checkpoint_cose_offline
 
 from test_book import ask, book, clock, key, keys_of, resign, responder  # noqa: F401 (fixtures)
 
-VECTORS = Path(__file__).resolve().parents[2] / "testdata" / "asker-limits"
+VECTORS = Path(__file__).resolve().parents[2] / "go" / "store" / "testdata" / "asker-limits"
 LIMITS = json.loads((VECTORS / "limits.json").read_text(encoding="utf-8"))
 WITNESS = json.loads((VECTORS / "witness.json").read_text(encoding="utf-8"))
 
@@ -307,8 +307,8 @@ def test_a_signed_utf16_artifact_nested_deep_fails_without_a_recursion_error(clo
 
 def test_a_bundle_has_its_own_larger_limit():
     """evidencebook#1224: a bundle is held to MAX_BUNDLE_BYTES, not a reply's MAX_REPLY_BYTES."""
-    from evidencebook.errors import InvalidError
-    from evidencebook.subject_bundle import read_bundle
+    from capsule_emit_store.errors import InvalidError
+    from capsule_emit_store.subject_bundle import read_bundle
 
     assert eb.MAX_REPLY_BYTES == 8 << 20 and eb.MAX_BUNDLE_BYTES == 64 << 20
     with pytest.raises(InvalidError, match="limit: bundle bytes"):

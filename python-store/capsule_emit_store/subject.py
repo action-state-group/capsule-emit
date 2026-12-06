@@ -8,7 +8,7 @@ A ``subject_root`` record declares a subject: its kind, its shared id and how
 its members are found. Members are the records the root's membership names.
 A ``subject_close`` record, when the subject kind has one, ends it: it counts
 the members and names the last, and the book refuses a member sealed after
-it. The book's admission rules live in :class:`~evidencebook.book.Book`; this
+it. The book's admission rules live in :class:`~capsule_emit_store.book.Book`; this
 module holds the statements, the membership test, the ``subject_id`` index
 and :func:`subjects_of_record`.
 """
@@ -147,7 +147,7 @@ CLOSE_SPEC = _go.Struct({"members": _go.UINT64, "last": _go.STRING})
 
 def read_subject_root(statement: Any) -> SubjectRootStatement:
     """Decode a ``subject_root`` statement as Go's ``readSubjectRoot`` does
-    (``decodeStrict``, :mod:`evidencebook._gostruct`), then validate it."""
+    (``decodeStrict``, :mod:`capsule_emit_store._gostruct`), then validate it."""
     s = SubjectRootStatement(**_go.decode(statement, ROOT_SPEC, "subject_root statement"))
     s.validate()
     return s

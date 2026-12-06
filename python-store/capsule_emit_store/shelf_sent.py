@@ -44,7 +44,7 @@ class SealedSent:
 
 
 def seal_sent(shelf: Any, entry: Any, members: dict, action_id: str) -> SealedSent:
-    """Go ``Shelf.SealSent``; see :meth:`evidencebook.shelf.Shelf.seal_sent`."""
+    """Go ``Shelf.SealSent``; see :meth:`capsule_emit_store.shelf.Shelf.seal_sent`."""
     if not action_id:
         raise InvalidError("a sent record needs an action_id")
     if len(entry.payloads) != 1:

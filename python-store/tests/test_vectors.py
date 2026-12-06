@@ -11,13 +11,13 @@ from pathlib import Path
 import pytest
 from agent_action_capsule.evidence_request import verify_refusal_offline
 
-from evidencebook import _decide
-from evidencebook._time import parse_ns
-from evidencebook.request import MEDIA_TYPE_CBOR, MEDIA_TYPE_JSON, Message, parse_reply, read_request, \
+from capsule_emit_store import _decide
+from capsule_emit_store._time import parse_ns
+from capsule_emit_store.request import MEDIA_TYPE_CBOR, MEDIA_TYPE_JSON, Message, parse_reply, read_request, \
     refusal_conforming
-from evidencebook.errors import InvalidError
+from capsule_emit_store.errors import InvalidError
 
-VECTORS = Path(__file__).resolve().parents[2] / "testdata" / "evidence-request"
+VECTORS = Path(__file__).resolve().parents[2] / "go" / "store" / "testdata" / "evidence-request"
 
 
 def cases(name: str) -> list[dict]:

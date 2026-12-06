@@ -8,11 +8,11 @@ from datetime import timedelta
 
 import pytest
 
-from evidencebook.cadence import CadenceConfig
-from evidencebook.errors import InvalidError
-from evidencebook.shelf import JOURNAL_LOG_ID, _kind_of
-from evidencebook.shelf_facts import FACT_KIND_JOURNAL, PROFILE_NONE, _digest, verify_openings
-from evidencebook.shelf_handover import verify_handover
+from capsule_emit_store.cadence import CadenceConfig
+from capsule_emit_store.errors import InvalidError
+from capsule_emit_store.shelf import JOURNAL_LOG_ID, _kind_of
+from capsule_emit_store.shelf_facts import FACT_KIND_JOURNAL, PROFILE_NONE, _digest, verify_openings
+from capsule_emit_store.shelf_handover import verify_handover
 
 from test_shelf_stamp import START, fx, obs, script, stamp_cadence  # noqa: F401  (fx is a fixture)
 

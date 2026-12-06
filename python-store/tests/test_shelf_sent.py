@@ -13,11 +13,11 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from capsule_emit.artifact.sqlite import SqliteArtifactStore
 
-from evidencebook import Entry, OBSERVED_EVENT
-from evidencebook.cadence import CadenceConfig
-from evidencebook.errors import CorruptError, InvalidError, ReleasedError
-from evidencebook.shelf import JOURNAL_LOG_ID, Shelf
-from evidencebook.signer import Ed25519Signer
+from capsule_emit_store import Entry, OBSERVED_EVENT
+from capsule_emit_store.cadence import CadenceConfig
+from capsule_emit_store.errors import CorruptError, InvalidError, ReleasedError
+from capsule_emit_store.shelf import JOURNAL_LOG_ID, Shelf
+from capsule_emit_store.signer import Ed25519Signer
 
 from test_shelf_stamp import script
 
