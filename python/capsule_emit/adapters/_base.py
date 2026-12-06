@@ -140,9 +140,11 @@ class CapsuleEmitterBase:
         backfill importer sets it, never a live adapter.
 
         ``action_id`` is for a capsule that records a disposition of an
-        earlier action (a ``supersedes`` closure of a blocked, deferred,
-        escalated or expired capsule), which must carry the parent's
-        ``action_id``; leave it ``None`` otherwise and a fresh one is minted.
+        earlier action: a ``supersedes`` over a parent whose verdict class is
+        open (``deferred``, ``needs_decision``, ``hitl_dispatched``,
+        ``escalated``, ``blocked``) or ``expired`` must carry that parent's
+        full ``action_id``. Leave it ``None`` otherwise and a fresh one is
+        minted; never reuse an id across unrelated actions.
         """
         result = _emit_capsule(
             action=action,

@@ -708,10 +708,11 @@ def _emit_capsule_at(
             the capsule has no ``chain``, and ``relation`` is not written.
         action_id: Carry this ``action_id`` verbatim instead of minting a fresh
             ``<action>/<uuid4>``. For a capsule that records a disposition of an
-            earlier action, such as a ``supersedes`` closure of a blocked,
-            deferred, escalated or expired capsule: the deferral binding rule
-            (agent-action-capsule spec -06, section on human-in-the-loop) requires it to
-            carry the parent's ``action_id``. Never reuse an id across
+            earlier action: a ``supersedes`` over a parent whose verdict class
+            is open (``deferred``, ``needs_decision``, ``hitl_dispatched``,
+            ``escalated``, ``blocked``) or ``expired`` must carry that parent's
+            full ``action_id`` (the deferral binding rule, agent-action-capsule
+            spec -06, human-in-the-loop section). Never reuse an id across
             unrelated actions. ``None`` (default) mints a fresh id.
         relation: Chain relation, one of the five registered values
             (:data:`capsule_emit.relations.REGISTERED_RELATIONS`): ``"follows"``

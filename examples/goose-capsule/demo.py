@@ -373,6 +373,7 @@ with tempfile.TemporaryDirectory() as _tmp:
     assert escalate1.capsule["chain"]["relation"] == "supersedes"
     assert escalate1.capsule["action_id"] == decide1.capsule["action_id"]
     assert escalate1.capsule["disposition"]["verdict_class"] == "escalated"
+    assert "effect" not in escalate1.capsule  # no Effect Record: the blocked capsule's planned effect carries through
     print(f"  capsule_id  : {escalate1_id}")
     print(f"  chained to  : {decide1_id}")
 
