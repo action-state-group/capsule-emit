@@ -42,10 +42,11 @@ pub const MAX_RESPONSE_BYTES: u64 = 1 << 20;
 const ERROR_BODY_CHARS: usize = 4096;
 
 /// A response body, read up to [`MAX_RESPONSE_BYTES`].
-fn read_capped(resp: ureq::Response) -> Result<Vec<u8>, AnchorError> {
+fn read_capped(resp: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>, AnchorError> {
     use std::io::Read;
     let mut body = Vec::new();
-    resp.into_reader()
+    resp.into_body()
+        .into_reader()
         .take(MAX_RESPONSE_BYTES + 1)
         .read_to_end(&mut body)
         .map_err(|e| AnchorError::Transport(e.to_string()))?;
@@ -55,7 +56,8 @@ fn read_capped(resp: ureq::Response) -> Result<Vec<u8>, AnchorError> {
     Ok(body)
 }
 
-fn status_error(status: u16, resp: ureq::Response) -> AnchorError {
+fn status_error(resp: ureq::http::Response<ureq::Body>) -> AnchorError {
+    let status = resp.status().as_u16();
     let body = match read_capped(resp) {
         Ok(bytes) => String::from_utf8_lossy(&bytes)
             .chars()
@@ -66,19 +68,20 @@ fn status_error(status: u16, resp: ureq::Response) -> AnchorError {
     AnchorError::Status { status, body }
 }
 
-/// The JSON a request returned. Redirects are not followed, so a 3xx is an
-/// error like any other non-2xx status; every body is read up to
-/// [`MAX_RESPONSE_BYTES`].
+/// The JSON a request returned. The agent hands every status back as a
+/// response (`http_status_as_error(false)`) and follows no redirect, so a 3xx
+/// is an error like any other non-2xx status; its body goes into the error
+/// when it is within [`MAX_RESPONSE_BYTES`] and readable. Every body is read up
+/// to that cap.
 fn json_response<T: serde::de::DeserializeOwned>(
-    result: Result<ureq::Response, ureq::Error>,
+    result: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
 ) -> Result<T, AnchorError> {
     match result {
-        Ok(resp) if (200..300).contains(&resp.status()) => {
+        Ok(resp) if resp.status().is_success() => {
             let body = read_capped(resp)?;
             serde_json::from_slice(&body).map_err(|e| AnchorError::Decode(e.to_string()))
         }
-        Ok(resp) => Err(status_error(resp.status(), resp)),
-        Err(ureq::Error::Status(status, resp)) => Err(status_error(status, resp)),
+        Ok(resp) => Err(status_error(resp)),
         Err(e) => Err(AnchorError::Transport(e.to_string())),
     }
 }
@@ -119,15 +122,42 @@ pub struct AnchorClient {
 
 impl AnchorClient {
     pub fn new(base_url: impl Into<String>) -> Self {
+        Self::with_tls(base_url, ureq::tls::TlsConfig::default())
+    }
+
+    fn with_tls(base_url: impl Into<String>, tls: ureq::tls::TlsConfig) -> Self {
         Self {
             base_url: base_url.into(),
             // A redirect is never followed: a request goes to the URL the
-            // caller chose and nowhere else.
-            agent: ureq::AgentBuilder::new()
-                .timeout(Duration::from_secs(10))
-                .redirects(0)
-                .build(),
+            // caller chose and nowhere else. Every status is returned as a
+            // response so an error keeps its body for `AnchorError::Status`.
+            agent: ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(10)))
+                .max_redirects(0)
+                .http_status_as_error(false)
+                // ureq 3 reads HTTP(S)_PROXY from the environment by default;
+                // ureq 2 here never did, and a request goes straight to the
+                // URL the caller chose.
+                .proxy(None)
+                .tls_config(tls)
+                .build()
+                .into(),
         }
+    }
+
+    /// A client that trusts only `roots`, for tests that run a local HTTPS
+    /// server under a certificate authority they made.
+    #[cfg(test)]
+    fn with_root_certs(
+        base_url: impl Into<String>,
+        roots: &[ureq::tls::Certificate<'static>],
+    ) -> Self {
+        Self::with_tls(
+            base_url,
+            ureq::tls::TlsConfig::builder()
+                .root_certs(ureq::tls::RootCerts::new_with_certs(roots))
+                .build(),
+        )
     }
 
     /// The URL this client sends to, exactly as it was given.
@@ -143,7 +173,7 @@ impl AnchorClient {
         json_response(
             self.agent
                 .post(&url)
-                .send_json(ureq::json!({ "capsule_id": capsule_id })),
+                .send_json(serde_json::json!({ "capsule_id": capsule_id })),
         )
     }
 
@@ -157,7 +187,7 @@ impl AnchorClient {
             capsule_id
         );
         match self.agent.get(&url).call() {
-            Err(ureq::Error::Status(404, _)) => Ok(None),
+            Ok(resp) if resp.status().as_u16() == 404 => Ok(None),
             result => json_response(result).map(Some),
         }
     }
@@ -285,6 +315,227 @@ mod tests {
                 assert_eq!(body.len(), ERROR_BODY_CHARS)
             }
             other => panic!("expected a 500, got {other:?}"),
+        }
+    }
+
+    /// Each request a recording server got: its head and its body.
+    type Seen = Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;
+
+    /// A server that answers every request, recording each request's head and body.
+    fn serve_recording(response: Vec<u8>) -> (String, Seen) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut head = String::new();
+                let mut length = 0usize;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = v.trim().parse().unwrap_or(0);
+                    }
+                    head.push_str(&line);
+                }
+                let mut body = vec![0; length];
+                let _ = std::io::Read::read_exact(&mut reader, &mut body);
+                record.lock().unwrap().push((head, body));
+                let _ = stream.write_all(&response);
+            }
+        });
+        (url, seen)
+    }
+
+    #[test]
+    fn post_digest_sends_the_json_body_and_reads_the_receipt() {
+        let receipt = br#"{"receipt_b64":"AA","entry_hash":"h","leaf_index":1,"tree_size":2}"#;
+        let (url, seen) = serve_recording(json_ok(receipt));
+        let id = "a".repeat(64);
+        let got = AnchorClient::new(&url).post_digest(&id).unwrap();
+        assert_eq!((got.leaf_index, got.tree_size), (1, 2));
+        let seen = seen.lock().unwrap();
+        let (head, body) = &seen[0];
+        assert!(head.starts_with("POST /v1/digest HTTP/1.1"), "{head}");
+        assert!(
+            head.to_ascii_lowercase()
+                .contains("content-type: application/json"),
+            "{head}"
+        );
+        let sent: serde_json::Value = serde_json::from_slice(body).unwrap();
+        assert_eq!(sent, serde_json::json!({ "capsule_id": id }));
+    }
+
+    #[test]
+    fn a_404_on_check_inclusion_is_none_and_other_statuses_keep_their_body() {
+        let not_found =
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnope"
+                .to_vec();
+        let (url, _) = serve(not_found);
+        assert!(AnchorClient::new(&url)
+            .check_inclusion(&"0".repeat(64))
+            .unwrap()
+            .is_none());
+        let teapot =
+            b"HTTP/1.1 418 I'm a teapot\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntea!"
+                .to_vec();
+        let (url, _) = serve(teapot);
+        match AnchorClient::new(&url).check_inclusion(&"0".repeat(64)) {
+            Err(AnchorError::Status { status: 418, body }) => assert_eq!(body, "tea!"),
+            other => panic!("expected the 418 with its body, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_agent_ignores_proxy_environment_and_follows_no_redirect() {
+        let cfg = AnchorClient::new("http://127.0.0.1:1")
+            .agent
+            .config()
+            .clone();
+        assert!(cfg.proxy().is_none(), "an environment proxy would be used");
+        assert_eq!(cfg.max_redirects(), 0);
+        assert!(!cfg.http_status_as_error());
+        assert_eq!(cfg.timeouts().global, Some(Duration::from_secs(10)));
+    }
+
+    /// A local HTTPS server under a certificate authority this test makes.
+    mod tls {
+        use super::*;
+        use rcgen::{
+            BasicConstraints, CertificateParams, DistinguishedName, IsCa, KeyPair, SanType,
+        };
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+
+        struct Ca {
+            der: CertificateDer<'static>,
+            issuer: rcgen::Issuer<'static, KeyPair>,
+        }
+
+        fn ca(name: &str) -> Ca {
+            let mut params = CertificateParams::new(Vec::new()).unwrap();
+            params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+            params.distinguished_name = DistinguishedName::new();
+            params
+                .distinguished_name
+                .push(rcgen::DnType::CommonName, name);
+            let key = KeyPair::generate().unwrap();
+            let der = params.self_signed(&key).unwrap().der().clone();
+            Ca {
+                der,
+                issuer: rcgen::Issuer::new(params, key),
+            }
+        }
+
+        /// A leaf for `san` signed by `ca`.
+        fn leaf(ca: &Ca, san: SanType) -> (CertificateDer<'static>, PrivateKeyDer<'static>) {
+            let mut params = CertificateParams::new(Vec::new()).unwrap();
+            params.subject_alt_names = vec![san];
+            let key = KeyPair::generate().unwrap();
+            let cert = params.signed_by(&key, &ca.issuer).unwrap();
+            (
+                cert.der().clone(),
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
+            )
+        }
+
+        /// Serves the JSON key on every TLS connection that completes its
+        /// handshake; returns the `https://` URL.
+        fn serve_tls(cert: CertificateDer<'static>, key: PrivateKeyDer<'static>) -> String {
+            let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key)
+            .unwrap();
+            let config = Arc::new(config);
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("https://{}", listener.local_addr().unwrap());
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(stream) = stream else { continue };
+                    let conn = rustls::ServerConnection::new(config.clone()).unwrap();
+                    let mut tls = rustls::StreamOwned::new(conn, stream);
+                    // A failed handshake (a refusing client) just ends here.
+                    let mut reader = BufReader::new(&mut tls);
+                    loop {
+                        let mut line = String::new();
+                        match reader.read_line(&mut line) {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) if line == "\r\n" => break,
+                            Ok(_) => {}
+                        }
+                    }
+                    let _ = tls.write_all(&json_ok(br#"{"pubkey_hex":"00","key_id":"k"}"#));
+                    let _ = tls.flush();
+                }
+            });
+            url
+        }
+
+        fn root_of(ca: &Ca) -> ureq::tls::Certificate<'static> {
+            ureq::tls::Certificate::from_der(&ca.der).to_owned()
+        }
+
+        fn loopback() -> SanType {
+            SanType::IpAddress("127.0.0.1".parse().unwrap())
+        }
+
+        /// A refusal must come from the check the test is about (rustls'
+        /// own wording), not from a connection that never got that far.
+        fn assert_refused_because(result: Result<AuthorityPubkey, AnchorError>, reason: &str) {
+            match result {
+                Err(AnchorError::Transport(msg)) => {
+                    assert!(msg.contains(reason), "refused for another reason: {msg}")
+                }
+                other => panic!("expected a refused certificate ({reason}), got {other:?}"),
+            }
+        }
+
+        #[test]
+        fn a_certificate_from_the_trusted_root_is_accepted() {
+            let root = ca("trusted test root");
+            let (cert, key) = leaf(&root, loopback());
+            let url = serve_tls(cert, key);
+            let client = AnchorClient::with_root_certs(&url, &[root_of(&root)]);
+            let got = client.authority_pubkey().unwrap();
+            assert_eq!(got.key_id, "k");
+        }
+
+        #[test]
+        fn a_certificate_from_an_untrusted_root_is_refused() {
+            let trusted = ca("trusted test root");
+            let other = ca("some other root");
+            let (cert, key) = leaf(&other, loopback());
+            let url = serve_tls(cert, key);
+            let client = AnchorClient::with_root_certs(&url, &[root_of(&trusted)]);
+            assert_refused_because(client.authority_pubkey(), "UnknownIssuer");
+        }
+
+        #[test]
+        fn a_trusted_certificate_for_another_host_is_refused() {
+            let root = ca("trusted test root");
+            let (cert, key) = leaf(&root, SanType::IpAddress("127.0.0.2".parse().unwrap()));
+            let url = serve_tls(cert, key);
+            let client = AnchorClient::with_root_certs(&url, &[root_of(&root)]);
+            assert_refused_because(client.authority_pubkey(), "not valid for name");
+        }
+
+        #[test]
+        fn the_default_client_trusts_only_the_public_roots() {
+            let root = ca("not a public root");
+            let (cert, key) = leaf(&root, loopback());
+            let url = serve_tls(cert, key);
+            assert_refused_because(AnchorClient::new(&url).authority_pubkey(), "UnknownIssuer");
         }
     }
 }
