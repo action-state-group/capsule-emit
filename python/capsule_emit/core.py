@@ -684,6 +684,7 @@ def _emit_capsule_at(
     references: tuple[ReferenceEntry, ...] | None = None,
     payload_members: dict[str, Any] | None = None,
     provenance_mode: ProvenanceMode | None = None,
+    action_id: str | None = None,
 ) -> EmitResult:
     """Emit a sealed, optionally anchored Agent Action Capsule.
 
@@ -705,6 +706,15 @@ def _emit_capsule_at(
             ``chain`` cannot name: it becomes a ``references[]`` entry of type
             ``agent-action-capsule`` with ``citation_purpose: "responds_to"``,
             the capsule has no ``chain``, and ``relation`` is not written.
+        action_id: Carry this ``action_id`` verbatim instead of minting a fresh
+            ``<action>/<uuid4>``. For a capsule that records a disposition of an
+            earlier action, such as a ``supersedes`` closure; never reuse an id
+            across unrelated actions. The deferral binding rule (agent-action-capsule
+            spec -06, human-in-the-loop section) requires a ``supersedes`` over a
+            parent in an open-item verdict class or ``expired`` to carry the
+            parent's full ``action_id``; the value is not checked here, and a
+            wrong one makes a verifier mark the chain INVALID. ``None`` (default)
+            mints a fresh id.
         relation: Chain relation, one of the five registered values
             (:data:`capsule_emit.relations.REGISTERED_RELATIONS`): ``"follows"``
             (ordering only), ``"confirms"`` (observes or records the parent's
@@ -966,7 +976,7 @@ def _emit_capsule_at(
         "decide" if verdict in ("executed", "confirmed", "denied", "blocked", "assessed") else "fyi"
     )
     capsule = _base_emit(
-        action_id=None,
+        action_id=action_id,
         action_type=_action_type,
         spec_version=SPEC_VERSION,
         operator=operator,
