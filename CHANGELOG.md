@@ -9,6 +9,13 @@ All notable changes to `capsule-emit` are documented here. The format follows
 ### Added (python): `capsule-emit disclose --policy FILE --recipient ID` builds one recipient's envelope from a plain disclosure policy file
 
 `disclose` (CLI, and `capsule_emit.disclose.disclose(policy_text=..., recipient=...)`) reads the plain disclosure policy file agent-action-capsule defines and builds each selected record's Disclosure Envelope for the one recipient named, by agent-action-capsule's `build_disclosure_envelope_from_policy`; nothing is selected or checked here. The recipient id is a label, not an identity, and becomes the disclosure record's `audience`; the completeness statement is `selected` and the fields the policy withholds are recorded as `suppressed_fields`. `--policy` is refused with `--audience`, `--payloads` and `--suppress`; `--reveal` still supplies the originals. An unknown, empty or repeated recipient, a malformed policy, or a named field with no original fails with agent-action-capsule's `policy_*` or `disclosure_*` code, writes nothing and appends no disclosure record. Without `--policy` nothing changes. (`capsulectl disclose` is unchanged: it builds an Evidence Bundle, not an envelope.) The vectors are vendored under `python/tests/data/disclosure-policy`.
+
+Same change, internal CI now installs agent-action-capsule from main (the commit is printed), and three breaks that exposed are fixed:
+
+- Fixed (python): `emit_capsule` takes an optional `action_id`, so a `supersedes` over a blocked, deferred, escalated or expired capsule can carry the parent's `action_id` as agent-action-capsule's deferral binding rule requires; the goose demo's escalation now binds to the blocked order ([#602](https://github.com/action-state-group/capsule-emit/issues/602)).
+- Tests: the anchor honesty stub serves a verifiable receipt, so the anchor wait test passes on agent-action-capsule main (agent-action-capsule#685) as well as 0.19.0 ([#601](https://github.com/action-state-group/capsule-emit/issues/601)).
+- python-store: a ranged checkpoints request is written as `checkpoint_range` with agent-action-capsule 0.19+ (ER -03 section 3.1); on 0.19+ the old `{"checkpoints": [a, b]}` is refused `request_malformed`, so 0.17.x and 0.18.x readers cannot ask a 0.19+ store for a range. With 0.17.x the store keeps the old form and also answers `checkpoint_range` ([#603](https://github.com/action-state-group/capsule-emit/issues/603)).
+
 ([#599](https://github.com/action-state-group/capsule-emit/issues/599))
 
 ### Added (go, rust, python): the store core moves in from evidencebook, with its history
