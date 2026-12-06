@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """``disclose``'s policy mode against agent-action-capsule's disclosure policy
 vectors (``vectors/disclosure-policy/``), vendored under ``tests/data`` at
-agent-action-capsule 489aa12d (pull request 796) so a clean checkout needs no
+agent-action-capsule dc61a71f (the merge of pull request 796) so a clean checkout needs no
 second repository. Each recipient's envelope carries only that recipient's
 members; each refusal keeps agent-action-capsule's code."""
 
