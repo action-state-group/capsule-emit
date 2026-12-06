@@ -250,7 +250,7 @@ digest graph, and privilege log in a browser with zero pasting.
 
 `demo.py` seals a 3-capsule chain: an order is submitted (`write_order`, executed), a larger
 order is denied by a human approver (`decide`, `verdict_class=blocked`, `human_disposed=true`,
-with a named approver and reason), and the agent escalates past the denial to a manager instead
+with a named approver and reason), and the agent sends the denied order to a manager instead
 of silently retrying. The order is blocked, then escalated to the manager, and still open there.
 The escalation is a capsule about the same order (`fyi`, `verdict_class=escalated`, no effect of
 its own), chained with `chain.relation="supersedes"` and carrying the blocked capsule's

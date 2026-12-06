@@ -17,7 +17,7 @@ Shows the full chain with real anchor inclusion evidence:
     Records the REAL rejection: verdict="blocked", effect.status="planned"
     (the action was gated; it never dispatched). Chained to capsule 1.
 
-  Capsule 3 — fyi (escalation, chained past the denial)
+  Capsule 3 — fyi (escalation of the denied order)
     The agent escalates to a manager instead of retrying the blocked
     order. It is about the same order (it carries capsule 2's action_id,
     as the deferral binding rule requires of a supersedes over a blocked
@@ -339,7 +339,7 @@ with tempfile.TemporaryDirectory() as _tmp:
     print(f"  reason      : {approval_outcome['reason']}")
     print(f"  chained to  : {order1_id}")
 
-    # ── Step 4: fyi (escalation, chained past the denial) ─────────────────
+    # ── Step 4: fyi (escalation of the denied order) ─────────────────
     _section("Step 4 — escalate blocked order to manager")
 
     escalation_input = {

@@ -143,8 +143,8 @@ class CapsuleEmitterBase:
         earlier action, such as a ``supersedes`` closure; never reuse an id
         across unrelated actions. The deferral binding rule (agent-action-capsule
         spec -06) requires a ``supersedes`` over a parent in an open-item
-        verdict class or ``expired`` to carry the parent's full ``action_id``;
-        the value is not checked here, and a wrong one makes a verifier mark
+        verdict class or ``expired`` to carry the parent's full ``action_id`` (and, if it carries an
+        Effect Record, the parent chain's effect type); the value is not checked here, and a wrong one makes a verifier mark
         the chain INVALID. Leave it ``None`` otherwise and a fresh one is minted.
         """
         result = _emit_capsule(

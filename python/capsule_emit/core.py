@@ -712,7 +712,8 @@ def _emit_capsule_at(
             across unrelated actions. The deferral binding rule (agent-action-capsule
             spec -06, human-in-the-loop section) requires a ``supersedes`` over a
             parent in an open-item verdict class or ``expired`` to carry the
-            parent's full ``action_id``; the value is not checked here, and a
+            parent's full ``action_id`` (and, if it carries an Effect Record, the
+            parent chain's effect type); the value is not checked here, and a
             wrong one makes a verifier mark the chain INVALID. ``None`` (default)
             mints a fresh id.
         relation: Chain relation, one of the five registered values
