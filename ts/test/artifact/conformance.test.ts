@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -271,6 +271,23 @@ describe("record classes (capsule-emit#644)", () => {
       expect(pendingRecordClasses(c.name), c.name).toBe(
         (c.requires ?? []).includes("record_classes"),
       );
+  });
+
+  it("an older JSONL store refuses another class's line as invalid", async () => {
+    const trusted = Buffer.from(conformanceVectors.keys.trusted ?? "", "hex");
+    const pending = conformanceVectors.lines.filter((v) =>
+      pendingRecordClasses(v.record),
+    );
+    expect(pending).toHaveLength(4);
+    for (const { record, line } of pending) {
+      const path = join(mkdtempSync(join(tmpdir(), "older-")), "a.jsonl");
+      writeFileSync(path, `${line}\n`);
+      const store = new JsonlArtifactStore(path, "ns", [trusted]);
+      const { capsule_id: id } = conformanceVectors.records[record] as {
+        capsule_id: string;
+      };
+      await expect(store.get(id)).rejects.toMatchObject({ code: "invalid" });
+    }
   });
 
   it("an older store reads another class's SQL row as corrupt", async () => {

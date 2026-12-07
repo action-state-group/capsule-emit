@@ -341,3 +341,29 @@ fn an_older_store_reads_a_new_class_row_as_corrupt() {
     assert_eq!(checked, 4);
     store.get(&empty.capsule_id).unwrap();
 }
+
+/// A JSONL store that predates record classes ignores the class member and
+/// refuses the record as invalid, because it has no producer envelope.
+#[test]
+fn an_older_jsonl_store_refuses_a_new_class_line() {
+    use capsule_emit_artifact::jsonl::JsonlStore;
+    use capsule_emit_artifact::ArtifactError;
+    let v = conformance::vectors();
+    let keys = vec![hex::decode(&v.keys["trusted"]).unwrap()];
+    let mut checked = 0;
+    for line in v
+        .lines
+        .iter()
+        .filter(|l| conformance::pending_record_classes(&l.record))
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.jsonl");
+        std::fs::write(&path, format!("{}\n", line.line)).unwrap();
+        let store = JsonlStore::new(&path, "ns", &keys).unwrap();
+        let id = v.records[&line.record]["capsule_id"].as_str().unwrap();
+        let got = store.get(id);
+        assert!(matches!(got, Err(ArtifactError::Invalid(_))), "{got:?}");
+        checked += 1;
+    }
+    assert_eq!(checked, 4);
+}

@@ -5612,9 +5612,19 @@
           "expect": "ok"
         },
         {
+          "op": "put",
+          "record": "class.entry.under_empty",
+          "expect": "ok"
+        },
+        {
           "op": "reopen",
           "admit": [],
           "expect": "ok"
+        },
+        {
+          "op": "put",
+          "record": "empty",
+          "expect": "unsupported"
         },
         {
           "op": "get",

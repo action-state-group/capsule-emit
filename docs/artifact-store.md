@@ -92,6 +92,12 @@ the store does not know is `invalid`.
 Capsule ID and are never verified, in any class. A record's signer is named only
 by its `producer_envelope`.
 
+One `capsule_id` holds one record in a namespace, whatever its class, and the
+first write wins. An `entry` is stored under an ID that nothing checks, so one
+written at a Capsule's ID makes every later `put` of that Capsule fail. A store
+that admits `entry` must therefore take `entry` writes only from writers it
+trusts with every ID in the namespace.
+
 The writer picks the class before writing, from what it holds. A store never
 infers a class from content and never changes one: a damaged signed Capsule
 stays an invalid `capsule`; it does not become an `entry`.
@@ -100,7 +106,10 @@ stays an invalid `capsule`; it does not become an `entry`.
 
 A ledger that records what `seal()` and its companions write picks the class in
 this order. (The record class is part of this contract today; the ledger that
-applies this order is not yet released.)
+applies this order is not yet released.) This is the writer choosing a class
+before it writes: the store still never re-classes a record. "With a warning"
+means the write succeeds and its caller is told through the language's ordinary
+warning channel (in Python, a `RuntimeWarning`).
 
 1. A disclosure, checkpoint stamp or witness backfill writer: `entry`.
 2. Signature members (`signature`, `key_id`) that do not hold a COSE_Sign1, as a
@@ -127,11 +136,14 @@ Whoever reads them as bookkeeping checks their shape and binding:
   `log_id`, key, timestamp and predecessor.
 - A backfill's ID is the SHA-256, in lowercase hex, of its body: the object of
   the members `checkpoint_entry_digest` and `witness`, serialized with every
-  object's keys sorted, `,` and `:` as separators with no whitespace, and every
+  object's keys sorted by Unicode code point (not by UTF-16 code unit, as JCS
+  sorts), `,` and `:` as separators with no whitespace, and every
   character outside U+0020 to U+007E escaped (`\b`, `\f`, `\n`, `\r`, `\t`,
   else `\uxxxx` in lowercase hex, as a surrogate pair above U+FFFF), as are `"`
   and `\` (`\"`, `\\`). This is Python's `json.dumps(body, sort_keys=True,
-  separators=(",", ":"))`.
+  separators=(",", ":"))`. A body holds only objects, strings, booleans and
+  integers, written in decimal with no fraction or exponent; one with any other
+  value is malformed.
 
 A malformed stamp or backfill is reported at its position and skipped. It never
 stops the read.
@@ -184,6 +196,8 @@ Constructors stay per backend, because each takes its own storage handle.
    a different checksum is `conflict`; an equal checksum whose stored record has
    any `purged` artifact is `purged`; otherwise the call is an idempotent retry
    and succeeds without writing.
+   So when the ID holds a record of a class this store does not admit, written
+   by a store that does, the result is `unsupported`, not `conflict`.
 
 Artifact order is not part of a record: a retry that lists the same artifacts
 in another order is the same record.
@@ -193,7 +207,8 @@ in another order is the same record.
 Verification checks a record as its class requires; it is run on every `put` and
 every `get`, in this order:
 
-0. The class is known (else `invalid`) and admitted (else `unsupported`).
+0. The class is known (else `invalid`) and admitted (else `unsupported`). `put`
+   has already checked this, as its first step.
 1. `capsule_id` matches `^[0-9a-f]{64}$`, else `invalid`. For the classes other
    than `capsule`, `producer_envelope` is empty, else `invalid`. An `entry` has
    no artifacts, else `invalid`, and its verification ends here.
@@ -501,7 +516,9 @@ TypeScript and Rust do not yet
 stores write and read `capsule` records only, with the 8 MiB limit. They create
 the `record_class` column in a new database and ignore it. They read a SQL row
 of another class as `corrupt`, because their checksum has no `class`, and a
-`jsonl` line of another class as a record that fails verification.
+`jsonl` line of another class as `invalid`, because it has no producer
+envelope. Neither code means the record was altered: the library is too old for
+its class.
 
 Their `init_index` and `reindex` do not know classes either: over a namespace
 that holds other classes, they parse an `entry` and add its values to the shared
