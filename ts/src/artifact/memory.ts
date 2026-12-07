@@ -4,10 +4,11 @@
 // imports no storage driver.
 import {
   ArtifactError,
-  prepare,
+  StoreConfig,
+  copyRecord,
   storageChecksum,
-  verify,
   type Record,
+  type StoreOptions,
 } from "./record.js";
 import {
   MemoryIndex,
@@ -17,39 +18,20 @@ import {
   type Query,
 } from "./lookup.js";
 
-const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 const ID_PATTERN = /^[0-9a-f]{64}$/u;
-
-function clone(record: Record): Record {
-  return {
-    capsuleId: record.capsuleId,
-    capsule: Uint8Array.from(record.capsule),
-    producerEnvelope: Uint8Array.from(record.producerEnvelope),
-    artifacts: record.artifacts.map((a) => ({
-      ...a,
-      content: a.content === undefined ? undefined : Uint8Array.from(a.content),
-    })),
-  };
-}
 
 /** Holds prepared records by Capsule ID in process memory. */
 export class MemoryArtifactStore implements IndexStore {
-  private readonly trusted: Uint8Array[];
+  private readonly config: StoreConfig;
   private readonly records = new Map<string, Record>();
   private readonly lookup = new MemoryIndex();
 
   public constructor(
     public readonly namespace: string,
     trusted: readonly Uint8Array[],
+    options?: StoreOptions,
   ) {
-    if (!NAME_PATTERN.test(namespace) || trusted.length === 0)
-      throw new ArtifactError("invalid", "store configuration");
-    this.trusted = [];
-    for (const key of trusted) {
-      if (key.length !== 32)
-        throw new ArtifactError("invalid", "public key size");
-      this.trusted.push(Uint8Array.from(key));
-    }
+    this.config = new StoreConfig(namespace, trusted, options);
   }
 
   /** Has nothing to provision. */
@@ -57,16 +39,15 @@ export class MemoryArtifactStore implements IndexStore {
 
   /** Admits an immutable record, accepting byte-identical retries. */
   public async put(record: Record): Promise<void> {
-    const prepared = prepare(record);
-    await verify(prepared, this.trusted);
+    const prepared = await this.config.admit(record);
     const hash = storageChecksum(prepared);
     const existing = this.records.get(prepared.capsuleId);
     if (existing === undefined) {
       this.records.set(prepared.capsuleId, prepared);
-      this.lookup.add(prepared.capsuleId, prepared.capsule);
+      this.lookup.add(prepared.capsuleId, prepared.capsule, prepared.class);
       return;
     }
-    // existing was verified with these same keys when it was admitted, and
+    // existing was verified with this same configuration when it was admitted, and
     // memory cannot be altered behind the store, so it needs no re-verification.
     if (storageChecksum(existing) !== hash)
       throw new ArtifactError("conflict", "immutable record conflict");
@@ -81,8 +62,8 @@ export class MemoryArtifactStore implements IndexStore {
     const stored = this.records.get(id);
     if (stored === undefined)
       throw new ArtifactError("not_found", "capsule not found");
-    const record = clone(stored);
-    await verify(record, this.trusted);
+    const record = copyRecord(stored);
+    await this.config.verify(record);
     return record;
   }
 
@@ -95,7 +76,7 @@ export class MemoryArtifactStore implements IndexStore {
     const stored = this.records.get(id);
     if (stored === undefined)
       throw new ArtifactError("not_found", "capsule not found");
-    const purged = clone(stored);
+    const purged = copyRecord(stored);
     purged.artifacts = purged.artifacts.map((a) =>
       a.state === "present" ? { ...a, content: undefined, state: "purged" } : a,
     );
@@ -121,6 +102,6 @@ export class MemoryArtifactStore implements IndexStore {
   // Map iteration follows insertion, which is admission order.
   private indexAll(): void {
     for (const [id, record] of this.records)
-      this.lookup.add(id, record.capsule);
+      this.lookup.add(id, record.capsule, record.class);
   }
 }

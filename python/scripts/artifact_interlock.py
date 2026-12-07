@@ -22,11 +22,11 @@ from capsule_emit.artifact import ArtifactError, storage_checksum
 from capsule_emit.artifact.record import decode_record, encode_record
 
 
-def open_store(fmt: str, target: str, namespace: str, keys: list):
+def open_store(fmt: str, target: str, namespace: str, keys: list, admit: tuple = ()):
     if fmt == "jsonl":
         from capsule_emit.artifact.jsonl import JsonlArtifactStore
 
-        return JsonlArtifactStore(target, namespace, keys), lambda: None
+        return JsonlArtifactStore(target, namespace, keys, admit=admit), lambda: None
     if fmt == "sqlite":
         import sqlite3
 
@@ -34,7 +34,7 @@ def open_store(fmt: str, target: str, namespace: str, keys: list):
 
         conn = sqlite3.connect(target)
         conn.execute("PRAGMA foreign_keys=ON")
-        return SqliteArtifactStore(conn, namespace, keys), conn.close
+        return SqliteArtifactStore(conn, namespace, keys, admit=admit), conn.close
     if fmt == "mysql":
         import pymysql
 
@@ -43,7 +43,7 @@ def open_store(fmt: str, target: str, namespace: str, keys: list):
         address, _, database = target.partition("/")
         host, _, port = address.partition(":")
         conn = pymysql.connect(host=host, port=int(port), user="root", database=database)
-        return MysqlArtifactStore(conn, namespace, keys), conn.close
+        return MysqlArtifactStore(conn, namespace, keys, admit=admit), conn.close
     raise SystemExit(f"unknown format {fmt}")
 
 
@@ -67,9 +67,9 @@ def run(args: list, out: TextIO) -> None:
         raise SystemExit(f"unknown phase {phase}")
     trusted = plan["trusted"].get(phase, plan["trusted"]["default"])
     keys = [bytes.fromhex(vectors["keys"][name]) for name in trusted]
-    store, close = open_store(fmt, target, namespace, keys)
+    store, close = open_store(fmt, target, namespace, keys, tuple(plan["admit"].get(phase, ())))
     try:
-        if phase == "write":
+        if phase in ("write", "classes-write"):
             store.init()
         for i, step in enumerate(plan["phases"][phase]):
             if "id" in step:

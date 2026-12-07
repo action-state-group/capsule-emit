@@ -32,6 +32,9 @@ func TestConformance(t *testing.T) {
 		Open: func(_ *testing.T, db *sql.DB, namespace string, trusted []ed25519.PublicKey) (artifact.Store, error) {
 			return mysqlstore.New(db, namespace, trusted)
 		},
+		OpenWithOptions: func(_ *testing.T, db *sql.DB, namespace string, trusted []ed25519.PublicKey, opts ...artifact.Option) (artifact.Store, error) {
+			return mysqlstore.New(db, namespace, trusted, opts...)
+		},
 		Capabilities: artifacttest.Capabilities{Durable: true, SharedBacking: true, DurableIndex: true},
 	})
 }

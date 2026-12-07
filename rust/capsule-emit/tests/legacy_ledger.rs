@@ -13,7 +13,7 @@ use capsule_emit::cose::{build_signed_statement, SignedStatementInput};
 use capsule_emit::ledger::Ledger;
 use capsule_emit::legacy_ledger::{LegacyLedger, CAPABILITIES, STATEMENT};
 use capsule_emit_artifact::conformance::{self, Harness, Limits, Status};
-use capsule_emit_artifact::{Artifact, ArtifactError, Record, RetentionState, Store};
+use capsule_emit_artifact::{Artifact, ArtifactError, Record, RecordClass, RetentionState, Store};
 use cll::log::{AppendInput, AppendOutcome, EntrySource, EntryStore, ErrorCode, Timestamp};
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Map, Value};
@@ -247,7 +247,7 @@ fn artifact_conformance_subset() {
         assert!(passed.contains(&name), "{name} did not run: {outcomes:#?}");
     }
     assert!(!passed.contains(&"purge_lifecycle"));
-    // Record classes are not implemented here yet (capsule-emit#644).
+    // The ledger admits no record class, so it declares none.
     for name in [
         "class_entry_roundtrip",
         "any_signer",
@@ -260,6 +260,39 @@ fn artifact_conformance_subset() {
 }
 
 // -- historical ledger ---------------------------------------------------------
+
+/// The class is checked before anything else about the record: a purged
+/// artifact would otherwise be reported first.
+#[test]
+fn the_ledger_admits_no_other_class() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = store(dir.path());
+    let v = conformance::vectors();
+    for (name, code) in [
+        ("class.entry", "unsupported"),
+        ("class.unsigned", "unsupported"),
+        ("class.unknown", "invalid"),
+    ] {
+        let mut record = v.record(name).unwrap();
+        assert_eq!(
+            ledger.put(&record).unwrap_err().code(),
+            Some(code),
+            "{name}"
+        );
+        record.artifacts = vec![Artifact {
+            name: "gone".into(),
+            binding: String::new(),
+            content: None,
+            state: RetentionState::Purged,
+            content_sha256: String::new(),
+        }];
+        assert_eq!(
+            ledger.put(&record).unwrap_err().code(),
+            Some(code),
+            "{name}"
+        );
+    }
+}
 
 #[test]
 fn every_line_is_an_entry_at_its_existing_position() {
@@ -422,6 +455,7 @@ fn a_different_record_under_a_held_id_conflicts_and_chain_breaks_are_invalid() {
     let unchained = line(9, None, false);
     let mut fresh = Record {
         capsule_id: id(&unchained).to_string(),
+        class: RecordClass::CAPSULE,
         capsule: without_envelope(&unchained),
         producer_envelope: hex::decode(unchained["signature"].as_str().unwrap()).unwrap(),
         artifacts: Vec::new(),
@@ -448,6 +482,7 @@ fn new_padding_is_covered_by_the_next_checkpoint() {
     let real = line(4, Some(id(file_lines(dir.path()).last().unwrap())), false);
     let record = Record {
         capsule_id: id(&real).to_string(),
+        class: RecordClass::CAPSULE,
         capsule: without_envelope(&real),
         producer_envelope: hex::decode(real["signature"].as_str().unwrap()).unwrap(),
         artifacts: vec![Artifact {

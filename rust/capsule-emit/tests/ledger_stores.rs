@@ -502,6 +502,7 @@ fn orphan_record(line: &Value) -> capsule_emit_artifact::Record {
     object.remove("key_id");
     capsule_emit_artifact::Record {
         capsule_id: id(line),
+        class: capsule_emit_artifact::RecordClass::CAPSULE,
         capsule: serde_json::to_vec(&Value::Object(object)).unwrap(),
         producer_envelope: hex::decode(signature.as_str().unwrap()).unwrap(),
         artifacts: vec![capsule_emit_artifact::Artifact {

@@ -18,6 +18,9 @@ func TestConformance(t *testing.T) {
 		Open: func(_ *testing.T, path, namespace string, trusted []ed25519.PublicKey) (artifact.Store, error) {
 			return jsonlstore.New(path, namespace, trusted)
 		},
+		OpenWithOptions: func(_ *testing.T, path, namespace string, trusted []ed25519.PublicKey, opts ...artifact.Option) (artifact.Store, error) {
+			return jsonlstore.New(path, namespace, trusted, opts...)
+		},
 		Capabilities: artifacttest.Capabilities{Durable: true},
 	})
 }
@@ -30,9 +33,6 @@ func TestConformanceLines(t *testing.T) {
 	require.NotEmpty(t, v.Lines)
 	for _, line := range v.Lines {
 		t.Run(line.Record, func(t *testing.T) {
-			if artifacttest.PendingRecordClasses(line.Record) {
-				t.Skip("record classes: capsule-emit#644")
-			}
 			encoded, err := jsonv2.Marshal(v.Records[line.Record])
 			require.NoError(t, err)
 			require.Equal(t, line.Line, string(encoded))

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::error::{ArtifactError, Result};
 use crate::index::{check, decode_paths, encode_paths, extract, normalize_paths, Page, Query};
-use crate::record::sha256_hex;
+use crate::record::{sha256_hex, RecordClass};
 
 /// A statement parameter, converted to the driver's own value type.
 pub(crate) enum Param {
@@ -37,8 +37,12 @@ pub(crate) trait SqlTx {
     fn exec(&mut self, sql: &str, params: Vec<Param>) -> Result<u64>;
     /// The auto-increment value of the last insert.
     fn last_insert_id(&mut self) -> Result<i64>;
-    /// Rows of (text, bytes).
-    fn query_capsules(&mut self, sql: &str, params: Vec<Param>) -> Result<Vec<(String, Vec<u8>)>>;
+    /// Rows of (ID, Capsule bytes, record class).
+    fn query_capsules(
+        &mut self,
+        sql: &str,
+        params: Vec<Param>,
+    ) -> Result<Vec<(String, Vec<u8>, RecordClass)>>;
     /// Rows of (integer, text).
     fn query_seq_ids(&mut self, sql: &str, params: Vec<Param>) -> Result<Vec<(i64, String)>>;
 }
@@ -55,6 +59,11 @@ pub(crate) struct Dialect {
     pub lock_update: &'static str,
     /// Starts an insert that skips rows already present.
     pub insert_ignore: &'static str,
+    /// Counts the `record_class` column; returns 1 once it exists.
+    pub class_column_exists: &'static str,
+    /// Whether a column once seen stays: false where the caller's transaction
+    /// can roll `migrate` back.
+    pub cache_class_column: bool,
 }
 
 /// The key SQL backends store for a value: SHA-256 of its UTF-8 bytes in
@@ -63,13 +72,15 @@ pub(crate) fn value_key(value: &str) -> String {
     sha256_hex(value.as_bytes())
 }
 
-/// One SQL store's view of the index tables.
+/// One SQL store's view of the index tables and the `record_class` column.
 #[derive(Debug)]
 pub(crate) struct SqlIndex {
     dialect: &'static Dialect,
     namespace: String,
     /// The index tables exist; cached once true, since `init` never drops them.
     exist: AtomicBool,
+    /// The `record_class` column was seen, where [`Dialect::cache_class_column`].
+    class_column: AtomicBool,
 }
 
 impl SqlIndex {
@@ -78,7 +89,34 @@ impl SqlIndex {
             dialect,
             namespace: namespace.to_string(),
             exist: AtomicBool::new(false),
+            class_column: AtomicBool::new(false),
         }
+    }
+
+    /// Whether the database `tx` sees has the `record_class` column. One
+    /// provisioned before it existed holds only `capsule` records until
+    /// `migrate` runs.
+    pub fn has_class_column(&self, tx: &mut dyn SqlTx) -> Result<bool> {
+        if self.class_column.load(Ordering::Acquire) {
+            return Ok(true);
+        }
+        let found = tx
+            .query_int(self.dialect.class_column_exists, vec![])?
+            .unwrap_or(0)
+            > 0;
+        if found && self.dialect.cache_class_column {
+            self.class_column.store(true, Ordering::Release);
+        }
+        Ok(found)
+    }
+
+    /// The expression that selects a record's class.
+    pub fn class_column(&self, tx: &mut dyn SqlTx) -> Result<&'static str> {
+        Ok(if self.has_class_column(tx)? {
+            "record_class"
+        } else {
+            "'capsule'"
+        })
     }
 
     fn ns(&self) -> Param {
@@ -106,15 +144,28 @@ impl SqlIndex {
 
     /// Indexes a record the caller has just inserted, when the namespace
     /// declares paths. Callers run it in the same transaction as the insert.
-    pub fn admit(&self, tx: &mut dyn SqlTx, id: &str, capsule: &[u8]) -> Result<()> {
+    pub fn admit(
+        &self,
+        tx: &mut dyn SqlTx,
+        id: &str,
+        capsule: &[u8],
+        class: &RecordClass,
+    ) -> Result<()> {
         match self.declared(tx, self.dialect.lock_shared)? {
-            Some(paths) => self.add(tx, &paths, id, capsule),
+            Some(paths) => self.add(tx, &paths, id, capsule, class),
             None => Ok(()),
         }
     }
 
-    fn add(&self, tx: &mut dyn SqlTx, paths: &[String], id: &str, capsule: &[u8]) -> Result<()> {
-        let extracted = extract(capsule, paths)?;
+    fn add(
+        &self,
+        tx: &mut dyn SqlTx,
+        paths: &[String],
+        id: &str,
+        capsule: &[u8],
+        class: &RecordClass,
+    ) -> Result<()> {
+        let extracted = extract(capsule, paths, class)?;
         let ts = extracted.ts.map_or(Param::Null, Param::Int);
         let sql = format!(
             "{} capsule_store_index_records (namespace,capsule_id,ts) VALUES(?,?,?)",
@@ -181,12 +232,13 @@ impl SqlIndex {
     /// Indexes the stored records in creation order. A record whose Capsule
     /// bytes no longer decode is left out; `get` reports it as corrupt.
     fn backfill(&self, tx: &mut dyn SqlTx, paths: &[String]) -> Result<()> {
+        let class = self.class_column(tx)?;
         let sql = format!(
-            "SELECT capsule_id,capsule_bytes FROM capsule_store_capsules WHERE namespace=? ORDER BY created_at,capsule_id{}",
+            "SELECT capsule_id,capsule_bytes,{class} FROM capsule_store_capsules WHERE namespace=? ORDER BY created_at,capsule_id{}",
             self.dialect.lock_shared
         );
-        for (id, capsule) in tx.query_capsules(&sql, vec![self.ns()])? {
-            match self.add(tx, paths, &id, &capsule) {
+        for (id, capsule, class) in tx.query_capsules(&sql, vec![self.ns()])? {
+            match self.add(tx, paths, &id, &capsule, &class) {
                 Ok(()) | Err(ArtifactError::Corrupt(_)) => {}
                 Err(e) => return Err(e),
             }

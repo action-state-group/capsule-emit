@@ -28,7 +28,6 @@ import (
 	"github.com/action-state-group/capsule-emit/go/artifact/internal/index"
 )
 
-var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 var idPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 var _ artifact.IndexStore = (*Store)(nil)
@@ -42,11 +41,10 @@ type indexEntry struct {
 // one UTF-8 line terminated by \n. The in-memory index maps capsule_id to
 // (offset, length) in the file, built by a single scan on New.
 type Store struct {
-	path      string
-	namespace string
-	trusted   []ed25519.PublicKey
-	mu        sync.Mutex
-	index     map[string]indexEntry
+	path   string
+	config artifact.Config
+	mu     sync.Mutex
+	index  map[string]indexEntry
 	// order lists Capsule IDs by first appearance in the file, which is
 	// admission order; purge rewrites lines in place and keeps it.
 	order []string
@@ -55,27 +53,15 @@ type Store struct {
 	lookup index.Memory
 }
 
-// New validates the namespace and trusted keys, then opens the file and builds
+// New validates the namespace, trusted keys and options, then opens the file and builds
 // the in-memory index if it already exists. The file is not created here; call
 // Init to create it if absent.
-func New(path string, namespace string, trusted []ed25519.PublicKey) (*Store, error) {
-	if !namePattern.MatchString(namespace) {
-		return nil, fmt.Errorf("%w: namespace", artifact.ErrInvalid)
+func New(path string, namespace string, trusted []ed25519.PublicKey, opts ...artifact.Option) (*Store, error) {
+	config, err := artifact.NewConfig(namespace, trusted, opts...)
+	if err != nil {
+		return nil, err
 	}
-	if len(trusted) == 0 {
-		return nil, fmt.Errorf("%w: no trusted keys", artifact.ErrInvalid)
-	}
-	s := &Store{
-		path:      path,
-		namespace: namespace,
-		index:     make(map[string]indexEntry),
-	}
-	for _, key := range trusted {
-		if len(key) != ed25519.PublicKeySize {
-			return nil, fmt.Errorf("%w: public key size", artifact.ErrInvalid)
-		}
-		s.trusted = append(s.trusted, append(ed25519.PublicKey(nil), key...))
-	}
+	s := &Store{path: path, config: config, index: make(map[string]indexEntry)}
 	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -95,16 +81,19 @@ func New(path string, namespace string, trusted []ed25519.PublicKey) (*Store, er
 // will return ErrCorrupt for lines that parse enough to be indexed but whose
 // full record unmarshal fails. Last-occurrence-wins for duplicate capsule_ids.
 func (s *Store) scanIndex(r io.Reader) error {
-	const maxLine = 16 * 1024 * 1024
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, maxLine), maxLine)
-	sc.Split(scanRawLines)
+	br := bufio.NewReader(r)
 	var offset int64
-	for sc.Scan() {
-		token := sc.Bytes()
+	for {
+		token, err := readRawLine(br)
+		if err != nil {
+			return err
+		}
+		if token == nil {
+			return nil
+		}
 		line, terminated := bytes.CutSuffix(token, []byte{'\n'})
 		if !terminated {
-			break // a torn last line is never indexed, as in the other languages
+			return nil // a torn last line is never indexed, as in the other languages
 		}
 		var peek struct {
 			CapsuleID string `json:"capsule_id"`
@@ -118,24 +107,25 @@ func (s *Store) scanIndex(r io.Reader) error {
 		}
 		offset += int64(len(token))
 	}
-	return sc.Err()
 }
 
-// scanRawLines is a bufio.SplitFunc that keeps each line's '\n' and returns an
-// unterminated final fragment as its own token, so callers can tell a torn
-// last line (a crash mid-append) from a complete one.
-func scanRawLines(data []byte, atEOF bool) (int, []byte, error) {
-	if i := bytes.IndexByte(data, '\n'); i >= 0 {
-		return i + 1, data[:i+1], nil
+// readRawLine returns the next line with its '\n', an unterminated final
+// fragment as it is (so callers can tell a torn last line, from a crash
+// mid-append, from a complete one), or nil at the end. A line has no length
+// limit of its own: a store may hold records larger than this one admits.
+func readRawLine(r *bufio.Reader) ([]byte, error) {
+	line, err := r.ReadBytes('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
 	}
-	if atEOF && len(data) > 0 {
-		return len(data), data, nil
+	if len(line) == 0 {
+		return nil, nil
 	}
-	return 0, nil, nil
+	return line, nil
 }
 
 // Namespace returns the explicit storage scope.
-func (s *Store) Namespace() string { return s.namespace }
+func (s *Store) Namespace() string { return s.config.Namespace() }
 
 // Init creates an empty file at s.path if it does not yet exist.
 // Calling Init on an existing file is a no-op.
@@ -152,17 +142,13 @@ func (s *Store) Init(ctx context.Context) error {
 	return f.Close()
 }
 
-// Put persists an immutable record. Prepare and Verify are called in that order,
+// Put persists an immutable record. Config.Prepare admits it,
 // matching sqlite's PutTx semantics. Byte-identical retries are admitted. A
 // conflicting record (same capsule_id, different StorageChecksum) returns
 // ErrConflict. Calling Put after Purge for the same capsule_id returns ErrPurged.
 func (s *Store) Put(ctx context.Context, record artifact.Record) error {
-	prepared, err := artifact.Prepare(record)
+	record, err := s.config.Prepare(record)
 	if err != nil {
-		return err
-	}
-	record = prepared
-	if _, err := artifact.Verify(record, s.trusted); err != nil {
 		return err
 	}
 	hash, err := record.StorageChecksum()
@@ -183,7 +169,7 @@ func (s *Store) Put(ctx context.Context, record artifact.Record) error {
 		}
 		// Reads are fail-closed: verify the stored record before admitting a
 		// retry, matching Get and the TypeScript backend.
-		if _, err := artifact.Verify(existing, s.trusted); err != nil {
+		if err := s.config.Verify(existing); err != nil {
 			return err
 		}
 		oldHash, err := existing.StorageChecksum()
@@ -239,7 +225,7 @@ func (s *Store) Put(ctx context.Context, record artifact.Record) error {
 
 	s.index[record.CapsuleID] = indexEntry{offset: offset, length: len(data)}
 	s.order = append(s.order, record.CapsuleID)
-	return s.lookup.Add(record.CapsuleID, record.Capsule)
+	return s.lookup.Add(record.CapsuleID, record.Capsule, record.Class)
 }
 
 // InitIndex creates the file as Init does, then declares paths for this Store
@@ -285,7 +271,7 @@ func (s *Store) indexAll(previous index.Memory) error {
 			continue
 		}
 		if err == nil {
-			err = s.lookup.Add(id, record.Capsule)
+			err = s.lookup.Add(id, record.Capsule, record.Class)
 		}
 		if err != nil && !errors.Is(err, artifact.ErrCorrupt) {
 			s.lookup = previous
@@ -326,7 +312,7 @@ func (s *Store) Get(ctx context.Context, id string) (artifact.Record, error) {
 	if record.CapsuleID != id {
 		return artifact.Record{}, fmt.Errorf("%w: index points to a different capsule", artifact.ErrCorrupt)
 	}
-	if _, err := artifact.Verify(record, s.trusted); err != nil {
+	if err := s.config.Verify(record); err != nil {
 		return artifact.Record{}, err
 	}
 	return record, nil
@@ -347,6 +333,11 @@ func (s *Store) readAt(entry indexEntry) (artifact.Record, error) {
 	var record artifact.Record
 	if err := jsonv2.Unmarshal(buf, &record); err != nil {
 		return artifact.Record{}, fmt.Errorf("%w: parse failed: %v", artifact.ErrCorrupt, err)
+	}
+	// A missing or null member decodes to a nil slice, "" and [] do not: an
+	// entry or an unsigned capsule must not read from a line that lacks them.
+	if record.Capsule == nil || record.ProducerEnvelope == nil || record.Artifacts == nil {
+		return artifact.Record{}, fmt.Errorf("%w: malformed record", artifact.ErrCorrupt)
 	}
 	return record, nil
 }
@@ -425,17 +416,21 @@ func (s *Store) rewrite(targetID string, replacement artifact.Record) (err error
 		return err
 	}
 
-	const maxLine = 16 * 1024 * 1024
-	sc := bufio.NewScanner(src)
-	sc.Buffer(make([]byte, maxLine), maxLine)
+	br := bufio.NewReader(src)
 	w := bufio.NewWriter(tmp)
 	newIndex := make(map[string]indexEntry, len(s.index))
 	var offset int64
 	found := false
 
-	sc.Split(scanRawLines)
-	for sc.Scan() {
-		line, terminated := bytes.CutSuffix(sc.Bytes(), []byte{'\n'})
+	for {
+		token, readErr := readRawLine(br)
+		if readErr != nil {
+			return readErr
+		}
+		if token == nil {
+			break
+		}
+		line, terminated := bytes.CutSuffix(token, []byte{'\n'})
 		if !terminated {
 			// Keep a torn last line byte for byte, still unindexed.
 			if _, err = w.Write(line); err != nil {
@@ -469,9 +464,6 @@ func (s *Store) rewrite(targetID string, replacement artifact.Record) (err error
 			newIndex[peek.CapsuleID] = indexEntry{offset: offset, length: len(outLine)}
 		}
 		offset += int64(len(outLine)) + 1
-	}
-	if err = sc.Err(); err != nil {
-		return err
 	}
 	if !found {
 		return fmt.Errorf("%w: target line vanished during rewrite", artifact.ErrCorrupt)

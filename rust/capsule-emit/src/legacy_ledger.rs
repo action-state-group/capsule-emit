@@ -43,8 +43,8 @@ use cll::log::{
 use serde_json::{Map, Value};
 
 use capsule_emit_artifact::{
-    check_config, decode_strict_json, is_padding, prepare, valid_id, verify, ArtifactError, Record,
-    Result, RetentionState, Store,
+    check_class, check_config, decode_strict_json, is_padding, prepare, valid_id, verify,
+    ArtifactError, Record, RecordClass, Result, RetentionState, Store,
 };
 
 /// The name of the required, unbound `signed-statements/<capsule_id>.cose`
@@ -296,6 +296,7 @@ impl LegacyLedger {
         let capsule = serde_json::to_vec(&line).map_err(storage)?;
         let record = Record {
             capsule_id: capsule_id.to_string(),
+            class: RecordClass::CAPSULE,
             capsule,
             producer_envelope: envelope,
             artifacts: Vec::new(),
@@ -391,6 +392,8 @@ impl Store for LegacyLedger {
     }
 
     fn put(&self, record: &Record) -> Result<()> {
+        // The ledger admits no class but capsule.
+        check_class(&record.class, &[])?;
         let prepared = prepare(record)?;
         if !valid_id(&prepared.capsule_id) {
             return Err(ArtifactError::Invalid("capsule id".into()));

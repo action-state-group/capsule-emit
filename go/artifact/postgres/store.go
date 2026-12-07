@@ -16,9 +16,9 @@ import (
 
 	"github.com/action-state-group/capsule-emit/go/artifact"
 	"github.com/action-state-group/capsule-emit/go/artifact/internal/index"
+	"github.com/action-state-group/capsule-emit/go/artifact/internal/sqlclass"
 )
 
-var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 var idPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 //go:embed schema.sql
@@ -59,6 +59,16 @@ func rebind(query string) string {
 	return out.String()
 }
 
+// PostgreSQL DDL can be rolled back, so a column once seen is not remembered.
+func classColumn() *sqlclass.Column {
+	return &sqlclass.Column{
+		// The table the statements use, wherever search_path resolves it.
+		Exists: `SELECT COUNT(*) FROM pg_attribute WHERE attrelid=to_regclass('capsule_store_capsules')` +
+			` AND attname='record_class' AND NOT attisdropped`,
+		Add: `ALTER TABLE capsule_store_capsules ADD COLUMN IF NOT EXISTS record_class VARCHAR(32) COLLATE "C" NOT NULL DEFAULT 'capsule'`,
+	}
+}
+
 var (
 	_ artifact.TxStore    = (*Store)(nil)
 	_ artifact.IndexStore = (*Store)(nil)
@@ -68,25 +78,32 @@ var (
 // log IDs. The caller owns the DB pool, credentials, TLS, and trusted keys.
 type Store struct {
 	db        *sql.DB
+	config    artifact.Config
 	namespace string
-	trusted   []ed25519.PublicKey
+	class     *sqlclass.Column
 	lookup    *index.SQL
 }
 
 // New does not connect, migrate schema, or start background workers.
 // A namespace isolates an artifact collection; it must not implicitly be a log ID.
-func New(db *sql.DB, namespace string, trusted []ed25519.PublicKey) (*Store, error) {
-	if db == nil || !namePattern.MatchString(namespace) || len(trusted) == 0 {
+func New(db *sql.DB, namespace string, trusted []ed25519.PublicKey, opts ...artifact.Option) (*Store, error) {
+	if db == nil {
 		return nil, artifact.ErrInvalid
 	}
-	s := &Store{db: db, namespace: namespace, lookup: &index.SQL{Namespace: namespace, Dialect: dialect}}
-	for _, key := range trusted {
-		if len(key) != ed25519.PublicKeySize {
-			return nil, fmt.Errorf("%w: public key size", artifact.ErrInvalid)
-		}
-		s.trusted = append(s.trusted, append(ed25519.PublicKey(nil), key...))
+	config, err := artifact.NewConfig(namespace, trusted, opts...)
+	if err != nil {
+		return nil, err
 	}
-	return s, nil
+	class := classColumn()
+	return &Store{db: db, config: config, namespace: namespace, class: class,
+		lookup: &index.SQL{Namespace: namespace, Dialect: dialect, Class: class}}, nil
+}
+
+// Migrate adds what a database provisioned by an earlier version lacks (the
+// record_class column). It is idempotent. Run it during provisioning, not within
+// an application transaction.
+func (s *Store) Migrate(ctx context.Context) error {
+	return s.class.Migrate(ctx, s.db)
 }
 
 // Namespace returns the explicit storage scope, independent of CLL coordinates.
@@ -132,12 +149,8 @@ func (s *Store) PutTx(ctx context.Context, tx *sql.Tx, record artifact.Record) e
 	if tx == nil {
 		return artifact.ErrInvalid
 	}
-	prepared, err := artifact.Prepare(record)
+	record, err := s.config.Prepare(record)
 	if err != nil {
-		return err
-	}
-	record = prepared
-	if _, err := artifact.Verify(record, s.trusted); err != nil {
 		return err
 	}
 	if err := s.lockIndex(ctx, tx, true); err != nil {
@@ -149,10 +162,17 @@ func (s *Store) PutTx(ctx context.Context, tx *sql.Tx, record artifact.Record) e
 	}
 	// A failed statement aborts a PostgreSQL transaction, so a duplicate is
 	// detected with ON CONFLICT DO NOTHING rather than by catching the error.
+	column, value, args, err := s.class.Insert(ctx, tx, record.Class)
+	if err != nil {
+		return err
+	}
+	if value != "" {
+		value = ",$6"
+	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO capsule_store_capsules
-		(namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256) VALUES($1,$2,$3,$4,$5)
+		(namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256`+column+`) VALUES($1,$2,$3,$4,$5`+value+`)
 		ON CONFLICT (namespace,capsule_id) DO NOTHING`,
-		s.namespace, record.CapsuleID, record.Capsule, record.ProducerEnvelope, hash)
+		append([]any{s.namespace, record.CapsuleID, record.Capsule, record.ProducerEnvelope, hash}, args...)...)
 	if err != nil {
 		return err
 	}
@@ -187,7 +207,7 @@ func (s *Store) PutTx(ctx context.Context, tx *sql.Tx, record artifact.Record) e
 			return err
 		}
 	}
-	return s.lookup.Admit(ctx, tx, record.CapsuleID, record.Capsule)
+	return s.lookup.Admit(ctx, tx, record.CapsuleID, record.Capsule, record.Class)
 }
 
 // Get loads a coherent snapshot and verifies authenticity and original digests.
@@ -225,12 +245,16 @@ func (s *Store) read(ctx context.Context, tx *sql.Tx, id string, lock bool) (_ a
 		return artifact.Record{}, artifact.ErrInvalid
 	}
 	record := artifact.Record{CapsuleID: id}
-	var expected string
-	query := `SELECT capsule_bytes,producer_envelope,record_sha256 FROM capsule_store_capsules WHERE namespace=$1 AND capsule_id=$2`
+	var expected, class string
+	column, err := s.class.Select(ctx, tx)
+	if err != nil {
+		return artifact.Record{}, err
+	}
+	query := `SELECT capsule_bytes,producer_envelope,record_sha256,` + column + ` FROM capsule_store_capsules WHERE namespace=$1 AND capsule_id=$2`
 	if lock {
 		query += ` FOR UPDATE`
 	}
-	err = tx.QueryRowContext(ctx, query, s.namespace, id).Scan(&record.Capsule, &record.ProducerEnvelope, &expected)
+	err = tx.QueryRowContext(ctx, query, s.namespace, id).Scan(&record.Capsule, &record.ProducerEnvelope, &expected, &class)
 	if errors.Is(err, sql.ErrNoRows) {
 		return artifact.Record{}, artifact.ErrNotFound
 	}
@@ -241,6 +265,7 @@ func (s *Store) read(ctx context.Context, tx *sql.Tx, id string, lock bool) (_ a
 	if lock {
 		query += ` FOR UPDATE`
 	}
+	record.Class = artifact.StoredClass(class)
 	rows, err := tx.QueryContext(ctx, query, s.namespace, id)
 	if err != nil {
 		return artifact.Record{}, err
@@ -263,7 +288,7 @@ func (s *Store) read(ctx context.Context, tx *sql.Tx, id string, lock bool) (_ a
 	if expected != actual {
 		return artifact.Record{}, artifact.ErrCorrupt
 	}
-	if _, err = artifact.Verify(record, s.trusted); err != nil {
+	if err = s.config.Verify(record); err != nil {
 		return artifact.Record{}, err
 	}
 	return record, nil

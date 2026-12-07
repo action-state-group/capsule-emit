@@ -48,6 +48,7 @@ var (
 	ErrDigestMismatch  = errors.New("original does not match capsule digest")
 	ErrUntrustedSigner = errors.New("producer signer is not trusted")
 	ErrCorrupt         = errors.New("stored record integrity failure")
+	ErrUnsupported     = errors.New("operation not supported by this store")
 )
 
 var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -72,6 +73,7 @@ type Artifact struct {
 // not evidence that it was never retained.
 type Record struct {
 	CapsuleID        string     `json:"capsule_id"`
+	Class            Class      `json:"class,omitzero"`
 	Capsule          []byte     `json:"capsule"`
 	ProducerEnvelope []byte     `json:"producer_envelope"`
 	Artifacts        []Artifact `json:"artifacts"`
@@ -85,28 +87,44 @@ type ArtifactVerification struct {
 	Verified bool
 }
 
-// Verify authenticates the Capsule, authorizes its signer against caller-owned
-// trusted keys, and verifies every available bound original using emit's JCS.
+// Verify checks a record as its class requires and verifies every available
+// bound original using emit's JCS. A capsule record is authenticated and its
+// signer authorized against caller-owned trusted keys (any signer with
+// AnySigner, which takes no keys). The other classes carry no signature and are
+// ErrUnsupported unless named in Admit: an unsigned_capsule only has its content
+// checked, and an entry is not checked at all. MaxRecordBytes is not applied.
 // It does not verify CLL inclusion, external references, or business correctness.
-func Verify(record Record, trusted []ed25519.PublicKey) (map[string]ArtifactVerification, error) {
+func Verify(record Record, trusted []ed25519.PublicKey, opts ...Option) (map[string]ArtifactVerification, error) {
+	o, err := newOptions(len(trusted), opts)
+	if err != nil {
+		return nil, err
+	}
+	return verify(record, trusted, o)
+}
+
+func verify(record Record, trusted []ed25519.PublicKey, o options) (map[string]ArtifactVerification, error) {
+	if err := o.checkClass(record.Class); err != nil {
+		return nil, err
+	}
 	if !idPattern.MatchString(record.CapsuleID) {
 		return nil, fmt.Errorf("%w: capsule id", ErrInvalid)
+	}
+	if !record.Class.IsZero() && len(record.ProducerEnvelope) > 0 {
+		return nil, fmt.Errorf("%w: %s records have no producer envelope", ErrInvalid, record.Class)
+	}
+	if record.Class == ClassEntry {
+		if len(record.Artifacts) > 0 {
+			return nil, fmt.Errorf("%w: entry records have no artifacts", ErrInvalid)
+		}
+		return map[string]ArtifactVerification{}, nil
 	}
 	if err := verifyCapsuleBytes(record); err != nil {
 		return nil, err
 	}
-	e, err := emit.VerifyEnvelope(record.CapsuleID, record.ProducerEnvelope)
-	if err != nil {
-		return nil, fmt.Errorf("%w: envelope: %v", ErrInvalid, err)
-	}
-	authorized := false
-	for _, key := range trusted {
-		if len(key) == ed25519.PublicKeySize && bytes.Equal(key, e.PublicKey) {
-			authorized = true
+	if record.Class.IsZero() {
+		if err := verifySigner(record, trusted, o.anySigner); err != nil {
+			return nil, err
 		}
-	}
-	if !authorized {
-		return nil, ErrUntrustedSigner
 	}
 	capsule, err := emit.DecodePayload(record.Capsule)
 	if err != nil {
@@ -159,6 +177,22 @@ func Verify(record Record, trusted []ed25519.PublicKey) (map[string]ArtifactVeri
 	return results, nil
 }
 
+func verifySigner(record Record, trusted []ed25519.PublicKey, anySigner bool) error {
+	e, err := emit.VerifyEnvelope(record.CapsuleID, record.ProducerEnvelope)
+	if err != nil {
+		return fmt.Errorf("%w: envelope: %v", ErrInvalid, err)
+	}
+	if anySigner {
+		return nil
+	}
+	for _, key := range trusted {
+		if len(key) == ed25519.PublicKeySize && bytes.Equal(key, e.PublicKey) {
+			return nil
+		}
+	}
+	return ErrUntrustedSigner
+}
+
 // PaddingRecordType is the record_type of a padding record (Evidence Layer -00,
 // "What a Checkpoint Reveals"): a log leaf that is not a Capsule. A store admits
 // it beside Capsules, so Get can return one; a caller that needs a Capsule
@@ -170,10 +204,10 @@ const PaddingRecordType = "padding"
 var paddingMembers = map[string]bool{"capsule_id": true, "record_type": true, "epistemic_type": true, "store_nonce": true}
 
 // verifyCapsuleBytes authenticates the stored Capsule bytes: an AAC format-4
-// Capsule through Class 1, or a padding record through its closed shape. Either
-// way the computed ID must equal the record's.
+// Capsule through Class 1, or, for a capsule record, a padding record through
+// its closed shape. Either way the computed ID must equal the record's.
 func verifyCapsuleBytes(record Record) error {
-	if decoded, err := emit.DecodePayload(record.Capsule); err == nil && decoded["record_type"] == PaddingRecordType {
+	if decoded, err := emit.DecodePayload(record.Capsule); err == nil && record.Class.IsZero() && decoded["record_type"] == PaddingRecordType {
 		return verifyPadding(record.CapsuleID, decoded)
 	}
 	v, err := emit.VerifyCapsule(record.Capsule)
@@ -243,7 +277,8 @@ func rawDigest(data []byte) string {
 // StorageChecksum commits the exact envelope/Capsule and complete artifact
 // inventory, including original byte hashes. It survives intentional purge
 // while detecting missing rows, changed bindings, or accidental corruption.
-// This storage checksum is NOT an additional producer authentication claim.
+// The class is included only when it is not the default. This storage checksum
+// is NOT an additional producer authentication claim.
 //
 // It marshals with encoding/json/v2, matching the rest of this library's JSON
 // handling. v2 encodes an empty inventory as [] rather than v1's null, so the
@@ -266,11 +301,19 @@ func (record Record) StorageChecksum() (string, error) {
 }
 
 // Prepare copies a caller record's mutable slices, fills exact-byte checksums,
-// and enforces v1 admission limits. It does not authenticate a producer; backends
-// must also call Verify with caller-configured trusted keys before persistence.
+// and enforces the admission limits, with the default size limit. It does not
+// check the class or authenticate a producer; backends use Config.Prepare.
 func Prepare(record Record) (Record, error) {
-	record.Capsule = append([]byte(nil), record.Capsule...)
-	record.ProducerEnvelope = append([]byte(nil), record.ProducerEnvelope...)
+	return prepare(record, DefaultMaxRecordBytes)
+}
+
+func prepare(record Record, maxRecordBytes int) (Record, error) {
+	if record.Class.IsZero() {
+		record.Class = ""
+	}
+	// Non-nil copies, so SQL drivers store empty bytes rather than NULL.
+	record.Capsule = append([]byte{}, record.Capsule...)
+	record.ProducerEnvelope = append([]byte{}, record.ProducerEnvelope...)
 	record.Artifacts = append([]Artifact(nil), record.Artifacts...)
 	size := len(record.Capsule) + len(record.ProducerEnvelope)
 	if len(record.Artifacts) > 64 || len(record.ProducerEnvelope) > 65535 {
@@ -293,8 +336,8 @@ func Prepare(record Record) (Record, error) {
 			a.ContentSHA256 = digest
 		}
 	}
-	if size > 8*1024*1024 {
-		return Record{}, fmt.Errorf("%w: record exceeds 8 MiB", ErrInvalid)
+	if size > maxRecordBytes {
+		return Record{}, fmt.Errorf("%w: record exceeds %d bytes", ErrInvalid, maxRecordBytes)
 	}
 	return record, nil
 }

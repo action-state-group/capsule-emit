@@ -11,8 +11,8 @@ use crate::error::{ArtifactError, Result};
 use crate::index::{normalize_paths, IndexStore, Page, Query};
 use crate::index_sql::{Dialect, Param, SqlIndex, SqlTx};
 use crate::record::{
-    check_config, from_rows, has_purged, prepare, storage_checksum, valid_id, verify, Record,
-    StoredArtifact,
+    from_rows, has_purged, storage_checksum, valid_id, Record, RecordClass, StoreConfig,
+    StoreOptions, StoredArtifact,
 };
 use crate::store::{Store, TxStore};
 
@@ -24,7 +24,12 @@ static DIALECT: Dialect = Dialect {
     lock_shared: "",
     lock_update: "",
     insert_ignore: "INSERT OR IGNORE INTO",
+    class_column_exists: "SELECT COUNT(*) FROM pragma_table_info('capsule_store_capsules') WHERE name='record_class'",
+    cache_class_column: false, // SQLite DDL can be rolled back
 };
+
+const ADD_CLASS_COLUMN: &str =
+    "ALTER TABLE capsule_store_capsules ADD COLUMN record_class TEXT NOT NULL DEFAULT 'capsule'";
 
 fn storage(e: rusqlite::Error) -> ArtifactError {
     ArtifactError::storage(e)
@@ -65,10 +70,18 @@ impl SqlTx for Conn<'_> {
         Ok(self.0.last_insert_rowid())
     }
 
-    fn query_capsules(&mut self, sql: &str, params: Vec<Param>) -> Result<Vec<(String, Vec<u8>)>> {
+    fn query_capsules(
+        &mut self,
+        sql: &str,
+        params: Vec<Param>,
+    ) -> Result<Vec<(String, Vec<u8>, RecordClass)>> {
         let mut statement = self.0.prepare(sql).map_err(storage)?;
         let rows = statement
-            .query_map(values(params), |row| Ok((row.get(0)?, row.get(1)?)))
+            .query_map(values(params), |row| {
+                // A class that is not text names no class: get reports it.
+                let class = row.get_ref(2)?.as_str().unwrap_or_default().into();
+                Ok((row.get(0)?, row.get(1)?, class))
+            })
             .map_err(storage)?;
         rows.collect::<rusqlite::Result<_>>().map_err(storage)
     }
@@ -89,7 +102,7 @@ impl SqlTx for Conn<'_> {
 pub struct SqliteStore {
     conn: Mutex<Connection>,
     namespace: String,
-    trusted: Vec<[u8; 32]>,
+    config: StoreConfig,
     lookup: SqlIndex,
 }
 
@@ -100,12 +113,37 @@ impl SqliteStore {
         namespace: &str,
         trusted: impl IntoIterator<Item = K>,
     ) -> Result<Self> {
+        Self::with_options(conn, namespace, trusted, StoreOptions::default())
+    }
+
+    /// [`SqliteStore::new`] with [`StoreOptions`].
+    pub fn with_options<K: AsRef<[u8]>>(
+        conn: Connection,
+        namespace: &str,
+        trusted: impl IntoIterator<Item = K>,
+        options: StoreOptions,
+    ) -> Result<Self> {
         Ok(SqliteStore {
-            trusted: check_config(namespace, trusted)?,
+            config: StoreConfig::new(namespace, trusted, options)?,
             namespace: namespace.to_string(),
             conn: Mutex::new(conn),
             lookup: SqlIndex::new(&DIALECT, namespace),
         })
+    }
+
+    /// Adds the `record_class` column to a database provisioned before it
+    /// existed; does nothing once it is there. Run during provisioning.
+    pub fn migrate(&self) -> Result<()> {
+        let conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        if self.lookup.has_class_column(&mut Conn(&conn))? {
+            return Ok(());
+        }
+        match conn.execute(ADD_CLASS_COLUMN, []) {
+            Ok(_) => Ok(()),
+            // Another process migrated first.
+            Err(e) if e.to_string().contains("duplicate column name") => Ok(()),
+            Err(e) => Err(storage(e)),
+        }
     }
 
     fn with_tx<T>(&self, run: impl FnOnce(&Self, &Transaction<'_>) -> Result<T>) -> Result<T> {
@@ -117,13 +155,26 @@ impl SqliteStore {
     }
 
     fn put_on(&self, tx: &Connection, record: &Record) -> Result<()> {
-        let prepared = prepare(record)?;
-        verify(&prepared, &self.trusted)?;
+        let prepared = self.config.prepare(record)?;
         let checksum = storage_checksum(&prepared);
-        let inserted = tx.execute(
-            "INSERT INTO capsule_store_capsules (namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256) VALUES(?,?,?,?,?)",
-            params![self.namespace, prepared.capsule_id, prepared.capsule, prepared.producer_envelope, checksum],
-        );
+        // A capsule record takes the column's default, so it is written the
+        // same way before and after migrate.
+        let inserted = if prepared.class.is_capsule() {
+            tx.execute(
+                "INSERT INTO capsule_store_capsules (namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256) VALUES(?,?,?,?,?)",
+                params![self.namespace, prepared.capsule_id, prepared.capsule, prepared.producer_envelope, checksum],
+            )
+        } else {
+            if !self.lookup.has_class_column(&mut Conn(tx))? {
+                return Err(ArtifactError::storage(std::io::Error::other(
+                    "capsule_store_capsules has no record_class column: run migrate()",
+                )));
+            }
+            tx.execute(
+                "INSERT INTO capsule_store_capsules (namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256,record_class) VALUES(?,?,?,?,?,?)",
+                params![self.namespace, prepared.capsule_id, prepared.capsule, prepared.producer_envelope, checksum, prepared.class.as_str()],
+            )
+        };
         match inserted {
             Ok(_) => {}
             Err(rusqlite::Error::SqliteFailure(e, _))
@@ -156,23 +207,33 @@ impl SqliteStore {
                 ])
                 .map_err(storage)?;
         }
-        self.lookup
-            .admit(&mut Conn(tx), &prepared.capsule_id, &prepared.capsule)
+        self.lookup.admit(
+            &mut Conn(tx),
+            &prepared.capsule_id,
+            &prepared.capsule,
+            &prepared.class,
+        )
     }
 
     fn read_on(&self, tx: &Connection, id: &str) -> Result<Record> {
         if !valid_id(id) {
             return Err(ArtifactError::Invalid("capsule id".into()));
         }
-        let (capsule, producer_envelope, expected): (Vec<u8>, Vec<u8>, String) = tx
+        let class = self.lookup.class_column(&mut Conn(tx))?;
+        let (capsule, producer_envelope, expected, class): (Vec<u8>, Vec<u8>, String, Option<String>) = tx
             .query_row(
-                "SELECT capsule_bytes,producer_envelope,record_sha256 FROM capsule_store_capsules WHERE namespace=? AND capsule_id=?",
+                &format!("SELECT capsule_bytes,producer_envelope,record_sha256,{class} FROM capsule_store_capsules WHERE namespace=? AND capsule_id=?"),
                 params![self.namespace, id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| {
+                    let class = row.get_ref(3)?.as_str().ok().map(str::to_string);
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, class))
+                },
             )
             .optional()
             .map_err(storage)?
             .ok_or(ArtifactError::NotFound)?;
+        let class =
+            class.ok_or_else(|| ArtifactError::Corrupt("record_class is not text".into()))?;
         let mut statement = tx
             .prepare("SELECT name,digest_field,content_bytes,content_sha256,retention_state FROM capsule_store_artifacts WHERE namespace=? AND capsule_id=? ORDER BY name")
             .map_err(storage)?;
@@ -196,8 +257,15 @@ impl SqliteStore {
                 state,
             });
         }
-        let record = from_rows(id, capsule, producer_envelope, artifacts, &expected)?;
-        verify(&record, &self.trusted)?;
+        let record = from_rows(
+            id,
+            class.into(),
+            capsule,
+            producer_envelope,
+            artifacts,
+            &expected,
+        )?;
+        self.config.verify(&record)?;
         Ok(record)
     }
 }

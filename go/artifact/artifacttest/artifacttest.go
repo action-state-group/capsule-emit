@@ -54,6 +54,11 @@ type Harness[B any] struct {
 	// Open constructs a store over backing without calling Init. It returns the
 	// constructor's error so the suite can check configuration validation.
 	Open func(t *testing.T, backing B, namespace string, trusted []ed25519.PublicKey) (artifact.Store, error)
+	// OpenWithOptions is Open for a backend that implements record classes: it
+	// passes opts to the constructor. It is used only when a vector sets
+	// options; without it the constructor vectors and cases that need record
+	// classes are skipped.
+	OpenWithOptions func(t *testing.T, backing B, namespace string, trusted []ed25519.PublicKey, opts ...artifact.Option) (artifact.Store, error)
 	Capabilities
 }
 
@@ -109,12 +114,38 @@ type OpenVector struct {
 	Options
 }
 
-// Options are the construction options of the record class contract. This
-// package does not implement them yet (see pendingRecordClasses).
+// Options are the construction options a vector or store spec sets.
 type Options struct {
 	Admit          []string `json:"admit,omitzero"`
 	AnySigner      bool     `json:"any_signer,omitzero"`
 	MaxRecordBytes *int64   `json:"max_record_bytes,omitzero"`
+}
+
+func (o Options) set() bool { return o.Admit != nil || o.AnySigner || o.MaxRecordBytes != nil }
+
+func (o Options) options() []artifact.Option {
+	var opts []artifact.Option
+	if o.Admit != nil {
+		classes := make([]artifact.Class, 0, len(o.Admit))
+		for _, name := range o.Admit {
+			classes = append(classes, artifact.Class(name))
+		}
+		opts = append(opts, artifact.Admit(classes...))
+	}
+	if o.AnySigner {
+		opts = append(opts, artifact.AnySigner())
+	}
+	if o.MaxRecordBytes != nil {
+		opts = append(opts, artifact.MaxRecordBytes(int(*o.MaxRecordBytes)))
+	}
+	return opts
+}
+
+func (h Harness[B]) open(t *testing.T, backing B, namespace string, trusted []ed25519.PublicKey, o Options) (artifact.Store, error) {
+	if o.set() {
+		return h.OpenWithOptions(t, backing, namespace, trusted, o.options()...)
+	}
+	return h.Open(t, backing, namespace, trusted)
 }
 
 // StoreSpec names one store a case opens over the case's backing.
@@ -178,6 +209,7 @@ var Codes = map[string]error{
 	"digest_mismatch":  artifact.ErrDigestMismatch,
 	"untrusted_signer": artifact.ErrUntrustedSigner,
 	"corrupt":          artifact.ErrCorrupt,
+	"unsupported":      artifact.ErrUnsupported,
 }
 
 // Run executes every constructor vector and case against the harness.
@@ -189,8 +221,8 @@ func Run[B any](t *testing.T, h Harness[B]) {
 	}
 	for _, o := range v.Open {
 		t.Run("open/"+o.Name, func(t *testing.T) {
-			if PendingRecordClasses(o.Name) {
-				t.Skip("record classes: capsule-emit#644")
+			if o.set() && h.OpenWithOptions == nil {
+				t.Skip("backend lacks capability record_classes")
 			}
 			keys := make([]ed25519.PublicKey, 0, len(o.Trusted))
 			for _, k := range o.Trusted {
@@ -200,7 +232,7 @@ func Run[B any](t *testing.T, h Harness[B]) {
 				}
 				keys = append(keys, raw)
 			}
-			store, err := h.Open(t, h.NewBacking(t), o.Namespace, keys)
+			store, err := h.open(t, h.NewBacking(t), o.Namespace, keys, o.Options)
 			checkOutcome(t, "open", o.Expect, err)
 			if err == nil && store.Namespace() != o.Namespace {
 				t.Fatalf("Namespace() = %q, want %q", store.Namespace(), o.Namespace)
@@ -209,12 +241,9 @@ func Run[B any](t *testing.T, h Harness[B]) {
 	}
 	for _, c := range v.Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			if PendingRecordClasses(c.Name) {
-				t.Skip("record classes: capsule-emit#644")
-			}
 			for _, r := range c.Requires {
 				if (r == "durable" && !h.Durable) || (r == "shared_backing" && !h.SharedBacking) ||
-					(r == "durable_index" && !h.DurableIndex) || (r == "index" && !indexes(t, h)) {
+					(r == "durable_index" && !h.DurableIndex) || (r == "index" && !indexes(t, h)) || (r == "record_classes" && h.OpenWithOptions == nil) {
 					t.Skipf("backend lacks capability %s", r)
 				}
 			}
@@ -245,9 +274,16 @@ func runCase[B any](t *testing.T, h Harness[B], v Vectors, c Case) {
 	backing := h.NewBacking(t)
 	stores := map[string]artifact.Store{}
 	next := ""
-	open := func(name string, trusted []string) {
+	open := func(name string, trusted []string, override Options) {
 		spec := c.Stores[name]
-		store, err := h.Open(t, backing, spec.Namespace, namedKeys(t, v, trusted))
+		options := spec.Options
+		if override.Admit != nil {
+			options.Admit = override.Admit
+		}
+		if override.MaxRecordBytes != nil {
+			options.MaxRecordBytes = override.MaxRecordBytes
+		}
+		store, err := h.open(t, backing, spec.Namespace, namedKeys(t, v, trusted), options)
 		if err != nil {
 			t.Fatalf("open store %s: %v", name, err)
 		}
@@ -267,7 +303,7 @@ func runCase[B any](t *testing.T, h Harness[B], v Vectors, c Case) {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		open(name, c.Stores[name].Trusted)
+		open(name, c.Stores[name].Trusted, Options{})
 	}
 	for i, s := range c.Steps {
 		name := s.Store
@@ -324,7 +360,7 @@ func runCase[B any](t *testing.T, h Harness[B], v Vectors, c Case) {
 			if trusted == nil {
 				trusted = c.Stores[name].Trusted
 			}
-			open(name, trusted)
+			open(name, trusted, Options{Admit: s.Admit, MaxRecordBytes: s.MaxRecordBytes})
 		default:
 			t.Fatalf("%s: unknown op", label)
 		}
@@ -387,6 +423,9 @@ func checkOutcome(t *testing.T, label, expect string, err error) {
 // ignored, and absent content differs from zero-length content. It returns ""
 // when they are equal.
 func Diff(want, got artifact.Record) string {
+	if want.Class != got.Class && (!want.Class.IsZero() || !got.Class.IsZero()) {
+		return fmt.Sprintf("class %q != %q", got.Class, want.Class)
+	}
 	if want.CapsuleID != got.CapsuleID {
 		return fmt.Sprintf("capsule_id %q != %q", got.CapsuleID, want.CapsuleID)
 	}

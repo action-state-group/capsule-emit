@@ -45,6 +45,26 @@ existing storage-free behavior.
 - Namespace is a storage boundary, not a CLL log ID. Multiple logs can reference
   the same stored Capsule. Separate namespaces require separate reader policy.
 
+## Record classes and options
+
+Every `New` takes options after the trusted keys
+([contract](../../docs/artifact-store.md#construction-options)):
+
+```go
+store, err := sqlite.New(db, "ledger", nil,
+    artifact.AnySigner(),
+    artifact.Admit(artifact.ClassUnsignedCapsule, artifact.ClassEntry),
+    artifact.MaxRecordBytes(artifact.MaxRecordBytesCeiling))
+```
+
+`Record.Class` selects the [record class](../../docs/artifact-store.md#record-classes);
+the zero value is a producer-signed capsule. A store that does not admit a
+record's class returns `artifact.ErrUnsupported`.
+
+These options give up checks. Nothing authenticates an `entry`: it is opaque
+bytes. An `unsigned_capsule` names no signer. With `AnySigner` the envelope is
+still verified, and whether to trust its signer is your decision.
+
 ## Use from Go
 
 This complete function receives deployment configuration from its caller; it
@@ -168,8 +188,8 @@ Both writes commit or roll back together. Notes that differ from MySQL:
 - `Put` retries a serialization failure (`40001`) or deadlock (`40P01`) at most
   four times after the first attempt, with context-aware bounded backoff. `PutTx`
   never retries.
-- Provision with `Init` at deployment, not inside a business transaction. The
-  backend does not alter existing tables.
+- Provision with `Init` at deployment, not inside a business transaction. Only
+  `Migrate` alters an existing table.
 
 The JSONL backend (`artifact/jsonl`) exposes the same
 `New`/`Init`/`Namespace`/`Put`/`Get`/`Purge` API and the same immutability,
@@ -208,16 +228,18 @@ SDK inserts explicitly write UTC `created_at`, matching UTC `purged_at` even on
 non-UTC MySQL sessions. Table defaults are unchanged; direct SQL writers must
 choose their timestamp policy explicitly.
 
-The v1 limits are 64 artifacts, 65,535 bytes per Producer Envelope (the v1
-schema's `BLOB` bound), and 8 MiB total Capsule/envelope/original bytes per record.
-Configure MySQL `max_allowed_packet` above that total limit. Retention scheduling,
+The limits are 64 artifacts, 65,535 bytes per Producer Envelope (the schema's
+`BLOB` bound), and, per record, 8 MiB of Capsule/envelope/original bytes unless
+`artifact.MaxRecordBytes` sets another limit (256 MiB at most). Set MySQL
+`max_allowed_packet` to at least twice that limit. Retention scheduling,
 backup policy, encryption at rest, connection TLS, credentials, and namespace
 authorization are deployment responsibilities. Namespace filtering is not a
 replacement for DB access control. Metadata/tombstones remain until an explicit
 future retention policy removes the collection; no automatic pruning runs.
 
-`Init` only provisions the v1 tables and does not alter preexisting schema.
-Schema upgrades need explicit migrations. Producer key rotation is supported by
+`Init` creates the current tables in an empty database and does not alter an
+existing schema. On a SQL database provisioned before record classes, call the
+store's `Migrate` once to add the `record_class` column. Producer key rotation is supported by
 configuring an allowlist containing both retained historical and current keys.
 
 No application-specific schema migrations, field-level selective disclosure,
@@ -248,6 +270,9 @@ func TestConformance(t *testing.T) {
     })
 }
 ```
+
+A backend that implements record classes also sets `OpenWithOptions`, which
+passes the options to its constructor; without it those cases are skipped.
 
 `artifacttest` embeds a copy of the vectors; its tests fail if the copy drifts
 from the shared file. Regenerate both with `UPDATE_ARTIFACT_VECTORS=1 go test

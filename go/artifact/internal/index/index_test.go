@@ -32,16 +32,16 @@ func TestParseTimestamp(t *testing.T) {
 
 func TestExtract(t *testing.T) {
 	got, err := Extract([]byte(`{"a":{"b":"x","c":["y",1,"y","z"],"d":{"e":1}},"timestamp":"bad"}`),
-		[]string{"a.b", "a.c", "a.d", "a.b.x", "missing"})
+		[]string{"a.b", "a.c", "a.d", "a.b.x", "missing"}, "")
 	require.NoError(t, err)
 	assert.False(t, got.HasTS)
 	assert.Equal(t, []Entry{{"a.b", "x"}, {"a.c", "y"}, {"a.c", "z"}}, got.Entries)
 
-	got, err = Extract([]byte(`["not an object"]`), []string{"a"})
+	got, err = Extract([]byte(`["not an object"]`), []string{"a"}, "")
 	require.NoError(t, err)
 	assert.Empty(t, got.Entries)
 
-	_, err = Extract([]byte(`{`), nil)
+	_, err = Extract([]byte(`{`), nil, "")
 	assert.ErrorIs(t, err, artifact.ErrCorrupt)
 }
 
@@ -64,7 +64,7 @@ func TestPathsRoundTrip(t *testing.T) {
 
 func TestMemoryBeforeDeclaration(t *testing.T) {
 	var m Memory
-	require.NoError(t, m.Add("id", []byte(`{`)), "Add ignores records before a declaration")
+	require.NoError(t, m.Add("id", []byte(`{`), ""), "Add ignores records before a declaration")
 	_, ok := m.Declared()
 	assert.False(t, ok)
 	_, err := m.Declare([]string{"a", "a"})
@@ -72,7 +72,7 @@ func TestMemoryBeforeDeclaration(t *testing.T) {
 	fresh, err := m.Declare([]string{"a"})
 	require.NoError(t, err)
 	assert.True(t, fresh)
-	assert.ErrorIs(t, m.Add("id", []byte(`{`)), artifact.ErrCorrupt)
+	assert.ErrorIs(t, m.Add("id", []byte(`{`), ""), artifact.ErrCorrupt)
 	paths, ok := m.Declared()
 	assert.True(t, ok)
 	assert.Equal(t, []string{"a"}, paths)

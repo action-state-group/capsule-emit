@@ -21,9 +21,6 @@ func TestChecksumVectors(t *testing.T) {
 	require.Equal(t, "artifact-store-conformance/v1", v.Format)
 	got := map[string]string{}
 	for _, c := range v.Checksums {
-		if artifacttest.PendingRecordClasses(c.Record) {
-			continue
-		}
 		sum, err := v.Records[c.Record].StorageChecksum()
 		require.NoError(t, err)
 		require.Equal(t, c.StorageChecksum, sum, c.Record)
@@ -58,6 +55,7 @@ func TestDiff(t *testing.T) {
 		"sha":      mutate(func(r *artifact.Record) { r.Artifacts[0].ContentSHA256 = "" }),
 		"presence": mutate(func(r *artifact.Record) { r.Artifacts[0].Content = nil; r.Artifacts[0].State = artifact.Present }),
 		"content":  mutate(func(r *artifact.Record) { r.Artifacts[0].Content = []byte("x") }),
+		"class":    mutate(func(r *artifact.Record) { r.Class = artifact.ClassEntry }),
 	} {
 		require.NotEmpty(t, artifacttest.Diff(stored, got), name)
 	}
@@ -76,6 +74,9 @@ func TestRunAgainstMemory(t *testing.T) {
 		Open: func(_ *testing.T, _ struct{}, namespace string, trusted []ed25519.PublicKey) (artifact.Store, error) {
 			return memory.New(namespace, trusted)
 		},
+		OpenWithOptions: func(_ *testing.T, _ struct{}, namespace string, trusted []ed25519.PublicKey, opts ...artifact.Option) (artifact.Store, error) {
+			return memory.New(namespace, trusted, opts...)
+		},
 	})
 }
 
@@ -90,7 +91,7 @@ func TestIndexRowVectors(t *testing.T) {
 		paths, err := index.NormalizePaths(row.Paths)
 		require.NoError(t, err)
 		require.Equal(t, row.Stored, index.EncodePaths(paths), row.Record)
-		got, err := index.Extract(v.Records[row.Record].Capsule, paths)
+		got, err := index.Extract(v.Records[row.Record].Capsule, paths, v.Records[row.Record].Class)
 		require.NoError(t, err)
 		ts := ""
 		if got.HasTS {

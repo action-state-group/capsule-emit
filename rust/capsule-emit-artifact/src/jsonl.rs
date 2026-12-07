@@ -13,8 +13,8 @@ use std::sync::Mutex;
 use crate::error::{ArtifactError, Result};
 use crate::index::{normalize_paths, IndexStore, MemoryIndex, Page, Query};
 use crate::record::{
-    check_config, decode_record, encode_record, has_purged, prepare, purged, storage_checksum,
-    valid_id, verify, Record,
+    decode_record, encode_record, has_purged, purged, storage_checksum, valid_id, Record,
+    StoreConfig, StoreOptions,
 };
 use crate::store::Store;
 
@@ -28,7 +28,7 @@ type Span = (u64, usize);
 pub struct JsonlStore {
     path: PathBuf,
     namespace: String,
-    trusted: Vec<[u8; 32]>,
+    config: StoreConfig,
     state: Mutex<State>,
 }
 
@@ -102,7 +102,17 @@ impl JsonlStore {
         namespace: &str,
         trusted: impl IntoIterator<Item = K>,
     ) -> Result<Self> {
-        let trusted = check_config(namespace, trusted)?;
+        Self::with_options(path, namespace, trusted, StoreOptions::default())
+    }
+
+    /// [`JsonlStore::new`] with [`StoreOptions`].
+    pub fn with_options<K: AsRef<[u8]>>(
+        path: impl AsRef<Path>,
+        namespace: &str,
+        trusted: impl IntoIterator<Item = K>,
+        options: StoreOptions,
+    ) -> Result<Self> {
+        let config = StoreConfig::new(namespace, trusted, options)?;
         let path = path.as_ref().to_path_buf();
         let mut state = State::default();
         match File::open(&path) {
@@ -127,7 +137,7 @@ impl JsonlStore {
         Ok(JsonlStore {
             path,
             namespace: namespace.to_string(),
-            trusted,
+            config,
             state: Mutex::new(state),
         })
     }
@@ -159,12 +169,12 @@ impl JsonlStore {
         let mut lookup = MemoryIndex::default();
         lookup.reset(normalized);
         for id in &state.order {
-            let capsule = match self.read_at(id, state.spans[id]) {
-                Ok(record) => record.capsule,
+            let record = match self.read_at(id, state.spans[id]) {
+                Ok(record) => record,
                 Err(ArtifactError::Corrupt(_) | ArtifactError::Invalid(_)) => continue,
                 Err(e) => return Err(e),
             };
-            match lookup.add(id, &capsule) {
+            match lookup.add(id, &record.capsule, &record.class) {
                 Ok(()) | Err(ArtifactError::Corrupt(_)) => {}
                 Err(e) => return Err(e),
             }
@@ -292,13 +302,12 @@ impl Store for JsonlStore {
     }
 
     fn put(&self, record: &Record) -> Result<()> {
-        let prepared = prepare(record)?;
-        verify(&prepared, &self.trusted)?;
+        let prepared = self.config.prepare(record)?;
         let checksum = storage_checksum(&prepared);
         let mut state = self.state();
         if let Some(&span) = state.spans.get(&prepared.capsule_id) {
             let existing = self.read_at(&prepared.capsule_id, span)?;
-            verify(&existing, &self.trusted)?; // reads fail closed
+            self.config.verify(&existing)?; // reads fail closed
             if storage_checksum(&existing) != checksum {
                 return Err(ArtifactError::Conflict);
             }
@@ -336,7 +345,9 @@ impl Store for JsonlStore {
             .spans
             .insert(prepared.capsule_id.clone(), (offset, record_line.len()));
         state.order.push(prepared.capsule_id.clone());
-        state.lookup.add(&prepared.capsule_id, &prepared.capsule)
+        state
+            .lookup
+            .add(&prepared.capsule_id, &prepared.capsule, &prepared.class)
     }
 
     fn get(&self, id: &str) -> Result<Record> {
@@ -348,7 +359,7 @@ impl Store for JsonlStore {
             let span = *state.spans.get(id).ok_or(ArtifactError::NotFound)?;
             self.read_at(id, span)?
         };
-        verify(&record, &self.trusted)?;
+        self.config.verify(&record)?;
         Ok(record)
     }
 

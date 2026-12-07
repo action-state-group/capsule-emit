@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use crate::error::{ArtifactError, Result};
 use crate::index::{normalize_paths, IndexStore, MemoryIndex, Page, Query};
 use crate::record::{
-    check_config, has_purged, prepare, purged, storage_checksum, valid_id, verify, Record,
+    has_purged, purged, storage_checksum, valid_id, Record, StoreConfig, StoreOptions,
 };
 use crate::store::Store;
 
@@ -15,7 +15,7 @@ use crate::store::Store;
 #[derive(Debug)]
 pub struct MemoryStore {
     namespace: String,
-    trusted: Vec<[u8; 32]>,
+    config: StoreConfig,
     records: Mutex<Records>,
 }
 
@@ -30,7 +30,8 @@ struct Records {
 impl Records {
     fn index_all(&mut self) -> Result<()> {
         for id in &self.order {
-            self.lookup.add(id, &self.by_id[id].capsule)?;
+            let record = &self.by_id[id];
+            self.lookup.add(id, &record.capsule, &record.class)?;
         }
         Ok(())
     }
@@ -42,8 +43,17 @@ impl MemoryStore {
         namespace: &str,
         trusted: impl IntoIterator<Item = K>,
     ) -> Result<Self> {
+        Self::with_options(namespace, trusted, StoreOptions::default())
+    }
+
+    /// [`MemoryStore::new`] with [`StoreOptions`].
+    pub fn with_options<K: AsRef<[u8]>>(
+        namespace: &str,
+        trusted: impl IntoIterator<Item = K>,
+        options: StoreOptions,
+    ) -> Result<Self> {
         Ok(MemoryStore {
-            trusted: check_config(namespace, trusted)?,
+            config: StoreConfig::new(namespace, trusted, options)?,
             namespace: namespace.to_string(),
             records: Mutex::new(Records::default()),
         })
@@ -66,18 +76,17 @@ impl Store for MemoryStore {
     }
 
     fn put(&self, record: &Record) -> Result<()> {
-        let prepared = prepare(record)?;
-        verify(&prepared, &self.trusted)?;
+        let prepared = self.config.prepare(record)?;
         let checksum = storage_checksum(&prepared);
         let mut records = self.records();
-        // An existing record was verified with these same keys when it was
+        // An existing record was verified with this configuration when it was
         // admitted, and memory cannot be altered behind the store.
         match records.by_id.get(&prepared.capsule_id) {
             None => {
                 let records = &mut *records;
                 let id = prepared.capsule_id.clone();
                 records.order.push(id.clone());
-                let added = records.lookup.add(&id, &prepared.capsule);
+                let added = records.lookup.add(&id, &prepared.capsule, &prepared.class);
                 records.by_id.insert(id, prepared);
                 added
             }
@@ -99,7 +108,7 @@ impl Store for MemoryStore {
             .get(id)
             .cloned()
             .ok_or(ArtifactError::NotFound)?;
-        verify(&record, &self.trusted)?;
+        self.config.verify(&record)?;
         Ok(record)
     }
 

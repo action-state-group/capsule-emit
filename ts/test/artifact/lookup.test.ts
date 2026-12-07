@@ -120,7 +120,8 @@ describe("index row vectors", () => {
     for (const row of rows) {
       const paths = normalizePaths(row.paths);
       expect(encodePaths(paths)).toBe(row.stored);
-      const got = extract(vectorRecord(row.record).capsule, paths);
+      const record = vectorRecord(row.record);
+      const got = extract(record.capsule, paths, record.class);
       expect(got.ts === undefined ? "" : String(got.ts)).toBe(row.ts);
       const entries = got.entries
         .map((e) => `${e.path} ${valueKey(e.value)}`)

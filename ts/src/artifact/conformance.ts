@@ -7,7 +7,14 @@
 import vectorsJson from "./conformance-vectors.json" with { type: "json" };
 import { decodeRecord } from "./jsonl.js";
 import { isIndexStore, type IndexStore, type Page } from "./lookup.js";
-import { ArtifactError, type Record, type Store } from "./record.js";
+import {
+  ArtifactError,
+  classOf,
+  type Record,
+  type RecordClass,
+  type Store,
+  type StoreOptions,
+} from "./record.js";
 
 /** Adapts one backend to the suite. `B` is its storage handle. */
 export interface ConformanceHarness<B> {
@@ -16,8 +23,14 @@ export interface ConformanceHarness<B> {
   /**
    * Constructs a store over a backing without calling `init`; constructor
    * errors propagate so the suite can check configuration validation.
+   * `options` is passed only when a vector sets one.
    */
-  open(backing: B, namespace: string, trusted: Uint8Array[]): Store;
+  open(
+    backing: B,
+    namespace: string,
+    trusted: Uint8Array[],
+    options?: StoreOptions,
+  ): Store;
   /** Releases a backing after its case. */
   close?(backing: B): void | Promise<void>;
   /** A store reopened over the same backing sees earlier writes. */
@@ -28,14 +41,26 @@ export interface ConformanceHarness<B> {
   index?: boolean;
   /** A reopened store keeps the index paths declared earlier (the SQL backends). */
   durableIndex?: boolean;
+  /**
+   * The store implements record classes and `open` passes its `options` on.
+   * Without it, the constructor vectors and cases that need them are skipped.
+   */
+  recordClasses?: boolean;
 }
 
-interface StoreSpec {
+/** The construction options a vector sets, as the vector file names them. */
+interface VectorOptions {
+  admit?: string[];
+  any_signer?: boolean;
+  max_record_bytes?: number;
+}
+
+interface StoreSpec extends VectorOptions {
   namespace: string;
   trusted: string[];
 }
 
-interface Step {
+interface Step extends VectorOptions {
   op: string;
   store?: string;
   record?: string;
@@ -62,7 +87,7 @@ interface Case {
   steps: Step[];
 }
 
-interface OpenVector {
+interface OpenVector extends VectorOptions {
   name: string;
   namespace: string;
   trusted: string[];
@@ -79,53 +104,22 @@ export interface ConformanceVectors {
   lines: { record: string; line: string }[];
   open: OpenVector[];
   cases: Case[];
+  class_choice: {
+    name: string;
+    writer: string;
+    capsule_id: string;
+    body: string;
+    signature?: string;
+    key_id?: string;
+    envelope: string;
+    content: string;
+    expect: string;
+    warn?: boolean;
+  }[];
 }
 
 /** The bundled conformance vectors. */
 export const conformanceVectors = vectorsJson as ConformanceVectors;
-
-// The constructor vectors, cases and golden records of the record class
-// contract (docs/artifact-store.md), which these stores do not implement yet
-// (capsule-emit#644).
-const recordClassVectors = new Set([
-  "any_signer_without_keys",
-  "any_signer_with_keys",
-  "admit_both_classes",
-  "admit_unknown_class",
-  "admit_default_class",
-  "max_record_bytes_ceiling",
-  "max_record_bytes_above_ceiling",
-  "max_record_bytes_zero",
-  "class_entry_roundtrip",
-  "class_unsigned_roundtrip",
-  "class_rejections",
-  "class_not_admitted",
-  "class_not_admitted_on_read",
-  "class_admit_is_per_class",
-  "class_conflict_across_classes",
-  "any_signer",
-  "size_limit_at",
-  "size_limit_over",
-  "size_limit_on_read",
-  "size_limit_originals",
-  "size_limit_originals_over",
-  "size_limit_entry",
-  "size_limit_entry_over",
-  "class_index",
-  "class_index_backfill",
-  "class.entry",
-  "class.entry.json",
-  "class.unsigned.stored",
-  "class.unsigned.purged",
-]);
-
-/**
- * Whether the named vector needs record classes, which this package does not
- * implement yet, so runners skip it.
- */
-export function pendingRecordClasses(name: string): boolean {
-  return recordClassVectors.has(name);
-}
 
 /** A named record, decoded with the JSONL wire codec. */
 export function vectorRecord(name: string): Record {
@@ -142,12 +136,24 @@ function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
   return Buffer.from(a).equals(Buffer.from(b));
 }
 
+// The options a vector or store spec sets, or undefined when it sets none.
+function vectorOptions(spec: VectorOptions): StoreOptions | undefined {
+  const options: StoreOptions = {};
+  if (spec.admit !== undefined) options.admit = spec.admit as RecordClass[];
+  if (spec.any_signer !== undefined) options.anySigner = spec.any_signer;
+  if (spec.max_record_bytes !== undefined)
+    options.maxRecordBytes = spec.max_record_bytes;
+  return Object.keys(options).length === 0 ? undefined : options;
+}
+
 /**
  * Compares records as the contract defines equality: artifact order is
  * ignored, an empty binding or checksum equals an absent one, and absent
  * content differs from zero-length content. Returns "" when equal.
  */
 export function diffRecords(want: Record, got: Record): string {
+  if (classOf(want) !== classOf(got))
+    return `class ${classOf(got)} != ${classOf(want)}`;
   if (want.capsuleId !== got.capsuleId)
     return `capsule_id ${got.capsuleId} != ${want.capsuleId}`;
   if (!equalBytes(want.capsule, got.capsule)) return "capsule bytes differ";
@@ -206,7 +212,12 @@ function openTest<B>(
     try {
       let store: Store | undefined;
       const got = await outcome(() => {
-        store = h.open(backing, v.namespace, v.trusted.map(hexBytes));
+        store = h.open(
+          backing,
+          v.namespace,
+          v.trusted.map(hexBytes),
+          vectorOptions(v),
+        );
       });
       expectCode("open", v.expect, got);
       if (store !== undefined && store.namespace !== v.namespace)
@@ -224,10 +235,19 @@ function caseTest<B>(h: ConformanceHarness<B>, c: Case): () => Promise<void> {
     const backing = await h.newBacking();
     const stores = new Map<string, Store>();
     let next = "";
-    const open = async (name: string, trusted: string[]): Promise<void> => {
+    const open = async (
+      name: string,
+      trusted: string[],
+      override: VectorOptions = {},
+    ): Promise<void> => {
       const spec = c.stores[name];
       if (spec === undefined) throw new Error(`unknown store ${name}`);
-      const store = h.open(backing, spec.namespace, keys(trusted));
+      const store = h.open(
+        backing,
+        spec.namespace,
+        keys(trusted),
+        vectorOptions({ ...spec, ...override }),
+      );
       for (let i = 0; i < 2; i += 1) await store.init(); // init is idempotent
       if (store.namespace !== spec.namespace)
         throw new Error(`namespace ${store.namespace}, want ${spec.namespace}`);
@@ -299,7 +319,7 @@ function caseTest<B>(h: ConformanceHarness<B>, c: Case): () => Promise<void> {
             break;
           }
           case "reopen":
-            await open(name, s.trusted ?? c.stores[name]?.trusted ?? []);
+            await open(name, s.trusted ?? c.stores[name]?.trusted ?? [], s);
             break;
           default:
             throw new Error(`${label}: unknown op`);
@@ -338,13 +358,13 @@ function checkFound(label: string, s: Step, page: Page): void {
 export function artifactConformanceTests<B>(
   h: ConformanceHarness<B>,
 ): ConformanceTest[] {
-  const pending = "record classes: capsule-emit#644";
   const tests: ConformanceTest[] = conformanceVectors.open.map((v) => {
     const test: ConformanceTest = {
       name: `open/${v.name}`,
       run: openTest(h, v),
     };
-    if (pendingRecordClasses(v.name)) test.skip = pending;
+    if (vectorOptions(v) !== undefined && h.recordClasses !== true)
+      test.skip = "backend lacks capability record_classes";
     return test;
   });
   const capabilities: { [name: string]: boolean } = {
@@ -352,12 +372,12 @@ export function artifactConformanceTests<B>(
     shared_backing: h.sharedBacking ?? false,
     index: h.index ?? false,
     durable_index: h.durableIndex ?? false,
+    record_classes: h.recordClasses ?? false,
   };
   for (const c of conformanceVectors.cases) {
     const missing = (c.requires ?? []).find((r) => !capabilities[r]);
     const test: ConformanceTest = { name: c.name, run: caseTest(h, c) };
-    if (pendingRecordClasses(c.name)) test.skip = pending;
-    else if (missing !== undefined)
+    if (missing !== undefined)
       test.skip = `backend lacks capability ${missing}`;
     tests.push(test);
   }

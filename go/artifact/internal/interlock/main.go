@@ -40,10 +40,12 @@ type step struct {
 	Where  map[string]string `json:"where"`
 }
 
-// plan is interlock.json: steps per phase, and the trusted key names per
-// phase (a phase without its own entry uses "default").
+// plan is interlock.json: steps per phase, the trusted key names per phase (a
+// phase without its own entry uses "default"), and the record classes a phase's
+// store admits.
 type plan struct {
 	Trusted map[string][]string `json:"trusted"`
+	Admit   map[string][]string `json:"admit"`
 	Phases  map[string][]step   `json:"phases"`
 }
 
@@ -59,7 +61,7 @@ var codes = []struct {
 	{artifact.ErrInvalid, "invalid"}, {artifact.ErrConflict, "conflict"},
 	{artifact.ErrNotFound, "not_found"}, {artifact.ErrPurged, "purged"},
 	{artifact.ErrDigestMismatch, "digest_mismatch"}, {artifact.ErrUntrustedSigner, "untrusted_signer"},
-	{artifact.ErrCorrupt, "corrupt"},
+	{artifact.ErrCorrupt, "corrupt"}, {artifact.ErrUnsupported, "unsupported"},
 }
 
 func outcome(err error) string {
@@ -119,12 +121,20 @@ func run(args []string, out io.Writer) error {
 		}
 		keys = append(keys, key)
 	}
+	var options []artifact.Option
+	if names, ok := p.Admit[phase]; ok {
+		classes := make([]artifact.Class, 0, len(names))
+		for _, name := range names {
+			classes = append(classes, artifact.Class(name))
+		}
+		options = append(options, artifact.Admit(classes...))
+	}
 	ctx := context.Background()
 	var store artifact.Store
 	var err error
 	switch format {
 	case "jsonl":
-		store, err = jsonlstore.New(target, namespace, keys)
+		store, err = jsonlstore.New(target, namespace, keys, options...)
 	case "sqlite":
 		uri := (&url.URL{Scheme: "file", Path: target, RawQuery: "mode=rwc"}).String()
 		db, openErr := sql.Open("sqlite", uri)
@@ -136,7 +146,7 @@ func run(args []string, out io.Writer) error {
 		if _, err := db.Exec("PRAGMA foreign_keys=ON"); err != nil {
 			return err
 		}
-		store, err = sqlitestore.New(db, namespace, keys)
+		store, err = sqlitestore.New(db, namespace, keys, options...)
 	case "mysql":
 		addr, database, _ := strings.Cut(target, "/")
 		db, openErr := sql.Open("mysql", fmt.Sprintf("root@tcp(%s)/%s", addr, database))
@@ -144,14 +154,14 @@ func run(args []string, out io.Writer) error {
 			return openErr
 		}
 		defer db.Close()
-		store, err = mysqlstore.New(db, namespace, keys)
+		store, err = mysqlstore.New(db, namespace, keys, options...)
 	default:
 		return fmt.Errorf("unknown format %q", format)
 	}
 	if err != nil {
 		return err
 	}
-	if phase == "write" {
+	if phase == "write" || phase == "classes-write" {
 		if err := store.Init(ctx); err != nil {
 			return err
 		}

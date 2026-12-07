@@ -23,7 +23,8 @@
 //! Cases that need the index extension run when the stores `open` returns
 //! report it through [`Store::as_index_store`]; a backend whose declared
 //! index paths persist across reopening also declares
-//! [`Extensions::durable_index`] and runs the suite with [`run_with`].
+//! [`Extensions::durable_index`] and runs the suite with [`run_with`]. A
+//! backend with record classes runs it with [`run_record_classes`].
 
 use std::collections::BTreeMap;
 
@@ -31,59 +32,20 @@ use serde::Deserialize;
 
 use crate::error::Result;
 use crate::index::{IndexStore, Page, Query};
-use crate::record::Record;
+use crate::record::{Record, RecordClass, StoreOptions};
 use crate::store::Store;
 
 /// The bundled copy of `test-vectors/artifact-store/vectors.json`.
 pub const VECTORS_JSON: &str = include_str!("conformance_vectors.json");
 
-/// The constructor vectors, cases and golden records of the record class
-/// contract (`docs/artifact-store.md`), which this crate does not implement yet
-/// (capsule-emit#644).
-const PENDING_RECORD_CLASSES: &[&str] = &[
-    // constructor vectors
-    "any_signer_without_keys",
-    "any_signer_with_keys",
-    "admit_both_classes",
-    "admit_unknown_class",
-    "admit_default_class",
-    "max_record_bytes_ceiling",
-    "max_record_bytes_above_ceiling",
-    "max_record_bytes_zero",
-    // cases
-    "class_entry_roundtrip",
-    "class_unsigned_roundtrip",
-    "class_rejections",
-    "class_not_admitted",
-    "class_not_admitted_on_read",
-    "class_admit_is_per_class",
-    "class_conflict_across_classes",
-    "any_signer",
-    "size_limit_at",
-    "size_limit_over",
-    "size_limit_on_read",
-    "size_limit_originals",
-    "size_limit_originals_over",
-    "size_limit_entry",
-    "size_limit_entry_over",
-    "class_index",
-    "class_index_backfill",
-    // checksum and line goldens
-    "class.entry",
-    "class.entry.json",
-    "class.unsigned.stored",
-    "class.unsigned.purged",
-];
-
-/// Whether the named vector needs record classes, which this crate does not
-/// implement yet, so runners skip it.
-pub fn pending_record_classes(name: &str) -> bool {
-    PENDING_RECORD_CLASSES.contains(&name)
-}
-
 /// Opens a store over a backing; must not call `init`, and returns the
 /// constructor's error so the suite can check configuration validation.
 pub type Open<B> = Box<dyn Fn(&B, &str, &[Vec<u8>]) -> Result<Box<dyn Store>>>;
+
+/// [`Open`] with construction options: how a backend with record classes
+/// passes `admit`, `any_signer` and `max_record_bytes` to its constructor.
+pub type OpenWithOptions<B> =
+    Box<dyn Fn(&B, &str, &[Vec<u8>], StoreOptions) -> Result<Box<dyn Store>>>;
 
 /// Adapts one backend to the suite. `B` is the storage handle (a path, a pool).
 pub struct Harness<B> {
@@ -167,12 +129,24 @@ pub struct OpenVector {
     pub namespace: String,
     pub trusted: Vec<String>,
     pub expect: String,
+    #[serde(default)]
+    pub admit: Option<Vec<String>>,
+    #[serde(default)]
+    pub any_signer: Option<bool>,
+    #[serde(default)]
+    pub max_record_bytes: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct StoreSpec {
     pub namespace: String,
     pub trusted: Vec<String>,
+    #[serde(default)]
+    pub admit: Option<Vec<String>>,
+    #[serde(default)]
+    pub any_signer: Option<bool>,
+    #[serde(default)]
+    pub max_record_bytes: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -225,6 +199,12 @@ pub struct Step {
     /// `find`: compare `found` as a set.
     #[serde(default)]
     pub unordered: bool,
+    /// `reopen`: the classes to admit instead of the store's.
+    #[serde(default)]
+    pub admit: Option<Vec<String>>,
+    /// `reopen`: the size limit instead of the store's.
+    #[serde(default)]
+    pub max_record_bytes: Option<usize>,
 }
 
 /// Decodes the bundled vectors.
@@ -292,6 +272,13 @@ fn expect<T>(label: &str, want: &str, got: &Result<T>) -> std::result::Result<()
 /// ignored, and absent content differs from zero-length content. Returns
 /// `None` when they are equal.
 pub fn diff(want: &Record, got: &Record) -> Option<String> {
+    if want.class != got.class {
+        return Some(format!(
+            "class {:?} != {:?}",
+            got.class.as_str(),
+            want.class.as_str()
+        ));
+    }
     if want.capsule_id != got.capsule_id {
         return Some(format!(
             "capsule_id {} != {}",
@@ -321,14 +308,72 @@ pub fn diff(want: &Record, got: &Record) -> Option<String> {
     None
 }
 
-fn run_open<B>(h: &Harness<B>, v: &OpenVector) -> std::result::Result<(), String> {
+/// The construction options a vector or store spec sets.
+struct SpecOptions<'a> {
+    admit: Option<&'a [String]>,
+    any_signer: Option<bool>,
+    max_record_bytes: Option<usize>,
+}
+
+impl SpecOptions<'_> {
+    fn is_set(&self) -> bool {
+        self.admit.is_some() || self.any_signer.is_some() || self.max_record_bytes.is_some()
+    }
+}
+
+/// How the suite constructs stores: through `with_options` only when a vector
+/// sets an option.
+struct Opener<'a, B> {
+    h: &'a Harness<B>,
+    with_options: Option<&'a OpenWithOptions<B>>,
+}
+
+impl<B> Opener<'_, B> {
+    fn open(
+        &self,
+        backing: &B,
+        namespace: &str,
+        keys: &[Vec<u8>],
+        spec: &SpecOptions,
+    ) -> Result<Box<dyn Store>> {
+        match self.with_options {
+            Some(open) if spec.is_set() => {
+                let defaults = StoreOptions::default();
+                let options = StoreOptions {
+                    admit: spec
+                        .admit
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|c| RecordClass::from(c.as_str()))
+                        .collect(),
+                    any_signer: spec.any_signer.unwrap_or(defaults.any_signer),
+                    max_record_bytes: spec.max_record_bytes.unwrap_or(defaults.max_record_bytes),
+                };
+                open(backing, namespace, keys, options)
+            }
+            _ => (self.h.open)(backing, namespace, keys),
+        }
+    }
+}
+
+impl OpenVector {
+    fn options(&self) -> SpecOptions<'_> {
+        SpecOptions {
+            admit: self.admit.as_deref(),
+            any_signer: self.any_signer,
+            max_record_bytes: self.max_record_bytes,
+        }
+    }
+}
+
+fn run_open<B>(opener: &Opener<B>, v: &OpenVector) -> std::result::Result<(), String> {
     let keys: Vec<Vec<u8>> = v
         .trusted
         .iter()
         .map(|k| hex::decode(k).map_err(|e| e.to_string()))
         .collect::<std::result::Result<_, _>>()?;
-    let backing = (h.new_backing)();
-    let opened = (h.open)(&backing, &v.namespace, &keys);
+    let backing = (opener.h.new_backing)();
+    let opened = opener.open(&backing, &v.namespace, &keys, &v.options());
     expect("open", &v.expect, &opened)?;
     match opened {
         Ok(store) if store.namespace() != v.namespace => Err(format!(
@@ -341,17 +386,30 @@ fn run_open<B>(h: &Harness<B>, v: &OpenVector) -> std::result::Result<(), String
 }
 
 fn run_case<B>(
-    h: &Harness<B>,
+    opener: &Opener<B>,
     limits: &Limits,
     v: &Vectors,
     c: &Case,
 ) -> std::result::Result<(), String> {
-    let backing = (h.new_backing)();
+    let backing = (opener.h.new_backing)();
     let mut stores: BTreeMap<String, Box<dyn Store>> = BTreeMap::new();
     let mut next: Option<String> = None;
-    let open = |name: &str, trusted: &[String]| -> std::result::Result<Box<dyn Store>, String> {
+    let open = |name: &str,
+                trusted: &[String],
+                reopen: Option<&Step>|
+     -> std::result::Result<Box<dyn Store>, String> {
         let spec = &c.stores[name];
-        let store = (h.open)(&backing, &spec.namespace, &v.keys(trusted))
+        let options = SpecOptions {
+            admit: reopen
+                .and_then(|s| s.admit.as_deref())
+                .or(spec.admit.as_deref()),
+            any_signer: spec.any_signer,
+            max_record_bytes: reopen
+                .and_then(|s| s.max_record_bytes)
+                .or(spec.max_record_bytes),
+        };
+        let store = opener
+            .open(&backing, &spec.namespace, &v.keys(trusted), &options)
             .map_err(|e| format!("open store {name}: {e}"))?;
         for _ in 0..2 {
             store
@@ -368,7 +426,7 @@ fn run_case<B>(
         Ok(store)
     };
     for (name, spec) in &c.stores {
-        stores.insert(name.clone(), open(name, &spec.trusted)?);
+        stores.insert(name.clone(), open(name, &spec.trusted, None)?);
     }
     for (i, s) in c.steps.iter().enumerate() {
         let name = s.store.clone().unwrap_or_else(|| "main".to_string());
@@ -444,7 +502,7 @@ fn run_case<B>(
                     .trusted
                     .clone()
                     .unwrap_or_else(|| c.stores[&name].trusted.clone());
-                let store = open(&name, &trusted)?;
+                let store = open(&name, &trusted, Some(s))?;
                 stores.insert(name, store);
             }
             other => return Err(format!("{label}: unknown op {other}")),
@@ -535,29 +593,51 @@ pub fn run_limited<B>(h: &Harness<B>, limits: &Limits) -> Vec<Outcome> {
     run_with(h, limits, &Extensions::default())
 }
 
-/// [`run_limited`] for a store that also declares [`Extensions`].
+/// [`run_limited`] for a store that also declares [`Extensions`]. The record
+/// class vectors are skipped; [`run_record_classes`] runs them.
 pub fn run_with<B>(h: &Harness<B>, limits: &Limits, extensions: &Extensions) -> Vec<Outcome> {
+    let opener = Opener {
+        h,
+        with_options: None,
+    };
+    run_all(&opener, limits, extensions)
+}
+
+/// [`run_with`] for a store that implements record classes and the
+/// construction options, which `open` passes to its constructor.
+pub fn run_record_classes<B>(
+    h: &Harness<B>,
+    limits: &Limits,
+    extensions: &Extensions,
+    open: &OpenWithOptions<B>,
+) -> Vec<Outcome> {
+    let opener = Opener {
+        h,
+        with_options: Some(open),
+    };
+    run_all(&opener, limits, extensions)
+}
+
+fn run_all<B>(opener: &Opener<B>, limits: &Limits, extensions: &Extensions) -> Vec<Outcome> {
+    let h = opener.h;
+    let record_classes = opener.with_options.is_some();
     let v = vectors();
     let mut index = None;
     let mut outcomes = Vec::new();
-    let pending = |name: String| Outcome {
+    let skip = |name: String, capability: &str| Outcome {
         name,
         status: Status::Skip,
-        detail: "record classes: capsule-emit#644".into(),
+        detail: format!("backend lacks capability {capability}"),
     };
     for o in &v.open {
         let name = format!("open/{}", o.name);
-        outcomes.push(if pending_record_classes(&o.name) {
-            pending(name)
+        outcomes.push(if o.options().is_set() && !record_classes {
+            skip(name, "record_classes")
         } else {
-            outcome(name, run_open(h, o))
+            outcome(name, run_open(opener, o))
         });
     }
     for c in &v.cases {
-        if pending_record_classes(&c.name) {
-            outcomes.push(pending(c.name.clone()));
-            continue;
-        }
         let required = needs(&v, c);
         let missing = required.iter().find(|r| match r.as_str() {
             "durable" => !h.durable,
@@ -566,17 +646,14 @@ pub fn run_with<B>(h: &Harness<B>, limits: &Limits, extensions: &Extensions) -> 
             "purge" => !limits.purge,
             "index" => !*index.get_or_insert_with(|| indexes(h, &v)),
             "durable_index" => !extensions.durable_index,
+            "record_classes" => !record_classes,
             _ => true,
         });
         if let Some(r) = missing {
-            outcomes.push(Outcome {
-                name: c.name.clone(),
-                status: Status::Skip,
-                detail: format!("backend lacks capability {r}"),
-            });
+            outcomes.push(skip(c.name.clone(), r));
             continue;
         }
-        outcomes.push(outcome(c.name.clone(), run_case(h, limits, &v, c)));
+        outcomes.push(outcome(c.name.clone(), run_case(opener, limits, &v, c)));
     }
     outcomes
 }

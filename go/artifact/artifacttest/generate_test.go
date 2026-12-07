@@ -686,7 +686,7 @@ func indexRows(t *testing.T, records map[string]artifact.Record) []IndexRowVecto
 	require.NoError(t, err)
 	var rows []IndexRowVector
 	for _, name := range []string{"index.a", "index.b", "index.c", "padding"} {
-		extracted, err := index.Extract(records[name].Capsule, paths)
+		extracted, err := index.Extract(records[name].Capsule, paths, "")
 		require.NoError(t, err)
 		row := IndexRowVector{Record: name, Paths: declared, Stored: index.EncodePaths(paths), Entries: []IndexEntryVector{}}
 		if extracted.HasTS {

@@ -116,7 +116,7 @@ def main(argv: list[str]) -> int:
     if action != "dump":
         raise SystemExit(__doc__)
     cursor.execute(
-        f"SELECT capsule_id,capsule_bytes,producer_envelope,record_sha256,{utc(kind, 'created_at')} "
+        f"SELECT capsule_id,record_class,capsule_bytes,producer_envelope,record_sha256,{utc(kind, 'created_at')} "
         f"FROM capsule_store_capsules WHERE namespace={mark} ORDER BY capsule_id",
         (namespace,),
     )

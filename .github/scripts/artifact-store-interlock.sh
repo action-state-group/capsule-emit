@@ -21,6 +21,10 @@
 #    then confirms with the default keys. Every report must equal its golden
 #    (interlock-<phase>.txt), every copy must end in the same state, and
 #    existing SQL rows must keep their exact created_at.
+# 4. record classes, in a store of its own per language: classes-write writes
+#    every class (stores must be byte-identical), then every language runs
+#    classes-read, and classes-closed (a store that admits no other class), on
+#    fresh copies of every language's store.
 #
 # A language joins by adding its adapter (il_<lang>, and setup_<lang> if it
 # needs a build) below, and its name and toolchain to the workflow, in the pull
@@ -29,9 +33,9 @@
 # MySQL needs CAPSULE_STORAGE_TEST_MYSQL=host:port of a disposable server where
 # root may create databases; each language gets its own database.
 #
-# INTERLOCK_INJECT=report|storage|read runs a negative control: it corrupts the
-# last language's write report, stored data, or read report, and the run must
-# then fail.
+# INTERLOCK_INJECT=report|storage|read|classes runs a negative control: it
+# corrupts the last language's write report, stored data, read report, or record
+# class read report, and the run must then fail.
 set -euo pipefail
 
 format=${1:?usage: artifact-store-interlock.sh <jsonl|sqlite|mysql>}
@@ -43,6 +47,7 @@ python_bin=${PYTHON:-python3}
 inject=${INTERLOCK_INJECT:-}
 read -r -a languages <<< "${LANGUAGES:?set LANGUAGES, for example LANGUAGES=\"go ts\"}"
 expected_records=5
+expected_class_records=4
 
 # Each language: an optional setup_<lang> (build once) and its adapter il_<lang>.
 setup_go() { (cd "$repo/go" && go build -o "$work/go-interlock" ./artifact/internal/interlock); }
@@ -159,3 +164,36 @@ for reader in "${languages[@]}"; do
   done
 done
 echo "read: every pair of ${languages[*]} reads, retries and purges the other's $format store alike"
+
+# 4. record classes
+for lang in "${languages[@]}"; do
+  store=$(target "classes_$lang" "classes_$lang")
+  if test "$format" = mysql; then rows createdb mysql "$store"; fi
+  "il_$lang" classes-write "$format" "$store" interlock "$vectors" > "$work/classes-write-$lang.txt"
+  same "$vectors/interlock-classes-write.txt" "$work/classes-write-$lang.txt" "$lang classes-write report ($format)"
+  dump "$store" interlock > "$work/classes-storage-$lang.txt"
+  same "$work/classes-storage-$first.txt" "$work/classes-storage-$lang.txt" "$lang record class storage differs from $first ($format)"
+done
+if test "$format" = jsonl; then
+  count=$(grep -c . "$work/classes-storage-$first.txt" || true)
+else
+  count=$(grep -c '^capsule' "$work/classes-storage-$first.txt" || true)
+fi
+if test "$count" != "$expected_class_records"; then
+  echo "FAIL: $first stored $count class records, expected $expected_class_records ($format)" >&2
+  exit 1
+fi
+for reader in "${languages[@]}"; do
+  for writer in "${languages[@]}"; do
+    pair="$reader-$writer"
+    for phase in classes-read classes-closed; do
+      { read -r copy; read -r ns; } < <(copy_store "classes_$writer" "$phase-$pair")
+      "il_$reader" "$phase" "$format" "$copy" "$ns" "$vectors" > "$work/$phase-$pair.txt"
+      if test "$inject" = classes && test "$pair" = "$last-$first"; then echo tampered >> "$work/$phase-$pair.txt"; fi
+      same "$vectors/interlock-$phase.txt" "$work/$phase-$pair.txt" "$reader $phase on $writer's $format store"
+      dump "$copy" "$ns" > "$work/after-$phase-$pair.txt"
+      same "$work/after-$phase-$first-$first.txt" "$work/after-$phase-$pair.txt" "$reader left $writer's $format store differently from $first ($phase)"
+    done
+  done
+done
+echo "classes: ${languages[*]} write identical $format records of every class and read each other's"

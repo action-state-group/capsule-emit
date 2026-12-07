@@ -49,6 +49,20 @@ export const PRESENT: RetentionState = "present";
 export const PURGED: RetentionState = "purged";
 export const NEVER_RETAINED: RetentionState = "never_retained";
 
+/**
+ * What a record is (the contract's `class`). A `capsule` is authenticated and
+ * producer signed; an `unsigned_capsule` is content addressed but names no
+ * signer; an `entry` is opaque bytes that nothing authenticates, kept under the
+ * `capsuleId` the caller names.
+ */
+export type RecordClass = "capsule" | "unsigned_capsule" | "entry";
+
+export const CAPSULE: RecordClass = "capsule";
+export const UNSIGNED_CAPSULE: RecordClass = "unsigned_capsule";
+export const ENTRY: RecordClass = "entry";
+
+const OPT_IN_CLASSES: ReadonlySet<unknown> = new Set([UNSIGNED_CAPSULE, ENTRY]);
+
 /** A stable code for each failure the Go package distinguishes with a sentinel. */
 export type ArtifactErrorCode =
   | "invalid"
@@ -57,7 +71,8 @@ export type ArtifactErrorCode =
   | "purged"
   | "digest_mismatch"
   | "untrusted_signer"
-  | "corrupt";
+  | "corrupt"
+  | "unsupported";
 
 export class ArtifactError extends Error {
   public constructor(
@@ -88,13 +103,39 @@ export interface Artifact {
  * Groups a Capsule with one Producer Envelope and its originals. Content is
  * copied, never resealed or reserialized. Records are immutable except for the
  * explicit purge of originals. An omitted artifact is undeclared, not evidence
- * that it was never retained.
+ * that it was never retained. An `unsigned_capsule` or `entry` has an empty
+ * `producerEnvelope`, and an `entry` has no artifacts.
  */
 export interface Record {
   capsuleId: string;
+  /** Absent means `capsule`, which is how the stores return one. */
+  class?: RecordClass | undefined;
   capsule: Uint8Array;
   producerEnvelope: Uint8Array;
   artifacts: Artifact[];
+}
+
+/** The record's class. Only an absent one is the default: `""` is unknown. */
+export function classOf(record: Record): RecordClass {
+  return record.class === undefined ? CAPSULE : record.class;
+}
+
+/** Options of {@link verify}. */
+export interface VerifyOptions {
+  /** The classes accepted besides `capsule`; default none. */
+  admit?: Iterable<RecordClass> | undefined;
+  /** Accept a Producer Envelope from any signer; takes no trusted keys. */
+  anySigner?: boolean | undefined;
+}
+
+/** A store's construction options, besides its trusted keys. */
+export interface StoreOptions extends VerifyOptions {
+  /**
+   * The largest record `put` admits, counting Capsule, envelope and original
+   * bytes: 1 to {@link MAX_RECORD_BYTES_CEILING}, default
+   * {@link DEFAULT_MAX_RECORD_BYTES}. Reads are not limited by it.
+   */
+  maxRecordBytes?: number | undefined;
 }
 
 /** Separates a verified preimage from an unbound attachment. */
@@ -109,7 +150,10 @@ const ID_PATTERN = /^[0-9a-f]{64}$/u;
 
 const MAX_ARTIFACTS = 64;
 const MAX_ENVELOPE = 65_535;
-const MAX_TOTAL = 8 * 1024 * 1024;
+/** The default `maxRecordBytes`. */
+export const DEFAULT_MAX_RECORD_BYTES = 8 * 1024 * 1024;
+/** The largest `maxRecordBytes` a store accepts. */
+export const MAX_RECORD_BYTES_CEILING = 256 * 1024 * 1024;
 
 function rawDigest(data: Uint8Array): string {
   return createHash("sha256").update(data).digest("hex");
@@ -156,8 +200,8 @@ const PADDING_MEMBERS = new Set([
 
 /**
  * Authenticates the stored Capsule bytes: an AAC format-4 Capsule through
- * Class 1, or a padding record through its closed shape. Either way the
- * computed ID must equal the record's.
+ * Class 1, or, for the `capsule` class only, a padding record through its
+ * closed shape. Either way the computed ID must equal the record's.
  */
 async function verifyCapsuleBytes(record: Record): Promise<void> {
   let decoded: { [member: string]: ParsedJson } | undefined;
@@ -166,7 +210,10 @@ async function verifyCapsuleBytes(record: Record): Promise<void> {
   } catch {
     // Not strict JSON: verifyCapsule below reports it.
   }
-  if (decoded?.record_type === PADDING_RECORD_TYPE)
+  if (
+    classOf(record) === CAPSULE &&
+    decoded?.record_type === PADDING_RECORD_TYPE
+  )
     return verifyPadding(record.capsuleId, decoded);
   let capsuleId: string | undefined;
   try {
@@ -209,18 +256,80 @@ async function verifyPadding(
     throw new ArtifactError("invalid", "padding record capsule id");
 }
 
+/** The `admit` option as a set of known class names, else `invalid`. */
+function admittedClasses(admit: unknown): ReadonlySet<RecordClass> {
+  if (admit === undefined) return new Set();
+  if (
+    typeof admit !== "object" ||
+    admit === null ||
+    typeof (admit as { [Symbol.iterator]?: unknown })[Symbol.iterator] !==
+      "function"
+  )
+    throw new ArtifactError("invalid", "admit must list record classes");
+  const names = [...(admit as Iterable<unknown>)];
+  if (!names.every((name) => OPT_IN_CLASSES.has(name)))
+    throw new ArtifactError("invalid", "admit lists an unknown record class");
+  return new Set(names as RecordClass[]);
+}
+
+// A class this library does not know is `invalid`; one it knows but the caller
+// does not admit is `unsupported`. `capsule` is always admitted.
+function checkClass(
+  recordClass: RecordClass,
+  admit: ReadonlySet<RecordClass>,
+): void {
+  if (recordClass === CAPSULE) return;
+  if (!OPT_IN_CLASSES.has(recordClass))
+    throw new ArtifactError("invalid", "record class");
+  if (!admit.has(recordClass))
+    throw new ArtifactError(
+      "unsupported",
+      `the store does not admit ${recordClass} records`,
+    );
+}
+
+/** The validated `admit` and `anySigner` of a store or a `verify` call. */
+interface Checks {
+  admit: ReadonlySet<RecordClass>;
+  anySigner: boolean;
+}
+
+// `anySigner` takes no trusted keys, so pinned keys are never ignored.
+function checks(
+  trusted: readonly Uint8Array[],
+  options: VerifyOptions,
+): Checks {
+  const admit = admittedClasses(options.admit);
+  const anySigner: unknown =
+    options.anySigner === undefined ? false : options.anySigner;
+  if (typeof anySigner !== "boolean" || (anySigner && trusted.length > 0))
+    throw new ArtifactError("invalid", "anySigner takes no trusted keys");
+  return { admit, anySigner };
+}
+
 /**
- * Authenticates the Capsule, authorizes its signer against caller-owned trusted
- * keys, and verifies every available bound original using emit's JCS. It does
- * not verify CLL inclusion, external references, or business correctness.
+ * Checks a record as its class requires. A `capsule` is authenticated, its
+ * signer authorized against caller-owned trusted keys (any signer with
+ * `anySigner`), and every available bound original verified using emit's JCS.
+ * The other classes are refused unless named in `admit`, because they carry no
+ * signature: an `unsigned_capsule` has its content and originals checked, and
+ * an `entry` is not checked at all. It does not verify CLL inclusion, external
+ * references, or business correctness.
  */
 export async function verify(
   record: Record,
   trusted: readonly Uint8Array[],
+  options: VerifyOptions = {},
 ): Promise<Map<string, ArtifactVerification>> {
-  if (!ID_PATTERN.test(record.capsuleId))
-    throw new ArtifactError("invalid", "capsule id");
-  await verifyCapsuleBytes(record);
+  return verifyChecked(record, trusted, checks(trusted, options));
+}
+
+// The Producer Envelope of a `capsule` record, over its ID.
+async function verifySigner(
+  record: Record,
+  trusted: readonly Uint8Array[],
+  anySigner: boolean,
+): Promise<void> {
   const envelope = await verifyEnvelope(
     record.capsuleId,
     record.producerEnvelope,
@@ -231,7 +340,7 @@ export async function verify(
       `envelope: ${envelope.findings.map((f) => f.code).join(",")}`,
     );
   const signer = envelope.publicKey;
-  let authorized = false;
+  let authorized = anySigner;
   for (const key of trusted)
     if (key.length === 32 && equalBytes(key, signer)) authorized = true;
   if (!authorized)
@@ -239,6 +348,29 @@ export async function verify(
       "untrusted_signer",
       "producer signer is not trusted",
     );
+}
+
+async function verifyChecked(
+  record: Record,
+  trusted: readonly Uint8Array[],
+  { admit, anySigner }: Checks,
+): Promise<Map<string, ArtifactVerification>> {
+  const recordClass = classOf(record);
+  checkClass(recordClass, admit);
+  if (!ID_PATTERN.test(record.capsuleId))
+    throw new ArtifactError("invalid", "capsule id");
+  if (recordClass !== CAPSULE && record.producerEnvelope.length > 0)
+    throw new ArtifactError(
+      "invalid",
+      `an ${recordClass} record has no producer envelope`,
+    );
+  if (recordClass === ENTRY) {
+    if (record.artifacts.length > 0)
+      throw new ArtifactError("invalid", "an entry record has no artifacts");
+    return new Map();
+  }
+  await verifyCapsuleBytes(record);
+  if (recordClass === CAPSULE) await verifySigner(record, trusted, anySigner);
 
   const capsule = decodePayload(record.capsule);
   const results = new Map<string, ArtifactVerification>();
@@ -297,13 +429,34 @@ export async function verify(
   return results;
 }
 
+/** Bytes that {@link wireJson} writes as a standard-base64 string. */
+export class Base64 {
+  public constructor(public readonly bytes: Uint8Array) {}
+}
+
+/**
+ * `JSON.stringify` for the checksum and the JSONL line, except that base64
+ * members are concatenated: they need no escaping, and Node 26 aborts the
+ * process serializing one of a record near the size ceiling.
+ */
+export function wireJson(value: unknown): string {
+  if (value instanceof Base64)
+    return `"${Buffer.from(value.bytes).toString("base64")}"`;
+  if (Array.isArray(value)) return `[${value.map(wireJson).join(",")}]`;
+  if (typeof value !== "object" || value === null) return JSON.stringify(value);
+  const members = Object.entries(value)
+    .filter(([, member]) => member !== undefined)
+    .map(([key, member]) => `${JSON.stringify(key)}:${wireJson(member)}`);
+  return `{${members.join(",")}}`;
+}
+
 /**
  * Commits the exact envelope/Capsule and complete artifact inventory, including
  * original byte hashes. It survives intentional purge while detecting missing
  * rows, changed bindings, or accidental corruption. It is byte-identical to the
  * Go `StorageChecksum` so a shared database is portable across languages: it is
  * `sha256` over Go `encoding/json` of the normalized record (declaration-order
- * fields, standard-base64 byte fields, `omitempty` semantics). It is NOT an
+ * fields, `class` only when it is not `capsule`, standard-base64 byte fields, `omitempty` semantics). It is NOT an
  * additional producer authentication claim.
  */
 export function storageChecksum(record: Record): string {
@@ -314,11 +467,11 @@ export function storageChecksum(record: Record): string {
   }
   artifacts.sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
   // Field insertion order below mirrors the Go struct declaration order, and
-  // JSON.stringify emits no whitespace, so the bytes match encoding/json for
+  // wireJson emits no whitespace, so the bytes match encoding/json for
   // this store's constrained hex/base64/enum values.
   const encodedArtifacts = artifacts.map((a) => {
     // Assign in Go struct declaration order (name, binding, state,
-    // content_sha256) so JSON.stringify's insertion order matches.
+    // content_sha256) so the insertion order matches.
     const object: {
       name: string;
       binding?: string;
@@ -330,27 +483,51 @@ export function storageChecksum(record: Record): string {
     if (a.contentSha256) object.content_sha256 = a.contentSha256;
     return object;
   });
+  const recordClass = classOf(record);
   const encoded = {
     capsule_id: record.capsuleId,
-    capsule: Buffer.from(record.capsule).toString("base64"),
-    producer_envelope: Buffer.from(record.producerEnvelope).toString("base64"),
+    // The undefined member of a `capsule` record is dropped.
+    class: recordClass === CAPSULE ? undefined : recordClass,
+    capsule: new Base64(record.capsule),
+    producer_envelope: new Base64(record.producerEnvelope),
     artifacts: encodedArtifacts,
   };
   // Go marshals this shape with encoding/json/v2, which encodes an empty
-  // inventory as [] (not v1's null); JSON.stringify agrees, so the checksum
+  // inventory as [] (not v1's null); wireJson agrees, so the checksum
   // matches the Go store byte-for-byte over a shared database.
-  return createHash("sha256").update(JSON.stringify(encoded)).digest("hex");
+  return createHash("sha256").update(wireJson(encoded)).digest("hex");
+}
+
+/**
+ * A deep copy sharing no mutable state with `record`. `class` is kept only
+ * when it is not the default. `new Uint8Array` copies in one block, where
+ * `Uint8Array.from` would iterate a large record byte by byte.
+ */
+export function copyRecord(record: Record): Record {
+  const copy: Record = {
+    capsuleId: record.capsuleId,
+    capsule: new Uint8Array(record.capsule),
+    producerEnvelope: new Uint8Array(record.producerEnvelope),
+    artifacts: record.artifacts.map((a) => ({
+      ...a,
+      content: a.content === undefined ? undefined : new Uint8Array(a.content),
+    })),
+  };
+  if (classOf(record) !== CAPSULE) copy.class = record.class;
+  return copy;
 }
 
 /**
  * Copies a caller record's mutable buffers, fills exact-byte checksums, and
- * enforces v1 admission limits. It does not authenticate a producer; backends
+ * enforces admission limits. It does not authenticate a producer; backends
  * must also call verify with caller-configured trusted keys before persistence.
  */
-export function prepare(record: Record): Record {
-  const capsule = Uint8Array.from(record.capsule);
-  const producerEnvelope = Uint8Array.from(record.producerEnvelope);
-  const artifacts = record.artifacts.map((a) => ({ ...a }));
+export function prepare(
+  record: Record,
+  { maxRecordBytes = DEFAULT_MAX_RECORD_BYTES }: StoreOptions = {},
+): Record {
+  const prepared = copyRecord(record);
+  const { capsule, producerEnvelope, artifacts } = prepared;
   let size = capsule.length + producerEnvelope.length;
   if (
     artifacts.length > MAX_ARTIFACTS ||
@@ -362,7 +539,6 @@ export function prepare(record: Record): Record {
       throw new ArtifactError("purged", "originals were purged");
     const content = a.content ?? new Uint8Array();
     size += content.length;
-    if (a.content !== undefined) a.content = Uint8Array.from(a.content);
     if (a.state === "present") {
       const digest = rawDigest(content);
       if (a.contentSha256 && a.contentSha256 !== digest)
@@ -370,9 +546,64 @@ export function prepare(record: Record): Record {
       a.contentSha256 = digest;
     }
   }
-  if (size > MAX_TOTAL)
-    throw new ArtifactError("invalid", "record exceeds 8 MiB");
-  return { capsuleId: record.capsuleId, capsule, producerEnvelope, artifacts };
+  if (size > maxRecordBytes)
+    throw new ArtifactError(
+      "invalid",
+      `record exceeds ${maxRecordBytes} bytes`,
+    );
+  return prepared;
+}
+
+/**
+ * A store's validated construction options, and the admission and read checks
+ * that apply them. Used by the built-in backends; not part of the `./artifact`
+ * subpath.
+ */
+export class StoreConfig {
+  private readonly trusted: Uint8Array[];
+  private readonly checks: Checks;
+  private readonly maxRecordBytes: number;
+
+  public constructor(
+    namespace: string,
+    trusted: readonly Uint8Array[],
+    options: StoreOptions = {},
+  ) {
+    this.checks = checks(trusted, options);
+    if (
+      !NAME_PATTERN.test(namespace) ||
+      (!this.checks.anySigner && trusted.length === 0)
+    )
+      throw new ArtifactError("invalid", "store configuration");
+    this.trusted = trusted.map((key) => {
+      if (key.length !== 32)
+        throw new ArtifactError("invalid", "public key size");
+      return Uint8Array.from(key);
+    });
+    const max =
+      options.maxRecordBytes === undefined
+        ? DEFAULT_MAX_RECORD_BYTES
+        : options.maxRecordBytes;
+    if (!Number.isInteger(max) || max < 1 || max > MAX_RECORD_BYTES_CEILING)
+      throw new ArtifactError(
+        "invalid",
+        `maxRecordBytes must be 1 to ${MAX_RECORD_BYTES_CEILING}`,
+      );
+    this.maxRecordBytes = max;
+  }
+
+  /** The admission steps up to insertion (`put`): class, prepare, verify. */
+  public async admit(record: Record): Promise<Record> {
+    checkClass(classOf(record), this.checks.admit);
+    const prepared = prepare(record, { maxRecordBytes: this.maxRecordBytes });
+    await this.verify(prepared);
+    return prepared;
+  }
+
+  /** The fail-closed checks of a read. */
+  public async verify(record: Record): Promise<void> {
+    await verifyChecked(record, this.trusted, this.checks);
+  }
 }
 
 /**

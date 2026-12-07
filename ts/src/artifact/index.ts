@@ -1,7 +1,37 @@
 // The `@action-state-group/capsule-emit/artifact` subpath: the storage-driver-free
 // neutral record model. Import `./artifact/sqlite` or `./artifact/mysql` for a
 // backend; each links only its own database driver.
-export * from "./record.js";
+export {
+  AGENT_OUTPUT_DIGEST,
+  ArtifactError,
+  CAPSULE,
+  DEFAULT_MAX_RECORD_BYTES,
+  EFFECT_REQUEST_DIGEST,
+  EFFECT_RESPONSE_DIGEST,
+  ENTRY,
+  MAX_RECORD_BYTES_CEILING,
+  NEVER_RETAINED,
+  PADDING_RECORD_TYPE,
+  PAYLOAD_DIGEST,
+  PRESENT,
+  PURGED,
+  UNSIGNED_CAPSULE,
+  isTxStore,
+  prepare,
+  storageChecksum,
+  verify,
+  type Artifact,
+  type ArtifactErrorCode,
+  type ArtifactVerification,
+  type DigestField,
+  type Record,
+  type RecordClass,
+  type RetentionState,
+  type Store,
+  type StoreOptions,
+  type TxStore,
+  type VerifyOptions,
+} from "./record.js";
 export {
   DEFAULT_FIND_LIMIT,
   MAX_FIND_LIMIT,

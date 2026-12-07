@@ -538,7 +538,10 @@ rust_package() {
   cargo package --list -p capsule-emit
   cargo package --list -p capsule-emit-artifact
   cargo publish --locked --dry-run -p capsule-emit-artifact
-  cargo publish --dry-run -p capsule-emit
+  # As in rust.yml: only when every workspace dependency is on crates.io.
+  if grep -q '^  DEPS_ON_CRATES_IO: "true"' ../.github/workflows/rust.yml; then
+    cargo publish --dry-run -p capsule-emit
+  fi
 }
 
 # producer-interop.yml (main and nightly in CI). The vector generator rewrites
@@ -655,7 +658,7 @@ artifact_interlock() {
   for format in jsonl sqlite mysql; do
     echo "--- interlock ($format)"
     .github/scripts/artifact-store-interlock.sh "$format"
-    for inject in report storage read; do
+    for inject in report storage read classes; do
       if INTERLOCK_INJECT=$inject .github/scripts/artifact-store-interlock.sh "$format" > /dev/null 2>&1; then
         echo "interlock ($format) passed with INTERLOCK_INJECT=$inject" >&2
         exit 1
