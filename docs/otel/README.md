@@ -648,11 +648,10 @@ technical brief with a claims quickstart
    `effect` member. Options 1 and 2 also carry no `provenance` member, so
    they rank as `runtime` on dedup, the same as a native record
    ([#545](https://github.com/action-state-group/capsule-emit/issues/545)).
-2. **Option 5 is unreleased.** Its join and gateway trace context are on `main`
-   only. The Collector exporter (option 4) is released as `go/otelcollector`
-   v0.1.0; its design review
+2. **The Collector exporter's design review is open.** The exporter (option 4)
+   is released as `go/otelcollector` v0.1.0; its design review
    ([#549](https://github.com/action-state-group/capsule-emit/issues/549)) is
-   advisory and does not hold it.
+   advisory and did not hold the release.
 3. **Released behavior lags `main`.** The model-call rule (#516), the
    profile's span reference (#517) and `seal(..., trace_context="current")`
    (#518) are on `main` and in no release; the latest release seals a model
