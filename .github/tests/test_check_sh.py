@@ -376,8 +376,8 @@ if argv[:2] == ["context", "inspect"]:
 elif argv[0] == "info":
     fmt = argv[argv.index("--format") + 1] if "--format" in argv else ""
     profile = host.rsplit("/", 2)[-2] if "/.colima/" in host else ""
-    if fmt == "{{.Name}}":
-        print(state.get("daemon") or ("colima" if profile in ("", "default") else "colima-" + profile))
+    if fmt == "{{.ID}}":
+        print(state.get("daemon") or "id-" + (profile or "default"))
     elif fmt == "{{.OperatingSystem}}":
         print(state.get("daemon") or "Docker Desktop")
 elif argv[0] == "ps":
@@ -393,10 +393,10 @@ elif argv[0] == "rm":
         argv, status = [], 1
     state["containers"] = [c for c in state["containers"] if c["id"] not in argv]
 elif argv[0] == "run":
-    lock = labels().get("capsule-emit-check.lock")
-    if lock:
+    token = labels().get("capsule-emit-check.run")
+    if token:
         # whether the run's lock was already held when the container was asked for
-        with open(lock) as f:
+        with open(os.path.join(os.environ["HOME"], ".cache/capsule-emit-check/locks", token)) as f:
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 call["locked"] = False
@@ -425,8 +425,13 @@ class ContainerReapTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir)
         self.home = self.dir / "home"
         self.bin = self.dir / "bin"
-        for d in (self.home, self.bin, self.dir / "locks"):
-            d.mkdir()
+        self.locks = self.home / ".cache/capsule-emit-check/locks"
+        for d in (self.locks, self.bin):
+            d.mkdir(parents=True)
+        # `colima ssh` reaches the profile's VM; it must not get a lock descriptor.
+        colima = self.bin / "colima"
+        colima.write_text('#!/bin/sh\n[ ! -e /dev/fd/7 ] && [ ! -e /dev/fd/8 ] || exit 1\necho "id-$3"\n')
+        colima.chmod(0o755)
         self.local = f"unix://{self.home}/.colima/default/docker.sock"
         self.other = f"unix://{self.home}/.colima/other/docker.sock"
         fake = self.bin / "docker"
@@ -462,9 +467,9 @@ class ContainerReapTests(unittest.TestCase):
 
     def _run_of(self, token="1-2-3", name="capsule-emit-check-1-mysql", **override) -> Path:
         """A container of a run that is gone: its lock file exists and is free."""
-        lock = self.dir / "locks" / token
+        lock = self.locks / token
         lock.write_text(token + "\n")
-        labels = {"run": token, "host": self.host, "endpoint": self.local, "lock": str(lock),
+        labels = {"run": token, "host": self.host, "endpoint": self.local,
                   "lock-id": str(lock.stat().st_ino), **override}
         self._add(name, {f"capsule-emit-check.{k}": v for k, v in labels.items()})
         return lock
@@ -502,10 +507,10 @@ class ContainerReapTests(unittest.TestCase):
         self.assertEqual(self._names(), ["capsule-emit-check-1-mysql"])
         self.assertTrue(lock.exists())
 
-    def test_a_lock_label_naming_another_file_is_not_a_lock(self):
-        other = self.dir / "notes"
-        other.write_text("1-2-3\n")
-        self._run_of(lock=str(other), **{"lock-id": str(other.stat().st_ino)})
+    def test_a_run_label_naming_another_file_is_not_a_lock(self):
+        other = self.locks.parent / "notes"
+        other.write_text("../notes\n")
+        self._run_of(run="../notes", **{"lock-id": str(other.stat().st_ino)})
         self._assert_kept(self._reap(), "is not its run's lock file")
         self.assertTrue(other.exists())
 
@@ -529,7 +534,7 @@ class ContainerReapTests(unittest.TestCase):
         p = self._bash(f"""set -euo pipefail
 . "{REAP_SH}"
 docker_resolve
-run_lock_take "{self.dir}/locks"
+run_lock_take
 dk run -d --name capsule-emit-check-$$-mysql "${{run_labels[@]}}" mysql:8.4
 ( sleep 60; : ) > /dev/null 2>&1 &
 echo "$! $run_lock"
@@ -640,7 +645,7 @@ kill -9 $$
 . "{REAP_SH}"
 tmp="{self.dir}/tmp"; mkdir -p "$tmp"
 docker_resolve
-run_lock_take "{self.dir}/locks"
+run_lock_take
 {funcs}
 {body}
 """
@@ -664,12 +669,12 @@ cleanup"""), FAKE_DOCKER_PORT=str(server.getsockname()[1]))
         self.assertEqual({c["cmd"] for c in calls}, {"run", "port", "exec", "ps", "rm"})
         self.assertEqual({c["host"] for c in calls}, {self.local})
         self.assertEqual(self._names(), [])
-        self.assertEqual(list((self.dir / "locks").iterdir()), [])
+        self.assertEqual(list(self.locks.iterdir()), [])
 
     def test_check_sh_keeps_its_lock_file_while_a_lane_may_still_start_a_container(self):
         p = self._bash(self._cleanup_harness("lanes_running=1\ncleanup"))
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual(len(list((self.dir / "locks").iterdir())), 1)
+        self.assertEqual(len(list(self.locks.iterdir())), 1)
 
     def test_check_sh_calls_docker_only_through_the_pinned_endpoint(self):
         direct = [line.strip() for line in CHECK_SH.read_text().splitlines()
@@ -696,7 +701,7 @@ cleanup"""), FAKE_DOCKER_PORT=str(server.getsockname()[1]))
         self.assertEqual(labels["capsule-emit-check.host"], self.host)
         self.assertEqual(labels["capsule-emit-check.endpoint"], self.local)
         self.assertTrue(labels["capsule-emit-check.run"])
-        self.assertEqual(list((cache / "locks").iterdir()), [])
+        self.assertEqual(list(self.locks.iterdir()), [])
 
 
 if __name__ == "__main__":

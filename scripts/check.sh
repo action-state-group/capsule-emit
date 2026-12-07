@@ -139,7 +139,7 @@ need docker go rustup cargo uv git curl tar shasum perl
 docker_resolve || { echo "check.sh: cannot resolve the Docker endpoint" >&2; exit 2; }
 dk info > /dev/null 2>&1 || { echo "check.sh: needs a running Docker daemon" >&2; exit 2; }
 # The run's lock comes before any container; every lane inherits it.
-run_lock_take "$cache/locks" || { echo "check.sh: cannot lock this run" >&2; exit 2; }
+run_lock_take || { echo "check.sh: cannot lock this run" >&2; exit 2; }
 reap_containers || echo "check.sh: could not look for old containers" >&2
 
 # ---- shared setup ---------------------------------------------------------
