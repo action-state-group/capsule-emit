@@ -250,8 +250,8 @@ def test_concurrent_rotations_form_one_chain(tmp_path):
 
 
 def test_mldsa_records_need_the_key_to_verify(tmp_path, monkeypatch):
-    """The limitation of capsule-emit's own readers (capsule-emit#630): they
-    pass no candidate key. agent-action-capsule accepts the record with it."""
+    """With no candidate key supplied a reader cannot resolve the record
+    (tests/test_mldsa_readers.py supplies one)."""
     monkeypatch.chdir(tmp_path)
     signer = LocalKeypairSigner(tmp_path / "key.pem", algorithm="ML-DSA-65")
     capsule = ledger_seal({"amount": 1}, signer=signer, anchor=False, witness=False).capsule
@@ -264,7 +264,7 @@ def test_mldsa_records_need_the_key_to_verify(tmp_path, monkeypatch):
 @pytest.mark.parametrize("mode", [True, "stub"])
 @pytest.mark.parametrize("verb", ["seal", "log"])
 def test_required_witness_refuses_mldsa_before_appending(verb, mode, tmp_path, monkeypatch):
-    """capsule-emit#630: no ML-DSA checkpoint can be witnessed, so a caller
+    """No ML-DSA checkpoint can be witnessed (capsule-anchor#163), so a caller
     that requires a witness gets no record at all."""
     monkeypatch.chdir(tmp_path)
     if mode == "stub":

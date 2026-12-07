@@ -73,10 +73,11 @@ class SqlArtifactStore:
         admit: Iterable[str] = (),
         any_signer: bool = False,
         max_record_bytes: int = MAX_TOTAL,
+        keys: Iterable[bytes] = (),
     ) -> None:
         if connection is None:
             raise InvalidError("store configuration")
-        self._config = store_config(namespace, trusted, admit, any_signer, max_record_bytes)
+        self._config = store_config(namespace, trusted, admit, any_signer, max_record_bytes, keys)
         self._namespace = namespace
         self._conn = connection
         # Set once the index tables are seen; a database provisioned before

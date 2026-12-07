@@ -39,8 +39,9 @@ class MemoryArtifactStore:
         admit: Iterable[str] = (),
         any_signer: bool = False,
         max_record_bytes: int = MAX_TOTAL,
+        keys: Iterable[bytes] = (),
     ) -> None:
-        self._config = store_config(namespace, trusted, admit, any_signer, max_record_bytes)
+        self._config = store_config(namespace, trusted, admit, any_signer, max_record_bytes, keys)
         self._namespace = namespace
         self._records: dict = {}
         self._order: list = []  # Capsule IDs in admission order

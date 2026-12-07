@@ -80,6 +80,7 @@ from .artifact.record import (
     prepare,
     verify,
 )
+from .keys import checked_keys, cose_keys, producer_key_id, verify_producer
 
 __all__ = [
     "STATEMENT",
@@ -336,6 +337,19 @@ def _recompute(line_no: int, record: dict, stored: str) -> None:
         )
 
 
+def _statement_key(key_id: bytes, keys: Iterable[bytes]) -> dict:
+    """The key ``verify_sign1`` checks a statement with: the supplied ML-DSA key
+    whose thumbprint is ``key_id``, else ``key_id`` as the Ed25519 key."""
+    candidates = cose_keys(keys)
+    if candidates:
+        from agent_action_capsule import cosekey
+
+        found = cosekey.select(key_id, candidates)
+        if found is not None:
+            return {"cose_key": {1: found.kty, 3: found.alg, -1: found.pub}}
+    return {"public_key_pem": _public_pem(key_id)}
+
+
 def _public_pem(raw: bytes) -> bytes:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -345,7 +359,9 @@ def _public_pem(raw: bytes) -> bytes:
     )
 
 
-def check_statement_matches(capsule: dict, capsule_id: str, statement: bytes) -> str | None:
+def check_statement_matches(
+    capsule: dict, capsule_id: str, statement: bytes, *, keys: Iterable[bytes] = ()
+) -> str | None:
     """Why ``statement`` is not ``capsule``'s signed statement, or ``None``
     (Rust ``check_statement_matches``): a COSE_Sign1 whose payload is JSON
     naming ``capsule_id``, verified under the line's ``key_id`` when it
@@ -356,13 +372,11 @@ def check_statement_matches(capsule: dict, capsule_id: str, statement: bytes) ->
     if key_hex is not None:
         try:
             raw = bytes.fromhex(key_hex) if isinstance(key_hex, str) else b""
-            pem = _public_pem(raw)
+            key = _statement_key(raw, keys)
         except ValueError:
             return f"capsule key_id {key_hex!r} is not a valid Ed25519 public key"
         try:
-            payload = verify_sign1(
-                bytes(statement), public_key_pem=pem, understood_labels=_STATEMENT_LABELS
-            ).payload
+            payload = verify_sign1(bytes(statement), understood_labels=_STATEMENT_LABELS, **key).payload
         except Exception as exc:  # scitt_cose raises several types for a bad statement
             return f"COSE verification against the capsule's own key_id failed: {exc}"
     else:
@@ -389,8 +403,8 @@ def check_statement_matches(capsule: dict, capsule_id: str, statement: bytes) ->
     return None
 
 
-def _check_statement(line_no: int, record: dict, capsule_id: str, statement: bytes) -> None:
-    detail = check_statement_matches(record, capsule_id, statement)
+def _check_statement(line_no: int, record: dict, capsule_id: str, statement: bytes, keys: tuple = ()) -> None:
+    detail = check_statement_matches(record, capsule_id, statement, keys=keys)
     if detail is not None:
         raise StatementInvalidError(
             f"ledger line {line_no} corrupt: signed statement for capsule_id {capsule_id} does not check out "
@@ -408,11 +422,10 @@ def _statement_missing(line_no: int, capsule_id: str) -> StatementInvalidError:
     )
 
 
-def _to_record(capsule_id: str, line: dict, statement: bytes) -> Record:
+def _to_record(capsule_id: str, line: dict, statement: bytes, keys: tuple = ()) -> Record:
     """A ledger line as an artifact record (Rust ``to_record``): refuses a line
     without a valid envelope, or whose ``key_id`` is not exactly its signer
     in lowercase hex, so the record always reads back as the line."""
-    from agent_action_capsule.producer_envelope import verify_producer_envelope
 
     def refuse(detail: str) -> EnvelopeError:
         return EnvelopeError(f"capsule_id {capsule_id}: producer envelope: {detail}", capsule_id=capsule_id)
@@ -428,10 +441,10 @@ def _to_record(capsule_id: str, line: dict, statement: bytes) -> Record:
         envelope = bytes.fromhex(signature)
     except ValueError:
         raise refuse("signature is not hex") from None
-    verified = verify_producer_envelope(capsule_id, envelope)
+    verified = verify_producer(capsule_id, envelope, keys)
     if not verified.ok or verified.public_key is None:
         raise refuse("the envelope does not verify over the capsule_id")
-    if key_id != verified.public_key.hex():
+    if key_id != producer_key_id(verified):
         raise refuse("key_id is not the envelope's signer")
     if signature != envelope.hex():
         raise refuse("signature is not lowercase hex")
@@ -502,8 +515,15 @@ class Ledger:
     :meth:`open_stores`; see the module docstring for the guarantees."""
 
     def __init__(
-        self, log: Any, artifacts: Any, indexer: RecordIndexer, linear: bool, require_statements: bool
+        self,
+        log: Any,
+        artifacts: Any,
+        indexer: RecordIndexer,
+        linear: bool,
+        require_statements: bool,
+        keys: Iterable[bytes] = (),
     ):
+        self._keys = checked_keys(keys)
         self._log = log
         self._artifacts = artifacts
         self._indexer = indexer
@@ -525,14 +545,16 @@ class Ledger:
         *,
         linear: bool = True,
         require_statements: bool = True,
+        keys: Iterable[bytes] = (),
     ) -> tuple[Ledger, RecoveryReport]:
         """Open the ledger ``log`` and ``artifacts`` hold, replaying every
         entry with the checks :meth:`append` runs. Both stores must already be
         provisioned (``init``); an empty log is an empty ledger. The artifact
-        store's trusted keys must include every key that signed a line. A
+        store's trusted keys must include every key that signed a line, and
+        ``keys`` the ML-DSA public key of every line an ML-DSA key signed. A
         deployment that indexes its own record kinds usually calls
         :func:`counterparty_citation_keys` from its ``indexer``."""
-        ledger = cls(log, artifacts, indexer, linear, require_statements)
+        ledger = cls(log, artifacts, indexer, linear, require_statements, keys)
         report = RecoveryReport()
         for entry in ledger._scan(0):
             line_no = entry.seq
@@ -551,7 +573,7 @@ class Ledger:
 
     @classmethod
     def open_stores_with_indexer(
-        cls, log: Any, artifacts: Any, indexer: RecordIndexer, **switches: bool
+        cls, log: Any, artifacts: Any, indexer: RecordIndexer, **switches: Any
     ) -> tuple[Ledger, RecoveryReport]:
         """:meth:`open_stores` with a caller-supplied indexer, the Rust name."""
         return cls.open_stores(log, artifacts, indexer, **switches)
@@ -574,8 +596,6 @@ class Ledger:
         """The record for ``capsule_id`` as a ledger line (``signature`` and
         ``key_id`` restored from its envelope), its statement (``None`` when
         missing or purged) and whether it has a :data:`STATEMENT` attachment."""
-        from agent_action_capsule.producer_envelope import verify_producer_envelope
-
         try:
             record = self._artifacts.get(capsule_id)
         except NotFoundError:
@@ -600,9 +620,9 @@ class Ledger:
                 capsule_id=capsule_id,
             )
         envelope = bytes(record.producer_envelope)
-        verified = verify_producer_envelope(capsule_id, envelope)
+        verified = verify_producer(capsule_id, envelope, self._keys)
         parsed["signature"] = envelope.hex()
-        parsed["key_id"] = verified.public_key.hex() if verified.public_key is not None else ""
+        parsed["key_id"] = producer_key_id(verified) if verified.public_key is not None else ""
         statements = [a for a in record.artifacts if a.name == STATEMENT and not a.binding]
         statement = statements[0].content if statements else None
         return parsed, (bytes(statement) if statement is not None else None), bool(statements)
@@ -705,7 +725,7 @@ class Ledger:
                 capsule_id=stored,
             )
         if statement is not None:
-            _check_statement(line_no, parsed, stored, statement)
+            _check_statement(line_no, parsed, stored, statement, self._keys)
         elif attached or self._require_statements:
             raise _statement_missing(line_no, stored)
         self._index_line(stored, seq, parsed, padding)
@@ -750,8 +770,8 @@ class Ledger:
     def _write_line(self, capsule_id: str, line: dict, statement: bytes, padding: bool) -> int:
         line_no = len(self._lines) + 1
         _recompute(line_no, line, capsule_id)
-        _check_statement(line_no, line, capsule_id, statement)
-        record = _to_record(capsule_id, line, statement)
+        _check_statement(line_no, line, capsule_id, statement, self._keys)
+        record = _to_record(capsule_id, line, statement, self._keys)
         self._check_not_stale()
         return self._commit(capsule_id, record, line, padding)
 
@@ -785,8 +805,6 @@ class Ledger:
         with it is checked as :meth:`append` checks it. A record that is not
         the head's child is refused unless the ledger is ``linear=False``.
         Refuses a padding record and a different record under a held id."""
-        from agent_action_capsule.producer_envelope import verify_producer_envelope
-
         capsule_id = record.capsule_id
         try:
             parsed = decode_strict_json(bytes(record.capsule))
@@ -800,7 +818,7 @@ class Ledger:
             raise EnvelopeError(
                 f"capsule_id {capsule_id}: signature and key_id are not capsule members", capsule_id=capsule_id
             )
-        verified = verify_producer_envelope(capsule_id, bytes(record.producer_envelope))
+        verified = verify_producer(capsule_id, bytes(record.producer_envelope), self._keys)
         if not verified.ok or verified.public_key is None:
             raise EnvelopeError(
                 f"capsule_id {capsule_id}: producer envelope: the envelope does not verify over the capsule_id",
@@ -831,12 +849,18 @@ class Ledger:
                 )
             statements = [a for a in stored.artifacts if a.name == STATEMENT and not a.binding]
             if statements and statements[0].content is not None:
-                _check_statement(line_no, {**parsed, "key_id": verified.public_key.hex()}, capsule_id, statements[0].content)
+                _check_statement(
+                    line_no,
+                    {**parsed, "key_id": producer_key_id(verified)},
+                    capsule_id,
+                    statements[0].content,
+                    self._keys,
+                )
             elif statements or self._require_statements:
                 # A purged attachment is refused either way: a reopen refuses it.
                 raise _statement_missing(line_no, capsule_id)
             self._check_not_stale()
-            line = {**parsed, "signature": bytes(record.producer_envelope).hex(), "key_id": verified.public_key.hex()}
+            line = {**parsed, "signature": bytes(record.producer_envelope).hex(), "key_id": producer_key_id(verified)}
             return self._commit(capsule_id, stored, line, False), True
 
     def _get_record(self, capsule_id: str, line_no: int) -> Record:
@@ -900,6 +924,7 @@ def import_flat(
     log: Any,
     artifacts: Any,
     indexer: RecordIndexer = counterparty_citation_keys,
+    keys: Iterable[bytes] = (),
 ) -> tuple[Ledger, ImportReport]:
     """Copy the records of the Python flat ledger at ``source`` (a
     ``ledger.jsonl`` or a ledger store directory) into ``log`` and
@@ -932,7 +957,7 @@ def import_flat(
 
     if not os.path.exists(source):
         raise FileNotFoundError(f"no flat ledger at {os.fspath(source)}")
-    legacy = LegacyLedger(source)
+    legacy = LegacyLedger(source, keys=keys)
     copy, skipped, refused = [], {}, []
     seen: dict[str, dict] = {}
     for number, obj in enumerate(_ledger.read_ledger_entries(os.fspath(source)), start=1):
@@ -958,7 +983,7 @@ def import_flat(
             if not record.producer_envelope:
                 raise ArtifactError("an unsigned line has no producer envelope")
             prepared = prepare(record)
-            verify(prepared, [_signer_key(record)])
+            verify(prepared, [_signer_key(record, keys)])
         except ArtifactError as exc:
             refused.append((number, str(exc)))
             continue
@@ -971,7 +996,9 @@ def import_flat(
             [n for n, _ in refused],
         )
 
-    ledger, _ = Ledger.open_stores(log, artifacts, indexer, linear=False, require_statements=False)
+    ledger, _ = Ledger.open_stores(
+        log, artifacts, indexer, linear=False, require_statements=False, keys=keys
+    )
     report = ImportReport(skipped=skipped)
     with ledger._lock:
         if ledger.entries > len(copy):
@@ -1009,16 +1036,16 @@ def import_flat(
             [],
         )
     # Reopen from the stores: every copied record passes the replay checks.
-    reopened, _ = Ledger.open_stores(log, artifacts, indexer, linear=False, require_statements=False)
+    reopened, _ = Ledger.open_stores(
+        log, artifacts, indexer, linear=False, require_statements=False, keys=keys
+    )
     report.records = reopened.entries
     report.chain_head = reopened.chain_head
     return reopened, report
 
 
-def _signer_key(record: Record) -> bytes:
-    from agent_action_capsule.producer_envelope import verify_producer_envelope
-
-    verified = verify_producer_envelope(record.capsule_id, bytes(record.producer_envelope))
+def _signer_key(record: Record, keys: tuple = ()) -> bytes:
+    verified = verify_producer(record.capsule_id, bytes(record.producer_envelope), keys)
     return verified.public_key or b""
 
 

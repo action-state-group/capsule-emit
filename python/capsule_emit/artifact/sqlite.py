@@ -112,9 +112,10 @@ class SqliteArtifactStore(SqlArtifactStore):
         admit: Iterable[str] = (),
         any_signer: bool = False,
         max_record_bytes: int = MAX_TOTAL,
+        keys: Iterable[bytes] = (),
     ) -> None:
         super().__init__(
-            connection, namespace, trusted, admit=admit, any_signer=any_signer, max_record_bytes=max_record_bytes
+            connection, namespace, trusted, admit=admit, any_signer=any_signer, max_record_bytes=max_record_bytes, keys=keys
         )
 
     def _is_duplicate_column(self, error: BaseException) -> bool:

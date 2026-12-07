@@ -32,7 +32,7 @@ class Listed:
         return self.result is not None and self.result.ok
 
 
-def listed(path: str | os.PathLike, *, require_signature: bool = False) -> list[Listed]:
+def listed(path: str | os.PathLike, *, require_signature: bool = False, keys=None) -> list[Listed]:
     """The records in ledger order, then the positions that are not records. A
     SQL ledger states each record's class; a record it holds as ``capsule``,
     and every record of another layout, is classed from the line itself."""
@@ -48,9 +48,9 @@ def listed(path: str | os.PathLike, *, require_signature: bool = False) -> list[
     else:
         entries = read_ledger_entries(path)
     records = capsule_records(entries)
-    results = verify_store_signed(records, require_signature=require_signature) if records else []
+    results = verify_store_signed(records, require_signature=require_signature, keys=keys) if records else []
     found = [
-        Listed(r.get("capsule_id"), r, _apart(r, stored.get(r.get("capsule_id"))), result)
+        Listed(r.get("capsule_id"), r, _apart(r, stored.get(r.get("capsule_id")), keys), result)
         for r, result in zip(records, results)
     ]
     found += [
@@ -59,10 +59,10 @@ def listed(path: str | os.PathLike, *, require_signature: bool = False) -> list[
     return found
 
 
-def _apart(record: dict, stored: str | None) -> str | None:
+def _apart(record: dict, stored: str | None, keys=None) -> str | None:
     if stored in ("unsigned_capsule", "entry"):
         return stored
-    verdict, _ = verify_capsule_signature_tristate(record)
+    verdict, _ = verify_capsule_signature_tristate(record, keys=keys)
     if verdict is AuthorshipVerdict.AUTHORED:
         return None
     return "unsigned_capsule" if verdict is AuthorshipVerdict.UNCLAIMED else "entry"

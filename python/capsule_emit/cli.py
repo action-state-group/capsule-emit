@@ -323,6 +323,15 @@ def _build_parser() -> argparse.ArgumentParser:
         help="treat a record with no producer signature (producer_signature_unclaimed)  — for ledgers whose producer always signs."
         "as INVALID instead of a non-gating warning",
     )
+    verify_p.add_argument(
+        "--public-key-file",
+        dest="public_key_files",
+        action="append",
+        default=[],
+        metavar="KEY.pem",
+        help="with --store: a producer public key (PEM), needed to check an ML-DSA signature; repeat for "
+        "several. It only resolves a signature and does not mark the producer as trusted",
+    )
 
     # status
     status_p = sub.add_parser(
@@ -760,13 +769,22 @@ def _record_name(record: dict, index: int) -> str:
 
 def _cmd_verify(args: argparse.Namespace) -> int:
     if args.bundle_path:
+        if args.public_key_files:
+            print("verify: --public-key-file applies to --store, not --bundle", file=sys.stderr)
+            return 1
         return _cmd_verify_bundle(args)
     from ._record_class import apart_summary, listed, mark_of
+    from .keys import load_public_key
     from .otel.block import OTEL_BLOCK_KEY, block_problems
     from .status import MODE_GROUPS, mode_group, provenance_label
 
     path = args.store_path
-    found = listed(path, require_signature=args.require_signature)
+    try:
+        keys = [load_public_key(key_path) for key_path in args.public_key_files]
+    except (OSError, ValueError) as exc:
+        print(f"verify: --public-key-file: {exc}", file=sys.stderr)
+        return 1
+    found = listed(path, require_signature=args.require_signature, keys=keys)
     checked = [position for position in found if position.record is not None]
     summary = apart_summary(found)
     if not checked:

@@ -57,6 +57,8 @@ names this module gives them.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from cll.checkpoint.bundle import Bundle as RecordProof
 from cll.checkpoint.bundle import BundleError as RecordProofError
 
@@ -90,7 +92,7 @@ def record_proof(path, capsule_id: str) -> RecordProof:
 
 
 def verify_record_proof(
-    b: RecordProof, *, trust_anchor: dict[str, bytes | str] | None = None
+    b: RecordProof, *, trust_anchor: dict[str, bytes | str] | None = None, keys: Iterable[bytes] = ()
 ) -> tuple[bool, list[str]]:
     """Pure, offline, total verification of a standalone :class:`RecordProof` —
     no reader, no network, never raises. ``trust_anchor``
@@ -156,7 +158,7 @@ def verify_record_proof(
         # UNCLAIMED (no signature/key_id at all -- a log() entry) is a
         # non-fatal notice, never treated the same as a claimed-and-failing
         # (INVALID) signature.
-        verdict, verdict_messages = verify_capsule_signature_tristate(b.receipt)
+        verdict, verdict_messages = verify_capsule_signature_tristate(b.receipt, keys=keys)
         if verdict is AuthorshipVerdict.INVALID:
             step1_errors.extend(verdict_messages)
             step1_ok = False
