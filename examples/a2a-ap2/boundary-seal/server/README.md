@@ -44,11 +44,11 @@ server already holds, waits for this server, and stops it at the end.
 
 - `a2a-sdk[fastapi]` brings `sse-starlette`, which a2a-sdk's server routes
   import.
-- `opentelemetry-api!=1.46.0` and `fastapi>=0.165.2` keep one broken pair out:
+- `fastapi>=0.165.2` and `opentelemetry-api!=1.46.0` keep a broken pair out:
   fastapi 0.165.1's telemetry fails every request with opentelemetry-api 1.46.0
-  (`TypeError: get_logger() takes 1 positional argument`). 1.46.1 and later
-  work, and so does fastapi 0.165.2 with any 1.46.x other than 1.46.0
-  (capsule-anchor#158, PR 159).
+  (`TypeError: get_logger() takes 1 positional argument`). fastapi 0.165.2 fixed
+  its side and opentelemetry-api 1.46.1 restored the call. 1.46.0 stays excluded
+  because no run has covered it with 0.165.2 (capsule-anchor#158, PR 159).
 - Both scripts anchor on the public transparency log by default. To rehearse
   against another capsule-anchor, such as a local one, run
   `export AAC_ANCHOR_URL=http://127.0.0.1:<port>` (its base URL) before the
