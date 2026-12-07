@@ -122,6 +122,27 @@ caller policy.
 Multiple signers call `Sign` independently with the same `BuiltPayload`.
 Envelope order and signer count do not change the Capsule or its ID.
 
+### ML-DSA signing (opt-in)
+
+Ed25519 is what the examples use. `NewMLDSA65SigningIdentity` and
+`NewMLDSA87SigningIdentity` take a `*mldsa.PrivateKey` and sign with ML-DSA-65
+(-49) or ML-DSA-87 (-50) instead; `identity.WithCNSA2()` selects the CNSA 2.0
+profile for ML-DSA-87. `NewSigningIdentity` takes an external signer of any of
+the three algorithms.
+
+An ML-DSA envelope names its key by thumbprint, so the verifier needs the
+public key from you. `emit.VerifyEnvelope` takes none and refuses these
+envelopes: call agent-action-capsule's `envelope.VerifyWithKeys` with the key
+as a candidate:
+
+```go
+key := cosekey.Key{Kty: cosekey.KtyAKP, Alg: int64(identity.Algorithm()), Pub: identity.PublicKey()}
+result := envelope.VerifyWithKeys(capsuleID, producerEnvelope, []cosekey.Key{key})
+```
+
+This package's artifact store, store core and Collector record verifier do not
+accept ML-DSA records yet.
+
 `Seal` is the recommended application-facing API. It computes
 `agent_input_digest` from non-nil `Payload`, computes `agent_output_digest` when
 `AgentOutput` is present, maps provider and model ID into

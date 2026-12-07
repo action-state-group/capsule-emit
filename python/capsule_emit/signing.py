@@ -13,9 +13,10 @@ signs MMR checkpoint digests, not capsule content, and is not this module.
 
 **draft-04 reversal (2026-08-24).** The producer proof
 is a **COSE_Sign1 envelope** over the raw 32-byte ``capsule_id`` digest (the
-frozen AAC producer-envelope profile: ``alg=EdDSA``, ``content_type``
-``application/agent-action-capsule-id``, ``kid`` = the raw 32-byte Ed25519
-public key, empty unprotected map) -- reusing ``scitt_cose.cose_sign1`` for
+frozen AAC producer-envelope profile: ``alg=EdDSA`` by default,
+``content_type`` ``application/agent-action-capsule-id``, ``kid`` = the raw
+32-byte Ed25519 public key, empty unprotected map; ML-DSA-65 and ML-DSA-87 are
+opt-in, with the key's COSE Key Thumbprint as ``kid``) -- reusing ``scitt_cose.cose_sign1`` for
 the COSE/CBOR machinery (boundary rule: no hand-rolled COSE). ``capsule_id``
 itself is signer-independent again: computed over the signature-free payload
 (see ``capsule_emit.canonicalization``), the same for any signer over
@@ -49,7 +50,7 @@ simply will not verify as a conformant COSE_Sign1 envelope, which
 other malformed/foreign signature.
 
 **Default implementation.** :class:`LocalKeypairSigner` -- an Ed25519
-keypair, auto-generated on first use and persisted to disk (PKCS8 PEM,
+keypair (ML-DSA is opt-in, see the class), auto-generated on first use and persisted to disk (PKCS8 PEM,
 mode 0600) so the SAME key signs every capsule across process restarts, not
 just within one process lifetime. ``key_id`` is the raw 32-byte public key,
 hex-encoded -- a verifier needs nothing but the capsule itself to check the
@@ -147,33 +148,129 @@ def _load_pem_private_key(data: bytes):
     return load_pem_private_key(data, password=None)
 
 
-def _raw_public_hex(key) -> str:
+def _public_bytes(key) -> bytes:
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-    return key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+    return key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+
+
+# The Producer Envelope algorithms, by the names scitt_cose signs them under.
+_COSE_ALGORITHMS = {"EdDSA": -8, "ML-DSA-65": -49, "ML-DSA-87": -50}
+
+
+def _private_key_class(algorithm: str):
+    # cryptography is imported per algorithm, so Ed25519 needs no ML-DSA support.
+    if algorithm == "EdDSA":
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        return Ed25519PrivateKey
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+
+    return mldsa.MLDSA65PrivateKey if algorithm == "ML-DSA-65" else mldsa.MLDSA87PrivateKey
+
+
+def _key_algorithm(key) -> str | None:
+    """The Producer Envelope algorithm a private key signs, or ``None``."""
+    for algorithm in _COSE_ALGORITHMS:
+        try:
+            key_class = _private_key_class(algorithm)
+        except ImportError:
+            continue
+        if isinstance(key, key_class):
+            return algorithm
+    return None
+
+
+def _mldsa_cose_key(algorithm: str, public_key: bytes):
+    from agent_action_capsule import cosekey
+
+    return cosekey.Key(cosekey.KTY_AKP, _COSE_ALGORITHMS[algorithm], 0, public_key)
+
+
+def _key_id(algorithm: str, public_key: bytes, *, cnsa2: bool = False) -> bytes:
+    """The envelope ``kid``: the raw Ed25519 public key, or the RFC 9679 COSE
+    Key Thumbprint of an ML-DSA key (SHA-384 under CNSA 2.0, else SHA-256)."""
+    if cnsa2 and algorithm != "ML-DSA-87":
+        raise ValueError("the CNSA 2.0 profile needs an ML-DSA-87 key")
+    if algorithm == "EdDSA":
+        return public_key
+    from agent_action_capsule import cosekey
+
+    return cosekey.thumbprint(_mldsa_cose_key(algorithm, public_key), "sha384" if cnsa2 else "sha256")
+
+
+def _self_check_mldsa(capsule_id: str, envelope: bytes, algorithm: str, public_key: bytes) -> None:
+    """Verify an ML-DSA envelope with agent-action-capsule, with the signer's
+    own key as the one candidate. Raises when it does not verify, including
+    when this runtime cannot check the signature."""
+    from agent_action_capsule.producer_envelope import verify_producer_envelope
+
+    from .produce.verify import EnvelopeVerificationError
+
+    result = verify_producer_envelope(capsule_id, envelope, [_mldsa_cose_key(algorithm, public_key)])
+    if not result.ok:
+        raise EnvelopeVerificationError(result)
 
 
 class LocalKeypairSigner:
-    """Zero-config default producer signer: a persisted Ed25519 keypair.
+    """Zero-config default producer signer: a persisted keypair, Ed25519
+    unless ML-DSA is asked for.
 
     Auto-generates a fresh keypair the first time ``key_path`` does not
     exist, and persists it immediately so a second signer pointed at the
     same path -- in this process or a later one -- loads the identical key.
-    ``key_id`` is the raw public key, hex-encoded (64 chars); a verifier
-    reconstructs the public key directly from a capsule's ``key_id`` field
-    -- see :func:`verify_capsule_signature`.
+
+    ``algorithm`` (``"EdDSA"``, ``"ML-DSA-65"`` or ``"ML-DSA-87"``) chooses
+    the key to generate; omitted, a new key is Ed25519. An existing key file
+    decides the algorithm, and asking for a different one raises.
+    ``cnsa2=True`` selects the CNSA 2.0 profile (ML-DSA-87 only), whose
+    ``kid`` is the SHA-384 thumbprint. It is not stored in the key file, so
+    pass it each time the key is loaded: ``signing_key_path=`` and
+    ``CAPSULE_SIGNING_KEY_PATH`` load a key without it, so a CNSA 2.0
+    producer passes ``signer=``.
+
+    ``key_id`` is the envelope ``kid``, hex-encoded: for Ed25519 the raw
+    public key, which a verifier reconstructs directly from a capsule's
+    ``key_id`` field -- see :func:`verify_capsule_signature`. For ML-DSA it
+    is the key's thumbprint, and a verifier also needs ``public_key``:
+    :func:`verify_capsule_signature` and the store-backed ledger pass no such
+    key and do not accept ML-DSA records. Verify them with
+    agent-action-capsule's ``verify_record_signature``. Checkpoint statements
+    (:meth:`sign_cose_statement`) are Ed25519 only, so a ledger sealed by an
+    ML-DSA signer is not witnessed, and ``require_witness=True`` raises after
+    the record has been appended.
     """
 
-    def __init__(self, key_path: str | os.PathLike) -> None:
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
+    def __init__(
+        self, key_path: str | os.PathLike, *, algorithm: str | None = None, cnsa2: bool = False
+    ) -> None:
+        if algorithm is not None and algorithm not in _COSE_ALGORITHMS:
+            raise ValueError(f"algorithm must be one of {sorted(_COSE_ALGORITHMS)}, not {algorithm!r}")
         self._path = Path(key_path)
         self._lock = threading.Lock()
+        self._cnsa2 = cnsa2
         if self._path.exists():
-            self._private_key = _load_pem_private_key(self._path.read_bytes())
+            key = _load_pem_private_key(self._path.read_bytes())
         else:
-            self._private_key = self._create(Ed25519PrivateKey.generate())
-        self.key_id = _raw_public_hex(self._private_key)
+            wanted = algorithm or "EdDSA"
+            new_key = _private_key_class(wanted).generate()
+            # Everything that can refuse the choice runs before a key is written.
+            _key_id(wanted, _public_bytes(new_key), cnsa2=cnsa2)
+            key = self._create(new_key)
+        found = _key_algorithm(key)
+        if found is None:
+            raise ValueError(f"{self._path} holds a key that cannot sign a Producer Envelope")
+        if algorithm is not None and found != algorithm:
+            raise ValueError(f"{self._path} holds an {found} key, not {algorithm}")
+        self._use(key, found)
+
+    def _use(self, key, algorithm: str) -> None:
+        public_key = _public_bytes(key)
+        key_id = _key_id(algorithm, public_key, cnsa2=self._cnsa2).hex()
+        self._private_key = key
+        self.algorithm = algorithm
+        self.public_key = public_key
+        self.key_id = key_id
 
     def _create(self, key):
         """Persist a new key without ever replacing one
@@ -188,19 +285,19 @@ class LocalKeypairSigner:
             return key
         return _load_pem_private_key(self._path.read_bytes())
 
-    def _persist(self, key) -> None:
-        """Replace the key file with ``key`` (rotation): a fresh, exclusive
+    def _persist(self, key, path: Path) -> None:
+        """Replace the key file at ``path`` with ``key`` (rotation): a fresh, exclusive
         temp file beside it (never a fixed name another writer could fill),
         fsynced, then renamed over the key."""
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=f".{self._path.name}.", dir=self._path.parent)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(_pem_private_bytes(key))
                 fh.flush()
                 os.fsync(fh.fileno())
             os.chmod(tmp, 0o600)
-            os.replace(tmp, self._path)
+            os.replace(tmp, path)
         finally:
             Path(tmp).unlink(missing_ok=True)
 
@@ -210,7 +307,7 @@ class LocalKeypairSigner:
         so a rotation landing concurrently can never pair a signature from
         one key with the ``key_id`` of another.
 
-        Returns a bare 64-byte Ed25519 signature (hex) -- used as-is by
+        Returns a bare signature (hex; 64 bytes for Ed25519) -- used as-is by
         callers that need a raw signature over arbitrary bytes: the
         unrelated checkpoint-signing path (``capsule_emit.witness``'s
         ``_PersistedCheckpointSigner``) and ``rotate()``'s key-binding
@@ -244,14 +341,18 @@ class LocalKeypairSigner:
         with self._lock:
             key = self._private_key
             key_id = self.key_id
+            algorithm = self.algorithm
+            public_key = self.public_key
         protected = {3: CAPSULE_ID_MEDIA_TYPE, 4: bytes.fromhex(key_id)}
         envelope = sign_sign1(
             payload,
-            alg="EdDSA",
+            alg=algorithm,
             private_key_pem=_pem_private_bytes(key),
             protected=protected,
             unprotected={},
         )
+        if algorithm != "EdDSA":
+            _self_check_mldsa(payload.hex(), envelope, algorithm, public_key)
         return envelope.hex(), key_id
 
     def sign_cose_statement(
@@ -297,24 +398,22 @@ class LocalKeypairSigner:
         )
 
     def rotate(self, key_path: str | os.PathLike | None = None) -> RotationRecord:
-        """Generate a new keypair, persist it (replacing the key at
-        ``key_path``, or this signer's own path when omitted), and return
-        the old-to-new :class:`RotationRecord`. After this call the signer
-        signs with the NEW key."""
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-        old_key_id = self.key_id
-        old_private_key = self._private_key
-        new_private_key = Ed25519PrivateKey.generate()
-        new_key_id = _raw_public_hex(new_private_key)
-        binding_signature = old_private_key.sign(new_key_id.encode("ascii")).hex()
-
-        new_path = Path(key_path) if key_path is not None else self._path
+        """Generate a new keypair of the same algorithm, persist it (replacing
+        the key at ``key_path``, or this signer's own path when omitted), and
+        return the old-to-new :class:`RotationRecord`. After this call the
+        signer signs with the NEW key."""
+        # One lock for the whole rotation: the binding is signed by the key
+        # actually replaced, and the signer moves to the new key only once it
+        # is on disk.
         with self._lock:
-            self._private_key = new_private_key
-            self.key_id = new_key_id
+            old_key_id = self.key_id
+            new_private_key = _private_key_class(self.algorithm).generate()
+            new_key_id = _key_id(self.algorithm, _public_bytes(new_private_key), cnsa2=self._cnsa2).hex()
+            binding_signature = self._private_key.sign(new_key_id.encode("ascii")).hex()
+            new_path = Path(key_path) if key_path is not None else self._path
+            self._persist(new_private_key, new_path)
+            self._use(new_private_key, self.algorithm)
             self._path = new_path
-            self._persist(new_private_key)
 
         return RotationRecord(
             old_key_id=old_key_id,

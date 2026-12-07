@@ -62,7 +62,15 @@ from .model import (
     SealInput,
     SlotMember,
 )
-from .sign import SigningIdentity, generate_signing_identity, new_ed25519_signing_identity, seal, sign
+from .sign import (
+    SigningIdentity,
+    generate_signing_identity,
+    new_ed25519_signing_identity,
+    new_mldsa65_signing_identity,
+    new_mldsa87_signing_identity,
+    seal,
+    sign,
+)
 from .verify import Class1Error, EnvelopeVerificationError, decode_payload, verify_capsule, verify_envelope
 
 __all__ = [
@@ -83,6 +91,8 @@ __all__ = [
     "decode_payload",
     "format_timestamp",
     "new_ed25519_signing_identity",
+    "new_mldsa65_signing_identity",
+    "new_mldsa87_signing_identity",
     "generate_signing_identity",
     # types
     "Input",
