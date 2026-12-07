@@ -5,9 +5,11 @@ package capsuleexporter
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
+	emit "github.com/action-state-group/capsule-emit/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/component"
@@ -109,6 +111,28 @@ func TestMetricsCountAFailedWrite(t *testing.T) {
 	observed, sealable, invalid := fixtureCounts(t)
 	waitFor(t, tel, "capsule/a", Counts{Observed: observed, Invalid: invalid, Failed: sealable})
 	require.NoError(t, exp.Shutdown(context.Background()))
+}
+
+// A Seal error that is not the span's fault counts as failed: the zero signing
+// identity makes the library's own signing step refuse.
+func TestMetricsCountAFailedSeal(t *testing.T) {
+	tel := newTelemetry(t)
+	cfg, _ := testConfig(t)
+	inner := newExporter(cfg, zap.NewNop())
+	exp, err := newTraces(context.Background(), telemetrySettings(tel, "a"), cfg, inner)
+	require.NoError(t, err)
+	require.NoError(t, exp.Start(context.Background(), componenttest.NewNopHost()))
+	inner.sealer.identity = emit.SigningIdentity{}
+	require.NoError(t, exp.ConsumeTraces(context.Background(), fixtureTraces(t)))
+	observed, sealable, invalid := fixtureCounts(t)
+	require.Positive(t, sealable)
+	require.NoError(t, exp.Shutdown(context.Background()))
+	want := Counts{Observed: observed, Invalid: invalid, Failed: sealable}
+	assert.Equal(t, want, exported(t, tel, "capsule/a"))
+	assert.Equal(t, want, inner.Counts())
+	written, err := os.ReadFile(cfg.OutputPath)
+	require.NoError(t, err)
+	assert.Empty(t, written)
 }
 
 func TestMetricsCountDrops(t *testing.T) {
