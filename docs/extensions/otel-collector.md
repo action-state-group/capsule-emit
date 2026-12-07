@@ -268,32 +268,29 @@ more can be written until the restart.
 ### Recovering from a failed write
 
 1. Stop the Collector. Its `capsule exporter totals` log line gives the final
-   `failed` and `dropped` counts of this run, which start again at 0 on the
-   next start; note them, with the time the fault began. If the Collector's
-   shutdown deadline passed before the writer finished, there is no totals
-   line: use the last scraped values, which are a lower bound.
-2. Move the output file aside, under a name no earlier recovery used, and keep
-   it unchanged:
+   `failed` and `dropped` counts of this run; note them, because they start
+   again at 0 on the next start. If the Collector's shutdown deadline passed
+   before the writer finished, there is no totals line: note the last scraped
+   values, which can only be low.
+2. Move the output file aside and keep it unchanged. `mktemp` picks a name no
+   file has, so an earlier recovery's file is never replaced:
 
    ```bash
-   faulty=records.jsonl.faulty-$(date -u +%Y%m%dT%H%M%SZ)
-   mv -n records.jsonl "$faulty"   # -n: never replace a file
+   faulty=$(mktemp records.jsonl.faulty.XXXXXX) && mv records.jsonl "$faulty"
    ```
 
-3. Count its complete lines with `wc -l < "$faulty"`. If that is
-   0, it holds no complete record: go to step 5. Otherwise copy those lines,
-   leaving out a partial last line. Put the copy on a disk with room for it,
-   not on a full output disk:
+3. Count its complete lines with `wc -l < "$faulty"`. If that is 0, it holds
+   no complete record: go to step 5. Otherwise copy those lines, leaving out a
+   partial last line, to a disk with room for them (not a full output disk):
 
    ```bash
-   copy=/path/with/room/$faulty.complete   # choose the directory
-   (umask 077; head -n "$(wc -l < "$faulty")" "$faulty" > "$copy")
-   wc -l < "$faulty"; wc -l < "$copy"
+   copy=$(mktemp /path/with/room/records.jsonl.complete.XXXXXX) &&   # choose the directory
+   head -n "$(wc -l < "$faulty")" "$faulty" > "$copy" &&
+   wc -l < "$faulty" && wc -l < "$copy"
    ```
 
-   Go on only if `head` reported no error and the two counts match: a copy cut
-   short at the end of a record would also verify.
-
+   Go on only when it prints two equal counts: a copy cut short at the end of a
+   record would also verify.
 4. Verify the copy, not the original: the verifier also checks a partial last
    line and reports it as a failure. (From a checkout, run it as under
    [Record](#record), with absolute paths.)
@@ -304,22 +301,14 @@ more can be written until the restart.
 
 5. Fix what made the write fail (a full disk, for example), then start the
    Collector. With the file moved, it creates a new one at `output_path`.
-6. Account for the gap. `failed` counts the span whose write failed, every
-   one after it and any that failed to seal; `dropped` counts those the queue
-   refused. Both cover the whole run. What you can say about the fault depends
-   on what step 1 gave you; subtract from each count the value scraped just
-   before the fault, where you have one:
-
-   | You have | `failed` and `dropped` for the fault |
-   |---|---|
-   | the totals line and that scrape | the differences |
-   | the totals line only | at most the totals |
-   | no totals line, but that scrape and a later one | at least the differences |
-   | no totals line and one scrape | not known; the scrape is a lower bound for the run |
-
-   The exporter keeps nothing about these spans: find them, if you need them,
-   in the other backends the same pipeline exports to. Spans sent while the
-   Collector was stopped are in neither count.
+6. Account for the gap with the counts from step 1: each is an effect span of
+   that run that has no record. `failed` holds the one whose write failed,
+   every one after it and any that failed to seal; `dropped` holds those the
+   queue refused. Both count from the Collector's start, so they can include
+   losses from before this fault; your scraped history shows when each rose.
+   The exporter keeps nothing else about these spans: find them, if you need
+   them, in the other backends the same pipeline exports to. Spans sent while
+   the Collector was stopped are in neither count.
 
 ## Tests
 
