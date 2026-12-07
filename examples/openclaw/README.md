@@ -8,7 +8,7 @@ An OpenClaw agent records its actions through the
 2. Install the skill from a checkout of this repository:
 
    ```bash
-   openclaw skills install /path/to/capsule-emit/examples/openclaw/capsule-seal
+   openclaw skills install /path/to/capsule-evidence/examples/openclaw/capsule-seal
    ```
 
 3. Check that the agent's commands can reach the server: from where they run,
@@ -20,5 +20,6 @@ An OpenClaw agent records its actions through the
 
 Upgrading: if you installed the earlier skill, named `capsule-emit`, remove it
 so the agent does not follow its old instructions. If the directory you start
-the server from holds `capsule_ledger.jsonl`, the server warns at startup and
-says how to keep one history.
+the server from has a `capsule_ledger.jsonl` with records not yet imported, and
+`CAPSULE_LEDGER` is unset, the server warns at startup and says how to keep one
+history.

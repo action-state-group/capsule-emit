@@ -43,4 +43,6 @@ decimal strings.
 curl -s "$URL/verify?id=<capsule_id>"
 ```
 
-Report `ok` and, when it is `false`, the `findings` as returned.
+Report `ok` and, when it is `false`, the `findings` as returned. `ok` means the
+record is well formed and matches its id. It does not cover the signature or the
+record's place in the ledger; do not say it does.

@@ -7,7 +7,7 @@ the library.
 | Endpoint | What it does |
 |---|---|
 | `POST /seal` | seals one record and appends it to the local ledger |
-| `GET /verify?id=` | checks one record in the ledger, found by its id (at least 8 characters) |
+| `GET /verify?id=` | checks one record in the ledger, found by its id or the first 8 or more characters of it (the first match) |
 | `GET /ledger?limit=` | lists recent records |
 | `GET /health` | says the server is up |
 
@@ -18,7 +18,7 @@ one file) and the packages it imports:
 
 ```bash
 pip install capsule-emit fastapi uvicorn
-python /path/to/capsule-emit/examples/seal-server/seal_server.py
+python /path/to/capsule-evidence/examples/seal-server/seal_server.py
 ```
 
 The server listens on `http://127.0.0.1:8042`. The default ledger,
@@ -31,7 +31,8 @@ time or set `CAPSULE_LEDGER`.
 | `CAPSULE_LEDGER` | `capsule-ledger` | the ledger: a ledger store directory, or an existing flat ledger file |
 | `CAPSULE_SEAL_PORT` | `8042` | the port |
 | `CAPSULE_SEAL_HOST` | `127.0.0.1` | the address to listen on |
-| `CAPSULE_WITNESS_URL` | unset | a witness for digest-only checkpoints of the ledger (see [checkpoints](../../docs/checkpoint.md)); `CAPSULE_WITNESS=off` turns all egress off |
+| `CAPSULE_WITNESS_URL` | unset | a witness for digest-only checkpoints of the ledger (see [checkpoints](../../docs/checkpoint.md)) |
+| `CAPSULE_WITNESS` | unset | `off` turns all egress off |
 
 The server has no authentication, and a request can name the ledger path. Keep
 it on loopback unless every host that can reach it is trusted.
@@ -92,6 +93,8 @@ Each line reads like this (your ids will differ):
 ```
 
 `ok: false` means the record failed a check, and `findings` says why.
+`ok: true` means the record is well formed and matches its id; it does not
+check the signature or the record's place in the ledger.
 `anchored` and `anchor_status` describe an older, opt-in channel and read
 `false` and `skipped` by default.
 

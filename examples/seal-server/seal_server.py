@@ -2,7 +2,7 @@
 """seal_server.py — a thin local HTTP facade over capsule-emit.
 
 Two required endpoints:
-  POST /seal             seal a MAY or DID capsule; returns capsule_id
+  POST /seal             seal one record (dispatch, outcome or refusal)
   GET  /verify?id=<id>   verify any capsule by id prefix; no login required
 
 One optional endpoint:
@@ -17,11 +17,9 @@ listens on loopback only. CAPSULE_SEAL_HOST changes the address; set it only
 where every host that can reach it is trusted.
 
 Every sealed capsule goes into a signed local ledger. Once CAPSULE_WITNESS_URL
-names a witness, async, digest-only CLL checkpoints of that ledger are built
-and registered with it (see docs/checkpoint.md) -- there is no default
-witness. Opt out
-entirely (witness=False / CAPSULE_WITNESS=off) for a genuinely offline
-deployment.
+names a witness, digest-only checkpoints of that ledger are built in the
+background and registered with it (see docs/checkpoint.md); there is no default
+witness. Opt out entirely (CAPSULE_WITNESS=off) for an offline deployment.
 The older, non-default per-capsule anchor channel this server used to
 re-enable unconditionally is legacy and stays off unless you explicitly set
 CAPSULE_ANCHOR=legacy-on -- see capsule_emit.core's "Single egress" note.
