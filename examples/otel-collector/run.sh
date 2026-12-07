@@ -54,6 +54,8 @@ if ! new_key "$openssl_bin"; then
     exit 1
   fi
 fi
+# Both keys are made here, before any cd, so a relative OPENSSL still resolves.
+"$openssl_bin" pkey -in "$tmp/key.pem" -pubout -out "$tmp/pub.pem"
 
 echo "==> go/otelcollector: format, tidy, vet, test -race"
 cd "$repo/go/otelcollector"
@@ -85,7 +87,6 @@ go test -count=1 -run 'TestPythonTable|TestSharedVectors|TestGoCollectorFixture'
 echo "==> build"
 go build -o "$tmp/otelcol-capsule" ./cmd/otelcol-capsule
 go build -o "$tmp/capsule-verify-records" ./cmd/capsule-verify-records
-"$openssl_bin" pkey -in "$tmp/key.pem" -pubout -out "$tmp/pub.pem"
 
 # Both sockets stay open until both ports are known, so the two differ.
 ports=$("$python" -c 'import socket; s = [socket.socket(), socket.socket()]; [x.bind(("127.0.0.1", 0)) for x in s]; print(*(x.getsockname()[1] for x in s))')
