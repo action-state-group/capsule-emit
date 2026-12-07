@@ -34,3 +34,23 @@ func TestPruningInEffectFailsALostStatementCopy(t *testing.T) {
 	_, err = PruningInEffect(ctx, dir)
 	assert.ErrorContains(t, err, "lost the statement copy")
 }
+
+// A lost index row leaves nothing to build the chain from, so it fails too.
+func TestPruningInEffectFailsALostIndexRow(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	require.NoError(t, Write(ctx, dir))
+	require.NoError(t, Continue(ctx, dir))
+
+	db, err := sql.Open("sqlite", filepath.Join(dir, FileName))
+	require.NoError(t, err)
+	result, err := db.Exec(`DELETE FROM cadence_witnessed`)
+	require.NoError(t, err)
+	changed, err := result.RowsAffected()
+	require.NoError(t, err)
+	require.Positive(t, changed)
+	require.NoError(t, db.Close())
+
+	_, err = PruningInEffect(ctx, dir)
+	assert.ErrorContains(t, err, "cadence_witnessed row of")
+}

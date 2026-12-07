@@ -31,8 +31,13 @@ func PruningInEffect(ctx context.Context, dir string) (bool, error) {
 // verified, for the shelf's own logs (an imported legacy log's checkpoints
 // belong to another cadence log and have no chain here), from the statement
 // copy of the tick cadence_witnessed names: pruning must leave every proof the
-// file had, so a missing copy or chain is an error.
-func (e *env) checkChains(ctx context.Context) (err error) {
+// file had, so a missing copy or chain is an error. The index itself is checked
+// against the witnessed ticks, which pruning never removes: each of their
+// leaves must still be named.
+func (e *env) checkChains(ctx context.Context) error {
+	if err := e.checkIndex(ctx); err != nil {
+		return err
+	}
 	rows, err := e.db.QueryContext(ctx, `SELECT log_id, checkpoint_sha256, tick FROM cadence_witnessed ORDER BY tick, log_id`)
 	if err != nil {
 		return err
@@ -74,6 +79,31 @@ func (e *env) checkChains(ctx context.Context) (err error) {
 		}
 		if _, err := e.cadence.Chain(ctx, statement); err != nil {
 			return fmt.Errorf("chain of %d %s: %w", w.tick, w.id, err)
+		}
+	}
+	return nil
+}
+
+// checkIndex requires a cadence_witnessed row for every leaf of every
+// witnessed tree tick.
+func (e *env) checkIndex(ctx context.Context) error {
+	last, ok, err := e.cadence.Last(ctx)
+	if err != nil || !ok {
+		return err
+	}
+	for n := uint64(1); n <= last.N; n++ {
+		tick, err := e.cadence.Get(ctx, n)
+		if err != nil {
+			return err
+		}
+		if !tick.Witnessed || tick.Leaves.Stamp != nil {
+			continue
+		}
+		for id, leaf := range tick.Leaves.Deals {
+			var named uint64
+			if err := e.db.QueryRowContext(ctx, `SELECT tick FROM cadence_witnessed WHERE log_id = ? AND checkpoint_sha256 = ?`, id, leaf.CheckpointSHA256).Scan(&named); err != nil {
+				return fmt.Errorf("witnessed tick %d: cadence_witnessed row of %s: %w", n, id, err)
+			}
 		}
 	}
 	return nil

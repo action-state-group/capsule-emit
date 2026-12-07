@@ -693,13 +693,19 @@ the checks read, in the trust policy:
 
 The merchant origin is `ucp.keys.origin`; for a webhook it is known only when
 the webhook's signature verifies and its `UCP-Agent` names that origin. A check
-whose input is missing is `NOT_CHECKED`. The per-capsule checks repeat once per
+whose supplied input is missing is `NOT_CHECKED`; a member the records
+themselves lack, such as a capsule's signature, is `NOT_PRESENT`. The per-capsule checks repeat once per
 capsule, with its role in `detail`'s `target` (`terms`, `deal`, or
 `<kind>/<id>` of an order entry); `Evaluate` counts a repeated check as its
 weakest report. The mandate check compares the extension member inside the
 mandate's checkout with the session's; it does not verify the mandate's
 signature and is not a buyer authorization. The examples and vectors are in
-`adapter/ucp/testdata/ucp-extension`.
+`adapter/ucp/testdata/ucp-extension`, and `adapter/ucp/evidence_link_test.go`
+builds the trust policy for each. From `go/`:
+
+```
+go test -v -run TestExtensionExamples ./store/adapter/ucp
+```
 
 ### Running it
 
