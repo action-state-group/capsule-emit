@@ -61,6 +61,10 @@ store, err := sqlite.New(db, "ledger", nil,
 the zero value is a producer-signed capsule. A store that does not admit a
 record's class returns `artifact.ErrUnsupported`.
 
+These options give up checks. Nothing authenticates an `entry`: it is opaque
+bytes. An `unsigned_capsule` names no signer. With `AnySigner` the envelope is
+still verified, and whether to trust its signer is your decision.
+
 ## Use from Go
 
 This complete function receives deployment configuration from its caller; it

@@ -354,7 +354,8 @@ Every constructor takes an optional last argument, `StoreOptions`:
 `admit` lists the [record classes](../docs/artifact-store.md#record-classes)
 the store accepts besides `capsule` (`unsigned_capsule`, and `entry`, opaque
 bytes that nothing authenticates), `anySigner` accepts any producer and takes
-no trusted keys, and `maxRecordBytes` sets the largest record `put` admits
+no trusted keys (the envelope is still verified; whether to trust its signer is
+your decision), and `maxRecordBytes` sets the largest record `put` admits
 (8 MiB by default, 256 MiB at most). A `Record` names its class in `class`,
 absent for `capsule`; a class the store does not admit is `unsupported`. On a
 SQL database created before record classes, run `migrate()` once during

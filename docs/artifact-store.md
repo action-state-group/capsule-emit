@@ -511,8 +511,9 @@ Data written by any language opens in the others:
 ### Libraries that predate record classes
 
 All four languages implement record classes, the construction options and, on
-the SQL backends, `migrate()`. A release made before its language did writes and
-reads `capsule` records only, with the 8 MiB limit. It reads a SQL row of
+the SQL backends, `migrate()`. A release made before record classes reached its
+language, such as the Rust crate `capsule-emit-artifact` 0.0.4, writes and reads
+`capsule` records only, with the 8 MiB limit. It reads a SQL row of
 another class as `corrupt`, because its checksum has no `class`, and a `jsonl`
 line of another class as `invalid`, because the line has no producer envelope.
 Neither code means the record was altered: the library is too old for its class.

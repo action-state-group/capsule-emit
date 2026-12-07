@@ -33,10 +33,13 @@ let stored = store.get(&record.capsule_id)?;
 store.purge(&record.capsule_id)?; // erases originals, keeps their commitments
 ```
 
-A store keeps producer-signed `capsule` records of up to 8 MiB. Each backend's
+By default a store keeps producer-signed `capsule` records of up to 8 MiB. Each backend's
 `with_options` constructor takes `StoreOptions` to admit `unsigned_capsule` and
 `entry` records, accept any signer or change the size limit
 ([record classes](https://github.com/action-state-group/capsule-emit/blob/main/docs/artifact-store.md#record-classes)).
+Nothing authenticates an `entry`, which is opaque bytes, and an
+`unsigned_capsule` names no signer. With `any_signer` the envelope is still
+verified, and whether to trust its signer is your decision.
 On a SQL database created by an earlier version, run `migrate()` before writing
 another class.
 
