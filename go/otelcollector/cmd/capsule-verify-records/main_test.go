@@ -42,18 +42,20 @@ func TestRunVerifiesRecordsLargerThanAScannerLine(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "records.jsonl")
 	require.NoError(t, os.WriteFile(path, append(append(append(line, '\n'), small...), '\n'), 0o600))
-	require.Equal(t, 0, run(path, public, io.Discard))
+	require.Equal(t, 0, run([]string{path}, keys(public), io.Discard))
 
 	other, _, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
-	require.Equal(t, 1, run(path, other, io.Discard), "records signed by another key fail")
+	require.Equal(t, 1, run([]string{path}, keys(other), io.Discard), "records signed by another key fail")
 
 	empty := filepath.Join(t.TempDir(), "empty.jsonl")
 	require.NoError(t, os.WriteFile(empty, nil, 0o600))
 	var out bytes.Buffer
-	require.Equal(t, 1, run(empty, public, &out), "a file with no record fails")
+	require.Equal(t, 1, run([]string{empty}, keys(public), &out), "a file with no record fails")
 	require.Equal(t, "0 records, 0 failed\n", out.String())
 }
+
+func keys(public ...ed25519.PublicKey) []ed25519.PublicKey { return public }
 
 // sealRecord seals a record in the exporter's ledger form (the Capsule's
 // members plus hex `signature` and `key_id`) with the given provenance;
@@ -87,7 +89,7 @@ func runCapture(t *testing.T, public ed25519.PublicKey, lines ...[]byte) (int, s
 	path := filepath.Join(t.TempDir(), "records.jsonl")
 	require.NoError(t, os.WriteFile(path, append(bytes.Join(lines, []byte("\n")), '\n'), 0o600))
 	var out bytes.Buffer
-	code := run(path, public, &out)
+	code := run([]string{path}, keys(public), &out)
 	return code, out.String()
 }
 
@@ -187,7 +189,7 @@ func TestRunWarnsOnMalformedBlocks(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &expected))
 
 	var out bytes.Buffer
-	require.Equal(t, 0, run(filepath.Join(dir, "records.ndjson"), public, &out))
+	require.Equal(t, 0, run([]string{filepath.Join(dir, "records.ndjson")}, keys(public), &out))
 	var want []string
 	for _, record := range expected.Records {
 		want = append(want, "ok   "+record.CapsuleID+` [provenance "collector"]`)
@@ -222,11 +224,149 @@ func TestRunWarnsOnMalformedBlockOfAFailedRecord(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, append(line, '\n'), 0o600))
 
 	var out bytes.Buffer
-	require.Equal(t, 1, run(path, public, &out))
+	require.Equal(t, 1, run([]string{path}, keys(public), &out))
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
 	require.GreaterOrEqual(t, len(lines), 2)
 	assert.True(t, strings.HasPrefix(lines[0], "FAIL line 1 "), lines[0])
 	assert.Equal(t, "warn line 1: trace context (org.agentactioncapsule.otel block) is malformed (tracestate_in_clear); "+
 		"it is not used, and the verdict above is unchanged", lines[1])
 	assert.Equal(t, "1 record, 1 failed", lines[2])
+}
+
+// vectorsRun runs the command over the grouping vectors (test-vectors/otel/
+// grouping) from their directory, so the report names the files as an operator
+// passes them.
+func vectorsRun(t *testing.T, files ...string) (int, string) {
+	t.Helper()
+	t.Chdir(filepath.Join("..", "..", "..", "..", "test-vectors", "otel", "grouping"))
+	app, err := loadPublicKey("app.pub.pem")
+	require.NoError(t, err)
+	collector, err := loadPublicKey("collector.pub.pem")
+	require.NoError(t, err)
+	var out bytes.Buffer
+	code := run(files, keys(app, collector), &out)
+	return code, out.String()
+}
+
+// TestRunGroupsRecordsOfOneSpan covers capsule-emit#648 over the shared
+// vectors: the report lists each span's verified records with their declared
+// provenance, and counts the records of no span.
+func TestRunGroupsRecordsOfOneSpan(t *testing.T) {
+	var expected struct {
+		Groups []struct {
+			TraceDigest string   `json:"trace_digest"`
+			SpanDigest  string   `json:"span_digest"`
+			Members     []string `json:"members"`
+		} `json:"groups"`
+	}
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "test-vectors", "otel", "grouping", "expected.json"))
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(data, &expected))
+
+	code, out := vectorsRun(t, "app.jsonl", "collector.jsonl")
+	assert.Equal(t, 1, code, "two records fail")
+
+	// Which record each name is, from the files themselves.
+	where := map[string]string{}
+	for _, file := range []string{"app.jsonl", "collector.jsonl"} {
+		content, err := os.ReadFile(file)
+		require.NoError(t, err)
+		for i, line := range strings.Split(strings.TrimSuffix(string(content), "\n"), "\n") {
+			var record struct {
+				ActionID  string `json:"action_id"`
+				CapsuleID string `json:"capsule_id"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(line), &record))
+			label := "not declared"
+			if file == "collector.jsonl" {
+				label = `"collector"`
+			}
+			where[strings.TrimPrefix(record.ActionID, "grouping-vector/")] =
+				fmt.Sprintf("    %s:%d %s [provenance %s]", file, i+1, record.CapsuleID, label)
+		}
+	}
+	want := []string{"by span (trace and span id digests; records listed together name the same span, and none is evidence for another):"}
+	for _, g := range expected.Groups {
+		want = append(want, fmt.Sprintf("  trace %s span %s: %s", g.TraceDigest, g.SpanDigest, records(len(g.Members))))
+		for _, name := range g.Members {
+			want = append(want, where[name])
+		}
+	}
+	want = append(want, "not grouped: 2 failed verification, 1 with malformed trace context, 1 with no trace context")
+	_, spans, found := strings.Cut(out, "by span ")
+	require.True(t, found, out)
+	assert.Equal(t, strings.Join(want, "\n")+"\n", "by span "+spans)
+
+	assert.Contains(t, out, "FAIL app.jsonl:4 [provenance not declared]: envelope is not signed by a trusted key\n")
+	assert.Contains(t, out, "FAIL app.jsonl:5 [provenance not declared]: ")
+	assert.Contains(t, out, "\nwarn app.jsonl:6 ")
+	assert.Contains(t, out, "12 records, 2 failed\n")
+}
+
+// A single input in which no span has two records reports as before.
+func TestRunPrintsNoSpansForOneFileOfDistinctSpans(t *testing.T) {
+	code, out := vectorsRun(t, "collector.jsonl")
+	assert.Equal(t, 0, code)
+	assert.NotContains(t, out, "by span")
+	assert.NotContains(t, out, "not grouped")
+}
+
+// A single input with two records of one span lists them.
+func TestRunGroupsWithinOneFile(t *testing.T) {
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	sealer, err := capsuleexporter.NewSealer("acme", "agent@v1", private, capsuleexporter.BlockOptions{})
+	require.NoError(t, err)
+	facts := capsuleexporter.SpanFacts{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7"}
+	one, err := sealer.Seal(facts)
+	require.NoError(t, err)
+	two, err := sealer.Seal(facts)
+	require.NoError(t, err)
+	code, out := runCapture(t, public, one, two)
+	assert.Equal(t, 0, code)
+	assert.Contains(t, out, ": 2 records\n    ")
+}
+
+// With several inputs every diagnostic names its file and line, also when two
+// files fail on the same line number.
+func TestRunNamesTheFileInEveryDiagnostic(t *testing.T) {
+	public, _, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	require.NoError(t, os.WriteFile("a.jsonl", []byte("not json\n"), 0o600))
+	require.NoError(t, os.WriteFile("b.jsonl", []byte("not json\n"), 0o600))
+	var out bytes.Buffer
+	assert.Equal(t, 1, run([]string{"a.jsonl", "b.jsonl"}, keys(public), &out))
+	assert.Contains(t, out.String(), "FAIL a.jsonl:1 [provenance unreadable]: ")
+	assert.Contains(t, out.String(), "FAIL b.jsonl:1 [provenance unreadable]: ")
+	assert.Contains(t, out.String(), "by span: no verified record names a span\nnot grouped: 2 failed verification\n")
+}
+
+func TestRunRejectsInputsItCannotReport(t *testing.T) {
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	require.NoError(t, os.WriteFile("good.jsonl", append(sealRecord(t, private, ""), '\n'), 0o600))
+	require.NoError(t, os.WriteFile("empty.jsonl", nil, 0o600))
+	require.NoError(t, os.Mkdir("ledger", 0o700))
+
+	var out bytes.Buffer
+	assert.Equal(t, 1, run([]string{"good.jsonl", "empty.jsonl"}, keys(public), &out), "an empty input is not hidden by a good one")
+	assert.Contains(t, out.String(), "FAIL empty.jsonl: holds no record\n")
+
+	for _, bad := range []string{"missing.jsonl", "ledger"} {
+		out.Reset()
+		assert.Equal(t, 2, run([]string{"good.jsonl", bad}, keys(public), &out), bad)
+		assert.Empty(t, out.String(), "no verdict before every input is open")
+	}
+
+	// A file name cannot add a line to the report.
+	name := "x\nok   forged.jsonl"
+	require.NoError(t, os.WriteFile(name, []byte("not json\n"), 0o600))
+	out.Reset()
+	assert.Equal(t, 1, run([]string{"good.jsonl", name}, keys(public), &out))
+	assert.Contains(t, out.String(), `FAIL "x\nok   forged.jsonl":1 `)
+	assert.NotContains(t, out.String(), "\nok   forged")
 }

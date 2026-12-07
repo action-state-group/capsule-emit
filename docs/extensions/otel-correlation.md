@@ -282,10 +282,72 @@ deployment admitted), a digest-only row holding a digest and any other a clear v
 writes: a string, a boolean, an integer within ±(2^53−1), or an array of those. A
 block that fails is not used: the trace join shows the record as **malformed trace context**,
 and `capsule-emit verify --store` and `capsule-verify-records` print a warning under the
-record's verdict line; the verdict does not change. Each names the problems as stable codes, such as
+record's verdict line; the verdict does not change. `capsule-verify-records` also
+[leaves such a record out of its span groups](#grouping-the-records-of-one-span). Each names the problems as stable codes, such as
 `trace_id_malformed` or `tracestate_in_clear`, never the malformed value.
 [`test-vectors/otel/malformed`](../../test-vectors/otel/malformed) holds signed records around
 malformed blocks and the codes both ports report.
+
+## Grouping the records of one span
+
+A deployment can seal one span twice: the application with
+[`seal(..., trace_context="current")`](#sealing-with-the-active-spans-trace-context), and a
+[Collector](otel-collector.md) that receives the same span. `capsule-verify-records` lists the
+two records together.
+
+It takes several files and several public keys. Get each producer's records as JSON Lines, and
+its public key:
+
+```bash
+# The application's records, from its seal() ledger (needs jq). `ledger view --json` prints
+# only the capsules, as one JSON array.
+capsule-emit ledger view ./capsule-ledger --json | jq -c '.[]' > app.jsonl
+
+# The application's public key, from the key seal() created beside that ledger. If you
+# configured another signing key, use that one.
+openssl pkey -in capsule-ledger.signing_key.pem -pubout -out app.pub.pem
+
+# The Collector's public key, from the key its exporter signs with. Its records are already
+# JSON Lines: the file the exporter writes.
+openssl pkey -in "$CAPSULE_SIGNING_KEY_FILE" -pubout -out collector.pub.pem
+
+capsule-verify-records -public-key-file app.pub.pem -public-key-file collector.pub.pem \
+  app.jsonl "$CAPSULE_OUTPUT_PATH"
+```
+
+Several files and keys need a `capsule-verify-records` newer than `go/otelcollector` v0.1.0.
+Until that release, build it from a checkout of this repository, with Go 1.27 or later, and run
+`./capsule-verify-records` in place of `capsule-verify-records`:
+
+```bash
+(cd go/otelcollector && go build -o ../../capsule-verify-records ./cmd/capsule-verify-records)
+```
+
+Every record is verified as before, and its signing key must be one of the keys you passed. The
+keys are not tied to files: any of them may sign any record. With several files, each `FAIL`
+and `warn` line names the file and line. After the totals, the report lists the verified records
+by the span their block names:
+
+```
+SAMPLE
+```
+
+- Records are listed together when their blocks name the same trace id and the same span id,
+  compared as SHA-256 digests. A block with clear ids
+  (`clear_trace_context`) is digested first, so it groups with a block that holds digests.
+- Every span is listed, those with the most records first, including a span with one record.
+- **Being listed together confirms nothing.** Each record was verified on its own. The block is
+  what its producer wrote, and one record of a span is not evidence for another. The provenance
+  shown is what each record declares; an application's `seal()` record declares none unless you
+  pass one.
+- A record that fails verification (a bad signature, or a key you did not pass), has a
+  [malformed block](#verification), or has no block is in no group; the last line counts them.
+- With one input file, the list is printed only when some span has two or more records.
+- The export holds the records `ledger view` can read. Records in an archived ledger segment are
+  not in it, so the report covers only what the files hold.
+
+The command exits `0` when every record verified, `1` when a record failed or a file holds no
+record, and `2` when it cannot run (a key or file it cannot read).
 
 ## Backfill — sealing spans from an exported OTLP trace file
 

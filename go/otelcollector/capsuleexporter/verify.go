@@ -22,12 +22,43 @@ import (
 // signing key is the record's `key_id` and, when trusted is not nil, that
 // key. It returns the capsule_id.
 func VerifyRecord(line []byte, trusted ed25519.PublicKey) (string, error) {
-	class1, err := emit.VerifyCapsule(line)
+	id, signer, err := verifySigned(line)
 	if err != nil {
 		return "", err
 	}
+	if trusted != nil && !bytes.Equal(trusted, signer) {
+		return "", fmt.Errorf("envelope is not signed by the trusted key")
+	}
+	return id, nil
+}
+
+// VerifyRecordTrusted is VerifyRecord with several trusted keys: the signing
+// key must be one of them. With no key it accepts no record.
+func VerifyRecordTrusted(line []byte, trusted []ed25519.PublicKey) (string, error) {
+	id, signer, err := verifySigned(line)
+	if err != nil {
+		return "", err
+	}
+	for _, key := range trusted {
+		if bytes.Equal(key, signer) {
+			return id, nil
+		}
+	}
+	if len(trusted) == 1 {
+		return "", fmt.Errorf("envelope is not signed by the trusted key")
+	}
+	return "", fmt.Errorf("envelope is not signed by a trusted key")
+}
+
+// verifySigned is every check but trust: it returns the capsule_id and the key
+// that signed the envelope.
+func verifySigned(line []byte) (string, ed25519.PublicKey, error) {
+	class1, err := emit.VerifyCapsule(line)
+	if err != nil {
+		return "", nil, err
+	}
 	if class1.CapsuleID == nil {
-		return "", fmt.Errorf("capsule_id not computable")
+		return "", nil, fmt.Errorf("capsule_id not computable")
 	}
 	var local struct {
 		CapsuleID string `json:"capsule_id"`
@@ -35,27 +66,24 @@ func VerifyRecord(line []byte, trusted ed25519.PublicKey) (string, error) {
 		KeyID     string `json:"key_id"`
 	}
 	if err := json.Unmarshal(line, &local); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if local.CapsuleID != *class1.CapsuleID {
-		return "", fmt.Errorf("capsule_id does not match the recomputed id")
+		return "", nil, fmt.Errorf("capsule_id does not match the recomputed id")
 	}
 	envelope, err := hex.DecodeString(local.Signature)
 	if err != nil {
-		return "", fmt.Errorf("signature is not hex: %w", err)
+		return "", nil, fmt.Errorf("signature is not hex: %w", err)
 	}
 	result, err := emit.VerifyEnvelope(*class1.CapsuleID, envelope)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	keyID, err := hex.DecodeString(local.KeyID)
 	if err != nil || !bytes.Equal(keyID, result.PublicKey) {
-		return "", fmt.Errorf("key_id is not the key that signed the envelope")
+		return "", nil, fmt.Errorf("key_id is not the key that signed the envelope")
 	}
-	if trusted != nil && !bytes.Equal(trusted, result.PublicKey) {
-		return "", fmt.Errorf("envelope is not signed by the trusted key")
-	}
-	return *class1.CapsuleID, nil
+	return *class1.CapsuleID, result.PublicKey, nil
 }
 
 // blockFields are the members a producer can put in the block (BuildBlock,
@@ -76,27 +104,40 @@ var (
 // is not a JSON object with that member is reported as not present: whether
 // the record itself is valid is VerifyRecord's question, not this one's.
 func RecordBlockProblems(line []byte) (present bool, problems []string) {
+	block, present, decoded := recordBlock(line)
+	switch {
+	case !present:
+		return false, nil
+	case !decoded:
+		return true, []string{"block_not_object"}
+	}
+	return true, BlockProblems(block)
+}
+
+// recordBlock reads the block's decoded value from one record line. present
+// says the record carries the member; decoded is false when its value is not
+// decodable JSON.
+func recordBlock(line []byte) (block any, present, decoded bool) {
 	// Members are matched by their exact names, as the verifier matches them,
 	// not case-insensitively as encoding/json matches struct fields.
 	raw := json.RawMessage(line)
 	for _, key := range []string{"model_attestation", "compute_attestation", BlockKey} {
 		var object map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &object); err != nil {
-			return false, nil
+			return nil, false, false
 		}
 		if raw, present = object[key]; !present {
-			return false, nil
+			return nil, false, false
 		}
 	}
 	// UseNumber keeps an out-of-range number a json.Number, so a numeric id
 	// reads as a malformed id rather than as an undecodable block.
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
-	var block any
 	if err := decoder.Decode(&block); err != nil {
-		return true, []string{"block_not_object"}
+		return nil, true, false
 	}
-	return true, BlockProblems(block)
+	return block, true, true
 }
 
 // BlockProblems says what is wrong with a sealed block (a decoded JSON
