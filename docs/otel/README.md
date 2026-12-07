@@ -126,13 +126,14 @@ replaces a tracing tool, and nothing here makes telemetry the evidence.
 | [1: span exporter](#option-1-in-process-span-exporter) | in your app's OpenTelemetry SDK | latest release (Python) | an effect span's allow-listed attributes and whether it ended in error | `runtime: "otel"`, live |
 | [2: OTLP backfill](#option-2-backfill-an-otlp-export) | anywhere, over a Collector `file` export | latest release (Python) | an effect span as it was in a given file | `backfilled`, `self_attested` |
 | [3: export digest](#option-3-seal-the-export-file) | anywhere, one record per file | latest release | that a file's bytes are unchanged | the file's digest only |
-| [4: Collector exporter](#option-4-collector-exporter) | in your OpenTelemetry Collector | capsule-emit `main` only | as option 1, for any language that exports OTLP | `provenance: "collector"` |
+| [4: Collector exporter](#option-4-collector-exporter) | in your OpenTelemetry Collector | `go/otelcollector` v0.1.0 | as option 1, for any language that exports OTLP | `provenance: "collector"` |
 | [5: gateway trace-id join](#option-5-gateway-records-joined-by-trace-id) | at an MCP gateway, then a join over your export | capsule-emit `main` only | a tool call planned and its outcome, grouped with earlier model calls in the same trace | runtime at the gateway, joined by trace |
 
 "Latest release" means the latest published capsule-emit release (Python
-0.18.0 today), which the quickstarts install. Options 4 and 5 are built on
-capsule-emit `main` and are in no release yet: their quickstarts build
-capsule-emit from its source. Some behavior below also differs between the
+0.18.0 today), which the quickstarts install. Option 4 is released as the Go
+module `go/otelcollector` v0.1.0 (it needs Go, not the Python release); option
+5 is built on capsule-emit `main` and is in no release yet, so its quickstart
+builds capsule-emit from its source. Some behavior below also differs between the
 release and `main`, and each option says where.
 
 ### Option N: native `seal()`, with trace correlation
@@ -350,14 +351,17 @@ From [`otel/3-export-digest/README.md`, line 11](https://github.com/action-state
 
 ### Option 4: Collector exporter
 
-**On capsule-emit `main`, in no release.** The `capsule` exporter
+**Released as `go/otelcollector` v0.1.0.** The `capsule` exporter
 ([otel-collector.md](../extensions/otel-collector.md)) runs in an
-OpenTelemetry Collector and writes one signed record per effect span. Its
-first release waits on a design review
-([#549](https://github.com/action-state-group/capsule-emit/issues/549)) and
-on the correlation block's definition in the next aac-otel draft. The
-quickstart builds a minimal Collector with it from capsule-emit's source, at
-one commit of `main`, and needs Go. Its Collector configuration:
+OpenTelemetry Collector and writes one signed record per effect span. A
+minimal Collector with it, and the tool that verifies its records, install with
+Go from the public module proxy:
+
+- `go install github.com/action-state-group/capsule-emit/go/otelcollector/cmd/otelcol-capsule@v0.1.0`
+- `go install github.com/action-state-group/capsule-emit/go/otelcollector/cmd/capsule-verify-records@v0.1.0`
+
+The quickstart in capsule-examples builds the same Collector from capsule-emit's
+source, at one commit of `main`, and needs Go. Its Collector configuration:
 
 ```yaml
 receivers:
@@ -643,11 +647,11 @@ technical brief with a claims quickstart
    `effect` member. Options 1 and 2 also carry no `provenance` member, so
    they rank as `runtime` on dedup, the same as a native record
    ([#545](https://github.com/action-state-group/capsule-emit/issues/545)).
-2. **The Collector exporter is unreleased.** Its first release waits on its
-   design review
-   ([#549](https://github.com/action-state-group/capsule-emit/issues/549)) and
-   on the correlation block's definition in the next aac-otel draft.
-   Option 5's join and gateway trace context are also on `main` only.
+2. **Option 5 is unreleased.** Its join and gateway trace context are on `main`
+   only. The Collector exporter (option 4) is released as `go/otelcollector`
+   v0.1.0; its design review
+   ([#549](https://github.com/action-state-group/capsule-emit/issues/549)) is
+   advisory and does not hold it.
 3. **Released behavior lags `main`.** The model-call rule (#516), the
    profile's span reference (#517) and `seal(..., trace_context="current")`
    (#518) are on `main` and in no release; the latest release seals a model

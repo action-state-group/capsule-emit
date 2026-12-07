@@ -16,7 +16,7 @@ rest of their records still differs: they carry an `effect` member with status
 from telemetry; [#545](https://github.com/action-state-group/capsule-emit/issues/545)
 tracks bringing them in line.
 
-Not released yet. The block must be defined in the aac-otel -01 draft first.
+Released as the Go module `github.com/action-state-group/capsule-emit/go/otelcollector` v0.1.0, which requires the root module `github.com/action-state-group/capsule-emit/go` v0.6.0.
 
 ## What it does
 
@@ -68,9 +68,12 @@ same path as the Python producer's.
 Verify a file with:
 
 ```bash
-cd go/otelcollector
-go run ./cmd/capsule-verify-records -public-key-file pub.pem records.jsonl
+capsule-verify-records -public-key-file pub.pem records.jsonl
 ```
+
+(Installed as under "Building it into a Collector"; from a checkout of this
+repository, run `go run ./cmd/capsule-verify-records` in `go/otelcollector`
+instead.)
 
 It checks AAC Class 1, the envelope over the recomputed `capsule_id`, and that
 the envelope's key is both the record's `key_id` and the key you trust. Each
@@ -132,18 +135,23 @@ public key with `openssl pkey -in key.pem -pubout -out pub.pem`.
 ## Building it into a Collector
 
 `go/otelcollector/cmd/otelcol-capsule` is a minimal Collector (OTLP receiver
-and this exporter) for trying it out. The example's
-[README](../../examples/otel-collector/README.md) shows how to run it with
-[`config.yaml`](../../examples/otel-collector/config.yaml) and the environment
-variables that config reads.
+and this exporter) for trying it out. Install it, and the verifier for its
+records, with Go:
 
-Until the module is released it builds only from a checkout of this
-repository: its `go.mod` replaces the producer module with `../`. To add it to
-your own distribution now, require
-`github.com/action-state-group/capsule-emit/go/otelcollector` and replace both
-it and `github.com/action-state-group/capsule-emit/go` with their directories
-in your checkout; then add `capsuleexporter.NewFactory()` to its exporters and
-put `capsule` in a traces pipeline beside your other exporters.
+```bash
+go install github.com/action-state-group/capsule-emit/go/otelcollector/cmd/otelcol-capsule@v0.1.0
+go install github.com/action-state-group/capsule-emit/go/otelcollector/cmd/capsule-verify-records@v0.1.0
+```
+
+The example's [README](../../examples/otel-collector/README.md) shows how to
+run it with [`config.yaml`](../../examples/otel-collector/config.yaml) and the
+environment variables that config reads.
+
+To add the exporter to your own distribution, import
+`github.com/action-state-group/capsule-emit/go/otelcollector/capsuleexporter`,
+run `go mod tidy` (it requires `github.com/action-state-group/capsule-emit/go`
+v0.6.0), add `capsuleexporter.NewFactory()` to its exporters and put `capsule`
+in a traces pipeline beside your other exporters.
 
 ## Operating notes
 
