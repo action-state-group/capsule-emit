@@ -4,12 +4,14 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/action-state-group/capsule-emit/go/otelcollector/capsuleexporter"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,6 +38,17 @@ func TestCommandVerifiesMLDSARecords(t *testing.T) {
 	assert.Equal(t, 0, code, out)
 	code, out = check(filepath.Join("testdata", "mldsa65.pub.pem"), cnsa)
 	assert.Equal(t, 1, code, out)
+
+	// The Ed25519 trust list never authorizes an ML-DSA signer, whatever
+	// bytes are put in it.
+	line, err := os.ReadFile(records)
+	require.NoError(t, err)
+	key, err := loadPublicKey(filepath.Join("testdata", "mldsa65.pub.pem"))
+	require.NoError(t, err)
+	_, err = capsuleexporter.VerifyRecordTrustedKeys(line, [][]byte{key})
+	require.NoError(t, err)
+	_, err = capsuleexporter.VerifyRecordTrusted(line, []ed25519.PublicKey{key})
+	assert.Error(t, err)
 
 	// A key_id that is not the envelope's kid.
 	data, err := os.ReadFile(records)

@@ -28,7 +28,7 @@ from capsule_emit.artifact.record import (
 )
 from capsule_emit.cli import main
 from capsule_emit.disclose import disclose, verify_disclosure
-from capsule_emit.keys import load_public_key
+from capsule_emit.keys import checked_keys, load_public_key
 from capsule_emit.legacy_ledger import LegacyLedger, checked_record
 from capsule_emit.permalink import check_capsules
 from capsule_emit.produce import EnvelopeVerificationError, verify_envelope
@@ -299,6 +299,12 @@ def test_a_pem_that_is_not_a_signing_key_is_refused(tmp_path):
     (tmp_path / "x25519.pem").write_bytes(pem)
     with pytest.raises(ValueError, match="x25519.pem"):
         load_public_key("x25519.pem")
+
+
+@pytest.mark.parametrize("key", [1952, None, "a" * 32])
+def test_a_key_that_is_not_bytes_is_a_value_error(key):
+    with pytest.raises(ValueError, match="bytes"):
+        checked_keys([key])
 
 
 def test_artifact_verify_refuses_a_malformed_resolution_key(tmp_path):

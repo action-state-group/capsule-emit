@@ -24,7 +24,11 @@ KEY_SIZES = frozenset({ED25519_KEY_SIZE, *_ML_DSA_ALGORITHMS})
 def checked_keys(keys: Iterable[bytes]) -> tuple[bytes, ...]:
     """``keys`` copied; ``ValueError`` for one that is not an Ed25519,
     ML-DSA-65 or ML-DSA-87 public key by its length."""
-    copied = tuple(bytes(k) for k in keys)
+    given = tuple(keys)
+    # Checked before the copy: bytes(1952) would be an all-zero "key".
+    if not all(isinstance(k, (bytes, bytearray, memoryview)) for k in given):
+        raise ValueError("a public key is bytes")
+    copied = tuple(bytes(k) for k in given)
     if any(len(k) not in KEY_SIZES for k in copied):
         raise ValueError("a public key is 32 (Ed25519), 1952 (ML-DSA-65) or 2592 (ML-DSA-87) bytes")
     return copied

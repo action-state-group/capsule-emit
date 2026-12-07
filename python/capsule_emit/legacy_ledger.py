@@ -331,8 +331,9 @@ class LegacyLedger:
     defaults to the ledger ``seal()`` writes, resolved when it is constructed
     (``capsule_emit.ledger_layout.resolve_ledger``).
 
-    ``trusted`` (raw 32-byte Ed25519 public keys) turns on signer
-    authorization; ``None`` accepts any signer whose envelope verifies.
+    ``trusted`` (raw Ed25519, ML-DSA-65 or ML-DSA-87 public keys) turns on
+    signer authorization; ``None`` accepts any signer whose envelope verifies.
+    ``keys`` only resolve an ML-DSA envelope and authorize nothing.
     ``wait``/``timeout`` are passed to the writer lock, as for
     ``append_to_ledger``. Safe for concurrent use; a second writer process
     is excluded by the ledger's ``flock`` (``LedgerLockedError``).

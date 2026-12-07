@@ -5,7 +5,6 @@ package store
 import (
 	"context"
 	"crypto/mldsa"
-	"fmt"
 	"testing"
 
 	emit "github.com/action-state-group/capsule-emit/go"
@@ -71,20 +70,19 @@ func resignChain(t *testing.T, chain *WindowChain, signer emit.SigningIdentity) 
 func TestAPredecessorSignedWithMLDSA(t *testing.T) {
 	_, f, _, chain := convertedChain(t, nil)
 	require.NotNil(t, chain.Predecessor)
-	signer := mldsaIdentity(t, 1)
-	envelope, err := emit.Sign(emit.BuiltPayload{CapsuleID: chain.Predecessor.Close.RecordID, JSON: chain.Predecessor.Close.Capsule}, signer)
-	require.NoError(t, err)
-	chain.Predecessor.Close.Envelope = envelope
+	signer, other := mldsaIdentity(t, 1), mldsaIdentity(t, 2)
+	// The predecessor's close and the windows share one signer, as the chain
+	// requires.
+	resignChain(t, &chain, signer)
 
-	opts := VerifyChainOptions{CheckpointKey: shelfCheckpointKey(f)}
+	opts := VerifyChainOptions{CheckpointKey: shelfCheckpointKey(f), ProducerKeys: [][]byte{signer.PublicKey()}}
 	_, findings := VerifyWindowChain(chain, opts)
-	assert.NotEmpty(t, findings, "no key for the predecessor's close")
-	opts.ProducerKeys = [][]byte{signer.PublicKey()}
-	_, findings = VerifyWindowChain(chain, opts)
-	// With the key the close verifies, and is then named as another signer
-	// than the windows'.
-	require.Len(t, findings, 1)
-	assert.Contains(t, fmt.Sprint(findings[0]), "signed by another key")
+	require.Empty(t, findings)
+	for _, keys := range [][][]byte{nil, {other.PublicKey()}} {
+		opts.ProducerKeys = keys
+		_, findings = VerifyWindowChain(chain, opts)
+		assert.NotEmpty(t, findings)
+	}
 }
 
 func TestReportCoverageOverAnMLDSAChain(t *testing.T) {

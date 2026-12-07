@@ -159,8 +159,9 @@ take such a directory; an empty directory becomes one on the first write. See
 ## The artifact store
 
 A capsule line carries its Producer Envelope inline: `signature` (hex
-COSE_Sign1 over the `capsule_id` digest) and `key_id` (the signer's raw Ed25519
-public key, hex). `get` returns:
+COSE_Sign1 over the `capsule_id` digest) and `key_id` (hex: the signer's raw
+Ed25519 public key, or an ML-DSA key's thumbprint, the envelope's `kid`; an
+ML-DSA line needs its public key in `trusted` or `keys`). `get` returns:
 
 - `capsule`: the line without `signature` and `key_id`, as the compact JSON the
   ledger writes;
