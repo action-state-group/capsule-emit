@@ -129,12 +129,10 @@ replaces a tracing tool, and nothing here makes telemetry the evidence.
 | [4: Collector exporter](#option-4-collector-exporter) | in your OpenTelemetry Collector | `go/otelcollector` v0.1.0 | as option 1, for any language that exports OTLP | `provenance: "collector"` |
 | [5: gateway trace-id join](#option-5-gateway-records-joined-by-trace-id) | at an MCP gateway, then a join over your export | capsule-emit `main` only | a tool call planned and its outcome, grouped with earlier model calls in the same trace | runtime at the gateway, joined by trace |
 
-"Latest release" means the latest published capsule-emit release (Python
-0.18.0 today), which the quickstarts install. Option 4 is released as the Go
-module `go/otelcollector` v0.1.0 (it needs Go, not the Python release); option
-5 is built on capsule-emit `main` and is in no release yet, so its quickstart
-builds capsule-emit from its source. Some behavior below also differs between the
-release and `main`, and each option says where.
+"Latest release" means the latest published capsule-emit release, which the
+quickstarts install. Option 4 is released as the Go module `go/otelcollector`
+v0.1.0, which needs Go and is separate from the Python release. Some behavior
+below also differs between the release and `main`, and each option says where.
 
 ### Option N: native `seal()`, with trace correlation
 
@@ -402,8 +400,11 @@ sh otel/run.sh 4
 
 From [`otel/4-collector/README.md`, line 17](https://github.com/action-state-group/capsule-examples/blob/35569e6bfab0e186e4f7d5cc8704322be3526a17/otel/4-collector/README.md#L17-L17).
 
-In your own Collector, put `capsule` in a traces pipeline beside your other
-exporters: it observes only and never changes what they receive. The
+In your own Collector, first register the exporter in your distribution
+(`capsuleexporter.NewFactory()`, see
+[Building it into a Collector](../extensions/otel-collector.md#building-it-into-a-collector)),
+then put `capsule` in a traces pipeline beside your other exporters: it
+observes only and never changes what they receive. The
 classification and allow-list are one table owned by this Go component; the
 Python exporter and `seal_otlp_file` read a module generated from it.
 

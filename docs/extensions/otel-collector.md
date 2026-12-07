@@ -72,8 +72,9 @@ capsule-verify-records -public-key-file pub.pem records.jsonl
 ```
 
 (Installed as under "Building it into a Collector"; from a checkout of this
-repository, run `go run ./cmd/capsule-verify-records` in `go/otelcollector`
-instead.)
+repository, run
+`go run ./cmd/capsule-verify-records -public-key-file pub.pem records.jsonl` in
+`go/otelcollector` instead.)
 
 It checks AAC Class 1, the envelope over the recomputed `capsule_id`, and that
 the envelope's key is both the record's `key_id` and the key you trust. Each
@@ -136,21 +137,30 @@ public key with `openssl pkey -in key.pem -pubout -out pub.pem`.
 
 `go/otelcollector/cmd/otelcol-capsule` is a minimal Collector (OTLP receiver
 and this exporter) for trying it out. Install it, and the verifier for its
-records, with Go:
+records, with Go 1.27 or later; the binaries land in `GOBIN`, or `$(go env GOPATH)/bin`:
 
 ```bash
 go install github.com/action-state-group/capsule-emit/go/otelcollector/cmd/otelcol-capsule@v0.1.0
 go install github.com/action-state-group/capsule-emit/go/otelcollector/cmd/capsule-verify-records@v0.1.0
 ```
 
-The example's [README](../../examples/otel-collector/README.md) shows how to
-run it with [`config.yaml`](../../examples/otel-collector/config.yaml) and the
-environment variables that config reads.
+Run the installed Collector with
+[`config.yaml`](../../examples/otel-collector/config.yaml), which reads three
+environment variables, as the example's
+[README](../../examples/otel-collector/README.md) shows:
+
+```bash
+export OTLP_HTTP_ENDPOINT=127.0.0.1:4318
+export CAPSULE_SIGNING_KEY_FILE=$PWD/key.pem
+export CAPSULE_OUTPUT_PATH=$PWD/records.jsonl
+otelcol-capsule --config config.yaml
+```
 
 To add the exporter to your own distribution, import
 `github.com/action-state-group/capsule-emit/go/otelcollector/capsuleexporter`,
-run `go mod tidy` (it requires `github.com/action-state-group/capsule-emit/go`
-v0.6.0), add `capsuleexporter.NewFactory()` to its exporters and put `capsule`
+run `go get github.com/action-state-group/capsule-emit/go/otelcollector@v0.1.0`
+and then `go mod tidy` (the module requires
+`github.com/action-state-group/capsule-emit/go` v0.6.0), add `capsuleexporter.NewFactory()` to its exporters and put `capsule`
 in a traces pipeline beside your other exporters.
 
 ## Operating notes
