@@ -66,6 +66,7 @@ var seededRegistries = map[string]map[string]bool{
 	),
 	"citation_purpose": registrySet(
 		"acted_on", "responds_to", "ran_under", "corroborates_source_time", "counterparty_half", "counterparty_inclusion",
+		"checkpoint_equivocation",
 	),
 }
 

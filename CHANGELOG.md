@@ -73,6 +73,7 @@ Go and Python can sign Producer Envelopes with ML-DSA-65 (-49) or ML-DSA-87 (-50
 - Python: `new_mldsa65_signing_identity`, `new_mldsa87_signing_identity`, and `LocalKeypairSigner(path, algorithm=..., cnsa2=...)`. `LocalKeypairSigner.rotate` keeps the key's algorithm, and now signs the binding and writes the new key under one lock, switching to it only once it is on disk.
 
 capsule-emit's own readers do not accept ML-DSA records yet (`verify`, the store-backed ledger, `verify_envelope`, Go `VerifyEnvelope`, the artifact store and the store core), and an ML-DSA signer cannot sign checkpoint statements, so a checkpoint it would sign is not registered with a real witness ([#630](https://github.com/action-state-group/capsule-emit/issues/630)). Verify an ML-DSA envelope with agent-action-capsule and the signer's public key.
+- Go: the verifier's `citation_purpose` registry now knows `checkpoint_equivocation`, which the agent-action-capsule module this builds on seeds.
 ([#609](https://github.com/action-state-group/capsule-emit/issues/609))
 
 ### Added (python): record classes, any-signer and a record size setting in the artifact store
