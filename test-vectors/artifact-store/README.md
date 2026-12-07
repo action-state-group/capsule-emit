@@ -39,7 +39,7 @@ envelope over it, so only the rule its name gives fails.
 Records of a class other than `capsule` are named `class.*` and carry `class`.
 Constructor vectors and store specs may set `admit`, `any_signer` and
 `max_record_bytes` ([construction options](../../docs/artifact-store.md#construction-options));
-a `reopen` step may set `admit`. A runner whose backend does not implement record
+a `reopen` step may set `admit` and `max_record_bytes`. A runner whose backend does not implement record
 classes skips them: the Go, Rust and TypeScript runners do so by name until
 [#644](https://github.com/action-state-group/capsule-emit/issues/644).
 

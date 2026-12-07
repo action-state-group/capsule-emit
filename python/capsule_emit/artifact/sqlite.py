@@ -95,6 +95,7 @@ class SqliteArtifactStore(SqlArtifactStore):
         "('capsule_store_index_paths','capsule_store_index_records','capsule_store_index')"
     )
     _insert_ignore = "INSERT OR IGNORE INTO"
+    _cache_class_column = False  # SQLite DDL can be rolled back
     _class_column_exists = (
         "SELECT COUNT(*) FROM pragma_table_info('capsule_store_capsules') WHERE name='record_class'"
     )

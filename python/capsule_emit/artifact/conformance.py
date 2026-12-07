@@ -218,7 +218,7 @@ def _case_test(harness: Harness, vectors: dict, case: dict) -> Callable[[], None
                         next_cursor = page.next
                 elif op == "reopen":
                     trusted = step.get("trusted") or case["stores"][name]["trusted"]
-                    open_store(name, trusted, {"admit": step["admit"]} if "admit" in step else None)
+                    open_store(name, trusted, _options(step))
                 else:
                     raise ConformanceFailure(f"{label}: unknown op")
         finally:

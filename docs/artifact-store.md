@@ -88,6 +88,10 @@ nothing keeps only producer-signed records. A store that does not admit a
 record's class reports `unsupported` on `put` and on `get` of it. A class name
 the store does not know is `invalid`.
 
+`signature` and `key_id` members inside the `capsule` bytes are outside the
+Capsule ID and are never verified, in any class. A record's signer is named only
+by its `producer_envelope`.
+
 The writer picks the class before writing, from what it holds. A store never
 infers a class from content and never changes one: a damaged signed Capsule
 stays an invalid `capsule`; it does not become an `entry`.
@@ -121,9 +125,13 @@ Whoever reads them as bookkeeping checks their shape and binding:
   signature verifies. Its COSE statement, when present, passes signature
   verification and agrees with the checkpoint on every signed field: size, root,
   `log_id`, key, timestamp and predecessor.
-- A backfill's ID is the SHA-256 of its body, the members
-  `checkpoint_entry_digest` and `witness` as JSON with sorted keys and no
-  whitespace.
+- A backfill's ID is the SHA-256, in lowercase hex, of its body: the object of
+  the members `checkpoint_entry_digest` and `witness`, serialized with every
+  object's keys sorted, `,` and `:` as separators with no whitespace, and every
+  character outside U+0020 to U+007E escaped (`\b`, `\f`, `\n`, `\r`, `\t`,
+  else `\uxxxx` in lowercase hex, as a surrogate pair above U+FFFF), as are `"`
+  and `\` (`\"`, `\\`). This is Python's `json.dumps(body, sort_keys=True,
+  separators=(",", ":"))`.
 
 A malformed stamp or backfill is reported at its position and skipped. It never
 stops the read.
@@ -135,7 +143,7 @@ semantics are the same everywhere.
 
 | Operation | Contract |
 |---|---|
-| construct `(storage, namespace, trusted_keys, options)` | Validates configuration and writes nothing: no schema changes, no files created. `namespace` must match the artifact-name pattern above; `trusted_keys` must be non-empty and each key a raw 32-byte Ed25519 public key, else `invalid`. See [Construction options](#construction-options). A file backend (`jsonl`) may read existing storage to build its index, and reports a read failure as a backend error |
+| construct `(storage, namespace, trusted_keys, options)` | Validates configuration and writes nothing: no schema changes, no files created. `namespace` must match the artifact-name pattern above; `trusted_keys` must be non-empty (empty with `any_signer`) and each key a raw 32-byte Ed25519 public key, else `invalid`. See [Construction options](#construction-options). A file backend (`jsonl`) may read existing storage to build its index, and reports a read failure as a backend error |
 | `namespace` | Returns the namespace the store was constructed with |
 | `init()` | Provisions storage (tables, file). Idempotent; never alters existing schema or data. Run during provisioning, not inside an application transaction |
 | `migrate()` | SQL backends only: adds what a database provisioned by an earlier version lacks (the `record_class` column). Idempotent. Run during provisioning |
@@ -494,6 +502,11 @@ stores write and read `capsule` records only, with the 8 MiB limit. They create
 the `record_class` column in a new database and ignore it. They read a SQL row
 of another class as `corrupt`, because their checksum has no `class`, and a
 `jsonl` line of another class as a record that fails verification.
+
+Their `init_index` and `reindex` do not know classes either: over a namespace
+that holds other classes, they parse an `entry` and add its values to the shared
+index. Do not run them there until those libraries implement record classes. If
+one has run, `reindex` with a library that implements them.
 
 ## Limits and deployment
 

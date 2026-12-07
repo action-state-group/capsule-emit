@@ -106,6 +106,7 @@ const recordClassVectors = new Set([
   "any_signer",
   "size_limit_at",
   "size_limit_over",
+  "size_limit_on_read",
   "size_limit_originals",
   "size_limit_originals_over",
   "size_limit_entry",

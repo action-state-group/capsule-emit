@@ -140,10 +140,11 @@ type Step struct {
 	Record  string   `json:"record,omitempty"`
 	ID      *string  `json:"id,omitzero"`
 	Trusted []string `json:"trusted,omitempty"`
-	// Admit, on a reopen step, replaces the store's admitted classes.
-	Admit  []string `json:"admit,omitzero"`
-	Expect string   `json:"expect"`
-	Result string   `json:"result,omitempty"`
+	// Admit and MaxRecordBytes, on a reopen step, replace the store's options.
+	Admit          []string `json:"admit,omitzero"`
+	MaxRecordBytes *int64   `json:"max_record_bytes,omitzero"`
+	Expect         string   `json:"expect"`
+	Result         string   `json:"result,omitempty"`
 	// Index extension steps: init_index and reindex take Paths; find takes
 	// Where, Since, After (a literal cursor), Limit and Continue (use the
 	// previous find's Next), and expects Found (record names, in order unless

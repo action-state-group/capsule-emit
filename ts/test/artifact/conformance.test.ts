@@ -291,16 +291,40 @@ describe("record classes (capsule-emit#644)", () => {
         golden.record
       ] as { class: string };
       expect(storageChecksum(record)).not.toBe(golden.storage_checksum);
+      for (const table of ["capsule_store_artifacts", "capsule_store_capsules"])
+        db.prepare(`DELETE FROM ${table} WHERE capsule_id=?`).run(
+          record.capsuleId,
+        );
       db.prepare(
-        "INSERT OR REPLACE INTO capsule_store_capsules (namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256,record_class) VALUES(?,?,?,?,?,?)",
+        "INSERT INTO capsule_store_capsules (namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256,record_class) VALUES(?,?,?,?,?,?)",
       ).run(
         "ns",
         record.capsuleId,
         record.capsule,
         record.producerEnvelope,
-        golden.storage_checksum,
+        storageChecksum(record),
         recordClass,
       );
+      for (const a of record.artifacts)
+        db.prepare(
+          "INSERT INTO capsule_store_artifacts (namespace,capsule_id,name,digest_field,content_bytes,content_sha256,retention_state,purged_at) VALUES(?,?,?,?,?,?,?,?)",
+        ).run(
+          "ns",
+          record.capsuleId,
+          a.name,
+          a.binding ?? "",
+          a.state === "present" ? a.content : null,
+          a.contentSha256 ?? "",
+          a.state,
+          a.state === "purged" ? "2026-01-01T00:00:00Z" : null,
+        );
+      // Under the classless checksum these rows are not corrupt.
+      await expect(
+        store.get(record.capsuleId).catch((e: { code: string }) => e.code),
+      ).resolves.not.toBe("corrupt");
+      db.prepare(
+        "UPDATE capsule_store_capsules SET record_sha256=? WHERE capsule_id=?",
+      ).run(golden.storage_checksum, record.capsuleId);
       await expect(store.get(record.capsuleId)).rejects.toMatchObject({
         code: "corrupt",
       });

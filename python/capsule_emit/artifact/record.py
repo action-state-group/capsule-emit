@@ -278,7 +278,14 @@ def verify(
     unless named in ``admit``, because they carry no signature: an
     ``unsigned_capsule`` only has its content checked, and an ``entry`` is
     opaque bytes that are not checked at all. It does not verify CLL inclusion,
-    external references or business correctness."""
+    external references or business correctness.
+
+    The options are validated as a store's constructor validates them:
+    ``admit`` lists class names, and ``any_signer`` takes no ``trusted``
+    keys."""
+    admit = _admitted(admit)
+    if not isinstance(any_signer, bool) or (any_signer and trusted):
+        raise InvalidError("any_signer takes no trusted keys")
     check_class(record.record_class, admit)
     if not valid_id(record.capsule_id):
         raise InvalidError("capsule id")
@@ -459,6 +466,16 @@ def check_store_config(namespace: str, trusted: Iterable[bytes]) -> list:
     return trusted_keys(trusted)
 
 
+def _admitted(admit: object) -> frozenset:
+    """The ``admit`` option as a set of known class names, else ``invalid``."""
+    if isinstance(admit, str) or not isinstance(admit, Iterable):
+        raise InvalidError("admit must list record classes")
+    names = list(admit)
+    if any(not isinstance(c, str) or c not in OPT_IN_CLASSES for c in names):
+        raise InvalidError("admit lists an unknown record class")
+    return frozenset(names)
+
+
 @dataclass(frozen=True)
 class StoreConfig:
     """A store's validated construction options, and the admission and read
@@ -501,18 +518,14 @@ def store_config(
         if trusted is None:
             raise InvalidError("store configuration")
         keys = trusted_keys(trusted)
-    if isinstance(admit, str):
-        raise InvalidError("admit must list record classes")
-    admitted = list(admit)
-    if any(not isinstance(c, str) or c not in OPT_IN_CLASSES for c in admitted):
-        raise InvalidError("admit lists an unknown record class")
+    admitted = _admitted(admit)
     if (
         isinstance(max_record_bytes, bool)
         or not isinstance(max_record_bytes, int)
         or not 1 <= max_record_bytes <= MAX_RECORD_BYTES_CEILING
     ):
         raise InvalidError(f"max_record_bytes must be 1 to {MAX_RECORD_BYTES_CEILING}")
-    return StoreConfig(namespace, tuple(keys), frozenset(admitted), any_signer, max_record_bytes)
+    return StoreConfig(namespace, tuple(keys), admitted, any_signer, max_record_bytes)
 
 
 # ---- JSONL wire codec ------------------------------------------------------

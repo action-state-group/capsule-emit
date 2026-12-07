@@ -586,9 +586,20 @@ def test_verify_refuses_other_classes_unless_admitted():
     verify(untrusted, [], any_signer=True)
 
 
+def test_verify_validates_its_options_like_a_constructor():
+    untrusted = record("untrusted")
+    with pytest.raises(InvalidError):
+        verify(untrusted, [TRUSTED], any_signer=True)  # pinned keys are never ignored
+    for admit in ("no-entry", None, ["unknown"]):
+        with pytest.raises(InvalidError):
+            verify(record("class.entry"), [TRUSTED], admit=admit)
+
+
 @pytest.mark.parametrize(
     "options",
     [
+        {"admit": None},
+        {"admit": 1},
         {"admit": "entry"},
         {"admit": [1]},
         {"any_signer": 1},
@@ -764,6 +775,20 @@ def test_migrate_a_database_provisioned_before_record_classes(old_database, tmp_
         assert sorted(other.find().ids) == sorted([basic.capsule_id, entry.capsule_id])
     finally:
         close()
+
+
+def test_a_rolled_back_sqlite_migration_leaves_the_open_store_readable(tmp_path):
+    connection = sqlite3.connect(tmp_path / "old.db", isolation_level=None)
+    connection.executescript(_old_schema(SQLITE_SCHEMA))
+    store = SqliteArtifactStore(connection, "conformance", [TRUSTED])
+    basic = record("basic")
+    store.put(basic)
+    connection.execute("BEGIN")
+    store.migrate()
+    store.get_tx(connection, basic.capsule_id)
+    connection.rollback()
+    store.get(basic.capsule_id)
+    connection.close()
 
 
 @pytest.mark.parametrize("backend", ("sqlite", "mysql"))

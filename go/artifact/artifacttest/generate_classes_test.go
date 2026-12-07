@@ -22,7 +22,7 @@ import (
 // classRecord is a record with a class, in its JSONL member order.
 type classRecord struct {
 	CapsuleID        string              `json:"capsule_id"`
-	Class            string              `json:"class"`
+	Class            string              `json:"class,omitempty"`
 	Capsule          []byte              `json:"capsule"`
 	ProducerEnvelope []byte              `json:"producer_envelope"`
 	Artifacts        []artifact.Artifact `json:"artifacts"`
@@ -271,6 +271,9 @@ func classCases(v Vectors, classes map[string]classRecord) []Case {
 			[]Step{put("empty", "ok"), get(empty.CapsuleID, "ok", "empty.stored")}),
 		c("size_limit_over", "One byte over max_record_bytes is invalid.", limited(emptySize-1),
 			[]Step{put("empty", "invalid"), get(empty.CapsuleID, "not_found", "")}),
+		c("size_limit_on_read", "max_record_bytes limits admission, not reads.", limited(emptySize),
+			[]Step{put("empty", "ok"), {Op: "reopen", MaxRecordBytes: new(int64(emptySize - 1)), Expect: "ok"},
+				get(empty.CapsuleID, "ok", "empty.stored"), put("empty", "invalid")}, "durable"),
 		c("size_limit_originals", "Originals count toward max_record_bytes.", limited(basicSize),
 			[]Step{put("basic", "ok"), get(basic.CapsuleID, "ok", "basic.stored")}),
 		c("size_limit_originals_over", "Originals one byte over max_record_bytes are invalid.", limited(basicSize-1),

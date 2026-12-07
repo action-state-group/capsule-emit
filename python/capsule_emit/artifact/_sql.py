@@ -54,6 +54,9 @@ class SqlArtifactStore:
     _class_column_exists = ""
     #: The statement ``migrate`` runs to add it.
     _add_class_column = ""
+    #: Whether a column once seen stays: false where the caller's transaction
+    #: can roll ``migrate`` back.
+    _cache_class_column = True
 
     def __init__(
         self,
@@ -104,10 +107,12 @@ class SqlArtifactStore:
     # Record class column ---------------------------------------------------
 
     def _has_class_column(self, cursor: Any) -> bool:
-        if not self._class_column:
-            cursor.execute(self._class_column_exists)
-            self._class_column = cursor.fetchone()[0] > 0
-        return self._class_column
+        if self._class_column:
+            return True
+        cursor.execute(self._class_column_exists)
+        found = cursor.fetchone()[0] > 0
+        self._class_column = found and self._cache_class_column
+        return found
 
     def _is_duplicate_column(self, error: BaseException) -> bool:
         raise NotImplementedError

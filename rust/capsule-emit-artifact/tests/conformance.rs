@@ -262,7 +262,8 @@ fn pending_record_class_cases_are_named() {
 }
 
 /// A store that predates record classes reads another class's SQL row as
-/// corrupt, and still reads a capsule row beside it.
+/// corrupt, and still reads a capsule row beside it. The same rows under the
+/// classless checksum are not corrupt, so the class is what makes them so.
 #[cfg(feature = "sqlite")]
 #[test]
 fn an_older_store_reads_a_new_class_row_as_corrupt() {
@@ -286,16 +287,51 @@ fn an_older_store_reads_a_new_class_row_as_corrupt() {
         let class = v.records[&golden.record]["class"].as_str().unwrap();
         let record = v.record(&golden.record).unwrap();
         assert_ne!(storage_checksum(&record), golden.storage_checksum);
+        for table in ["capsule_store_artifacts", "capsule_store_capsules"] {
+            raw.execute(
+                &format!("DELETE FROM {table} WHERE capsule_id=?"),
+                [&record.capsule_id],
+            )
+            .unwrap();
+        }
         raw.execute(
-            "INSERT OR REPLACE INTO capsule_store_capsules (namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256,record_class) VALUES(?,?,?,?,?,?)",
+            "INSERT INTO capsule_store_capsules (namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256,record_class) VALUES(?,?,?,?,?,?)",
             rusqlite::params![
                 "ns",
                 record.capsule_id,
                 record.capsule,
                 record.producer_envelope,
-                golden.storage_checksum,
+                storage_checksum(&record),
                 class
             ],
+        )
+        .unwrap();
+        let artifacts = serde_json::to_value(&record).unwrap()["artifacts"].clone();
+        for (a, wire) in record.artifacts.iter().zip(artifacts.as_array().unwrap()) {
+            let state = wire["state"].as_str().unwrap();
+            raw.execute(
+                "INSERT INTO capsule_store_artifacts (namespace,capsule_id,name,digest_field,content_bytes,content_sha256,retention_state,purged_at) VALUES(?,?,?,?,?,?,?,?)",
+                rusqlite::params![
+                    "ns",
+                    record.capsule_id,
+                    a.name,
+                    wire["binding"].as_str().unwrap_or_default(),
+                    (state == "present").then_some(&a.content),
+                    a.content_sha256,
+                    state,
+                    (state == "purged").then_some("2026-01-01T00:00:00Z"),
+                ],
+            )
+            .unwrap();
+        }
+        let control = store.get(&record.capsule_id);
+        assert!(
+            !matches!(control, Err(ArtifactError::Corrupt(_))),
+            "{control:?}"
+        );
+        raw.execute(
+            "UPDATE capsule_store_capsules SET record_sha256=? WHERE capsule_id=?",
+            [&golden.storage_checksum, &record.capsule_id],
         )
         .unwrap();
         let got = store.get(&record.capsule_id);

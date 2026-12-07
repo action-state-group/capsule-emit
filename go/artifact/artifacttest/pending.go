@@ -12,7 +12,7 @@ var pendingRecordClasses = []string{
 	// cases
 	"class_entry_roundtrip", "class_unsigned_roundtrip", "class_rejections", "class_not_admitted",
 	"class_not_admitted_on_read", "class_admit_is_per_class", "class_conflict_across_classes", "any_signer",
-	"size_limit_at", "size_limit_over", "size_limit_originals", "size_limit_originals_over", "size_limit_entry",
+	"size_limit_at", "size_limit_over", "size_limit_on_read", "size_limit_originals", "size_limit_originals_over", "size_limit_entry",
 	"size_limit_entry_over", "class_index", "class_index_backfill",
 	// checksum and line goldens
 	"class.entry", "class.entry.json", "class.unsigned.stored", "class.unsigned.purged",
