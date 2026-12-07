@@ -272,12 +272,16 @@ more can be written until the restart.
    again at 0 on the next start. If the Collector's shutdown deadline passed
    before the writer finished, there is no totals line: note the last scraped
    values, which can only be low.
-2. Move the output file aside and keep it unchanged. `mktemp` picks a name no
-   file has, so an earlier recovery's file is never replaced:
+2. Move the output file aside, under a name no file has, and keep it
+   unchanged. A rename needs no free space on a full disk:
 
    ```bash
-   faulty=$(mktemp records.jsonl.faulty.XXXXXX) && mv records.jsonl "$faulty"
+   faulty=records.jsonl.faulty-$(date -u +%Y%m%dT%H%M%SZ)
+   test ! -e "$faulty" && mv records.jsonl "$faulty" && echo "$faulty"
    ```
+
+   Go on only when it prints the new name; if it prints nothing, run both lines
+   again.
 
 3. Count its complete lines with `wc -l < "$faulty"`. If that is 0, it holds
    no complete record: go to step 5. Otherwise copy those lines, leaving out a
