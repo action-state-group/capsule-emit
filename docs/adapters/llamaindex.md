@@ -67,7 +67,7 @@ The second pin is temporary: on `llama-index-workflows` 2.24.0 (2026-09-16)
 `agent.run()` raises `TypeError: unhashable type: 'FunctionAgent'` before any
 tool runs, with or without this listener installed; on 2.23.x the demo is clean.
 The `[llamaindex]` extra carries the same pin from 0.8.3, and
-[capsule-emit#182](https://github.com/action-state-group/capsule-evidence/issues/182)
+[capsule-evidence#182](https://github.com/action-state-group/capsule-evidence/issues/182)
 tracks lifting it.
 
 You'll watch it seal `planned → confirmed` for `get_price` and `get_stock`

@@ -118,15 +118,19 @@ raise `capsule-emit`'s two `capsule-emit-artifact` requirements in
 `rust/capsule-emit/Cargo.toml` to the new version (a 0.0.x requirement
 matches only that exact version).
 
-Renaming the repository also breaks publishing. The repository is
-`action-state-group/capsule-evidence` (formerly `capsule-emit`); the package
-names are unchanged. A registry owner sets the repository name in each row's
-trusted publisher to `capsule-evidence`, keeping the workflow and environment
-(npm must also allow `npm publish`). Merge no version bump until every owner
-has confirmed and `ts/package.json` on `main` names `capsule-evidence` in
-`repository.url` (npm checks it): Release · Tag would tag the bump and start a
-publish that fails.
-
 Renaming a publisher workflow breaks publishing until the registry is updated
 first. No registry token is stored in this repository. Historical tags and
 published versions keep their original layouts.
+
+Renaming the repository breaks publishing too. The repository is
+`action-state-group/capsule-evidence` (formerly `capsule-emit`); the package
+names are unchanged. A registry owner sets the repository name in the trusted
+publisher of each row of the table above to `capsule-evidence`, keeping the
+workflow and environment (on npm, "Allowed actions" must include
+`npm publish`). For this rename, merge no version bump until every owner has
+confirmed and `ts/package.json` on `main` names `capsule-evidence` in
+`repository.url` (npm checks it): Release · Tag would tag the bump and start a
+publish that fails. No repository in the organization may take the name
+`capsule-emit` again: that would break the Go module path
+`github.com/action-state-group/capsule-emit/go` and every old link, which
+resolve only through GitHub's rename redirect.
