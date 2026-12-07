@@ -296,10 +296,13 @@ A deployment can seal one span twice: the application with
 two records together.
 
 It takes several files and several public keys. Get each producer's records as JSON Lines, and
-its public key:
+its public key. You need `jq` and OpenSSL 1.1.1 or later: the `openssl` that ships with macOS is
+LibreSSL, which cannot read Ed25519 keys, so there use Homebrew's
+(`$(brew --prefix openssl)/bin/openssl`). `CAPSULE_SIGNING_KEY_FILE` and `CAPSULE_OUTPUT_PATH`
+are the exporter's key and output file, as [the example](../../examples/otel-collector) sets them.
 
 ```bash
-# The application's records, from its seal() ledger (needs jq). `ledger view --json` prints
+# The application's records, from its seal() ledger. `ledger view --json` prints
 # only the capsules, as one JSON array.
 capsule-emit ledger view ./capsule-ledger --json | jq -c '.[]' > app.jsonl
 
