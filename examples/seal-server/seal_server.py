@@ -31,7 +31,7 @@ from __future__ import annotations
 import json
 import os
 import warnings
-from typing import Any
+from typing import Any, Optional
 
 import agent_action_capsule
 
@@ -166,7 +166,7 @@ class SealRequest(BaseModel):
     effect_status: str = "dispatched"
     """'dispatched' (MAY), 'confirmed' (DID), or 'planned' (refusal)."""
 
-    confirms: str | None = None
+    confirms: Optional[str] = None  # noqa: UP045 -- pydantic evaluates it, and Python 3.9 has no `str | None`
     """capsule_id of the prior MAY capsule.  Required for DID capsules."""
 
     ledger: str = _DEFAULT_LEDGER
@@ -231,8 +231,8 @@ def seal(req: SealRequest) -> JSONResponse:
             "input": req.input,
             "output": req.output,
             "note": (
-                "Re-derive the digest with SHA-256(json.dumps(value, sort_keys=True, "
-                "separators=(',',':'), ensure_ascii=False).encode()) and compare to compute_attestation."
+                "Re-derive each digest with agent_action_capsule.canonical.json_digest(value) "
+                "(SHA-256 over RFC 8785 JSON) and compare to model_attestation.compute_attestation."
                 "agent_input_digest / agent_output_digest in the capsule."
             ),
         }

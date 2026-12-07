@@ -47,39 +47,45 @@ when it refuses to act:
 | outcome confirmed | `executed` (default) | `confirmed` | `confirms`: the dispatch record's `capsule_id` |
 | refused | `blocked` | `planned` | |
 
+Dispatch, and keep the id the response gives (the commands use `jq`):
+
 ```bash
-curl -s -X POST http://localhost:8042/seal -H "Content-Type: application/json" \
+MAY=$(curl -s -X POST http://localhost:8042/seal -H "Content-Type: application/json" \
   -d '{"action":"pay_invoice","operator":"acme-corp","developer":"billing-agent@v1",
-       "input":{"invoice_id":"INV-001","amount":4200}}'
+       "input":{"invoice_id":"INV-001","amount":4200}}' | jq -r .capsule_id)
 ```
+
+The response is:
 
 ```json
 {"capsule_id":"a429318f52527520e65df1a8b706e6a2bffb7f9013c70b0011df2bb41ef3f238","anchored":false,"anchor_status":"skipped"}
 ```
 
-Record the outcome, naming that id:
+Record the outcome, with what you observed as `output`, naming that id:
 
 ```bash
-curl -s -X POST http://localhost:8042/seal -H "Content-Type: application/json" \
+DID=$(curl -s -X POST http://localhost:8042/seal -H "Content-Type: application/json" \
   -d '{"action":"pay_invoice","operator":"acme-corp","developer":"billing-agent@v1",
        "output":{"payment_ref":"PAY-9182"},"effect_status":"confirmed",
-       "confirms":"a429318f52527520e65df1a8b706e6a2bffb7f9013c70b0011df2bb41ef3f238"}'
+       "confirms":"'"$MAY"'"}' | jq -r .capsule_id)
 ```
 
 Record a refusal:
 
 ```bash
-curl -s -X POST http://localhost:8042/seal -H "Content-Type: application/json" \
+REFUSAL=$(curl -s -X POST http://localhost:8042/seal -H "Content-Type: application/json" \
   -d '{"action":"pay_invoice","operator":"acme-corp","developer":"billing-agent@v1",
        "input":{"invoice_id":"INV-002","amount":99000},
-       "verdict":"blocked","effect_status":"planned"}'
+       "verdict":"blocked","effect_status":"planned"}' | jq -r .capsule_id)
 ```
 
-Verify by the id `/seal` returned (yours will differ):
+Verify them:
 
 ```bash
-curl -s "http://localhost:8042/verify?id=a429318f52527520e65df1a8b706e6a2bffb7f9013c70b0011df2bb41ef3f238"
+for id in "$MAY" "$DID" "$REFUSAL"; do curl -s "http://localhost:8042/verify?id=$id"; echo; done
 ```
+
+Each line reads like this (your ids will differ):
 
 ```json
 {"ok":true,"capsule_id":"a429318f52527520e65df1a8b706e6a2bffb7f9013c70b0011df2bb41ef3f238","action":"pay_invoice","verdict":"executed","findings":[]}

@@ -5,15 +5,14 @@ history: its old default was the flat capsule_ledger.jsonl, and it now writes
 capsule-ledger/ (capsule-emit#358)."""
 from __future__ import annotations
 
-import hashlib
 import importlib.util
 import itertools
-import json
 import sys
 import warnings
 from pathlib import Path
 
 import pytest
+from agent_action_capsule.canonical import json_digest
 
 from capsule_emit import ledger_migrate, read_ledger, seal
 from capsule_emit.ledger_layout import LedgerDeprecationWarning
@@ -142,11 +141,12 @@ def test_the_reveal_notes_digest_recipe_matches_the_record(monkeypatch):
     from fastapi.testclient import TestClient
 
     monkeypatch.setenv("CAPSULE_WITNESS", "off")
-    value = {"b": 1, "a": "é"}  # non-ASCII: the digest is over UTF-8, not \\u escapes
+    # RFC 8785 sorts keys by UTF-16 code units, so these two come out in the
+    # other order from json.dumps(sort_keys=True).
+    value = {"\ue000": 1, "\U0001f600": "é"}
     body = TestClient(_load().app).post("/seal", json={"action": "act", "input": value, "reveal": True}).json()
 
-    assert "ensure_ascii=False" in body["reveal"]["note"]
-    recipe = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    assert "json_digest" in body["reveal"]["note"]
     [record] = read_ledger("capsule-ledger")
     digest = record["model_attestation"]["compute_attestation"]["agent_input_digest"]
-    assert digest == hashlib.sha256(recipe.encode()).hexdigest()
+    assert digest == json_digest(body["reveal"]["input"])

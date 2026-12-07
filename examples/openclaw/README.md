@@ -11,11 +11,14 @@ An OpenClaw agent records its actions through the
    openclaw skills install /path/to/capsule-emit/examples/openclaw/capsule-seal
    ```
 
-3. If the server is not at `http://localhost:8042`, set `CAPSULE_SEAL_URL` in
-   the environment the agent's commands run in.
+3. Check that the agent's commands can reach the server: from where they run,
+   `curl http://localhost:8042/health`. These steps assume they run on the
+   server's host; inside a sandbox container `localhost` is the container. If
+   the server is somewhere else, set `CAPSULE_SEAL_URL` in that environment.
 4. Ask the agent to do something consequential and to record it, then to verify
    the record it made.
 
-Upgrading from the earlier copy of this server: if the directory you start it
-from holds `capsule_ledger.jsonl`, the server warns at startup and says how to
-keep one history.
+Upgrading: if you installed the earlier skill, named `capsule-emit`, remove it
+so the agent does not follow its old instructions. If the directory you start
+the server from holds `capsule_ledger.jsonl`, the server warns at startup and
+says how to keep one history.

@@ -9,14 +9,17 @@ Record what you do with the seal server at `${CAPSULE_SEAL_URL:-http://localhost
 Record consequential actions only (something that changes the world outside this
 conversation), not reasoning steps or reads.
 
-If a request fails or the server is down, say that no record was made. Do not
-claim a record you do not have a `capsule_id` for.
+Do not claim a record you do not have a `capsule_id` for. If the server refuses
+a request or cannot be reached, say that no record was made. If a request was
+sent and no response came back, say you cannot tell whether it was recorded,
+and look at `GET /ledger` before sending it again.
 
 ## When
 
 1. Before you dispatch an action, seal it and keep the returned `capsule_id`.
-2. When the outcome is confirmed, seal again with `"effect_status": "confirmed"`
-   and `"confirms": "<the id from step 1>"`.
+2. When the outcome is confirmed, seal again with `"effect_status": "confirmed"`,
+   `"confirms": "<the id from step 1>"`, and what you observed (a receipt, a
+   status) as `"output"`.
 3. When you decide not to act, seal with `"verdict": "blocked"` and
    `"effect_status": "planned"`.
 
