@@ -58,8 +58,8 @@ log that keeps its records here keeps its padding here too. Its `capsule` bytes
 decode to a JSON object with `record_type: "padding"` and exactly the members
 `capsule_id`, `record_type`, `epistemic_type` and `store_nonce`, the record
 agent-action-capsule's padding vectors (`vectors/evidence-layer/padding/`)
-define; the local-only `signature` and `key_id` are not stored, as for a
-Capsule. Admission checks the decoded members and the recomputed
+define, so `signature` and `key_id` members are not part of its form and make it
+`invalid`. Admission checks the decoded members and the recomputed
 `capsule_id` (Verification, step 2), not a byte form: like a Capsule, any
 strict-JSON serialization of the record is accepted. It carries a Producer Envelope like
 a Capsule and may declare only unbound artifacts, because it commits to no
