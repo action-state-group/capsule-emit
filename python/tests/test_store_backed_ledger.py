@@ -445,7 +445,7 @@ def test_import_refuses_lines_no_store_record_keeps(flat, tmp_path):
 
 def test_import_refuses_to_resume_over_a_different_log(flat, signer):
     log, goose = _trusted_store(flat)
-    artifacts = MemoryArtifactStore(NAMESPACE, [*TRUSTED, *goose._trusted])
+    artifacts = MemoryArtifactStore(NAMESPACE, [*TRUSTED, *goose._config.trusted])
     artifacts.init()
     _write(log, artifacts, _record(rust_line(0), statement(rust_line(0), signer)))
     with pytest.raises(ImportRefusedError):

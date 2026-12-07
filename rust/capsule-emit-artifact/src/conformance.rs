@@ -37,6 +37,49 @@ use crate::store::Store;
 /// The bundled copy of `test-vectors/artifact-store/vectors.json`.
 pub const VECTORS_JSON: &str = include_str!("conformance_vectors.json");
 
+/// The constructor vectors, cases and golden records of the record class
+/// contract (`docs/artifact-store.md`), which this crate does not implement yet
+/// (capsule-emit#644).
+const PENDING_RECORD_CLASSES: &[&str] = &[
+    // constructor vectors
+    "any_signer_without_keys",
+    "any_signer_with_keys",
+    "admit_both_classes",
+    "admit_unknown_class",
+    "admit_default_class",
+    "max_record_bytes_ceiling",
+    "max_record_bytes_above_ceiling",
+    "max_record_bytes_zero",
+    // cases
+    "class_entry_roundtrip",
+    "class_unsigned_roundtrip",
+    "class_rejections",
+    "class_not_admitted",
+    "class_not_admitted_on_read",
+    "class_admit_is_per_class",
+    "class_conflict_across_classes",
+    "any_signer",
+    "size_limit_at",
+    "size_limit_over",
+    "size_limit_originals",
+    "size_limit_originals_over",
+    "size_limit_entry",
+    "size_limit_entry_over",
+    "class_index",
+    "class_index_backfill",
+    // checksum and line goldens
+    "class.entry",
+    "class.entry.json",
+    "class.unsigned.stored",
+    "class.unsigned.purged",
+];
+
+/// Whether the named vector needs record classes, which this crate does not
+/// implement yet, so runners skip it.
+pub fn pending_record_classes(name: &str) -> bool {
+    PENDING_RECORD_CLASSES.contains(&name)
+}
+
 /// Opens a store over a backing; must not call `init`, and returns the
 /// constructor's error so the suite can check configuration validation.
 pub type Open<B> = Box<dyn Fn(&B, &str, &[Vec<u8>]) -> Result<Box<dyn Store>>>;
@@ -496,10 +539,24 @@ pub fn run_with<B>(h: &Harness<B>, limits: &Limits, extensions: &Extensions) -> 
     let v = vectors();
     let mut index = None;
     let mut outcomes = Vec::new();
+    let pending = |name: String| Outcome {
+        name,
+        status: Status::Skip,
+        detail: "record classes: capsule-emit#644".into(),
+    };
     for o in &v.open {
-        outcomes.push(outcome(format!("open/{}", o.name), run_open(h, o)));
+        let name = format!("open/{}", o.name);
+        outcomes.push(if pending_record_classes(&o.name) {
+            pending(name)
+        } else {
+            outcome(name, run_open(h, o))
+        });
     }
     for c in &v.cases {
+        if pending_record_classes(&c.name) {
+            outcomes.push(pending(c.name.clone()));
+            continue;
+        }
         let required = needs(&v, c);
         let missing = required.iter().find(|r| match r.as_str() {
             "durable" => !h.durable,

@@ -16,11 +16,11 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterable, Mapping
-from typing import Any, Callable, TypeVar
+from typing import Callable, TypeVar
 
 from ._sql import SqlArtifactStore
 from .index import DEFAULT_FIND_LIMIT, Page, normalize_paths
-from .record import InvalidError, Record, valid_id
+from .record import MAX_TOTAL, InvalidError, Record, valid_id
 
 __all__ = ["SCHEMA", "SqliteArtifactStore"]
 
@@ -32,6 +32,7 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS capsule_store_capsules (
  producer_envelope BLOB NOT NULL,
  record_sha256 TEXT NOT NULL,
  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ record_class TEXT NOT NULL DEFAULT 'capsule',
  PRIMARY KEY (namespace, capsule_id)
 );
 
@@ -94,9 +95,38 @@ class SqliteArtifactStore(SqlArtifactStore):
         "('capsule_store_index_paths','capsule_store_index_records','capsule_store_index')"
     )
     _insert_ignore = "INSERT OR IGNORE INTO"
+    _class_column_exists = (
+        "SELECT COUNT(*) FROM pragma_table_info('capsule_store_capsules') WHERE name='record_class'"
+    )
+    _add_class_column = (
+        "ALTER TABLE capsule_store_capsules ADD COLUMN record_class TEXT NOT NULL DEFAULT 'capsule'"
+    )
 
-    def __init__(self, connection: sqlite3.Connection, namespace: str, trusted: Any) -> None:
-        super().__init__(connection, namespace, trusted)
+    def __init__(
+        self,
+        connection: sqlite3.Connection,
+        namespace: str,
+        trusted: Iterable[bytes] | None = None,
+        *,
+        admit: Iterable[str] = (),
+        any_signer: bool = False,
+        max_record_bytes: int = MAX_TOTAL,
+    ) -> None:
+        super().__init__(
+            connection, namespace, trusted, admit=admit, any_signer=any_signer, max_record_bytes=max_record_bytes
+        )
+
+    def _is_duplicate_column(self, error: BaseException) -> bool:
+        return isinstance(error, sqlite3.OperationalError) and "duplicate column name" in str(error)
+
+    def migrate(self) -> None:
+        """Adds the ``record_class`` column to a database provisioned before it
+        existed; does nothing once it is there. Run during provisioning."""
+        cursor = self._conn.cursor()
+        try:
+            self._migrate(cursor)
+        finally:
+            cursor.close()
 
     def _is_duplicate(self, error: BaseException) -> bool:
         # The only constraint the capsule insert can violate is its primary key.

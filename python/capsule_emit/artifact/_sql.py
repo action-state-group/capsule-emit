@@ -19,6 +19,8 @@ from typing import Any
 from .index import Page, check_query, decode_paths, encode_paths, extract, normalize_paths, value_key
 from .index import cursor as format_cursor
 from .record import (
+    CAPSULE,
+    MAX_TOTAL,
     Artifact,
     ConflictError,
     CorruptError,
@@ -26,12 +28,10 @@ from .record import (
     NotFoundError,
     PurgedError,
     Record,
-    check_store_config,
     has_purged,
-    prepare,
     storage_checksum,
+    store_config,
     valid_id,
-    verify,
 )
 
 
@@ -50,16 +50,32 @@ class SqlArtifactStore:
     _lock_update = ""
     #: Starts an insert that skips rows already present.
     _insert_ignore = ""
+    #: Counts the record_class column; returns 1 once it exists.
+    _class_column_exists = ""
+    #: The statement ``migrate`` runs to add it.
+    _add_class_column = ""
 
-    def __init__(self, connection: Any, namespace: str, trusted: Iterable[bytes]) -> None:
+    def __init__(
+        self,
+        connection: Any,
+        namespace: str,
+        trusted: Iterable[bytes] | None = None,
+        *,
+        admit: Iterable[str] = (),
+        any_signer: bool = False,
+        max_record_bytes: int = MAX_TOTAL,
+    ) -> None:
         if connection is None:
             raise InvalidError("store configuration")
-        self._trusted = check_store_config(namespace, trusted)
+        self._config = store_config(namespace, trusted, admit, any_signer, max_record_bytes)
         self._namespace = namespace
         self._conn = connection
         # Set once the index tables are seen; a database provisioned before
         # they existed has no declaration until init_index runs.
         self._index_tables = False
+        # Set once the record_class column is seen; a database provisioned
+        # before it existed holds only capsule records until migrate runs.
+        self._class_column = False
 
     @property
     def namespace(self) -> str:
@@ -85,6 +101,26 @@ class SqlArtifactStore:
             return bytes(value)
         raise CorruptError("content_bytes is not a BLOB")
 
+    # Record class column ---------------------------------------------------
+
+    def _has_class_column(self, cursor: Any) -> bool:
+        if not self._class_column:
+            cursor.execute(self._class_column_exists)
+            self._class_column = cursor.fetchone()[0] > 0
+        return self._class_column
+
+    def _is_duplicate_column(self, error: BaseException) -> bool:
+        raise NotImplementedError
+
+    def _migrate(self, cursor: Any) -> None:
+        if self._has_class_column(cursor):
+            return
+        try:
+            cursor.execute(self._add_class_column)
+        except Exception as exc:  # another process migrated first
+            if not self._is_duplicate_column(exc):
+                raise
+
     # Contract ------------------------------------------------------------
 
     def put_tx(self, tx: Any, record: Record) -> None:
@@ -93,25 +129,32 @@ class SqlArtifactStore:
         error the caller rolls back the whole transaction."""
         if tx is None:
             raise InvalidError("transaction")
-        prepared = prepare(record)
-        verify(prepared, self._trusted)
+        prepared = self._config.prepare(record)
         checksum = storage_checksum(prepared)
         cursor = tx.cursor()
         try:
             try:
                 columns = "namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256"
                 values = "?,?,?,?,?"
+                parameters = [
+                    self._namespace,
+                    prepared.capsule_id,
+                    prepared.capsule,
+                    prepared.producer_envelope,
+                    checksum,
+                ]
+                # A capsule record takes the column's default, so it is written
+                # the same way before and after migrate.
+                if prepared.record_class != CAPSULE:
+                    if not self._has_class_column(cursor):
+                        raise RuntimeError("capsule_store_capsules has no record_class column: run migrate()")
+                    columns, values = columns + ",record_class", values + ",?"
+                    parameters.append(prepared.record_class)
                 if self._created_at:
                     columns, values = columns + ",created_at", values + "," + self._created_at
                 cursor.execute(
                     self._sql(f"INSERT INTO capsule_store_capsules ({columns}) VALUES({values})"),
-                    (
-                        self._namespace,
-                        prepared.capsule_id,
-                        prepared.capsule,
-                        prepared.producer_envelope,
-                        checksum,
-                    ),
+                    tuple(parameters),
                 )
             except Exception as exc:
                 if not self._is_duplicate(exc):
@@ -139,7 +182,7 @@ class SqlArtifactStore:
                         a.state,
                     ),
                 )
-            self._admit(cursor, prepared.capsule_id, prepared.capsule)
+            self._admit(cursor, prepared.capsule_id, prepared.capsule, prepared.record_class)
         finally:
             cursor.close()
 
@@ -156,9 +199,10 @@ class SqlArtifactStore:
         lock_clause = self._lock_clause(lock)
         cursor = tx.cursor()
         try:
+            class_column = ",record_class" if self._has_class_column(cursor) else ""
             cursor.execute(
                 self._sql(
-                    "SELECT capsule_bytes,producer_envelope,record_sha256 FROM capsule_store_capsules "
+                    f"SELECT capsule_bytes,producer_envelope,record_sha256{class_column} FROM capsule_store_capsules "
                     "WHERE namespace=? AND capsule_id=?" + lock_clause
                 ),
                 (self._namespace, capsule_id),
@@ -166,7 +210,10 @@ class SqlArtifactStore:
             row = cursor.fetchone()
             if row is None:
                 raise NotFoundError("capsule not found")
-            capsule, envelope, expected = row
+            capsule, envelope, expected, *stored_class = row
+            record_class = stored_class[0] if stored_class else CAPSULE
+            if not isinstance(record_class, str):
+                raise CorruptError("record_class is not text")
             cursor.execute(
                 self._sql(
                     "SELECT name,digest_field,content_bytes,content_sha256,retention_state "
@@ -185,10 +232,11 @@ class SqlArtifactStore:
             capsule=self._blob(capsule),
             producer_envelope=self._blob(envelope),
             artifacts=artifacts,
+            record_class=record_class,
         )
         if storage_checksum(record) != expected:
             raise CorruptError("stored record integrity failure")
-        verify(record, self._trusted)
+        self._config.verify(record)
         return record
 
     def _purge_tx(self, tx: Any, capsule_id: str) -> None:
@@ -228,15 +276,15 @@ class SqlArtifactStore:
         row = cursor.fetchone()
         return None if row is None else decode_paths(row[0])
 
-    def _admit(self, cursor: Any, capsule_id: str, capsule: bytes) -> None:
+    def _admit(self, cursor: Any, capsule_id: str, capsule: bytes, record_class: str) -> None:
         """Indexes a record put_tx has just inserted, when the namespace
         declares paths, in the same transaction."""
         paths = self._declared(cursor, self._lock_shared)
         if paths is not None:
-            self._index_add(cursor, paths, capsule_id, capsule)
+            self._index_add(cursor, paths, capsule_id, capsule, record_class)
 
-    def _index_add(self, cursor: Any, paths: list, capsule_id: str, capsule: bytes) -> None:
-        extracted = extract(capsule, paths)
+    def _index_add(self, cursor: Any, paths: list, capsule_id: str, capsule: bytes, record_class: str) -> None:
+        extracted = extract(capsule, paths, record_class)
         cursor.execute(
             self._sql(f"{self._insert_ignore} capsule_store_index_records (namespace,capsule_id,ts) VALUES(?,?,?)"),
             (self._namespace, capsule_id, extracted.ts),
@@ -291,17 +339,19 @@ class SqlArtifactStore:
     def _backfill(self, cursor: Any, paths: list) -> None:
         """Indexes the stored records in creation order. A record whose Capsule
         bytes no longer decode is left out; get reports it as corrupt."""
+        class_column = ",record_class" if self._has_class_column(cursor) else ""
         cursor.execute(
             self._sql(
-                "SELECT capsule_id,capsule_bytes FROM capsule_store_capsules WHERE namespace=? "
+                f"SELECT capsule_id,capsule_bytes{class_column} FROM capsule_store_capsules WHERE namespace=? "
                 "ORDER BY created_at,capsule_id" + self._lock_shared
             ),
             (self._namespace,),
         )
         rows = cursor.fetchall()
-        for capsule_id, capsule in rows:
+        for capsule_id, capsule, *stored_class in rows:
+            record_class = stored_class[0] if stored_class else CAPSULE
             try:
-                self._index_add(cursor, paths, capsule_id, self._blob(capsule))
+                self._index_add(cursor, paths, capsule_id, self._blob(capsule), record_class)
             except CorruptError:
                 continue
 

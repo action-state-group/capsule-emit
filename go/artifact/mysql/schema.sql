@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS capsule_store_capsules (
  producer_envelope BLOB NOT NULL,
  record_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+ record_class VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'capsule',
  PRIMARY KEY (namespace, capsule_id)
 ) ENGINE=InnoDB;
 

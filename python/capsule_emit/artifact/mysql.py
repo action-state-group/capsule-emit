@@ -3,7 +3,8 @@
 
 Same tables and rows as the Go and TypeScript MySQL stores. The caller owns the
 connection, its credentials and TLS; a store uses one connection, so give each
-thread its own store. Configure ``max_allowed_packet`` above 8 MiB.
+thread its own store. Configure ``max_allowed_packet`` to at least twice the
+store's ``max_record_bytes``.
 
 Importing this module does not import PyMySQL; the store only needs a DB-API
 connection with the ``format`` paramstyle whose errors carry the MySQL error
@@ -30,6 +31,7 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS capsule_store_capsules (
  producer_envelope BLOB NOT NULL,
  record_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+ record_class VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'capsule',
  PRIMARY KEY (namespace, capsule_id)
 ) ENGINE=InnoDB;
 
@@ -78,6 +80,7 @@ CREATE TABLE IF NOT EXISTS capsule_store_index (
 ) ENGINE=InnoDB;
 """
 
+_DUPLICATE_COLUMN = 1060
 _DUPLICATE_KEY = 1062
 _DEADLOCK = 1213
 _MAX_DEADLOCK_RETRIES = 4
@@ -106,6 +109,25 @@ class MysqlArtifactStore(SqlArtifactStore):
     _lock_shared = " FOR SHARE"
     _lock_update = " FOR UPDATE"
     _insert_ignore = "INSERT IGNORE INTO"
+    _class_column_exists = (
+        "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE()"
+        " AND table_name='capsule_store_capsules' AND column_name='record_class'"
+    )
+    _add_class_column = (
+        "ALTER TABLE capsule_store_capsules ADD COLUMN record_class "
+        "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'capsule'"
+    )
+
+    def _is_duplicate_column(self, error: BaseException) -> bool:
+        return _errno(error) == _DUPLICATE_COLUMN
+
+    def migrate(self) -> None:
+        """Adds the ``record_class`` column to a database provisioned before it
+        existed; does nothing once it is there. Run during provisioning, never
+        inside an application transaction: MySQL DDL commits implicitly."""
+        with self._conn.cursor() as cursor:
+            self._migrate(cursor)
+        self._conn.commit()
 
     def _sql(self, statement: str) -> str:
         return statement.replace("%", "%%").replace("?", "%s")

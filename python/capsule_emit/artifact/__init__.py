@@ -27,13 +27,17 @@ from typing import Any, Protocol, runtime_checkable
 
 from .record import (
     AGENT_OUTPUT_DIGEST,
+    CAPSULE,
     EFFECT_REQUEST_DIGEST,
     EFFECT_RESPONSE_DIGEST,
+    ENTRY,
+    MAX_RECORD_BYTES_CEILING,
     NEVER_RETAINED,
     PADDING_RECORD_TYPE,
     PAYLOAD_DIGEST,
     PRESENT,
     PURGED,
+    UNSIGNED_CAPSULE,
     Artifact,
     ArtifactError,
     ArtifactVerification,
@@ -61,7 +65,8 @@ class Store(Protocol):
         """The storage scope the store was constructed with."""
 
     def init(self) -> None:
-        """Provisions storage. Idempotent; never alters existing data."""
+        """Provisions storage. Idempotent; never alters existing schema or
+        data (the SQL backends have ``migrate`` for that)."""
 
     def put(self, record: Record) -> None:
         """Admits an immutable record, accepting byte-identical retries."""
@@ -88,8 +93,11 @@ class TxStore(Store, Protocol):
 
 __all__ = [
     "AGENT_OUTPUT_DIGEST",
+    "CAPSULE",
     "EFFECT_REQUEST_DIGEST",
     "EFFECT_RESPONSE_DIGEST",
+    "ENTRY",
+    "MAX_RECORD_BYTES_CEILING",
     "NEVER_RETAINED",
     "PADDING_RECORD_TYPE",
     "PAYLOAD_DIGEST",
@@ -107,6 +115,7 @@ __all__ = [
     "Record",
     "Store",
     "TxStore",
+    "UNSIGNED_CAPSULE",
     "UnsupportedError",
     "UntrustedSignerError",
     "prepare",

@@ -187,7 +187,11 @@ fn schemas_match_go() {
 #[test]
 fn checksum_and_line_goldens() {
     let v = conformance::vectors();
-    for c in &v.checksums {
+    for c in v
+        .checksums
+        .iter()
+        .filter(|c| !conformance::pending_record_classes(&c.record))
+    {
         assert_eq!(
             storage_checksum(&v.record(&c.record).unwrap()),
             c.storage_checksum,
@@ -205,7 +209,11 @@ fn checksum_and_line_goldens() {
         empty,
         "33be5d36fbe3fcd89e5ec0a3ac5feb0ea764fa08053c34d0978c99fc2dfb71f4"
     );
-    for l in &v.lines {
+    for l in v
+        .lines
+        .iter()
+        .filter(|l| !conformance::pending_record_classes(&l.record))
+    {
         let record = v.record(&l.record).unwrap();
         assert_eq!(encode_record(&record), l.line, "{}", l.record);
         assert_eq!(
@@ -238,4 +246,62 @@ fn jsonl_put_after_torn_tail_starts_a_new_line() {
         conformance::diff(&v.record("empty.stored").unwrap(), &got),
         None
     );
+}
+
+/// Every case that needs record classes is skipped by name, and no other.
+#[test]
+fn pending_record_class_cases_are_named() {
+    for case in conformance::vectors().cases {
+        assert_eq!(
+            case.requires.iter().any(|r| r == "record_classes"),
+            conformance::pending_record_classes(&case.name),
+            "{}",
+            case.name
+        );
+    }
+}
+
+/// A store that predates record classes reads another class's SQL row as
+/// corrupt, and still reads a capsule row beside it.
+#[cfg(feature = "sqlite")]
+#[test]
+fn an_older_store_reads_a_new_class_row_as_corrupt() {
+    use capsule_emit_artifact::sqlite::SqliteStore;
+    use capsule_emit_artifact::ArtifactError;
+    let v = conformance::vectors();
+    let keys = vec![hex::decode(&v.keys["trusted"]).unwrap()];
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.db");
+    let store = SqliteStore::new(rusqlite::Connection::open(&path).unwrap(), "ns", &keys).unwrap();
+    store.init().unwrap();
+    let empty = v.record("empty").unwrap();
+    store.put(&empty).unwrap();
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    let mut checked = 0;
+    for golden in v
+        .checksums
+        .iter()
+        .filter(|c| conformance::pending_record_classes(&c.record))
+    {
+        let class = v.records[&golden.record]["class"].as_str().unwrap();
+        let record = v.record(&golden.record).unwrap();
+        assert_ne!(storage_checksum(&record), golden.storage_checksum);
+        raw.execute(
+            "INSERT OR REPLACE INTO capsule_store_capsules (namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256,record_class) VALUES(?,?,?,?,?,?)",
+            rusqlite::params![
+                "ns",
+                record.capsule_id,
+                record.capsule,
+                record.producer_envelope,
+                golden.storage_checksum,
+                class
+            ],
+        )
+        .unwrap();
+        let got = store.get(&record.capsule_id);
+        assert!(matches!(got, Err(ArtifactError::Corrupt(_))), "{got:?}");
+        checked += 1;
+    }
+    assert_eq!(checked, 4);
+    store.get(&empty.capsule_id).unwrap();
 }

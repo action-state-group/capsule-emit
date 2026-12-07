@@ -24,21 +24,20 @@ from collections.abc import Iterable, Mapping
 
 from .index import DEFAULT_FIND_LIMIT, MemoryIndex, Page, normalize_paths
 from .record import (
+    MAX_TOTAL,
     ConflictError,
     CorruptError,
     InvalidError,
     NotFoundError,
     PurgedError,
     Record,
-    check_store_config,
     decode_record,
     encode_record,
     has_purged,
-    prepare,
     purged_copy,
     storage_checksum,
+    store_config,
     valid_id,
-    verify,
 )
 
 __all__ = ["JsonlArtifactStore", "decode_record", "encode_record"]
@@ -61,8 +60,17 @@ class JsonlArtifactStore:
     index ``capsule_id`` to line offsets (last occurrence wins); it does not
     create the file, which :meth:`init` does."""
 
-    def __init__(self, path: os.PathLike[str] | str, namespace: str, trusted: Iterable[bytes]) -> None:
-        self._trusted = check_store_config(namespace, trusted)
+    def __init__(
+        self,
+        path: os.PathLike[str] | str,
+        namespace: str,
+        trusted: Iterable[bytes] | None = None,
+        *,
+        admit: Iterable[str] = (),
+        any_signer: bool = False,
+        max_record_bytes: int = MAX_TOTAL,
+    ) -> None:
+        self._config = store_config(namespace, trusted, admit, any_signer, max_record_bytes)
         self._namespace = namespace
         self._path = os.fspath(path)
         self._lock = threading.Lock()
@@ -128,13 +136,12 @@ class JsonlArtifactStore:
         return record
 
     def put(self, record: Record) -> None:
-        prepared = prepare(record)
-        verify(prepared, self._trusted)
+        prepared = self._config.prepare(record)
         checksum = storage_checksum(prepared)
         with self._lock:
             if prepared.capsule_id in self._index:
                 existing = self._read_indexed(prepared.capsule_id)
-                verify(existing, self._trusted)  # reads fail closed
+                self._config.verify(existing)  # reads fail closed
                 if storage_checksum(existing) != checksum:
                     raise ConflictError("immutable record conflict")
                 if has_purged(existing):
@@ -163,7 +170,7 @@ class JsonlArtifactStore:
                 os.close(fd)
             self._index[prepared.capsule_id] = (size + len(prefix), len(line))
             self._order.append(prepared.capsule_id)
-            self._lookup.add(prepared.capsule_id, prepared.capsule)
+            self._lookup.add(prepared.capsule_id, prepared.capsule, prepared.record_class)
 
     def init_index(self, paths: Iterable[str]) -> None:
         """Creates the file as :meth:`init` does, then declares paths for this
@@ -194,7 +201,7 @@ class JsonlArtifactStore:
             try:
                 record = self._read_at(self._index[capsule_id])
                 if record.capsule_id == capsule_id:
-                    lookup.add(capsule_id, record.capsule)
+                    lookup.add(capsule_id, record.capsule, record.record_class)
             except CorruptError:
                 continue
         return lookup
@@ -217,7 +224,7 @@ class JsonlArtifactStore:
             if capsule_id not in self._index:
                 raise NotFoundError("capsule not found")
             record = self._read_indexed(capsule_id)
-        verify(record, self._trusted)
+        self._config.verify(record)
         return record
 
     def purge(self, capsule_id: str) -> None:

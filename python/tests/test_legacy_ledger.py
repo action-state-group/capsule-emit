@@ -97,6 +97,17 @@ def test_artifact_conformance_subset(test):
     test.run()
 
 
+def test_record_class_vectors_are_skipped():
+    """The ledger admits no new record class, so it runs none of their vectors."""
+    vectors = artifact_conformance.load_vectors()
+    expected = {c["name"] for c in vectors["cases"] if "record_classes" in c.get("requires", [])}
+    expected |= {
+        "open/" + v["name"] for v in vectors["open"] if {"admit", "any_signer", "max_record_bytes"} & set(v)
+    }
+    assert {"class_entry_roundtrip", "any_signer", "size_limit_over", "open/any_signer_without_keys"} <= expected
+    assert expected <= {t.name for t in ARTIFACT_TESTS if t.skip}
+
+
 def test_artifact_subset_runs_the_bare_cases():
     ran = {t.name for t in ARTIFACT_TESTS if not t.skip}
     assert {"bare_record", "bare_rejections", "bare_untrusted_on_read", "malformed_ids"} <= ran

@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
 from . import Store
-from .record import ConflictError, CorruptError, InvalidError, decode_strict_json
+from .record import CAPSULE, ENTRY, ConflictError, CorruptError, InvalidError, decode_strict_json
 
 __all__ = [
     "DEFAULT_FIND_LIMIT",
@@ -148,11 +148,14 @@ class Extracted:
     ts: int | None = None
 
 
-def extract(capsule: bytes, paths: list) -> Extracted:
+def extract(capsule: bytes, paths: list, record_class: str = CAPSULE) -> Extracted:
     """Reads the declared paths and the top-level timestamp from Capsule bytes.
     A string value is one entry and each distinct string in an array is one
     entry; any other value, or a missing member, gives none. The bytes were
-    verified at admission, so a decode failure raises :class:`CorruptError`."""
+    verified at admission, so a decode failure raises :class:`CorruptError`.
+    An ``entry`` is opaque: it is not parsed and has no values and no time."""
+    if record_class == ENTRY:
+        return Extracted()
     try:
         root = decode_strict_json(bytes(capsule))
     except ValueError as exc:
@@ -315,12 +318,12 @@ class MemoryIndex:
         self._paths = normalized
         self._ids, self._ts, self._values, self._position = [], [], {}, {}
 
-    def add(self, capsule_id: str, capsule: bytes) -> None:
+    def add(self, capsule_id: str, capsule: bytes, record_class: str = CAPSULE) -> None:
         """Indexes one record at the next position. A record already indexed is
         left where it is; nothing happens before a declaration."""
         if self._paths is None or capsule_id in self._position:
             return
-        extracted = extract(capsule, self._paths)
+        extracted = extract(capsule, self._paths, record_class)
         self._ids.append(capsule_id)
         position = len(self._ids)
         self._position[capsule_id] = position

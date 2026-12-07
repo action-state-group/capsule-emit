@@ -2136,6 +2136,146 @@
         }
       ]
     },
+    "class.capsule.no_envelope": {
+      "capsule_id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+      "class": "",
+      "capsule": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS1lbXB0eSIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6Ijc3NzQxN2Q0N2M3OTg1MjZhOTQ2YzBiMjU3YjdhZTZiZWE1OTcyOTkwNjBmNmFjN2IxN2Y4YmM5MjZiZjA5YjciLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6ImRlZDNlYjI2MDhhNzBhMmUyODA0MGM1ZTFlN2M0ZmFhNDliZTBkMjdiNGZmYzRkM2UyYTNmZmI5MWJmNzJmYmIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "producer_envelope": "",
+      "artifacts": []
+    },
+    "class.entry": {
+      "capsule_id": "f3831663f230d567f7c6bca27b85be7da39333e2751373f608d092d13b8fc4e6",
+      "class": "entry",
+      "capsule": "//57ACJub3QganNvbg==",
+      "producer_envelope": "",
+      "artifacts": []
+    },
+    "class.entry.json": {
+      "capsule_id": "67b1fef7978d96a943fa6a27537abc8057503dbdc57742dffc79cdf24d98bc14",
+      "class": "entry",
+      "capsule": "eyJvcGVyYXRvciI6Im9wLWEiLCJkZXZlbG9wZXIiOiJkZXYtMSIsInRpbWVzdGFtcCI6IjIwMjYtMTAtMTVUMDA6MDA6MDBaIiwiZml4dHVyZSI6eyJ0YWdzIjpbInJlZCJdLCJsZXZlbCI6Im9uZSJ9fQ==",
+      "producer_envelope": "",
+      "artifacts": []
+    },
+    "class.entry.other": {
+      "capsule_id": "f3831663f230d567f7c6bca27b85be7da39333e2751373f608d092d13b8fc4e6",
+      "class": "entry",
+      "capsule": "YW5vdGhlciBsaW5l",
+      "producer_envelope": "",
+      "artifacts": []
+    },
+    "class.entry.under_empty": {
+      "capsule_id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+      "class": "entry",
+      "capsule": "//57ACJub3QganNvbg==",
+      "producer_envelope": "",
+      "artifacts": []
+    },
+    "class.entry.with_artifact": {
+      "capsule_id": "f3831663f230d567f7c6bca27b85be7da39333e2751373f608d092d13b8fc4e6",
+      "class": "entry",
+      "capsule": "//57ACJub3QganNvbg==",
+      "producer_envelope": "",
+      "artifacts": [
+        {
+          "name": "note",
+          "content": "eA==",
+          "state": "present"
+        }
+      ]
+    },
+    "class.entry.with_envelope": {
+      "capsule_id": "f3831663f230d567f7c6bca27b85be7da39333e2751373f608d092d13b8fc4e6",
+      "class": "entry",
+      "capsule": "//57ACJub3QganNvbg==",
+      "producer_envelope": "0oRYTKMDeCNhcHBsaWNhdGlvbi9hZ2VudC1hY3Rpb24tY2Fwc3VsZS1pZARYIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29cASegWCB3dBfUfHmFJqlGwLJXt65r6llymQYPasexf4vJJr8Jt1hADH4UFpXSjLtDkyuv+G1mIpQjdALx9ah2GpcNH3kQIJ5tr1FAqZz10Gg3SZPGRsXpiCPvnJCH3ZTlvT/NuHF5CA==",
+      "artifacts": []
+    },
+    "class.unknown": {
+      "capsule_id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+      "class": "archived",
+      "capsule": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS1lbXB0eSIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6Ijc3NzQxN2Q0N2M3OTg1MjZhOTQ2YzBiMjU3YjdhZTZiZWE1OTcyOTkwNjBmNmFjN2IxN2Y4YmM5MjZiZjA5YjciLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6ImRlZDNlYjI2MDhhNzBhMmUyODA0MGM1ZTFlN2M0ZmFhNDliZTBkMjdiNGZmYzRkM2UyYTNmZmI5MWJmNzJmYmIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "producer_envelope": "0oRYTKMDeCNhcHBsaWNhdGlvbi9hZ2VudC1hY3Rpb24tY2Fwc3VsZS1pZARYIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29cASegWCB3dBfUfHmFJqlGwLJXt65r6llymQYPasexf4vJJr8Jt1hADH4UFpXSjLtDkyuv+G1mIpQjdALx9ah2GpcNH3kQIJ5tr1FAqZz10Gg3SZPGRsXpiCPvnJCH3ZTlvT/NuHF5CA==",
+      "artifacts": []
+    },
+    "class.unsigned": {
+      "capsule_id": "599f8a6966818b5e6f838e8709ea2c7a2934e47ad59c578b3d0f35df91c64978",
+      "class": "unsigned_capsule",
+      "capsule": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS11bnNpZ25lZCIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6IjU5OWY4YTY5NjY4MThiNWU2ZjgzOGU4NzA5ZWEyYzdhMjkzNGU0N2FkNTljNTc4YjNkMGYzNWRmOTFjNjQ5NzgiLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6IjZlNTFmNWE3NDBhZjU5NzZiMWQ4MTFiOWZkNWRlNzYwYjcyMGIwY2U0NmIzYmRjMjhlMmE3MThjNTY0YTViMzIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "producer_envelope": "",
+      "artifacts": [
+        {
+          "name": "payload",
+          "binding": "model_attestation.compute_attestation.agent_input_digest",
+          "content": "eyJxdWVzdGlvbiI6InVuc2lnbmVkPyJ9",
+          "state": "present"
+        }
+      ]
+    },
+    "class.unsigned.class1_invalid": {
+      "capsule_id": "3e96ffdd95633051f00d0d224196b7ae4ab356f2ddfac5b4fc83f142a8744d2f",
+      "class": "unsigned_capsule",
+      "capsule": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS11bnNpZ25lZCIsImFjdGlvbl90eXBlIjoiYWN0IiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6IjNlOTZmZmRkOTU2MzMwNTFmMDBkMGQyMjQxOTZiN2FlNGFiMzU2ZjJkZGZhYzViNGZjODNmMTQyYTg3NDRkMmYiLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6IjZlNTFmNWE3NDBhZjU5NzZiMWQ4MTFiOWZkNWRlNzYwYjcyMGIwY2U0NmIzYmRjMjhlMmE3MThjNTY0YTViMzIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "producer_envelope": "",
+      "artifacts": []
+    },
+    "class.unsigned.of_empty": {
+      "capsule_id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+      "class": "unsigned_capsule",
+      "capsule": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS1lbXB0eSIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6Ijc3NzQxN2Q0N2M3OTg1MjZhOTQ2YzBiMjU3YjdhZTZiZWE1OTcyOTkwNjBmNmFjN2IxN2Y4YmM5MjZiZjA5YjciLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6ImRlZDNlYjI2MDhhNzBhMmUyODA0MGM1ZTFlN2M0ZmFhNDliZTBkMjdiNGZmYzRkM2UyYTNmZmI5MWJmNzJmYmIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "producer_envelope": "",
+      "artifacts": []
+    },
+    "class.unsigned.padding": {
+      "capsule_id": "0ee354fcb46a2795b4d6bd463736d832b4b9a28c9e6fba7cf9a94b87c846130a",
+      "class": "unsigned_capsule",
+      "capsule": "eyJjYXBzdWxlX2lkIjoiMGVlMzU0ZmNiNDZhMjc5NWI0ZDZiZDQ2MzczNmQ4MzJiNGI5YTI4YzllNmZiYTdjZjlhOTRiODdjODQ2MTMwYSIsImVwaXN0ZW1pY190eXBlIjoicHJvZHVjZXJfY2xhaW0iLCJyZWNvcmRfdHlwZSI6InBhZGRpbmciLCJzdG9yZV9ub25jZSI6IjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEifQ==",
+      "producer_envelope": "",
+      "artifacts": []
+    },
+    "class.unsigned.purged": {
+      "capsule_id": "599f8a6966818b5e6f838e8709ea2c7a2934e47ad59c578b3d0f35df91c64978",
+      "class": "unsigned_capsule",
+      "capsule": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS11bnNpZ25lZCIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6IjU5OWY4YTY5NjY4MThiNWU2ZjgzOGU4NzA5ZWEyYzdhMjkzNGU0N2FkNTljNTc4YjNkMGYzNWRmOTFjNjQ5NzgiLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6IjZlNTFmNWE3NDBhZjU5NzZiMWQ4MTFiOWZkNWRlNzYwYjcyMGIwY2U0NmIzYmRjMjhlMmE3MThjNTY0YTViMzIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "producer_envelope": "",
+      "artifacts": [
+        {
+          "name": "payload",
+          "binding": "model_attestation.compute_attestation.agent_input_digest",
+          "state": "purged",
+          "content_sha256": "6e51f5a740af5976b1d811b9fd5de760b720b0ce46b3bdc28e2a718c564a5b32"
+        }
+      ]
+    },
+    "class.unsigned.stored": {
+      "capsule_id": "599f8a6966818b5e6f838e8709ea2c7a2934e47ad59c578b3d0f35df91c64978",
+      "class": "unsigned_capsule",
+      "capsule": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS11bnNpZ25lZCIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6IjU5OWY4YTY5NjY4MThiNWU2ZjgzOGU4NzA5ZWEyYzdhMjkzNGU0N2FkNTljNTc4YjNkMGYzNWRmOTFjNjQ5NzgiLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6IjZlNTFmNWE3NDBhZjU5NzZiMWQ4MTFiOWZkNWRlNzYwYjcyMGIwY2U0NmIzYmRjMjhlMmE3MThjNTY0YTViMzIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "producer_envelope": "",
+      "artifacts": [
+        {
+          "name": "payload",
+          "binding": "model_attestation.compute_attestation.agent_input_digest",
+          "content": "eyJxdWVzdGlvbiI6InVuc2lnbmVkPyJ9",
+          "state": "present",
+          "content_sha256": "6e51f5a740af5976b1d811b9fd5de760b720b0ce46b3bdc28e2a718c564a5b32"
+        }
+      ]
+    },
+    "class.unsigned.with_envelope": {
+      "capsule_id": "599f8a6966818b5e6f838e8709ea2c7a2934e47ad59c578b3d0f35df91c64978",
+      "class": "unsigned_capsule",
+      "capsule": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS11bnNpZ25lZCIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6IjU5OWY4YTY5NjY4MThiNWU2ZjgzOGU4NzA5ZWEyYzdhMjkzNGU0N2FkNTljNTc4YjNkMGYzNWRmOTFjNjQ5NzgiLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6IjZlNTFmNWE3NDBhZjU5NzZiMWQ4MTFiOWZkNWRlNzYwYjcyMGIwY2U0NmIzYmRjMjhlMmE3MThjNTY0YTViMzIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "producer_envelope": "0oRYTKMDeCNhcHBsaWNhdGlvbi9hZ2VudC1hY3Rpb24tY2Fwc3VsZS1pZARYIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29cASegWCBZn4ppZoGLXm+DjocJ6ix6KTTketWcV4s9DzXfkcZJeFhAj0tmIVvjubvJF6kOa91ACQO/Ock7+Zysyz1WpcqhH/llQZ85TkwzVvLgmGgHOwPC+xwh25hSnlZ2ixWLVd11DQ==",
+      "artifacts": []
+    },
+    "class.unsigned.wrong_id": {
+      "capsule_id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+      "class": "unsigned_capsule",
+      "capsule": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS11bnNpZ25lZCIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6IjU5OWY4YTY5NjY4MThiNWU2ZjgzOGU4NzA5ZWEyYzdhMjkzNGU0N2FkNTljNTc4YjNkMGYzNWRmOTFjNjQ5NzgiLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6IjZlNTFmNWE3NDBhZjU5NzZiMWQ4MTFiOWZkNWRlNzYwYjcyMGIwY2U0NmIzYmRjMjhlMmE3MThjNTY0YTViMzIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "producer_envelope": "",
+      "artifacts": []
+    },
     "effect": {
       "capsule_id": "728f99224bc0dc406c50bf4b4e8c5b6cc13bd17bd67a5d86871569abcd0af903",
       "capsule": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS1lZmZlY3QiLCJhY3Rpb25fdHlwZSI6ImRlY2lkZSIsImFzc3VyYW5jZSI6eyJhdHRlc3RhdGlvbl9tb2RlIjoic2VsZl9hdHRlc3RlZCIsImVmZmVjdF9tb2RlIjoiY29uZmlybWVkIiwibGVkZ2VyX21vZGUiOiJzdGFuZGFsb25lIn0sImNhbm9uaWNhbGl6YXRpb25faWQiOiJqY3MiLCJjYXBzdWxlX2lkIjoiNzI4Zjk5MjI0YmMwZGM0MDZjNTBiZjRiNGU4YzViNmNjMTNiZDE3YmQ2N2E1ZDg2ODcxNTY5YWJjZDBhZjkwMyIsImRldmVsb3BlciI6ImNvbmZvcm1hbmNlLWRldmVsb3BlciIsImRpc3Bvc2l0aW9uIjp7ImFwcHJvdmVyIjoicG9saWN5IiwiZGVjaXNpb24iOiJhY2NlcHQiLCJodW1hbl9kaXNwb3NlZCI6ZmFsc2UsInZlcmRpY3RfY2xhc3MiOiJleGVjdXRlZCJ9LCJlZmZlY3QiOnsiZWZmZWN0X2F0dGVzdGF0aW9uIjoiZ2F0ZV9leGVjdXRlZCIsImlycmV2ZXJzaWJpbGl0eV9jbGFzcyI6Im9uZV93YXlfY29uc2VxdWVudGlhbCIsInJlcXVlc3RfZGlnZXN0IjoiNWE2OWM0ZGViYTAwY2Y4ZDFjNGM3ZWEwNzk0NmMxNzdlM2E1ZTBiMDRmMDRmMjliZDc5MDdkNmMxMDBiYzFlMyIsInJlc3BvbnNlX2RpZ2VzdCI6IjQwNjJlZGFmNzUwZmI4MDc0ZTdlODNlMGM5MDI4Yzk0ZTMyNDY4YThiNmYxNjE0Nzc0MzI4ZWYwNDUxNTBmOTMiLCJzdGF0dXMiOiJjb25maXJtZWQiLCJ0eXBlIjoidGVzdC50b29sLnNlbmQifSwiZm9ybWF0X3ZlcnNpb24iOiI0IiwibW9kZWxfYXR0ZXN0YXRpb24iOnsiY29tcHV0ZV9hdHRlc3RhdGlvbiI6eyJhZ2VudF9pbnB1dF9kaWdlc3QiOiJhODE5ODUyNGY1OGU3MmI1NjI4M2FiNzFlYmRkYWRhMjI4NDBmMTA4YjQ2ZWY3MTY1YmIzZmNhOTkxOWM1NTU4In19LCJvcGVyYXRvciI6ImNvbmZvcm1hbmNlLW9wZXJhdG9yIiwic3BlY192ZXJzaW9uIjoiZHJhZnQtbWloLXNjaXR0LWFnZW50LWFjdGlvbi1jYXBzdWxlLTA1IiwidGltZXN0YW1wIjoiMjAyNi0xMC0xNVQwMDowMDowMFoifQ==",
@@ -2218,6 +2358,12 @@
       "capsule_id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
       "capsule": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS1lbXB0eSIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6Ijc3NzQxN2Q0N2M3OTg1MjZhOTQ2YzBiMjU3YjdhZTZiZWE1OTcyOTkwNjBmNmFjN2IxN2Y4YmM5MjZiZjA5YjciLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6ImRlZDNlYjI2MDhhNzBhMmUyODA0MGM1ZTFlN2M0ZmFhNDliZTBkMjdiNGZmYzRkM2UyYTNmZmI5MWJmNzJmYmIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
       "producer_envelope": "0oRYTKMDeCNhcHBsaWNhdGlvbi9hZ2VudC1hY3Rpb24tY2Fwc3VsZS1pZARYIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29cASegWCB3dBfUfHmFJqlGwLJXt65r6llymQYPasexf4vJJr8Jt1hADH4UFpXSjLtDkyuv+G1mIpQjdALx9ah2GpcNH3kQIJ5tr1FAqZz10Gg3SZPGRsXpiCPvnJCH3ZTlvT/NuHF5CA==",
+      "artifacts": []
+    },
+    "empty.broken_signature": {
+      "capsule_id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+      "capsule": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS1lbXB0eSIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6Ijc3NzQxN2Q0N2M3OTg1MjZhOTQ2YzBiMjU3YjdhZTZiZWE1OTcyOTkwNjBmNmFjN2IxN2Y4YmM5MjZiZjA5YjciLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6ImRlZDNlYjI2MDhhNzBhMmUyODA0MGM1ZTFlN2M0ZmFhNDliZTBkMjdiNGZmYzRkM2UyYTNmZmI5MWJmNzJmYmIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "producer_envelope": "0oRYTKMDeCNhcHBsaWNhdGlvbi9hZ2VudC1hY3Rpb24tY2Fwc3VsZS1pZARYIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29cASegWCB3dBfUfHmFJqlGwLJXt65r6llymQYPasexf4vJJr8Jt1hADH4UFpXSjLtDkyuv+G1mIpQjdALx9ah2GpcNH3kQIJ5tr1FAqZz10Gg3SZPGRsXpiCPvnJCH3ZTlvT/NuHF5CQ==",
       "artifacts": []
     },
     "empty.capsule_tampered": {
@@ -2582,6 +2728,22 @@
     {
       "record": "padding.stored",
       "storage_checksum": "a2baf34ed31bdb83e96f53a1ec94b7c26786ff981cb88ee3b8cd14dce1dec010"
+    },
+    {
+      "record": "class.entry",
+      "storage_checksum": "5d3eaf0032f45c8168393d7b38a042531dcf03bf1f0e82df8005c08811008815"
+    },
+    {
+      "record": "class.entry.json",
+      "storage_checksum": "43e5b9384a0c815127c7bf7645f50222a31cc0ef180a1b12be753ba874616c1d"
+    },
+    {
+      "record": "class.unsigned.stored",
+      "storage_checksum": "dcfde9891b89432d2f6ebbbac2af2bb3ba11cd0b3867b5a0b5bc14cd03502403"
+    },
+    {
+      "record": "class.unsigned.purged",
+      "storage_checksum": "dcfde9891b89432d2f6ebbbac2af2bb3ba11cd0b3867b5a0b5bc14cd03502403"
     }
   ],
   "lines": [
@@ -2620,6 +2782,22 @@
     {
       "record": "padding.stored",
       "line": "{\"capsule_id\":\"0ee354fcb46a2795b4d6bd463736d832b4b9a28c9e6fba7cf9a94b87c846130a\",\"capsule\":\"eyJjYXBzdWxlX2lkIjoiMGVlMzU0ZmNiNDZhMjc5NWI0ZDZiZDQ2MzczNmQ4MzJiNGI5YTI4YzllNmZiYTdjZjlhOTRiODdjODQ2MTMwYSIsImVwaXN0ZW1pY190eXBlIjoicHJvZHVjZXJfY2xhaW0iLCJyZWNvcmRfdHlwZSI6InBhZGRpbmciLCJzdG9yZV9ub25jZSI6IjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEifQ==\",\"producer_envelope\":\"0oRYTKMDeCNhcHBsaWNhdGlvbi9hZ2VudC1hY3Rpb24tY2Fwc3VsZS1pZARYIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29cASegWCAO41T8tGonlbTWvUY3NtgytLmijJ5vunz5qUuHyEYTClhAwjMAGBfv/NK5cx8tvGM944EfCSo4RGY+BxZpN+Oz6OY8hX4pr71NePlTbNFRLvQN3iU3ij8jyvmodkMaY/evAA==\",\"artifacts\":[]}"
+    },
+    {
+      "record": "class.entry",
+      "line": "{\"capsule_id\":\"f3831663f230d567f7c6bca27b85be7da39333e2751373f608d092d13b8fc4e6\",\"class\":\"entry\",\"capsule\":\"//57ACJub3QganNvbg==\",\"producer_envelope\":\"\",\"artifacts\":[]}"
+    },
+    {
+      "record": "class.entry.json",
+      "line": "{\"capsule_id\":\"67b1fef7978d96a943fa6a27537abc8057503dbdc57742dffc79cdf24d98bc14\",\"class\":\"entry\",\"capsule\":\"eyJvcGVyYXRvciI6Im9wLWEiLCJkZXZlbG9wZXIiOiJkZXYtMSIsInRpbWVzdGFtcCI6IjIwMjYtMTAtMTVUMDA6MDA6MDBaIiwiZml4dHVyZSI6eyJ0YWdzIjpbInJlZCJdLCJsZXZlbCI6Im9uZSJ9fQ==\",\"producer_envelope\":\"\",\"artifacts\":[]}"
+    },
+    {
+      "record": "class.unsigned.stored",
+      "line": "{\"capsule_id\":\"599f8a6966818b5e6f838e8709ea2c7a2934e47ad59c578b3d0f35df91c64978\",\"class\":\"unsigned_capsule\",\"capsule\":\"eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS11bnNpZ25lZCIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6IjU5OWY4YTY5NjY4MThiNWU2ZjgzOGU4NzA5ZWEyYzdhMjkzNGU0N2FkNTljNTc4YjNkMGYzNWRmOTFjNjQ5NzgiLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6IjZlNTFmNWE3NDBhZjU5NzZiMWQ4MTFiOWZkNWRlNzYwYjcyMGIwY2U0NmIzYmRjMjhlMmE3MThjNTY0YTViMzIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9\",\"producer_envelope\":\"\",\"artifacts\":[{\"name\":\"payload\",\"binding\":\"model_attestation.compute_attestation.agent_input_digest\",\"content\":\"eyJxdWVzdGlvbiI6InVuc2lnbmVkPyJ9\",\"state\":\"present\",\"content_sha256\":\"6e51f5a740af5976b1d811b9fd5de760b720b0ce46b3bdc28e2a718c564a5b32\"}]}"
+    },
+    {
+      "record": "class.unsigned.purged",
+      "line": "{\"capsule_id\":\"599f8a6966818b5e6f838e8709ea2c7a2934e47ad59c578b3d0f35df91c64978\",\"class\":\"unsigned_capsule\",\"capsule\":\"eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS11bnNpZ25lZCIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6IjU5OWY4YTY5NjY4MThiNWU2ZjgzOGU4NzA5ZWEyYzdhMjkzNGU0N2FkNTljNTc4YjNkMGYzNWRmOTFjNjQ5NzgiLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6IjZlNTFmNWE3NDBhZjU5NzZiMWQ4MTFiOWZkNWRlNzYwYjcyMGIwY2U0NmIzYmRjMjhlMmE3MThjNTY0YTViMzIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9\",\"producer_envelope\":\"\",\"artifacts\":[{\"name\":\"payload\",\"binding\":\"model_attestation.compute_attestation.agent_input_digest\",\"state\":\"purged\",\"content_sha256\":\"6e51f5a740af5976b1d811b9fd5de760b720b0ce46b3bdc28e2a718c564a5b32\"}]}"
     }
   ],
   "index_rows": [
@@ -2845,6 +3023,83 @@
         "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c00"
       ],
       "expect": "invalid"
+    },
+    {
+      "name": "any_signer_without_keys",
+      "namespace": "a",
+      "trusted": [],
+      "expect": "ok",
+      "any_signer": true
+    },
+    {
+      "name": "any_signer_with_keys",
+      "namespace": "a",
+      "trusted": [
+        "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+      ],
+      "expect": "invalid",
+      "any_signer": true
+    },
+    {
+      "name": "admit_both_classes",
+      "namespace": "a",
+      "trusted": [
+        "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+      ],
+      "expect": "ok",
+      "admit": [
+        "unsigned_capsule",
+        "entry"
+      ]
+    },
+    {
+      "name": "admit_unknown_class",
+      "namespace": "a",
+      "trusted": [
+        "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+      ],
+      "expect": "invalid",
+      "admit": [
+        "archived"
+      ]
+    },
+    {
+      "name": "admit_default_class",
+      "namespace": "a",
+      "trusted": [
+        "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+      ],
+      "expect": "invalid",
+      "admit": [
+        "capsule"
+      ]
+    },
+    {
+      "name": "max_record_bytes_ceiling",
+      "namespace": "a",
+      "trusted": [
+        "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+      ],
+      "expect": "ok",
+      "max_record_bytes": 268435456
+    },
+    {
+      "name": "max_record_bytes_above_ceiling",
+      "namespace": "a",
+      "trusted": [
+        "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+      ],
+      "expect": "invalid",
+      "max_record_bytes": 268435457
+    },
+    {
+      "name": "max_record_bytes_zero",
+      "namespace": "a",
+      "trusted": [
+        "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+      ],
+      "expect": "invalid",
+      "max_record_bytes": 0
     }
   ],
   "cases": [
@@ -5085,6 +5340,1041 @@
           ]
         }
       ]
+    },
+    {
+      "name": "class_entry_roundtrip",
+      "description": "An entry keeps its bytes exactly under the id the caller names, whatever they hold.",
+      "requires": [
+        "record_classes"
+      ],
+      "stores": {
+        "main": {
+          "namespace": "conformance",
+          "trusted": [
+            "trusted"
+          ],
+          "admit": [
+            "unsigned_capsule",
+            "entry"
+          ]
+        }
+      },
+      "steps": [
+        {
+          "op": "put",
+          "record": "class.entry",
+          "expect": "ok"
+        },
+        {
+          "op": "get",
+          "id": "f3831663f230d567f7c6bca27b85be7da39333e2751373f608d092d13b8fc4e6",
+          "expect": "ok",
+          "result": "class.entry"
+        },
+        {
+          "op": "put",
+          "record": "class.entry",
+          "expect": "ok"
+        },
+        {
+          "op": "put",
+          "record": "class.entry.other",
+          "expect": "conflict"
+        },
+        {
+          "op": "put",
+          "record": "class.entry.json",
+          "expect": "ok"
+        },
+        {
+          "op": "get",
+          "id": "67b1fef7978d96a943fa6a27537abc8057503dbdc57742dffc79cdf24d98bc14",
+          "expect": "ok",
+          "result": "class.entry.json"
+        },
+        {
+          "op": "purge",
+          "id": "f3831663f230d567f7c6bca27b85be7da39333e2751373f608d092d13b8fc4e6",
+          "expect": "ok"
+        },
+        {
+          "op": "get",
+          "id": "f3831663f230d567f7c6bca27b85be7da39333e2751373f608d092d13b8fc4e6",
+          "expect": "ok",
+          "result": "class.entry"
+        },
+        {
+          "op": "put",
+          "record": "class.entry",
+          "expect": "ok"
+        }
+      ]
+    },
+    {
+      "name": "class_unsigned_roundtrip",
+      "description": "An unsigned Capsule is checked as a Capsule, keeps originals and purges.",
+      "requires": [
+        "record_classes"
+      ],
+      "stores": {
+        "main": {
+          "namespace": "conformance",
+          "trusted": [
+            "trusted"
+          ],
+          "admit": [
+            "unsigned_capsule",
+            "entry"
+          ]
+        }
+      },
+      "steps": [
+        {
+          "op": "put",
+          "record": "class.unsigned",
+          "expect": "ok"
+        },
+        {
+          "op": "get",
+          "id": "599f8a6966818b5e6f838e8709ea2c7a2934e47ad59c578b3d0f35df91c64978",
+          "expect": "ok",
+          "result": "class.unsigned.stored"
+        },
+        {
+          "op": "put",
+          "record": "class.unsigned",
+          "expect": "ok"
+        },
+        {
+          "op": "purge",
+          "id": "599f8a6966818b5e6f838e8709ea2c7a2934e47ad59c578b3d0f35df91c64978",
+          "expect": "ok"
+        },
+        {
+          "op": "get",
+          "id": "599f8a6966818b5e6f838e8709ea2c7a2934e47ad59c578b3d0f35df91c64978",
+          "expect": "ok",
+          "result": "class.unsigned.purged"
+        },
+        {
+          "op": "put",
+          "record": "class.unsigned",
+          "expect": "purged"
+        }
+      ]
+    },
+    {
+      "name": "class_rejections",
+      "description": "A class does not relax its own checks, and a class is never inferred from content.",
+      "requires": [
+        "record_classes"
+      ],
+      "stores": {
+        "main": {
+          "namespace": "conformance",
+          "trusted": [
+            "trusted"
+          ],
+          "admit": [
+            "unsigned_capsule",
+            "entry"
+          ]
+        }
+      },
+      "steps": [
+        {
+          "op": "put",
+          "record": "class.entry.with_envelope",
+          "expect": "invalid"
+        },
+        {
+          "op": "put",
+          "record": "class.entry.with_artifact",
+          "expect": "invalid"
+        },
+        {
+          "op": "put",
+          "record": "class.unsigned.with_envelope",
+          "expect": "invalid"
+        },
+        {
+          "op": "put",
+          "record": "class.unsigned.wrong_id",
+          "expect": "invalid"
+        },
+        {
+          "op": "put",
+          "record": "class.unsigned.class1_invalid",
+          "expect": "invalid"
+        },
+        {
+          "op": "put",
+          "record": "class.unsigned.padding",
+          "expect": "invalid"
+        },
+        {
+          "op": "put",
+          "record": "class.capsule.no_envelope",
+          "expect": "invalid"
+        },
+        {
+          "op": "put",
+          "record": "class.unknown",
+          "expect": "invalid"
+        },
+        {
+          "op": "put",
+          "record": "empty.capsule_tampered",
+          "expect": "invalid"
+        },
+        {
+          "op": "get",
+          "id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+          "expect": "not_found"
+        },
+        {
+          "op": "get",
+          "id": "f3831663f230d567f7c6bca27b85be7da39333e2751373f608d092d13b8fc4e6",
+          "expect": "not_found"
+        }
+      ]
+    },
+    {
+      "name": "class_not_admitted",
+      "description": "A store that admits no class reports unsupported and stores nothing.",
+      "requires": [
+        "record_classes"
+      ],
+      "stores": {
+        "main": {
+          "namespace": "conformance",
+          "trusted": [
+            "trusted"
+          ]
+        }
+      },
+      "steps": [
+        {
+          "op": "put",
+          "record": "class.entry",
+          "expect": "unsupported"
+        },
+        {
+          "op": "put",
+          "record": "class.unsigned",
+          "expect": "unsupported"
+        },
+        {
+          "op": "get",
+          "id": "f3831663f230d567f7c6bca27b85be7da39333e2751373f608d092d13b8fc4e6",
+          "expect": "not_found"
+        },
+        {
+          "op": "put",
+          "record": "empty",
+          "expect": "ok"
+        },
+        {
+          "op": "get",
+          "id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+          "expect": "ok",
+          "result": "empty.stored"
+        }
+      ]
+    },
+    {
+      "name": "class_not_admitted_on_read",
+      "description": "Reading a record of a class the store does not admit is unsupported; purge still erases.",
+      "requires": [
+        "record_classes",
+        "durable"
+      ],
+      "stores": {
+        "main": {
+          "namespace": "conformance",
+          "trusted": [
+            "trusted"
+          ],
+          "admit": [
+            "unsigned_capsule",
+            "entry"
+          ]
+        }
+      },
+      "steps": [
+        {
+          "op": "put",
+          "record": "class.entry",
+          "expect": "ok"
+        },
+        {
+          "op": "put",
+          "record": "class.unsigned",
+          "expect": "ok"
+        },
+        {
+          "op": "reopen",
+          "admit": [],
+          "expect": "ok"
+        },
+        {
+          "op": "get",
+          "id": "f3831663f230d567f7c6bca27b85be7da39333e2751373f608d092d13b8fc4e6",
+          "expect": "unsupported"
+        },
+        {
+          "op": "get",
+          "id": "599f8a6966818b5e6f838e8709ea2c7a2934e47ad59c578b3d0f35df91c64978",
+          "expect": "unsupported"
+        },
+        {
+          "op": "put",
+          "record": "class.entry",
+          "expect": "unsupported"
+        },
+        {
+          "op": "purge",
+          "id": "599f8a6966818b5e6f838e8709ea2c7a2934e47ad59c578b3d0f35df91c64978",
+          "expect": "ok"
+        },
+        {
+          "op": "reopen",
+          "admit": [
+            "unsigned_capsule",
+            "entry"
+          ],
+          "expect": "ok"
+        },
+        {
+          "op": "get",
+          "id": "f3831663f230d567f7c6bca27b85be7da39333e2751373f608d092d13b8fc4e6",
+          "expect": "ok",
+          "result": "class.entry"
+        },
+        {
+          "op": "get",
+          "id": "599f8a6966818b5e6f838e8709ea2c7a2934e47ad59c578b3d0f35df91c64978",
+          "expect": "ok",
+          "result": "class.unsigned.purged"
+        }
+      ]
+    },
+    {
+      "name": "class_admit_is_per_class",
+      "description": "Admitting one class does not admit the other.",
+      "requires": [
+        "record_classes"
+      ],
+      "stores": {
+        "main": {
+          "namespace": "conformance",
+          "trusted": [
+            "trusted"
+          ],
+          "admit": [
+            "entry"
+          ]
+        }
+      },
+      "steps": [
+        {
+          "op": "put",
+          "record": "class.unsigned",
+          "expect": "unsupported"
+        },
+        {
+          "op": "put",
+          "record": "class.entry",
+          "expect": "ok"
+        }
+      ]
+    },
+    {
+      "name": "class_conflict_across_classes",
+      "description": "The same id under another class is a conflict.",
+      "requires": [
+        "record_classes"
+      ],
+      "stores": {
+        "main": {
+          "namespace": "conformance",
+          "trusted": [
+            "trusted"
+          ],
+          "admit": [
+            "unsigned_capsule",
+            "entry"
+          ]
+        }
+      },
+      "steps": [
+        {
+          "op": "put",
+          "record": "empty",
+          "expect": "ok"
+        },
+        {
+          "op": "put",
+          "record": "class.unsigned.of_empty",
+          "expect": "conflict"
+        },
+        {
+          "op": "put",
+          "record": "class.entry.under_empty",
+          "expect": "conflict"
+        },
+        {
+          "op": "get",
+          "id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+          "expect": "ok",
+          "result": "empty.stored"
+        }
+      ]
+    },
+    {
+      "name": "any_signer",
+      "description": "With any_signer every signer is accepted, and the envelope is still verified.",
+      "requires": [
+        "record_classes"
+      ],
+      "stores": {
+        "main": {
+          "namespace": "conformance",
+          "trusted": [],
+          "any_signer": true
+        }
+      },
+      "steps": [
+        {
+          "op": "put",
+          "record": "untrusted",
+          "expect": "ok"
+        },
+        {
+          "op": "put",
+          "record": "padding.rotated",
+          "expect": "ok"
+        },
+        {
+          "op": "put",
+          "record": "empty.envelope_other_capsule",
+          "expect": "invalid"
+        },
+        {
+          "op": "put",
+          "record": "empty.broken_signature",
+          "expect": "invalid"
+        },
+        {
+          "op": "put",
+          "record": "class.capsule.no_envelope",
+          "expect": "invalid"
+        },
+        {
+          "op": "put",
+          "record": "empty.untrusted_envelope",
+          "expect": "ok"
+        },
+        {
+          "op": "get",
+          "id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+          "expect": "ok",
+          "result": "empty.untrusted_envelope"
+        }
+      ]
+    },
+    {
+      "name": "size_limit_at",
+      "description": "A record exactly at max_record_bytes is admitted.",
+      "requires": [
+        "record_classes"
+      ],
+      "stores": {
+        "main": {
+          "namespace": "conformance",
+          "trusted": [
+            "trusted"
+          ],
+          "admit": [
+            "unsigned_capsule",
+            "entry"
+          ],
+          "max_record_bytes": 766
+        }
+      },
+      "steps": [
+        {
+          "op": "put",
+          "record": "empty",
+          "expect": "ok"
+        },
+        {
+          "op": "get",
+          "id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+          "expect": "ok",
+          "result": "empty.stored"
+        }
+      ]
+    },
+    {
+      "name": "size_limit_over",
+      "description": "One byte over max_record_bytes is invalid.",
+      "requires": [
+        "record_classes"
+      ],
+      "stores": {
+        "main": {
+          "namespace": "conformance",
+          "trusted": [
+            "trusted"
+          ],
+          "admit": [
+            "unsigned_capsule",
+            "entry"
+          ],
+          "max_record_bytes": 765
+        }
+      },
+      "steps": [
+        {
+          "op": "put",
+          "record": "empty",
+          "expect": "invalid"
+        },
+        {
+          "op": "get",
+          "id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+          "expect": "not_found"
+        }
+      ]
+    },
+    {
+      "name": "size_limit_originals",
+      "description": "Originals count toward max_record_bytes.",
+      "requires": [
+        "record_classes"
+      ],
+      "stores": {
+        "main": {
+          "namespace": "conformance",
+          "trusted": [
+            "trusted"
+          ],
+          "admit": [
+            "unsigned_capsule",
+            "entry"
+          ],
+          "max_record_bytes": 962
+        }
+      },
+      "steps": [
+        {
+          "op": "put",
+          "record": "basic",
+          "expect": "ok"
+        },
+        {
+          "op": "get",
+          "id": "db4bfcaaab4da442f0780e8b9df70f5f63fe7692a33a8c6df23d6899511c4bd0",
+          "expect": "ok",
+          "result": "basic.stored"
+        }
+      ]
+    },
+    {
+      "name": "size_limit_originals_over",
+      "description": "Originals one byte over max_record_bytes are invalid.",
+      "requires": [
+        "record_classes"
+      ],
+      "stores": {
+        "main": {
+          "namespace": "conformance",
+          "trusted": [
+            "trusted"
+          ],
+          "admit": [
+            "unsigned_capsule",
+            "entry"
+          ],
+          "max_record_bytes": 961
+        }
+      },
+      "steps": [
+        {
+          "op": "put",
+          "record": "basic",
+          "expect": "invalid"
+        },
+        {
+          "op": "get",
+          "id": "db4bfcaaab4da442f0780e8b9df70f5f63fe7692a33a8c6df23d6899511c4bd0",
+          "expect": "not_found"
+        }
+      ]
+    },
+    {
+      "name": "size_limit_entry",
+      "description": "An entry exactly at max_record_bytes is admitted.",
+      "requires": [
+        "record_classes"
+      ],
+      "stores": {
+        "main": {
+          "namespace": "conformance",
+          "trusted": [
+            "trusted"
+          ],
+          "admit": [
+            "unsigned_capsule",
+            "entry"
+          ],
+          "max_record_bytes": 13
+        }
+      },
+      "steps": [
+        {
+          "op": "put",
+          "record": "class.entry",
+          "expect": "ok"
+        },
+        {
+          "op": "get",
+          "id": "f3831663f230d567f7c6bca27b85be7da39333e2751373f608d092d13b8fc4e6",
+          "expect": "ok",
+          "result": "class.entry"
+        },
+        {
+          "op": "put",
+          "record": "class.entry.json",
+          "expect": "invalid"
+        },
+        {
+          "op": "put",
+          "record": "padding",
+          "expect": "invalid"
+        },
+        {
+          "op": "get",
+          "id": "0ee354fcb46a2795b4d6bd463736d832b4b9a28c9e6fba7cf9a94b87c846130a",
+          "expect": "not_found"
+        }
+      ]
+    },
+    {
+      "name": "size_limit_entry_over",
+      "description": "An entry one byte over max_record_bytes is invalid.",
+      "requires": [
+        "record_classes"
+      ],
+      "stores": {
+        "main": {
+          "namespace": "conformance",
+          "trusted": [
+            "trusted"
+          ],
+          "admit": [
+            "unsigned_capsule",
+            "entry"
+          ],
+          "max_record_bytes": 12
+        }
+      },
+      "steps": [
+        {
+          "op": "put",
+          "record": "class.entry",
+          "expect": "invalid"
+        },
+        {
+          "op": "get",
+          "id": "f3831663f230d567f7c6bca27b85be7da39333e2751373f608d092d13b8fc4e6",
+          "expect": "not_found"
+        }
+      ]
+    },
+    {
+      "name": "class_index",
+      "description": "An entry is listed but never indexed by its content.",
+      "requires": [
+        "record_classes",
+        "index"
+      ],
+      "stores": {
+        "main": {
+          "namespace": "conformance",
+          "trusted": [
+            "trusted"
+          ],
+          "admit": [
+            "unsigned_capsule",
+            "entry"
+          ]
+        }
+      },
+      "steps": [
+        {
+          "op": "init_index",
+          "expect": "ok",
+          "paths": [
+            "operator",
+            "fixture.tags"
+          ]
+        },
+        {
+          "op": "put",
+          "record": "class.entry.json",
+          "expect": "ok"
+        },
+        {
+          "op": "put",
+          "record": "class.entry",
+          "expect": "ok"
+        },
+        {
+          "op": "put",
+          "record": "index.a",
+          "expect": "ok"
+        },
+        {
+          "op": "find",
+          "expect": "ok",
+          "found": [
+            "class.entry.json",
+            "class.entry",
+            "index.a"
+          ],
+          "unordered": true
+        },
+        {
+          "op": "find",
+          "expect": "ok",
+          "where": {
+            "operator": "op-a"
+          },
+          "found": [
+            "index.a"
+          ]
+        },
+        {
+          "op": "find",
+          "expect": "ok",
+          "where": {
+            "fixture.tags": "red"
+          },
+          "found": [
+            "index.a"
+          ]
+        },
+        {
+          "op": "find",
+          "expect": "ok",
+          "since": "2000-01-01T00:00:00Z",
+          "found": [
+            "index.a"
+          ]
+        },
+        {
+          "op": "reindex",
+          "expect": "ok",
+          "paths": [
+            "operator",
+            "fixture.tags"
+          ]
+        },
+        {
+          "op": "find",
+          "expect": "ok",
+          "found": [
+            "class.entry.json",
+            "class.entry",
+            "index.a"
+          ],
+          "unordered": true
+        },
+        {
+          "op": "find",
+          "expect": "ok",
+          "where": {
+            "operator": "op-a"
+          },
+          "found": [
+            "index.a"
+          ]
+        },
+        {
+          "op": "find",
+          "expect": "ok",
+          "where": {
+            "fixture.tags": "red"
+          },
+          "found": [
+            "index.a"
+          ]
+        },
+        {
+          "op": "find",
+          "expect": "ok",
+          "since": "2000-01-01T00:00:00Z",
+          "found": [
+            "index.a"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "class_index_backfill",
+      "description": "A first index build lists entries without reading their content.",
+      "requires": [
+        "record_classes",
+        "index"
+      ],
+      "stores": {
+        "main": {
+          "namespace": "conformance",
+          "trusted": [
+            "trusted"
+          ],
+          "admit": [
+            "unsigned_capsule",
+            "entry"
+          ]
+        }
+      },
+      "steps": [
+        {
+          "op": "put",
+          "record": "class.entry.json",
+          "expect": "ok"
+        },
+        {
+          "op": "put",
+          "record": "class.entry",
+          "expect": "ok"
+        },
+        {
+          "op": "put",
+          "record": "index.a",
+          "expect": "ok"
+        },
+        {
+          "op": "init_index",
+          "expect": "ok",
+          "paths": [
+            "operator",
+            "fixture.tags"
+          ]
+        },
+        {
+          "op": "find",
+          "expect": "ok",
+          "found": [
+            "class.entry.json",
+            "class.entry",
+            "index.a"
+          ],
+          "unordered": true
+        },
+        {
+          "op": "find",
+          "expect": "ok",
+          "where": {
+            "operator": "op-a"
+          },
+          "found": [
+            "index.a"
+          ]
+        },
+        {
+          "op": "find",
+          "expect": "ok",
+          "where": {
+            "fixture.tags": "red"
+          },
+          "found": [
+            "index.a"
+          ]
+        },
+        {
+          "op": "find",
+          "expect": "ok",
+          "since": "2000-01-01T00:00:00Z",
+          "found": [
+            "index.a"
+          ]
+        }
+      ]
+    }
+  ],
+  "class_choice": [
+    {
+      "name": "disclosure_writer",
+      "writer": "disclosure",
+      "capsule_id": "8187135faead318892553b6d7ee48321c4d00ac028e88d17a02f05de9162863f",
+      "body": "eyJraW5kIjoiZGlzY2xvc3VyZSJ9",
+      "envelope": "absent",
+      "content": "invalid",
+      "expect": "entry"
+    },
+    {
+      "name": "stamp_writer",
+      "writer": "stamp",
+      "capsule_id": "e0afcdbf6ad4adf566c572d7f7c34d4dfb85e5122bba750d6a3a5842f915d39b",
+      "body": "eyJraW5kIjoic3RhbXAifQ==",
+      "envelope": "absent",
+      "content": "invalid",
+      "expect": "entry"
+    },
+    {
+      "name": "backfill_writer",
+      "writer": "backfill",
+      "capsule_id": "af76eb7f9a5683f436ad133dd307447a942cf06dcc9dadb3b70307dc5bf7355e",
+      "body": "eyJraW5kIjoiYmFja2ZpbGwifQ==",
+      "envelope": "absent",
+      "content": "invalid",
+      "expect": "entry"
+    },
+    {
+      "name": "custom_signature_valid_capsule",
+      "writer": "capsule",
+      "capsule_id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+      "body": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS1lbXB0eSIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6Ijc3NzQxN2Q0N2M3OTg1MjZhOTQ2YzBiMjU3YjdhZTZiZWE1OTcyOTkwNjBmNmFjN2IxN2Y4YmM5MjZiZjA5YjciLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6ImRlZDNlYjI2MDhhNzBhMmUyODA0MGM1ZTFlN2M0ZmFhNDliZTBkMjdiNGZmYzRkM2UyYTNmZmI5MWJmNzJmYmIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "signature": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "key_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "envelope": "undecodable",
+      "content": "capsule",
+      "expect": "entry",
+      "warn": true
+    },
+    {
+      "name": "custom_signature_invalid_capsule",
+      "writer": "capsule",
+      "capsule_id": "3e96ffdd95633051f00d0d224196b7ae4ab356f2ddfac5b4fc83f142a8744d2f",
+      "body": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS11bnNpZ25lZCIsImFjdGlvbl90eXBlIjoiYWN0IiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6IjNlOTZmZmRkOTU2MzMwNTFmMDBkMGQyMjQxOTZiN2FlNGFiMzU2ZjJkZGZhYzViNGZjODNmMTQyYTg3NDRkMmYiLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6IjZlNTFmNWE3NDBhZjU5NzZiMWQ4MTFiOWZkNWRlNzYwYjcyMGIwY2U0NmIzYmRjMjhlMmE3MThjNTY0YTViMzIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "signature": "not hex",
+      "key_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "envelope": "undecodable",
+      "content": "invalid",
+      "expect": "entry",
+      "warn": true
+    },
+    {
+      "name": "key_id_without_signature",
+      "writer": "capsule",
+      "capsule_id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+      "body": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS1lbXB0eSIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6Ijc3NzQxN2Q0N2M3OTg1MjZhOTQ2YzBiMjU3YjdhZTZiZWE1OTcyOTkwNjBmNmFjN2IxN2Y4YmM5MjZiZjA5YjciLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6ImRlZDNlYjI2MDhhNzBhMmUyODA0MGM1ZTFlN2M0ZmFhNDliZTBkMjdiNGZmYzRkM2UyYTNmZmI5MWJmNzJmYmIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "key_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "envelope": "undecodable",
+      "content": "capsule",
+      "expect": "entry",
+      "warn": true
+    },
+    {
+      "name": "failing_envelope_valid_capsule",
+      "writer": "capsule",
+      "capsule_id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+      "body": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS1lbXB0eSIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6Ijc3NzQxN2Q0N2M3OTg1MjZhOTQ2YzBiMjU3YjdhZTZiZWE1OTcyOTkwNjBmNmFjN2IxN2Y4YmM5MjZiZjA5YjciLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6ImRlZDNlYjI2MDhhNzBhMmUyODA0MGM1ZTFlN2M0ZmFhNDliZTBkMjdiNGZmYzRkM2UyYTNmZmI5MWJmNzJmYmIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "signature": "d284584ca30378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d69640458208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c0127a05820777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b758400c7e141695d28cbb43932baff86d662294237402f1f5a8761a970d1f7910209e6daf5140a99cf5d068374993c646c5e98823ef9c9087dd94e5bd3fcdb8717909",
+      "key_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "envelope": "failed",
+      "content": "capsule",
+      "expect": "refused"
+    },
+    {
+      "name": "failing_envelope_invalid_capsule",
+      "writer": "capsule",
+      "capsule_id": "3e96ffdd95633051f00d0d224196b7ae4ab356f2ddfac5b4fc83f142a8744d2f",
+      "body": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS11bnNpZ25lZCIsImFjdGlvbl90eXBlIjoiYWN0IiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6IjNlOTZmZmRkOTU2MzMwNTFmMDBkMGQyMjQxOTZiN2FlNGFiMzU2ZjJkZGZhYzViNGZjODNmMTQyYTg3NDRkMmYiLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6IjZlNTFmNWE3NDBhZjU5NzZiMWQ4MTFiOWZkNWRlNzYwYjcyMGIwY2U0NmIzYmRjMjhlMmE3MThjNTY0YTViMzIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "signature": "d284584ca30378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d69640458208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c0127a058203e96ffdd95633051f00d0d224196b7ae4ab356f2ddfac5b4fc83f142a8744d2f5840bdfbeefa5bf2f1bf28a607a55b3e97132073bfb81bc24a023c68f75df3b292a606a3743e2a5d8180e80f6b8ec103eb216add6d084a22c7a6233e780a0482340e",
+      "key_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "envelope": "failed",
+      "content": "invalid",
+      "expect": "refused"
+    },
+    {
+      "name": "envelope_over_another_id",
+      "writer": "capsule",
+      "capsule_id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+      "body": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS1lbXB0eSIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6Ijc3NzQxN2Q0N2M3OTg1MjZhOTQ2YzBiMjU3YjdhZTZiZWE1OTcyOTkwNjBmNmFjN2IxN2Y4YmM5MjZiZjA5YjciLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6ImRlZDNlYjI2MDhhNzBhMmUyODA0MGM1ZTFlN2M0ZmFhNDliZTBkMjdiNGZmYzRkM2UyYTNmZmI5MWJmNzJmYmIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "signature": "d284584ca30378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d69640458208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c0127a058200ee354fcb46a2795b4d6bd463736d832b4b9a28c9e6fba7cf9a94b87c846130a5840c233001817effcd2b9731f2dbc633de3811f092a3844663e07166937e3b3e8e63c857e29afbd4d78f9536cd1512ef40dde25378a3f23caf9a876431a63f7af00",
+      "key_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "envelope": "failed",
+      "content": "capsule",
+      "expect": "refused"
+    },
+    {
+      "name": "key_id_not_the_signer",
+      "writer": "capsule",
+      "capsule_id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+      "body": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS1lbXB0eSIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6Ijc3NzQxN2Q0N2M3OTg1MjZhOTQ2YzBiMjU3YjdhZTZiZWE1OTcyOTkwNjBmNmFjN2IxN2Y4YmM5MjZiZjA5YjciLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6ImRlZDNlYjI2MDhhNzBhMmUyODA0MGM1ZTFlN2M0ZmFhNDliZTBkMjdiNGZmYzRkM2UyYTNmZmI5MWJmNzJmYmIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "signature": "d284584ca30378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d69640458208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c0127a05820777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b758400c7e141695d28cbb43932baff86d662294237402f1f5a8761a970d1f7910209e6daf5140a99cf5d068374993c646c5e98823ef9c9087dd94e5bd3fcdb8717908",
+      "key_id": "ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1",
+      "envelope": "failed",
+      "content": "capsule",
+      "expect": "refused"
+    },
+    {
+      "name": "verified_valid_capsule",
+      "writer": "capsule",
+      "capsule_id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+      "body": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS1lbXB0eSIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6Ijc3NzQxN2Q0N2M3OTg1MjZhOTQ2YzBiMjU3YjdhZTZiZWE1OTcyOTkwNjBmNmFjN2IxN2Y4YmM5MjZiZjA5YjciLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6ImRlZDNlYjI2MDhhNzBhMmUyODA0MGM1ZTFlN2M0ZmFhNDliZTBkMjdiNGZmYzRkM2UyYTNmZmI5MWJmNzJmYmIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "signature": "d284584ca30378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d69640458208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c0127a05820777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b758400c7e141695d28cbb43932baff86d662294237402f1f5a8761a970d1f7910209e6daf5140a99cf5d068374993c646c5e98823ef9c9087dd94e5bd3fcdb8717908",
+      "key_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "envelope": "verified",
+      "content": "capsule",
+      "expect": "capsule"
+    },
+    {
+      "name": "verified_padding",
+      "writer": "capsule",
+      "capsule_id": "0ee354fcb46a2795b4d6bd463736d832b4b9a28c9e6fba7cf9a94b87c846130a",
+      "body": "eyJjYXBzdWxlX2lkIjoiMGVlMzU0ZmNiNDZhMjc5NWI0ZDZiZDQ2MzczNmQ4MzJiNGI5YTI4YzllNmZiYTdjZjlhOTRiODdjODQ2MTMwYSIsImVwaXN0ZW1pY190eXBlIjoicHJvZHVjZXJfY2xhaW0iLCJyZWNvcmRfdHlwZSI6InBhZGRpbmciLCJzdG9yZV9ub25jZSI6IjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEifQ==",
+      "signature": "d284584ca30378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d69640458208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c0127a058200ee354fcb46a2795b4d6bd463736d832b4b9a28c9e6fba7cf9a94b87c846130a5840c233001817effcd2b9731f2dbc633de3811f092a3844663e07166937e3b3e8e63c857e29afbd4d78f9536cd1512ef40dde25378a3f23caf9a876431a63f7af00",
+      "key_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "envelope": "verified",
+      "content": "padding",
+      "expect": "capsule"
+    },
+    {
+      "name": "verified_invalid_capsule",
+      "writer": "capsule",
+      "capsule_id": "3e96ffdd95633051f00d0d224196b7ae4ab356f2ddfac5b4fc83f142a8744d2f",
+      "body": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS11bnNpZ25lZCIsImFjdGlvbl90eXBlIjoiYWN0IiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6IjNlOTZmZmRkOTU2MzMwNTFmMDBkMGQyMjQxOTZiN2FlNGFiMzU2ZjJkZGZhYzViNGZjODNmMTQyYTg3NDRkMmYiLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6IjZlNTFmNWE3NDBhZjU5NzZiMWQ4MTFiOWZkNWRlNzYwYjcyMGIwY2U0NmIzYmRjMjhlMmE3MThjNTY0YTViMzIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "signature": "d284584ca30378236170706c69636174696f6e2f6167656e742d616374696f6e2d63617073756c652d69640458208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c0127a058203e96ffdd95633051f00d0d224196b7ae4ab356f2ddfac5b4fc83f142a8744d2f5840bdfbeefa5bf2f1bf28a607a55b3e97132073bfb81bc24a023c68f75df3b292a606a3743e2a5d8180e80f6b8ec103eb216add6d084a22c7a6233e780a0482340f",
+      "key_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "envelope": "verified",
+      "content": "invalid",
+      "expect": "entry",
+      "warn": true
+    },
+    {
+      "name": "unsigned_valid_capsule",
+      "writer": "capsule",
+      "capsule_id": "777417d47c798526a946c0b257b7ae6bea597299060f6ac7b17f8bc926bf09b7",
+      "body": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS1lbXB0eSIsImFjdGlvbl90eXBlIjoiZnlpIiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6Ijc3NzQxN2Q0N2M3OTg1MjZhOTQ2YzBiMjU3YjdhZTZiZWE1OTcyOTkwNjBmNmFjN2IxN2Y4YmM5MjZiZjA5YjciLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6ImRlZDNlYjI2MDhhNzBhMmUyODA0MGM1ZTFlN2M0ZmFhNDliZTBkMjdiNGZmYzRkM2UyYTNmZmI5MWJmNzJmYmIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "envelope": "absent",
+      "content": "capsule",
+      "expect": "unsigned_capsule"
+    },
+    {
+      "name": "unsigned_padding",
+      "writer": "capsule",
+      "capsule_id": "0ee354fcb46a2795b4d6bd463736d832b4b9a28c9e6fba7cf9a94b87c846130a",
+      "body": "eyJjYXBzdWxlX2lkIjoiMGVlMzU0ZmNiNDZhMjc5NWI0ZDZiZDQ2MzczNmQ4MzJiNGI5YTI4YzllNmZiYTdjZjlhOTRiODdjODQ2MTMwYSIsImVwaXN0ZW1pY190eXBlIjoicHJvZHVjZXJfY2xhaW0iLCJyZWNvcmRfdHlwZSI6InBhZGRpbmciLCJzdG9yZV9ub25jZSI6IjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEifQ==",
+      "envelope": "absent",
+      "content": "padding",
+      "expect": "entry",
+      "warn": true
+    },
+    {
+      "name": "unsigned_invalid_capsule",
+      "writer": "capsule",
+      "capsule_id": "3e96ffdd95633051f00d0d224196b7ae4ab356f2ddfac5b4fc83f142a8744d2f",
+      "body": "eyJhY3Rpb25faWQiOiJjb25mb3JtYW5jZS11bnNpZ25lZCIsImFjdGlvbl90eXBlIjoiYWN0IiwiYXNzdXJhbmNlIjp7ImF0dGVzdGF0aW9uX21vZGUiOiJzZWxmX2F0dGVzdGVkIiwiZWZmZWN0X21vZGUiOiJub3RfYXBwbGljYWJsZSIsImxlZGdlcl9tb2RlIjoic3RhbmRhbG9uZSJ9LCJjYW5vbmljYWxpemF0aW9uX2lkIjoiamNzIiwiY2Fwc3VsZV9pZCI6IjNlOTZmZmRkOTU2MzMwNTFmMDBkMGQyMjQxOTZiN2FlNGFiMzU2ZjJkZGZhYzViNGZjODNmMTQyYTg3NDRkMmYiLCJkZXZlbG9wZXIiOiJjb25mb3JtYW5jZS1kZXZlbG9wZXIiLCJmb3JtYXRfdmVyc2lvbiI6IjQiLCJtb2RlbF9hdHRlc3RhdGlvbiI6eyJjb21wdXRlX2F0dGVzdGF0aW9uIjp7ImFnZW50X2lucHV0X2RpZ2VzdCI6IjZlNTFmNWE3NDBhZjU5NzZiMWQ4MTFiOWZkNWRlNzYwYjcyMGIwY2U0NmIzYmRjMjhlMmE3MThjNTY0YTViMzIifX0sIm9wZXJhdG9yIjoiY29uZm9ybWFuY2Utb3BlcmF0b3IiLCJzcGVjX3ZlcnNpb24iOiJkcmFmdC1taWgtc2NpdHQtYWdlbnQtYWN0aW9uLWNhcHN1bGUtMDUiLCJ0aW1lc3RhbXAiOiIyMDI2LTEwLTE1VDAwOjAwOjAwWiJ9",
+      "envelope": "absent",
+      "content": "invalid",
+      "expect": "entry",
+      "warn": true
     }
   ]
 }

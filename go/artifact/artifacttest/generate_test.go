@@ -236,6 +236,7 @@ func generate(t *testing.T) []byte {
 	g.variant("empty.untrusted_envelope", "empty", func(r *artifact.Record) { r.ProducerEnvelope = signEnvelope(t, empty, otherSigner) })
 	g.variant("empty.envelope_other_capsule", "empty", func(r *artifact.Record) { r.ProducerEnvelope = basic.Envelope })
 	g.variant("empty.wrong_id", "empty", func(r *artifact.Record) { r.CapsuleID = basic.CapsuleID })
+	g.variant("empty.broken_signature", "empty", func(r *artifact.Record) { r.ProducerEnvelope = brokenSignature(empty.Envelope) })
 	g.variant("empty.capsule_tampered", "empty", func(r *artifact.Record) {
 		r.Capsule = bytes.Replace(empty.Payload, []byte("conformance-empty"), []byte("conformance-other"), 1)
 	})
@@ -350,7 +351,7 @@ func generate(t *testing.T) []byte {
 	v.IndexRows = indexRows(t, g.records)
 	v.Cases = append(cases(g.records), indexCases(g.records)...)
 
-	data, err := jsonv2.Marshal(v, jsonv2.Deterministic(true), jsontext.WithIndent("  "))
+	data, err := jsonv2.Marshal(g.recordClasses(v), jsonv2.Deterministic(true), jsontext.WithIndent("  "))
 	require.NoError(t, err)
 	return append(data, '\n')
 }

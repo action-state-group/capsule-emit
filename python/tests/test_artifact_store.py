@@ -9,30 +9,45 @@ disposable MySQL 8.4 with database ``capsule_storage_test`` and passwordless
 
 from __future__ import annotations
 
+import base64
 import os
 import sqlite3
 import subprocess
 import sys
 from pathlib import Path
 
+import cbor2
 import pytest
+from agent_action_capsule.producer_envelope import verify_producer_envelope
 
 from capsule_emit.artifact import (
+    CAPSULE,
+    ENTRY,
+    MAX_RECORD_BYTES_CEILING,
+    PRESENT,
     PURGED,
+    UNSIGNED_CAPSULE,
     Artifact,
     CorruptError,
     InvalidError,
     NotFoundError,
+    Record,
     Store,
     TxStore,
+    UnsupportedError,
+    UntrustedSignerError,
     conformance,
     storage_checksum,
 )
+from capsule_emit.artifact import index as index_module
 from capsule_emit.artifact.jsonl import JsonlArtifactStore, decode_record, encode_record
 from capsule_emit.artifact.memory import MemoryArtifactStore
+from capsule_emit.artifact.mysql import SCHEMA as MYSQL_SCHEMA
 from capsule_emit.artifact.mysql import MysqlArtifactStore
-from capsule_emit.artifact.record import copy_record, prepare, verify
+from capsule_emit.artifact.record import _verify_content, copy_record, prepare, verify
+from capsule_emit.artifact.sqlite import SCHEMA as SQLITE_SCHEMA
 from capsule_emit.artifact.sqlite import SqliteArtifactStore
+from capsule_emit.legacy_ledger import LegacyLedger
 
 REPO = Path(__file__).resolve().parents[2]
 VECTORS = conformance.load_vectors()
@@ -73,16 +88,20 @@ def mysql_backing():
 
 def harnesses(tmp_path_factory):
     yield "memory", conformance.Harness(
-        new_backing=lambda: None, open=lambda _b, ns, keys: MemoryArtifactStore(ns, keys)
+        new_backing=lambda: None,
+        open=lambda _b, ns, keys, **o: MemoryArtifactStore(ns, keys, **o),
+        record_classes=True,
     )
     yield "jsonl", conformance.Harness(
         new_backing=lambda: tmp_path_factory.mktemp("jsonl") / "artifacts.jsonl",
-        open=lambda path, ns, keys: JsonlArtifactStore(path, ns, keys),
+        open=lambda path, ns, keys, **o: JsonlArtifactStore(path, ns, keys, **o),
         durable=True,
+        record_classes=True,
     )
     yield "sqlite", conformance.Harness(
         new_backing=lambda: sqlite_connection(tmp_path_factory),
-        open=lambda conn, ns, keys: SqliteArtifactStore(conn, ns, keys),
+        open=lambda conn, ns, keys, **o: SqliteArtifactStore(conn, ns, keys, **o),
+        record_classes=True,
         durable=True,
         shared_backing=True,
         durable_index=True,
@@ -90,7 +109,8 @@ def harnesses(tmp_path_factory):
     )
     yield "mysql", conformance.Harness(
         new_backing=mysql_backing,
-        open=lambda conn, ns, keys: MysqlArtifactStore(conn, ns, keys),
+        open=lambda conn, ns, keys, **o: MysqlArtifactStore(conn, ns, keys, **o),
+        record_classes=True,
         durable=True,
         shared_backing=True,
         durable_index=True,
@@ -480,3 +500,358 @@ def test_verify_rejects_unsafe_digest_inputs():
         with pytest.raises(Exception) as info:
             verify(prepare(broken), [TRUSTED])
         assert getattr(info.value, "code", "") == "digest_mismatch"
+
+
+# ---- Record classes ----------------------------------------------------------
+
+
+MIB = 1024 * 1024
+CLASS_BACKENDS = ("memory", "jsonl", "sqlite", "mysql")
+
+
+def _class_store(backend, tmp_path, namespace="conformance", **options):
+    """A fresh store of ``backend``, initialized."""
+    if backend == "mysql":
+        if not MYSQL:
+            pytest.skip("set CAPSULE_STORAGE_TEST_MYSQL for MySQL integration tests")
+        store = MysqlArtifactStore(mysql_backing(), namespace, [TRUSTED], **options)
+    elif backend == "sqlite":
+        connection = sqlite3.connect(tmp_path / "classes.db")
+        connection.execute("PRAGMA foreign_keys=ON")
+        store = SqliteArtifactStore(connection, namespace, [TRUSTED], **options)
+    elif backend == "jsonl":
+        store = JsonlArtifactStore(tmp_path / "classes.jsonl", namespace, [TRUSTED], **options)
+    else:
+        store = MemoryArtifactStore(namespace, [TRUSTED], **options)
+    store.init()
+    return store
+
+
+def _envelope_validity(vector):
+    signature, key_id = vector.get("signature"), vector.get("key_id")
+    if signature is None and key_id is None:
+        return "absent"
+    try:
+        envelope = bytes.fromhex(signature or "")
+        decoded = cbor2.loads(envelope)
+    except (ValueError, cbor2.CBORDecodeError):
+        return "undecodable"
+    if not (isinstance(decoded, cbor2.CBORTag) and decoded.tag == 18 and len(decoded.value) == 4):
+        return "undecodable"
+    result = verify_producer_envelope(vector["capsule_id"], envelope)
+    return "verified" if result.ok and result.public_key.hex() == key_id else "failed"
+
+
+def _content_validity(vector):
+    body = base64.b64decode(vector["body"])
+    for name, record_class in (("capsule", UNSIGNED_CAPSULE), ("padding", CAPSULE)):
+        candidate = Record(vector["capsule_id"], body, b"", [], record_class)
+        try:
+            capsule = _verify_content(candidate)
+        except InvalidError:
+            continue
+        if (capsule.get("record_type") == "padding") == (name == "padding"):
+            return name
+    return "invalid"
+
+
+@pytest.mark.parametrize("vector", VECTORS["class_choice"], ids=lambda v: v["name"])
+def test_class_choice_vectors(vector, tmp_path):
+    """Envelope and content validity, checked separately; then the chosen class
+    is one an admitting store accepts."""
+    if vector["writer"] == "capsule":
+        assert _envelope_validity(vector) == vector["envelope"]
+        assert _content_validity(vector) == vector["content"]
+    body = base64.b64decode(vector["body"])
+    chosen = vector["expect"]
+    if chosen == "refused":
+        assert vector["envelope"] == "failed"
+        return
+    envelope = bytes.fromhex(vector["signature"]) if chosen == CAPSULE else b""
+    store = MemoryArtifactStore("conformance", [TRUSTED], admit=[UNSIGNED_CAPSULE, ENTRY])
+    store.put(Record(vector["capsule_id"], body, envelope, [], chosen))
+    assert store.get(vector["capsule_id"]).record_class == chosen
+
+
+def test_verify_refuses_other_classes_unless_admitted():
+    entry, unsigned = record("class.entry"), record("class.unsigned")
+    for candidate in (entry, unsigned):
+        with pytest.raises(UnsupportedError):
+            verify(candidate, [TRUSTED])
+    assert verify(entry, [TRUSTED], admit=[ENTRY]) == {}
+    assert verify(unsigned, [TRUSTED], admit=[UNSIGNED_CAPSULE])["payload"].verified
+    untrusted = record("untrusted")
+    with pytest.raises(UntrustedSignerError):
+        verify(untrusted, [TRUSTED])
+    verify(untrusted, [], any_signer=True)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"admit": "entry"},
+        {"admit": [1]},
+        {"any_signer": 1},
+        {"max_record_bytes": True},
+        {"max_record_bytes": 8.5},
+        {"max_record_bytes": -1},
+    ],
+)
+def test_malformed_construction_options_are_invalid(options):
+    with pytest.raises(InvalidError):
+        MemoryArtifactStore("conformance", [TRUSTED], **options)
+
+
+def test_no_keys_without_any_signer_is_invalid():
+    for keys in (None, []):
+        with pytest.raises(InvalidError):
+            MemoryArtifactStore("conformance", keys)
+
+
+@pytest.mark.parametrize("backend", CLASS_BACKENDS)
+def test_class_is_never_inferred_from_content(backend, tmp_path):
+    store = _class_store(backend, tmp_path, admit=[ENTRY, UNSIGNED_CAPSULE])
+    damaged = record("empty.capsule_tampered")
+    assert damaged.record_class == CAPSULE
+    with pytest.raises(InvalidError):
+        store.put(damaged)
+    with pytest.raises(NotFoundError):
+        store.get(damaged.capsule_id)
+    # Capsule bytes stored as an entry come back as an entry.
+    as_entry = Record(record("empty").capsule_id, record("empty").capsule, b"", [], ENTRY)
+    store.put(as_entry)
+    assert store.get(as_entry.capsule_id).record_class == ENTRY
+
+
+# ---- Size limit ----------------------------------------------------------------
+
+
+def _sized(size):
+    """A signed capsule record whose capsule, envelope and one unbound original
+    total ``size`` bytes."""
+    base = record("empty")
+    content = bytes(size - len(base.capsule) - len(base.producer_envelope))
+    base.artifacts = [Artifact(name="blob", state=PRESENT, content=content)]
+    return base
+
+
+def _sized_entry(size):
+    return Record("e" * 64, bytes(size), b"", [], ENTRY)
+
+
+def _boundary(store, limit):
+    for make in (_sized, _sized_entry):
+        over = make(limit + 1)
+        with pytest.raises(InvalidError):
+            store.put(over)
+        with pytest.raises(NotFoundError):
+            store.get(over.capsule_id)
+        exact = make(limit)
+        store.put(exact)
+        stored = store.get(exact.capsule_id)
+        assert stored.capsule == exact.capsule
+        assert [a.content for a in stored.artifacts] == [a.content for a in exact.artifacts]
+        store.put(exact)  # an identical retry at the limit
+
+
+def test_default_limit_is_8_mib_on_sqlite(tmp_path):
+    _boundary(_class_store("sqlite", tmp_path, admit=[ENTRY]), 8 * MIB)
+
+
+def test_configured_limit_on_sqlite(tmp_path):
+    _boundary(_class_store("sqlite", tmp_path, admit=[ENTRY], max_record_bytes=24 * MIB), 24 * MIB)
+
+
+def test_ceiling_is_256_mib():
+    assert MAX_RECORD_BYTES_CEILING == 256 * MIB
+    MemoryArtifactStore("conformance", [TRUSTED], max_record_bytes=256 * MIB)
+    with pytest.raises(InvalidError):
+        MemoryArtifactStore("conformance", [TRUSTED], max_record_bytes=256 * MIB + 1)
+
+
+def test_configured_limit_on_mysql(tmp_path):
+    """16 MiB: above the default, and twice it is below MySQL's default
+    max_allowed_packet of 64 MiB."""
+    store = _class_store("mysql", tmp_path, admit=[ENTRY], max_record_bytes=16 * MIB)
+    _boundary(store, 16 * MIB)
+
+
+# ---- SQL migration ------------------------------------------------------------
+
+
+def _old_schema(schema):
+    """The DDL as it was before the record_class column."""
+    old = "\n".join(line for line in schema.split("\n") if "record_class" not in line)
+    assert old != schema
+    return old
+
+
+def _old_sqlite(tmp_path):
+    connection = sqlite3.connect(tmp_path / "old.db")
+    connection.executescript(_old_schema(SQLITE_SCHEMA))
+    return connection, lambda: SqliteArtifactStore, lambda: connection.close()
+
+
+def _old_mysql(_tmp_path):
+    if not MYSQL:
+        pytest.skip("set CAPSULE_STORAGE_TEST_MYSQL for MySQL integration tests")
+    connection = mysql_connection()
+    name = f"capsule_migrate_{os.getpid()}"
+    with connection.cursor() as cursor:
+        cursor.execute(f"DROP DATABASE IF EXISTS {name}")
+        cursor.execute(f"CREATE DATABASE {name}")
+        cursor.execute(f"USE {name}")
+        for statement in _old_schema(MYSQL_SCHEMA).split(";"):
+            if statement.strip():
+                cursor.execute(statement)
+
+    def close():
+        with connection.cursor() as cursor:
+            cursor.execute(f"DROP DATABASE {name}")
+        connection.close()
+
+    return connection, lambda: MysqlArtifactStore, close
+
+
+@pytest.mark.parametrize("old_database", [_old_sqlite, _old_mysql], ids=["sqlite", "mysql"])
+def test_migrate_a_database_provisioned_before_record_classes(old_database, tmp_path):
+    connection, backend, close = old_database(tmp_path)
+
+    def columns():
+        cursor = connection.cursor()
+        cursor.execute("SELECT * FROM capsule_store_capsules WHERE 1=0")
+        names = [d[0] for d in cursor.description]
+        cursor.fetchall()
+        cursor.close()
+        connection.commit()
+        return names
+
+    def checksums():
+        cursor = connection.cursor()
+        cursor.execute("SELECT capsule_id,record_sha256 FROM capsule_store_capsules ORDER BY capsule_id")
+        rows = list(cursor.fetchall())
+        cursor.close()
+        connection.commit()
+        return rows
+
+    try:
+        store = backend()(connection, "conformance", [TRUSTED], admit=[ENTRY])
+        store.init()
+        assert "record_class" not in columns(), "init must not alter an existing table"
+        # Unmigrated, capsule records work as before and another class does not.
+        basic, entry = record("basic"), record("class.entry")
+        store.put(basic)
+        store.put(basic)
+        assert conformance.diff(record("basic.stored"), store.get(basic.capsule_id)) == ""
+        store.init_index(["operator"])
+        with pytest.raises(RuntimeError, match="migrate"):
+            store.put(entry)
+        before = checksums()
+        assert before == [(basic.capsule_id, storage_checksum(record("basic.stored")))]
+
+        store.migrate()
+        store.migrate()  # idempotent
+        assert columns()[-1] == "record_class"
+        assert checksums() == before
+        assert conformance.diff(record("basic.stored"), store.get(basic.capsule_id)) == ""
+        store.put(entry)
+        assert store.get(entry.capsule_id).record_class == ENTRY
+        # A second store that was open before the migration sees the column too.
+        other = backend()(connection, "conformance", [TRUSTED])
+        with pytest.raises(UnsupportedError):
+            other.get(entry.capsule_id)
+        other.reindex(["operator"])
+        assert sorted(other.find().ids) == sorted([basic.capsule_id, entry.capsule_id])
+    finally:
+        close()
+
+
+@pytest.mark.parametrize("backend", ("sqlite", "mysql"))
+def test_a_changed_record_class_column_is_corrupt(backend, tmp_path):
+    store = _class_store(backend, tmp_path, admit=[ENTRY, UNSIGNED_CAPSULE])
+    capsule, entry = record("empty"), record("class.entry")
+    store.put(capsule)
+    store.put(entry)
+    cursor = store._conn.cursor()
+    for capsule_id, record_class in ((capsule.capsule_id, ENTRY), (entry.capsule_id, CAPSULE)):
+        cursor.execute(
+            store._sql("UPDATE capsule_store_capsules SET record_class=? WHERE namespace=? AND capsule_id=?"),
+            (record_class, "conformance", capsule_id),
+        )
+    cursor.close()
+    store._conn.commit()
+    for capsule_id in (capsule.capsule_id, entry.capsule_id):
+        with pytest.raises(CorruptError):
+            store.get(capsule_id)
+
+
+@pytest.mark.parametrize("name", ["class.entry", "class.entry.json", "class.unsigned.stored"])
+def test_a_class_record_checksum_differs_from_the_classless_one(name):
+    """A library that predates classes recomputes the checksum without
+    ``class``, so it reads such a SQL row as corrupt."""
+    candidate = record(name)
+    classless = copy_record(candidate)
+    classless.record_class = CAPSULE
+    assert storage_checksum(candidate) != storage_checksum(classless)
+
+
+def test_jsonl_class_member_that_is_not_a_string_is_corrupt():
+    line = encode_record(record("class.entry"))
+    assert line.startswith('{"capsule_id":"' + record("class.entry").capsule_id + '","class":"entry",')
+    for bad in ("null", "1", '["entry"]'):
+        with pytest.raises(CorruptError):
+            decode_record(line.replace('"class":"entry"', f'"class":{bad}'))
+
+
+# ---- The index never parses an entry -------------------------------------------
+
+
+@pytest.mark.parametrize("backend", CLASS_BACKENDS)
+def test_the_index_never_parses_an_entry(backend, tmp_path, monkeypatch):
+    store = _class_store(backend, tmp_path, admit=[ENTRY])
+    shaped, opaque, signed = record("class.entry.json"), record("class.entry"), record("index.a")
+    parsed = []
+    original = index_module.decode_strict_json
+
+    def recording(data):
+        parsed.append(bytes(data))
+        return original(data)
+
+    monkeypatch.setattr(index_module, "decode_strict_json", recording)
+
+    def check():
+        every = sorted([shaped.capsule_id, opaque.capsule_id, signed.capsule_id])
+        assert sorted(store.find().ids) == every
+        assert store.find({"operator": "op-a"}).ids == [signed.capsule_id]
+        assert store.find(since="2000-01-01T00:00:00Z").ids == [signed.capsule_id]
+        assert signed.capsule in parsed, "the control record is parsed"
+        assert shaped.capsule not in parsed and opaque.capsule not in parsed
+        parsed.clear()
+
+    store.init_index(["operator"])  # on write
+    for candidate in (shaped, opaque, signed):
+        store.put(candidate)
+    check()
+    store.reindex(["operator"])  # on rebuild
+    check()
+    # On a first build over records already stored.
+    fresh_path = tmp_path / "second"
+    fresh_path.mkdir()
+    store = _class_store(backend, fresh_path, admit=[ENTRY])
+    for candidate in (shaped, opaque, signed):
+        store.put(candidate)
+    parsed.clear()
+    store.init_index(["operator"])
+    check()
+    for candidate in (shaped, opaque):
+        assert store.get(candidate.capsule_id).capsule == candidate.capsule
+
+
+def test_legacy_ledger_admits_no_other_class(tmp_path):
+    ledger = LegacyLedger(tmp_path / "ledger.jsonl", "conformance", [TRUSTED])
+    ledger.init()
+    for name in ("class.entry", "class.unsigned"):
+        with pytest.raises(UnsupportedError):
+            ledger.put(record(name))
+    with pytest.raises(InvalidError):
+        ledger.put(record("class.unknown"))

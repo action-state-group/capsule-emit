@@ -11,6 +11,7 @@ import {
   artifactConformanceTests,
   conformanceVectors,
   diffRecords,
+  pendingRecordClasses,
   runArtifactConformance,
   vectorRecord,
   type ConformanceHarness,
@@ -184,14 +185,25 @@ describe("conformance runner", () => {
 });
 
 describe("cross-language goldens", () => {
-  it.each(conformanceVectors.checksums)("storage checksum of $record", (v) => {
-    expect(storageChecksum(vectorRecord(v.record))).toBe(v.storage_checksum);
-  });
+  const implemented = <V extends { record: string }>(vectors: V[]): V[] =>
+    vectors.filter((v) => !pendingRecordClasses(v.record));
 
-  it.each(conformanceVectors.lines)("jsonl line of $record", (v) => {
-    expect(encodeRecord(vectorRecord(v.record))).toBe(v.line);
-    expect(diffRecords(vectorRecord(v.record), decodeRecord(v.line))).toBe("");
-  });
+  it.each(implemented(conformanceVectors.checksums))(
+    "storage checksum of $record",
+    (v) => {
+      expect(storageChecksum(vectorRecord(v.record))).toBe(v.storage_checksum);
+    },
+  );
+
+  it.each(implemented(conformanceVectors.lines))(
+    "jsonl line of $record",
+    (v) => {
+      expect(encodeRecord(vectorRecord(v.record))).toBe(v.line);
+      expect(diffRecords(vectorRecord(v.record), decodeRecord(v.line))).toBe(
+        "",
+      );
+    },
+  );
 });
 
 describe("transactional extension", () => {
@@ -250,5 +262,49 @@ describe("transactional extension", () => {
     db.close();
     await expect(store.get("bad")).rejects.toMatchObject({ code: "invalid" });
     await expect(store.purge("bad")).rejects.toMatchObject({ code: "invalid" });
+  });
+});
+
+describe("record classes (capsule-emit#644)", () => {
+  it("names every vector that needs them", () => {
+    for (const c of conformanceVectors.cases)
+      expect(pendingRecordClasses(c.name), c.name).toBe(
+        (c.requires ?? []).includes("record_classes"),
+      );
+  });
+
+  it("an older store reads another class's SQL row as corrupt", async () => {
+    const db = new Database(":memory:");
+    db.pragma("foreign_keys = ON");
+    const trusted = Buffer.from(conformanceVectors.keys.trusted ?? "", "hex");
+    const store = new SqliteArtifactStore(db, "ns", [trusted]);
+    await store.init();
+    const empty = vectorRecord("empty");
+    await store.put(empty);
+    const pending = conformanceVectors.checksums.filter((v) =>
+      pendingRecordClasses(v.record),
+    );
+    expect(pending).toHaveLength(4);
+    for (const golden of pending) {
+      const record = vectorRecord(golden.record);
+      const { class: recordClass } = conformanceVectors.records[
+        golden.record
+      ] as { class: string };
+      expect(storageChecksum(record)).not.toBe(golden.storage_checksum);
+      db.prepare(
+        "INSERT OR REPLACE INTO capsule_store_capsules (namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256,record_class) VALUES(?,?,?,?,?,?)",
+      ).run(
+        "ns",
+        record.capsuleId,
+        record.capsule,
+        record.producerEnvelope,
+        golden.storage_checksum,
+        recordClass,
+      );
+      await expect(store.get(record.capsuleId)).rejects.toMatchObject({
+        code: "corrupt",
+      });
+    }
+    await expect(store.get(empty.capsuleId)).resolves.toBeDefined();
   });
 });
