@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	evidencebook "github.com/action-state-group/capsule-emit/go/store"
+	"github.com/action-state-group/capsule-emit/go/store"
 )
 
 // PruningInEffect opens the scripted shelf in dir as Go does and reports what
@@ -51,7 +51,7 @@ func (e *env) checkChains(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if _, err := e.cadence.Chain(ctx, statement); err != nil && !errors.Is(err, evidencebook.ErrNotFound) {
+			if _, err := e.cadence.Chain(ctx, statement); err != nil && !errors.Is(err, store.ErrNotFound) {
 				return fmt.Errorf("chain of %d %s: %w", n, id, err)
 			}
 		}
