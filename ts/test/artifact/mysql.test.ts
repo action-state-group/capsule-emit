@@ -181,6 +181,17 @@ describe.skipIf(!enabled)("mysql", () => {
     });
   });
 
+  // Lock waits are counted server-wide, so these tests name a namespace of
+  // this run's own.
+  function ownStore(pool: mysql.Pool): MysqlArtifactStore {
+    return new MysqlArtifactStore(
+      pool,
+      `ts-locks-${process.pid}-${Date.now()}`,
+      [TRUSTED],
+      BOTH,
+    );
+  }
+
   // Waits until n statements naming namespace are blocked on a row lock.
   async function lockWaits(namespace: string, n: number): Promise<void> {
     await expect
@@ -202,7 +213,8 @@ describe.skipIf(!enabled)("mysql", () => {
   it("admits every identical put queued behind an insert", async () => {
     const writers = 8; // each holds a connection; the pool has 10
     const pool = await database();
-    const store = await open(BOTH, pool);
+    await open(BOTH, pool);
+    const store = ownStore(pool);
     for (let round = 0; round < 3; round += 1) {
       const record = sizedEntry(1);
       await pool.query("DELETE FROM capsule_store_capsules");
@@ -210,10 +222,13 @@ describe.skipIf(!enabled)("mysql", () => {
       try {
         await connection.beginTransaction();
         await store.putTx(connection, record);
-        const puts = Array.from({ length: writers }, () => store.put(record));
+        const puts = Promise.all(
+          Array.from({ length: writers }, () => store.put(record)),
+        );
+        puts.catch(() => {}); // awaited below, unless the lock wait fails
         await lockWaits(store.namespace, writers);
         await connection.commit();
-        await Promise.all(puts);
+        await puts;
       } finally {
         await connection.rollback(); // releases the writers if the round failed
         connection.release();
@@ -223,7 +238,8 @@ describe.skipIf(!enabled)("mysql", () => {
 
   it("holds off a purge after a duplicate putTx", async () => {
     const pool = await database();
-    const store = await open(BOTH, pool);
+    await open(BOTH, pool);
+    const store = ownStore(pool);
     const record = sizedEntry(1);
     const connection = await pool.getConnection();
     try {
@@ -233,8 +249,18 @@ describe.skipIf(!enabled)("mysql", () => {
       await store.put(record);
       await store.putTx(connection, record);
       // Another duplicate does not wait for this transaction.
-      await store.put(record);
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        store.put(record),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("a duplicate put waited for a lock")),
+            10_000,
+          );
+        }),
+      ]).finally(() => clearTimeout(timer));
       const purged = store.purge(record.capsuleId);
+      purged.catch(() => {}); // awaited below, unless the lock wait fails
       await lockWaits(store.namespace, 1);
       await connection.commit();
       await purged;
