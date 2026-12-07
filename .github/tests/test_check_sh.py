@@ -763,15 +763,89 @@ go() {{ echo "go $* $CAPSULE_STORAGE_TEST_DSN $CAPSULE_STORAGE_TEST_POSTGRES_DSN
         results = (self.dir / "results/go").read_text()
         self.assertEqual(re.findall(r"(?m)^(\w+) ", results), ["FAIL", "FAIL"], results)
 
-    def test_the_shared_server_is_still_reset_under_the_lock(self):
+    def test_setup_points_the_go_steps_at_the_go_server_it_waited_for(self):
         script = CHECK_SH.read_text()
-        self.assertIn('db_exclusive python_pytest "$py"', script)
-        self.assertIn("db_exclusive rust_artifact_tests", script)
+        setup = script[script.index('echo "==> setup:'):]
+        setup = setup[:setup.index("export GOTOOLCHAIN")]
+        servers = {}
+        for name in ("mysql", "go-mysql", "go-postgres"):
+            servers[name] = socket.socket()
+            self.addCleanup(servers[name].close)
+            servers[name].bind(("127.0.0.1", 0))
+            servers[name].listen(8)
+        ports = {name: s.getsockname()[1] for name, s in servers.items()}
+        funcs = "".join(_function(script, f) for f in ("db", "start_db", "start_mysql", "start_postgres", "db_port", "wait_db", "go_env"))
+        small = re.search(r"(?ms)^MYSQL_SMALL=\(.*?\)\n", script).group(0)
+        harness = f"""set -euo pipefail
+export CALLS="{self.log}"
+repo="{self.dir}/repo" aac_ts_pin=unused run_labels=()
+checkout() {{ echo unused; }}
+checkout_head() {{ echo unused; }}
+node_home() {{ :; }}
+dk() {{
+  echo "dk $*" >> "$CALLS"
+  case "$1 $2" in
+    "port "*-go-mysql) echo 127.0.0.1:{ports["go-mysql"]} ;;
+    "port "*-go-postgres) echo 127.0.0.1:{ports["go-postgres"]} ;;
+    "port "*-mysql) echo 127.0.0.1:{ports["mysql"]} ;;
+  esac
+}}
+{small}{funcs}
+{setup}
+go_env
+echo "dsn $CAPSULE_STORAGE_TEST_DSN"
+"""
+        p = subprocess.run([BASH, "-c", harness], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"127.0.0.1:{ports['go-mysql']})", p.stdout.splitlines()[-1])
+        for verb in ("run", "exec"):
+            self.assertTrue(any(c.startswith(f"dk {verb} ") and "-go-mysql" in c for c in self._calls()), verb)
+
+    def _assert_waits_for_the_shared_lock(self, funcs: tuple, body: str, test_command: str):
+        """The real step body resets and tests the shared server only once it has db.lock."""
+        script = CHECK_SH.read_text()
+        stubs = f"""set -euo pipefail
+export CALLS="{self.log}"
+tmp="{self.dir}" repo="{self.dir}/repo" lane=shared mysql_port=1111 aac_main=unused
+mkdir -p "$tmp/results" "$repo/python" "$repo/rust"
+dk() {{ echo reset >> "$CALLS"; }}
+git() {{ echo unused; }}
+cargo() {{ echo "cargo $*" >> "$CALLS"; }}
+venv() {{ echo "{self.dir}/venv"; }}
+"""
+        bin_dir = self.dir / "venv/bin"
+        bin_dir.mkdir(parents=True)
+        for tool in ("python", "pip"):
+            (bin_dir / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> "$CALLS"\n')
+            (bin_dir / tool).chmod(0o755)
+        names = ("exclusive", "db_exclusive", "reset_mysql", "reset_dbs", *funcs)
+        harness = stubs + "".join(_function(script, f) for f in names) + body
+        started = self.dir / "locking"
+        harness = harness.replace("exec 9>> \"$file\"", f'exec 9>> "$file"; touch "{started}"')
         with open(self.dir / "db.lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            with self.assertRaises(subprocess.TimeoutExpired):
-                subprocess.run([BASH, "-c", _function(script, "exclusive") + _function(script, "db_exclusive")
-                                + f'tmp="{self.dir}"; db_exclusive true'], stdin=subprocess.DEVNULL, timeout=2)
+            p = subprocess.Popen([BASH, "-c", harness], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.addCleanup(p.kill)
+            deadline = time.monotonic() + 30
+            while not started.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(started.exists(), "the step never asked for the lock")
+            time.sleep(0.5)
+            self.assertIsNone(p.poll(), "the step did not wait for the lock")
+            held = self._calls()
+            self.assertNotIn("reset", held)
+            self.assertNotIn(test_command, held)
+        _, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, err)
+        calls = self._calls()
+        self.assertLess(calls.index("reset"), calls.index(test_command))
+
+    def test_python_resets_and_tests_the_shared_server_under_the_lock(self):
+        self._assert_waits_for_the_shared_lock(("python_test", "python_pytest"), "python_test 3.9", "python -m pytest -q")
+
+    def test_rust_resets_and_tests_the_shared_server_under_the_lock(self):
+        self._assert_waits_for_the_shared_lock(("rust_artifact_store", "rust_artifact_tests"), "rust_artifact_store",
+                                               "cargo test --locked -p capsule-emit-artifact --all-features")
 
 
 if __name__ == "__main__":
