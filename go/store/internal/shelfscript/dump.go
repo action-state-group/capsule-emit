@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/action-state-group/capsule-emit/go/store"
@@ -91,7 +93,7 @@ func Dump(ctx context.Context, dir string) ([]byte, error) {
 			var cp []byte
 			var receipt sql.NullString
 			err := r.Scan(&tick, &at, &due, &entry, &size, &cp, &leaves, &witnessed, &receipt)
-			out := map[string]any{"tick": tick, "at": at, "due_next": due, "entry_seq": entry, "checkpoint_size": size, "checkpoint": base64url(cp), "leaves": leaves, "witnessed": witnessed, "receipt": nil}
+			out := map[string]any{"tick": tick, "at": at, "due_next": due, "entry_seq": entry, "checkpoint_size": size, "checkpoint": base64url(cp), "leaves": dumpLeaves(leaves), "witnessed": witnessed, "receipt": nil}
 			if receipt.Valid {
 				out["receipt"] = receipt.String
 			}
@@ -240,6 +242,8 @@ func (e *env) derive(ctx context.Context) (map[string]any, error) {
 		return nil, errors.Join(err, errors.New("the scripted cadence has no tick"))
 	}
 	anchors, roots, chains := []any{}, []any{}, map[string]any{}
+	var carried []carriedStatement
+	newest := map[string]uint64{}
 	for n := uint64(1); n <= last.N; n++ {
 		tick, err := e.cadence.Get(ctx, n)
 		if err != nil {
@@ -270,27 +274,62 @@ func (e *env) derive(ctx context.Context) (map[string]any, error) {
 		}
 		sort.Strings(ids)
 		for _, id := range ids {
-			if tick.Leaves.Deals[id].Statement == "" {
+			leaf := tick.Leaves.Deals[id]
+			if leaf.Statement == "" {
 				continue // a fact whose checkpoint did not grow carries no new one
 			}
-			statement, err := base64.RawURLEncoding.DecodeString(tick.Leaves.Deals[id].Statement)
-			if err != nil {
-				return nil, err
-			}
-			key := fmt.Sprintf("%d %s", n, id)
-			chain, err := e.cadence.Chain(ctx, statement)
-			switch {
-			case errors.Is(err, store.ErrNotFound):
-				chains[key] = map[string]any{"error": "not_found"}
-			case err != nil:
-				return nil, fmt.Errorf("chain of %s: %w", key, err)
-			default:
-				chains[key] = chain
-			}
+			carried = append(carried, carriedStatement{n, id, leaf.CheckpointSHA256, leaf.Statement})
+			newest[id+" "+leaf.CheckpointSHA256] = n
+		}
+	}
+	// A checkpoint's chain is dumped once, at the newest tick that carries it
+	// with its statement: older copies are what the pruning of
+	// evidencebook#1356 removes (temporary, evidencebook#1359: see dumpLeaves).
+	for _, c := range carried {
+		if newest[c.id+" "+c.sha] != c.tick {
+			continue
+		}
+		statement, err := base64.RawURLEncoding.DecodeString(c.statement)
+		if err != nil {
+			return nil, err
+		}
+		key := fmt.Sprintf("%d %s", c.tick, c.id)
+		chain, err := e.cadence.Chain(ctx, statement)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			chains[key] = map[string]any{"error": "not_found"}
+		case err != nil:
+			return nil, fmt.Errorf("chain of %s: %w", key, err)
+		default:
+			chains[key] = chain
 		}
 	}
 	return map[string]any{
 		"records":    map[string]any{"records": records, "pending": pending},
 		"tick_roots": roots, "standard_history_anchors": anchors, "chains": chains,
 	}, nil
+}
+
+// statementMember is a leaf's copy of its log's checkpoint statement.
+var statementMember = regexp.MustCompile(`,"statement":"[^"]*"`)
+
+// dumpLeaves is a tick's leaves text as the dump shows it. A tree tick's
+// statement copies are left out: the rule that prunes them (evidencebook#1356)
+// is the Go implementation's, so a shelf another language wrote still holds
+// copies the Go build removes, and the dump shows the evidence all three
+// agree on. A stamp tick's statements are evidence and stay.
+//
+// Temporary (evidencebook#1359): it also hides a Python or Rust writer that
+// regrows the copies, which #1359 must catch; it goes when they prune too.
+func dumpLeaves(leaves string) string {
+	if strings.Contains(leaves, `"stamp":`) {
+		return leaves
+	}
+	return statementMember.ReplaceAllString(leaves, "")
+}
+
+// carriedStatement is a tick's leaf that carries its log's checkpoint statement.
+type carriedStatement struct {
+	tick               uint64
+	id, sha, statement string
 }

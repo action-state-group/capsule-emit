@@ -779,6 +779,7 @@ func (c *Cadence) finishLocked(ctx context.Context, tick CadenceTick) (TickResul
 		tick.EntrySeq, tick.CheckpointSize, tick.Checkpoint, tick.N); err != nil {
 		return TickResult{}, err
 	}
+	s.pruneBacklogLocked(ctx, tick.N)
 	return TickResult{Ticked: true, Tick: tick, DueNext: tick.DueNext}, nil
 }
 
@@ -871,6 +872,7 @@ func (c *Cadence) Witnessed(ctx context.Context, n uint64, receipt WitnessReceip
 		if err != nil {
 			return WitnessCheck{}, err
 		}
+		s.pruneBacklogLocked(ctx, 0)
 		return check, nil
 	}
 	ended := map[string]bool{}
@@ -885,6 +887,17 @@ func (c *Cadence) Witnessed(ctx context.Context, n uint64, receipt WitnessReceip
 		}
 		if err := keepReceipt(ctx, tx, tick.Checkpoint, receipt, string(encodedReceipt), verified); err != nil {
 			return err
+		}
+		// The tick that held each name before this receipt (none: absent), so
+		// the copies this receipt supersedes are pruned in this transaction
+		// (cadence_prune.go).
+		named := map[string]uint64{}
+		for id, leaf := range tick.Leaves.Deals {
+			var old uint64
+			if err := tx.QueryRowContext(ctx, `SELECT tick FROM cadence_witnessed WHERE log_id = ? AND checkpoint_sha256 = ?`, id, leaf.CheckpointSHA256).Scan(&old); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			named[id] = old
 		}
 		for id, leaf := range tick.Leaves.Deals {
 			if _, err := tx.ExecContext(ctx,
@@ -910,11 +923,17 @@ func (c *Cadence) Witnessed(ctx context.Context, n uint64, receipt WitnessReceip
 				}
 			}
 		}
+		// A strip that fails does not undo the receipt: the pass goes back to
+		// retry the tick, and the marker says "not pruned" meanwhile.
+		if resume, err := stripSuperseded(ctx, tx, n, named, tick.Leaves.Deals); err != nil || resume > 0 {
+			return rewindPrune(ctx, tx, resume, n)
+		}
 		return nil
 	})
 	if err != nil {
 		return WitnessCheck{}, err
 	}
+	s.pruneBacklogLocked(ctx, 0)
 	return check, nil
 }
 
