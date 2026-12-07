@@ -56,6 +56,9 @@ func (s *Shelf) SealSent(ctx context.Context, entry Entry, actionID string) (Rec
 	if _, inline := entry.Members[RecordHeaderMember]; inline {
 		return Record{}, SentCapsule{}, fmt.Errorf("%w: a sent Capsule carries no %s", ErrInvalid, RecordHeaderMember)
 	}
+	if _, set := entry.Members[TimeMarkerMember]; set {
+		return Record{}, SentCapsule{}, fmt.Errorf("%w: %s is set by the sealer of a book's records, not by a sent Capsule", ErrInvalid, TimeMarkerMember)
+	}
 	payload := entry.Payloads[0]
 	decoded, err := decodeJSON(payload)
 	if err != nil {

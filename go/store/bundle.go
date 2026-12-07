@@ -666,6 +666,11 @@ type PeerRecord struct {
 	Header         *Header
 	HeaderVerified bool
 	CapsuleOK      bool
+	// TimeMarker is what the record's capsule says about its time
+	// (TimeMarkerMember), whether or not the bundle shows the header. A
+	// capsule without the member is not Known: its record may still be
+	// placed or reproduced.
+	TimeMarker TimeMarker
 }
 
 // VerifiedBundle is what a relying party learns from a bundle after the
@@ -907,6 +912,14 @@ func VerifyBundle(data []byte) (VerifiedBundle, error) {
 		}
 		peer := PeerRecord{RecordID: id, CapsuleOK: result.CapsuleResults[id].OK}
 		peer.Seq, _ = certificate.get("memberships").get(id).get("log_coordinates").get("seq").uint()
+		if record.has(TimeMarkerMember) {
+			if peer.TimeMarker, err = parseTimeMarker(record.get(TimeMarkerMember).value); err != nil {
+				return out, fmt.Errorf("record %s: %w", id, err)
+			}
+		}
+		if peer.TimeMarker.Known && record.has(RecordHeaderMember) && !record.get(RecordHeaderMember).present() {
+			return out, fmt.Errorf("%w: record %s carries an empty %s beside its %s", ErrInvalid, id, RecordHeaderMember, TimeMarkerMember)
+		}
 		if header := record.get(RecordHeaderMember); header.present() {
 			// capsule_id covers the member, so it is the record's header
 			// exactly when the capsule verifies.
@@ -914,7 +927,11 @@ func VerifyBundle(data []byte) (VerifiedBundle, error) {
 			if err != nil {
 				return out, fmt.Errorf("%w: carried header: %v", ErrInvalid, err)
 			}
-			if parsed, err := strictHeader(raw); err == nil && peer.CapsuleOK {
+			parsed, err := strictHeader(raw)
+			if err != nil && peer.TimeMarker.Known {
+				return out, fmt.Errorf("%w: record %s shows a header that does not parse (%v) beside its %s", ErrInvalid, id, err, TimeMarkerMember)
+			}
+			if err == nil && peer.CapsuleOK {
 				peer.Header, peer.HeaderVerified = &parsed, true
 			}
 		} else if header := tree.get("disclosures").get(id).get(HeaderMember); header.present() && matched[id] {
@@ -922,8 +939,17 @@ func VerifyBundle(data []byte) (VerifiedBundle, error) {
 			if err != nil {
 				return out, fmt.Errorf("%w: disclosed header: %v", ErrInvalid, err)
 			}
-			if parsed, err := strictHeader(raw); err == nil {
+			parsed, err := strictHeader(raw)
+			if err != nil && peer.TimeMarker.Known {
+				return out, fmt.Errorf("%w: record %s discloses a header that does not parse (%v) beside its %s", ErrInvalid, id, err, TimeMarkerMember)
+			}
+			if err == nil {
 				peer.Header, peer.HeaderVerified = &parsed, true
+			}
+		}
+		if peer.Header != nil && peer.HeaderVerified && peer.TimeMarker.Known {
+			if err := checkTimeMarkerHeader(peer.TimeMarker, *peer.Header); err != nil {
+				return out, fmt.Errorf("%w: record %s: %v", ErrInvalid, id, err)
 			}
 		}
 		out.Records = append(out.Records, peer)

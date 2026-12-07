@@ -397,6 +397,19 @@ func checkCapsuleCommitsHeader(recordID string, capsule, header []byte) error {
 	case !inline && !committed:
 		return fmt.Errorf("%w: capsule %s does not commit its header", ErrCorrupt, recordID)
 	}
+	marker, err := ReadTimeMarker(capsule)
+	if err != nil {
+		return fmt.Errorf("%w: capsule %s: %v", ErrCorrupt, recordID, err)
+	}
+	if marker.Known {
+		h, err := strictHeader(header)
+		if err != nil {
+			return fmt.Errorf("%w: capsule %s: header: %v", ErrCorrupt, recordID, err)
+		}
+		if err := checkTimeMarkerHeader(marker, h); err != nil {
+			return fmt.Errorf("%w: capsule %s: %v", ErrCorrupt, recordID, err)
+		}
+	}
 	return nil
 }
 
@@ -555,6 +568,9 @@ func (b *Book) commitEntryLocked(ctx context.Context, entry Entry, originals []a
 	}
 	if _, inline := entry.Members[RecordHeaderMember]; inline {
 		return Record{}, fmt.Errorf("%w: %s is the record header's member, not a Capsule member an entry adds", ErrInvalid, RecordHeaderMember)
+	}
+	if _, set := entry.Members[TimeMarkerMember]; set {
+		return Record{}, fmt.Errorf("%w: %s is set by the sealer, not a Capsule member an entry adds", ErrInvalid, TimeMarkerMember)
 	}
 	for _, original := range originals {
 		if isOpening(original) {
@@ -722,6 +738,13 @@ func (b *Book) checkCallerSealed(seal CapsuleSealer, header Header, headerBytes 
 	if _, inline, _ := inlineHeader(sealed.Payload); !inline {
 		return emit.Result{}, fmt.Errorf("%w: the sealed capsule does not carry its record header in %s", ErrInvalid, RecordHeaderMember)
 	}
+	want, err := b.TimeMarkerFor(header)
+	if err != nil {
+		return emit.Result{}, err
+	}
+	if err := requireTimeMarker(sealed.Payload, want); err != nil {
+		return emit.Result{}, err
+	}
 	envelope, err := emit.VerifyEnvelope(sealed.CapsuleID, sealed.Envelope)
 	if err != nil {
 		return emit.Result{}, fmt.Errorf("%w: the sealed capsule's envelope: %v", ErrInvalid, err)
@@ -745,6 +768,17 @@ func (b *Book) seal(ctx context.Context, header Header, headerBytes []byte, at t
 	for _, link := range header.Links {
 		references = append(references, emit.Reference{Type: "agent-action-capsule", DigestAlg: "SHA-256", Digest: link.Target})
 	}
+	marker, err := b.TimeMarkerFor(header)
+	if err != nil {
+		return emit.Result{}, err
+	}
+	if marker != nil {
+		members = maps.Clone(members)
+		if members == nil {
+			members = map[string]json.RawMessage{}
+		}
+		members[TimeMarkerMember] = marker
+	}
 	sealed, err := emit.Seal(emit.SealInput{
 		Capsule: emit.Input{
 			ActionID: recordLocator(b.id, header.Seq), ActionType: emit.ActionTypeFYI,
@@ -761,6 +795,30 @@ func (b *Book) seal(ctx context.Context, header Header, headerBytes []byte, at t
 		return emit.Result{}, err
 	}
 	return sealed, nil
+}
+
+// requireTimeMarker refuses a caller-sealed capsule whose TimeMarkerMember is
+// not exactly want (nil: no member): the sealer's value, never the caller's.
+func requireTimeMarker(capsule, want []byte) error {
+	decoded, err := decodeJSON(capsule)
+	if err != nil {
+		return fmt.Errorf("%w: the sealed capsule: %v", ErrInvalid, err)
+	}
+	fields, _ := decoded.(map[string]any)
+	member, has := fields[TimeMarkerMember]
+	switch {
+	case !has && want == nil:
+		return nil
+	case !has:
+		return fmt.Errorf("%w: the sealed capsule lacks %s %s: add Book.TimeMarkerFor(header) to it", ErrInvalid, TimeMarkerMember, want)
+	case want == nil:
+		return fmt.Errorf("%w: the sealed capsule carries %s, which this record's header does not call for", ErrInvalid, TimeMarkerMember)
+	}
+	got, err := canonical.JCS(member)
+	if err != nil || !bytes.Equal(got, want) {
+		return fmt.Errorf("%w: the sealed capsule's %s is not the sealer's value %s", ErrInvalid, TimeMarkerMember, want)
+	}
+	return nil
 }
 
 // capsuleMembers are an entry's Members as Capsule extensions, in name

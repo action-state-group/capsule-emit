@@ -1,0 +1,53 @@
+{
+  "legacy-record": {
+    "known": false,
+    "member": null,
+    "placed": false,
+    "placed_records": 0,
+    "record_id": "a329e29bf10f8c8cb5939a689f8b4b1eb901670d27417edbd1c0a73d5473a646",
+    "reproduced": false
+  },
+  "new-unmarked": {
+    "known": true,
+    "member": {
+      "rule": 1
+    },
+    "placed": false,
+    "placed_records": 0,
+    "record_id": "eb1051c7563f39b1fcda885d5fcfb0374f04f5fd40ad9b0d2b69710a1dd7cd15",
+    "reproduced": false
+  },
+  "placed-close": {
+    "known": true,
+    "member": {
+      "placed_records": 2,
+      "rule": 1
+    },
+    "placed": false,
+    "placed_records": 2,
+    "record_id": "bfdf883482323fe6fc81116f0fbc5157a60808ad58bbcc011abc0ca803c9637c",
+    "reproduced": false
+  },
+  "placed-record": {
+    "known": true,
+    "member": {
+      "placement": "stated",
+      "rule": 1
+    },
+    "placed": true,
+    "placed_records": 0,
+    "record_id": "1c6fc72449b6717718c92bf4da81017f63a76284a833af338572f27a694f0aee",
+    "reproduced": false
+  },
+  "reproduced-record": {
+    "known": true,
+    "member": {
+      "reproduction": "caller",
+      "rule": 1
+    },
+    "placed": false,
+    "placed_records": 0,
+    "record_id": "2cf5da62e3967aa173ae348da353003e40b3cb895bb082b329c8a40c1b3bf56a",
+    "reproduced": true
+  }
+}
