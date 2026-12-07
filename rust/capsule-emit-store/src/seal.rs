@@ -133,6 +133,8 @@ pub fn header(
         counterparty_ref: None,
         correlation: Default::default(),
         reproduction: None,
+        placement: None,
+        placed_records: None,
         statement: (!entry.statement.is_null()).then(|| entry.statement.clone()),
     })
 }

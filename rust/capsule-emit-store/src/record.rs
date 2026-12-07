@@ -196,6 +196,16 @@ pub struct Header {
     /// part of the digested header. Absent in a book that stamps the wall clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reproduction: Option<Reproduction>,
+    /// Marks a placed record (evidencebook#1325): its `committed_at` is a time
+    /// the caller stated, not the commit time, which `actual_commit_at` gives.
+    /// Part of the digested header; absent in a record committed at the book's
+    /// own clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<Placement>,
+    /// On a Close only: how many records of its own window carry a
+    /// `placement`. Absent when there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placed_records: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub statement: Option<serde_json::Value>,
 }
@@ -208,6 +218,20 @@ pub const REPRODUCTION_CLOCK_CALLER: &str = "caller";
 #[serde(deny_unknown_fields)]
 pub struct Reproduction {
     pub clock: String,
+}
+
+/// The only clock a [`Placement`] names: the caller stated the time.
+pub const PLACEMENT_CLOCK_STATED: &str = "stated";
+/// The only time rung a [`Placement`] names: a stated time is never witnessed.
+pub const PLACEMENT_RUNG_SELF_ATTESTED: &str = "self_attested";
+
+/// The header marker of a placed record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Placement {
+    pub clock: String,
+    pub time_rung: String,
+    pub actual_commit_at: String,
 }
 
 impl Header {
@@ -251,6 +275,27 @@ impl Header {
                 )));
             }
         }
+        if let Some(p) = &self.placement {
+            if self.reproduction.is_some() {
+                return Err(RecordError::Invalid(
+                    "a record is placed or reproduced, not both".into(),
+                ));
+            }
+            check_placement(&self.committed_at, p).map_err(RecordError::Invalid)?;
+        }
+        if self.placed_records == Some(0) {
+            // Go omits a zero count, so a header carrying one digests differently.
+            return Err(RecordError::Invalid(
+                "placed_records 0 is omitted, not written".into(),
+            ));
+        }
+        check_placed_records(
+            self.placed_records.unwrap_or(0),
+            &self.record_type,
+            self.placement.is_some(),
+            self.seq,
+        )
+        .map_err(RecordError::Invalid)?;
         for link in &self.links {
             if !is_digest(&link.target) {
                 return Err(RecordError::Invalid(format!(
@@ -278,6 +323,59 @@ impl Header {
             .map(|l| l.target.as_str())
             .collect()
     }
+}
+
+/// Go's placement checks: the marker's two values, both times RFC 3339, and the
+/// actual commit not before the stated `committed_at`.
+pub(crate) fn check_placement(committed_at: &str, p: &Placement) -> Result<(), String> {
+    if p.clock != PLACEMENT_CLOCK_STATED || p.time_rung != PLACEMENT_RUNG_SELF_ATTESTED {
+        return Err(format!(
+            "placement is {{clock {:?}, time_rung {:?}}}, not {{{PLACEMENT_CLOCK_STATED:?}, {PLACEMENT_RUNG_SELF_ATTESTED:?}}}",
+            p.clock, p.time_rung
+        ));
+    }
+    let strict = |t: &str| {
+        crate::gojson::strict_time(t)
+            .then(|| crate::gojson::rfc3339_instant(t))
+            .flatten()
+    };
+    let committed = strict(committed_at);
+    let actual = strict(&p.actual_commit_at);
+    match (committed, actual) {
+        (Some(c), Some(a)) if a >= c => Ok(()),
+        (Some(_), Some(_)) => Err(format!(
+            "placement actual_commit_at {} is before the stated committed_at {committed_at}",
+            p.actual_commit_at
+        )),
+        _ => Err(format!(
+            "placement actual_commit_at {:?} or committed_at {committed_at:?} is not an RFC 3339 time",
+            p.actual_commit_at
+        )),
+    }
+}
+
+/// Go's `placed_records` rule: a count on a Close only, never on a placed record.
+pub(crate) fn check_placed_records(
+    placed_records: i64,
+    record_type: &str,
+    placed: bool,
+    seq: u64,
+) -> Result<(), String> {
+    if placed && (record_type == "close" || record_type == "book_close") {
+        return Err(format!(
+            "a {record_type} is committed at the book's clock, never placed"
+        ));
+    }
+    if placed_records < 0 || (placed_records > 0 && (record_type != "close" || placed)) {
+        return Err("placed_records is a count on a Close only".into());
+    }
+    if placed_records > 0 && placed_records as u64 >= seq {
+        return Err(format!(
+            "placed_records {placed_records} is more than the {} records before the Close",
+            seq.saturating_sub(1)
+        ));
+    }
+    Ok(())
 }
 
 /// True when `s` is 64 lowercase hex characters.
@@ -314,6 +412,8 @@ mod tests {
             counterparty_ref: None,
             correlation: BTreeMap::new(),
             reproduction: None,
+            placement: None,
+            placed_records: None,
             statement: None,
         }
     }

@@ -34,7 +34,7 @@ from ._cll import read_checkpoint
 from ._index import verify_key_range
 from ._limits import MAX_BUNDLE_BYTES, MAX_BUNDLE_VALUES, MAX_REPLY_DEPTH, MAX_REPLY_ITEMS, MAX_REPLY_RECEIPTS, json_depth_over, json_values_over
 from .errors import InvalidError
-from .record import ADJUDICATION, EPISTEMIC_TYPES, FIELD_NAME, LINK_TYPES, RECORD_TYPE_INDEX_ROOT, Header, Record
+from .record import ADJUDICATION, EPISTEMIC_TYPES, FIELD_NAME, LINK_TYPES, RECORD_TYPE_INDEX_ROOT, Header, Record, check_placed_records, check_placement
 from .subject import (
     CLOSES,
     MEMBERSHIP_LOG,
@@ -103,6 +103,8 @@ _HEADER_SPEC = _go.Struct({
     "correlation": _go.Ptr(_go.Struct({"exchange_id": _go.STRING, "request_digest": _go.STRING,
                                        "twin_bracket_id": _go.STRING})),
     "reproduction": _go.Ptr(_go.Struct({"clock": _go.STRING})),
+    "placement": _go.Ptr(_go.Struct({"clock": _go.STRING, "time_rung": _go.STRING, "actual_commit_at": _go.STRING})),
+    "placed_records": _go.INT,
     "statement": _go.RAW,
 })
 
@@ -124,6 +126,10 @@ def _marshal_header(h: dict) -> dict:
         out["correlation"] = {k: v for k, v in h["correlation"].items() if v}
     if h["reproduction"] is not None:
         out["reproduction"] = h["reproduction"]
+    if h["placement"] is not None:
+        out["placement"] = h["placement"]
+    if h["placed_records"]:
+        out["placed_records"] = h["placed_records"]
     if h["statement"] is _go.JSON_NULL:
         out["statement"] = None
     elif h["statement"] is not None:
@@ -153,6 +159,12 @@ def _validate_header(h: dict) -> None:
             raise InvalidError(f"payload commitment {digest!r} is not a lowercase SHA-256 digest")
     if h["reproduction"] is not None and h["reproduction"]["clock"] != "caller":
         raise InvalidError(f"reproduction clock {h['reproduction']['clock']!r} is not 'caller'")
+    if h["placement"] is not None:
+        if h["reproduction"] is not None:
+            raise InvalidError("a record is placed or reproduced, not both")
+        p = h["placement"]
+        check_placement(h["committed_at"], p["clock"], p["time_rung"], p["actual_commit_at"])
+    check_placed_records(h["placed_records"], h["record_type"], h["placement"] is not None, h["seq"])
     if h["links"] is None:
         raise InvalidError("links must be present, possibly empty")
     for link in h["links"]:

@@ -551,7 +551,7 @@ fn go_header(raw: &Value) -> Result<Map<String, Value>, String> {
     let Some(object) = raw.as_object() else {
         return Err("header: not a JSON object".into());
     };
-    const NAMES: [&str; 18] = [
+    const NAMES: [&str; 20] = [
         "v",
         "book_id",
         "seq",
@@ -569,6 +569,8 @@ fn go_header(raw: &Value) -> Result<Map<String, Value>, String> {
         "counterparty_ref",
         "correlation",
         "reproduction",
+        "placement",
+        "placed_records",
         "statement",
     ];
     let (mut v, mut seq) = (0i64, 0u64);
@@ -593,6 +595,8 @@ fn go_header(raw: &Value) -> Result<Map<String, Value>, String> {
     let mut links: Option<Vec<(String, String)>> = None;
     let mut correlation: Option<Map<String, Value>> = None;
     let mut reproduction: Option<String> = None;
+    let mut placement: Option<[String; 3]> = None;
+    let mut placed_records: i64 = 0;
     let mut statement: Option<Value> = None;
     for (at, member) in gojson::fields(object, &NAMES, true, W)? {
         match at {
@@ -664,6 +668,20 @@ fn go_header(raw: &Value) -> Result<Map<String, Value>, String> {
                     }
                 }
             },
+            17 => match member {
+                Value::Null => placement = None,
+                _ => {
+                    let into = placement.get_or_insert_with(Default::default);
+                    if let Some(o) = gojson::object(member, W)? {
+                        for (i, e) in
+                            gojson::fields(o, &["clock", "time_rung", "actual_commit_at"], true, W)?
+                        {
+                            gojson::string(e, &mut into[i], W)?;
+                        }
+                    }
+                }
+            },
+            18 => gojson::int(member, &mut placed_records, W)?,
             _ => statement = Some(member.clone()),
         }
     }
@@ -711,6 +729,15 @@ fn go_header(raw: &Value) -> Result<Map<String, Value>, String> {
     }
     if let Some(clock) = reproduction {
         out.insert("reproduction".into(), serde_json::json!({"clock": clock}));
+    }
+    if let Some([clock, time_rung, actual_commit_at]) = placement {
+        out.insert(
+            "placement".into(),
+            serde_json::json!({"clock": clock, "time_rung": time_rung, "actual_commit_at": actual_commit_at}),
+        );
+    }
+    if placed_records != 0 {
+        out.insert("placed_records".into(), Value::from(placed_records));
     }
     if let Some(s) = statement {
         out.insert("statement".into(), s);
@@ -800,6 +827,32 @@ fn validate_header(h: &Map<String, Value>) -> Result<(), String> {
             ));
         }
     }
+    let placed = h.get("placement").and_then(Value::as_object);
+    if let Some(p) = placed {
+        if h.contains_key("reproduction") {
+            return Err("a record is placed or reproduced, not both".into());
+        }
+        let ps = |name: &str| {
+            p.get(name)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        crate::record::check_placement(
+            s("committed_at"),
+            &crate::record::Placement {
+                clock: ps("clock"),
+                time_rung: ps("time_rung"),
+                actual_commit_at: ps("actual_commit_at"),
+            },
+        )?;
+    }
+    crate::record::check_placed_records(
+        h.get("placed_records").and_then(Value::as_i64).unwrap_or(0),
+        s("record_type"),
+        placed.is_some(),
+        h.get("seq").and_then(Value::as_u64).unwrap_or(0),
+    )?;
     let Some(links) = h.get("links").and_then(Value::as_array) else {
         return Err("links must be present, possibly empty".into());
     };
@@ -890,6 +943,29 @@ mod tests {
         assert!(with("epistemic_type", json!("guess")).is_err());
         assert!(with("payload_commitments", json!(["a"])).is_err());
         assert!(with("v", json!(2)).is_err());
+    }
+
+    /// The shared header vectors (`testdata/placement/headers.json`, which Go
+    /// and Python read as well): the valid headers re-encode as given, the
+    /// others are refused.
+    #[test]
+    fn placement_header_vectors() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../go/store/testdata/placement/headers.json"
+        );
+        let vectors: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let cases = vectors["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let got = strict_header(&case["header"]);
+            if case["valid"].as_bool().unwrap() {
+                assert!(got.is_ok(), "{name}: {got:?}");
+            } else {
+                assert!(got.is_err(), "{name}: accepted");
+            }
+        }
     }
 
     #[test]
