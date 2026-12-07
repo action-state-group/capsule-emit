@@ -67,6 +67,9 @@ type ShelfConfig struct {
 	// and must be given unchanged on every open; a file created without one
 	// can never gain one. A windowed shelf holds window books only.
 	Window *WindowPolicy
+	// AllowPlacement lets every book of the shelf take placed entries
+	// (Config.AllowPlacement, evidencebook#1325). A windowed shelf takes none.
+	AllowPlacement bool
 }
 
 // HeldLock is a writer lock a host holds on the shelf's store. Held reports
@@ -149,6 +152,9 @@ func OpenSQLiteShelf(ctx context.Context, cfg ShelfConfig) (*Shelf, error) {
 	// passed these checks when its shelf was created, so a policy that fails
 	// them matches none, except a since off a period start by under a second,
 	// which the stored form (whole seconds) once matched and is now refused.
+	if cfg.Window != nil && cfg.AllowPlacement {
+		return nil, fmt.Errorf("%w: a windowed shelf takes no placed records", ErrInvalid)
+	}
 	if cfg.Window != nil {
 		if err := cfg.Window.validate(); err != nil {
 			return nil, err
@@ -349,7 +355,7 @@ func (s *Shelf) openLocked(ctx context.Context, logID string) (*Book, error) {
 		BookID: logID, Operator: s.cfg.Operator, Developer: s.cfg.Developer,
 		Store: &sqliteStore{db: s.db, bookID: logID, kind: storeKind}, Substrate: substrate,
 		Originals: s.cfg.Originals, Signer: s.cfg.Signer, Now: s.cfg.Now,
-		Authenticated: s.authenticated(logID),
+		Authenticated: s.authenticated(logID), AllowPlacement: s.cfg.AllowPlacement,
 	})
 	if err != nil {
 		return nil, errors.Join(err, substrate.Release())

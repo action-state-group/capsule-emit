@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -191,8 +192,12 @@ func (b *Book) Close(ctx context.Context, in CloseInput) (Record, error) {
 		CountsByKind: map[string]int{},
 		Head:         EvidenceRef{Digest: b.log[to-1].RecordID, DigestAlg: "SHA-256"},
 	}
+	placed := 0
 	for seq := from; seq <= to; seq++ {
 		statement.CountsByKind[b.log[seq-1].Header.RecordType]++
+		if b.log[seq-1].Header.Placement != nil {
+			placed++
+		}
 	}
 	if in.PeerClose != "" {
 		statement.Reconcile = &CloseReconcile{Tallies: recon.Tallies.result(), Status: Unilateral}
@@ -216,7 +221,7 @@ func (b *Book) Close(ctx context.Context, in CloseInput) (Record, error) {
 		}
 		links = append(links, Link{Type: Cites, Target: held})
 	}
-	entry := Entry{RecordType: RecordTypeClose, EpistemicType: ProducerClaim, Links: links, CounterpartyRef: in.Counterparty}
+	entry := Entry{RecordType: RecordTypeClose, EpistemicType: ProducerClaim, Links: links, CounterpartyRef: in.Counterparty, placedRecords: placed}
 	return b.commitEntryLocked(ctx, entry, nil, nil, func(seq uint64, committedAt string) (json.RawMessage, error) {
 		statement.RecordID, statement.ClosedAt = recordLocator(b.id, seq), committedAt
 		return json.Marshal(statement)
@@ -280,6 +285,8 @@ func ReadClose(h Header) (v1 *CloseStatement, legacy *LegacyCloseStatement, err 
 		err = fmt.Errorf("a close/v1 Close is a producer_claim, not %s", h.EpistemicType)
 	case !v1.Period.Start.Before(v1.Period.End):
 		err = fmt.Errorf("period start is not before its end")
+	case h.PlacedRecords > closeTotal(v1, h.Seq-1):
+		err = fmt.Errorf("placed_records %d is more than the records its window counts", h.PlacedRecords)
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: Close %d: %v", ErrInvalid, h.Seq, err)
@@ -334,4 +341,18 @@ func (b *Book) closeAdmittedLocked(statement CloseStatement) error {
 		return err
 	}
 	return b.window.admits(Header{Version: HeaderVersion, BookID: b.id, Seq: seq, RecordType: RecordTypeClose, EpistemicType: ProducerClaim, CommittedAt: statement.ClosedAt, Statement: raw}, at, false)
+}
+
+// closeTotal is the number of records a close/v1 statement counts, held to
+// limit (the records before the Close): a larger sum is reported as limit+1,
+// so a count that overflows cannot pass for a plausible one.
+func closeTotal(v1 *CloseStatement, limit uint64) int {
+	var n uint64
+	for _, c := range v1.CountsByKind {
+		if c < 0 || uint64(c) > limit || n+uint64(c) > limit {
+			return math.MaxInt
+		}
+		n += uint64(c)
+	}
+	return int(n)
 }
