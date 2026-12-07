@@ -29,10 +29,11 @@ export CAPSULE_OUTPUT_PATH=$PWD/records.jsonl
 ```
 
 In a second terminal, from the repository root, send the test spans, read the
-metrics and verify the records:
+metrics and verify the records. Records are written from a queue, so verify
+once `sealed` has stopped rising; the verifier's record count then equals it:
 
 ```bash
-curl -sS -X POST http://127.0.0.1:4318/v1/traces -H 'Content-Type: application/json' --data-binary @test-vectors/otel/fixture.json
+curl -sSf -X POST http://127.0.0.1:4318/v1/traces -H 'Content-Type: application/json' --data-binary @test-vectors/otel/fixture.json
 curl -sS http://127.0.0.1:8888/metrics | grep '^otelcol_exporter_capsule'
 openssl pkey -in key.pem -pubout -out pub.pem
 (cd go/otelcollector && go run ./cmd/capsule-verify-records -public-key-file ../../pub.pem ../../records.jsonl)

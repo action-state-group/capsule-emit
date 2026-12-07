@@ -277,7 +277,7 @@ more can be written until the restart.
 
    ```bash
    faulty=records.jsonl.faulty-$(date -u +%Y%m%dT%H%M%SZ)
-   mv records.jsonl "$faulty"
+   mv -n records.jsonl "$faulty"   # -n: never replace a file
    ```
 
 3. Count its complete lines with `wc -l < "$faulty"`. If that is
@@ -288,7 +288,11 @@ more can be written until the restart.
    ```bash
    copy=/path/with/room/$faulty.complete   # choose the directory
    (umask 077; head -n "$(wc -l < "$faulty")" "$faulty" > "$copy")
+   wc -l < "$faulty"; wc -l < "$copy"
    ```
+
+   Go on only if `head` reported no error and the two counts match: a copy cut
+   short at the end of a record would also verify.
 
 4. Verify the copy, not the original: the verifier also checks a partial last
    line and reports it as a failure. (From a checkout, run it as under
@@ -300,15 +304,22 @@ more can be written until the restart.
 
 5. Fix what made the write fail (a full disk, for example), then start the
    Collector. With the file moved, it creates a new one at `output_path`.
-6. Account for the gap. The final `failed` and `dropped` counts from step 1
-   are the effect spans of the whole run that have no record: `failed` holds
-   the one whose write failed, every one after it and any that failed to seal,
-   `dropped` those the queue refused. For the fault alone, subtract from each
-   the value scraped just before the fault; without such a scrape the run's
-   count is the most the fault can have cost. The exporter keeps nothing about
-   these spans: find them, if you need them, in the other backends the same
-   pipeline exports to. Spans sent while the Collector was stopped are in
-   neither count.
+6. Account for the gap. `failed` counts the span whose write failed, every
+   one after it and any that failed to seal; `dropped` counts those the queue
+   refused. Both cover the whole run. What you can say about the fault depends
+   on what step 1 gave you; subtract from each count the value scraped just
+   before the fault, where you have one:
+
+   | You have | `failed` and `dropped` for the fault |
+   |---|---|
+   | the totals line and that scrape | the differences |
+   | the totals line only | at most the totals |
+   | no totals line, but that scrape and a later one | at least the differences |
+   | no totals line and one scrape | not known; the scrape is a lower bound for the run |
+
+   The exporter keeps nothing about these spans: find them, if you need them,
+   in the other backends the same pipeline exports to. Spans sent while the
+   Collector was stopped are in neither count.
 
 ## Tests
 
