@@ -1,19 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
-"""scripts/check.sh and the Rust conformance job it mirrors.
+"""scripts/check.sh, its container reaper and the Rust conformance job it mirrors.
 
 The resolve tests run the real code (check.sh's functions, its --resolve-main
 entry point and rust.yml's step scripts) against local git repositories.
 """
+import fcntl
+import json
 import os
 import re
 import shutil
+import signal
+import socket
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECK_SH = ROOT / "scripts/check.sh"
+REAP_SH = ROOT / "scripts/check-reap.sh"
 RUST_YML = ROOT / ".github/workflows/rust.yml"
 DEPS = ("scitt-cose", "capsule-anchor")
 BASH = shutil.which("bash")
@@ -321,6 +328,341 @@ step "rust conformance" rust_conformance
         p = subprocess.run([BASH, "-e", "-c", record], cwd=work / _workdir(), env=env, capture_output=True, text=True,
                            stdin=subprocess.DEVNULL)
         self.assertEqual(p.returncode, 1)
+
+
+# A `docker` that keeps its containers in a file and resolves the endpoint as the
+# Docker CLI does: --host or --context, then DOCKER_HOST, then DOCKER_CONTEXT,
+# then the current context.
+FAKE_DOCKER = r"""
+import fcntl, json, os, re, sys
+
+state_path = os.environ["FAKE_DOCKER_STATE"]
+state = json.load(open(state_path))
+argv = sys.argv[1:]
+flags = {}
+while argv and argv[0] in ("--host", "--context"):
+    flags[argv[0]] = argv[1]
+    argv = argv[2:]
+if "--host" in flags:
+    name, host = "default", flags["--host"]
+else:
+    name = flags.get("--context") or ("default" if os.environ.get("DOCKER_HOST") else os.environ.get("DOCKER_CONTEXT") or state["current"])
+    host = os.environ["DOCKER_HOST"] if name == "default" and os.environ.get("DOCKER_HOST") else state["contexts"][name]
+call = {"cmd": argv[0], "argv": argv, "flags": flags, "host": host}
+
+
+def labels():
+    return dict(argv[i + 1].split("=", 1) for i, a in enumerate(argv) if a == "--label")
+
+
+def matches(c):
+    for i, a in enumerate(argv):
+        if a != "--filter":
+            continue
+        key, value = argv[i + 1].split("=", 1)
+        if key == "name" and not re.search(value, c["name"]):
+            return False
+        if key == "label":
+            k, v = value.split("=", 1)
+            if c["labels"].get(k) != v:
+                return False
+    return True
+
+
+status = 0
+if argv[:2] == ["context", "inspect"]:
+    print(name)
+    print(host)
+elif argv[0] == "ps":
+    for c in filter(matches, state["containers"]):
+        if "-aq" in argv:
+            print(c["id"])
+            continue
+        line = argv[argv.index("--format") + 1]
+        line = line.replace("{{.ID}}", c["id"]).replace("{{.Names}}", c["name"]).replace("{{.CreatedAt}}", "2026-01-02 03:04:05")
+        print(re.sub(r'\{\{\.Label "([^"]+)"\}\}', lambda m: c["labels"].get(m.group(1), ""), line))
+elif argv[0] == "rm":
+    state["containers"] = [c for c in state["containers"] if c["id"] not in argv]
+elif argv[0] == "run":
+    lock = labels().get("capsule-emit-check.lock")
+    if lock:
+        # whether the run's lock was already held when the container was asked for
+        with open(lock) as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                call["locked"] = False
+            except OSError:
+                call["locked"] = True
+    if os.environ.get("FAKE_DOCKER_RUN_FAILS"):
+        status = 125
+    else:
+        n = argv[argv.index("--name") + 1]
+        state["containers"].append({"id": "id-" + n, "name": n, "labels": labels()})
+elif argv[0] == "port":
+    print("127.0.0.1:" + os.environ.get("FAKE_DOCKER_PORT", "1"))
+json.dump(state, open(state_path, "w"))
+with open(state_path + ".calls", "a") as f:
+    f.write(json.dumps(call) + "\n")
+sys.exit(status)
+"""
+
+
+@unittest.skipUnless(BASH and shutil.which("perl"), "needs bash and perl")
+class ContainerReapTests(unittest.TestCase):
+    """check.sh's containers are removed after a killed run (capsule-emit#626)."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.home = self.dir / "home"
+        self.bin = self.dir / "bin"
+        for d in (self.home, self.bin, self.dir / "locks"):
+            d.mkdir()
+        self.local = f"unix://{self.home}/.colima/default/docker.sock"
+        self.other = f"unix://{self.home}/.colima/other/docker.sock"
+        fake = self.bin / "docker"
+        fake.write_text(f"#!{sys.executable}\n{FAKE_DOCKER}")
+        fake.chmod(0o755)
+        self.state = self.dir / "state.json"
+        self._save({"current": "colima", "containers": [],
+                    "contexts": {"colima": self.local, "other": self.other, "remote": "tcp://192.0.2.7:2376"}})
+        env = {k: v for k, v in os.environ.items() if not k.startswith("DOCKER_")}
+        self.env = {**env, "HOME": str(self.home), "FAKE_DOCKER_STATE": str(self.state),
+                    "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
+        self.host = subprocess.run([BASH, "-c", f'. "{REAP_SH}"; host_id'], env=self.env, check=True,
+                                   capture_output=True, text=True).stdout.strip()
+
+    def _load(self) -> dict:
+        return json.loads(self.state.read_text())
+
+    def _save(self, state: dict):
+        self.state.write_text(json.dumps(state))
+
+    def _calls(self, cmd=None) -> list:
+        log = Path(f"{self.state}.calls")
+        calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [c for c in calls if cmd in (None, c["cmd"])]
+
+    def _names(self) -> list:
+        return [c["name"] for c in self._load()["containers"]]
+
+    def _add(self, name: str, labels: dict):
+        state = self._load()
+        state["containers"].append({"id": "id-" + name, "name": name, "labels": labels})
+        self._save(state)
+
+    def _run_of(self, token="t1", name="capsule-emit-check-1-mysql", **override) -> Path:
+        """A container of a run that is gone: its lock file exists and is free."""
+        lock = self.dir / "locks" / token
+        lock.write_text(token + "\n")
+        labels = {"run": token, "host": self.host, "endpoint": self.local, "lock": str(lock),
+                  "lock-id": str(lock.stat().st_ino), **override}
+        self._add(name, {f"capsule-emit-check.{k}": v for k, v in labels.items()})
+        return lock
+
+    def _bash(self, script: str, **env):
+        return subprocess.run([BASH, "-c", script], env={**self.env, **env}, capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL)
+
+    def _reap(self, **env) -> str:
+        p = subprocess.run([BASH, str(REAP_SH)], env={**self.env, **env}, capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        return p.stdout
+
+    def _assert_kept(self, out: str, why: str):
+        self.assertIn(why, out)
+        self.assertEqual(self._calls("rm"), [])
+        self.assertTrue(self._names())
+
+    def test_a_stale_run_is_removed_with_its_lock_file(self):
+        lock = self._run_of()
+        self._run_of(name="capsule-emit-check-1-go-postgres")  # the same run's second container
+        out = self._reap()
+        self.assertIn("removed capsule-emit-check-1-mysql", out)
+        self.assertEqual(self._names(), [])
+        self.assertEqual([c["host"] for c in self._calls("rm")], [self.local] * 2)
+        self.assertFalse(lock.exists())
+
+    def test_a_live_run_is_kept(self):
+        with open(self._run_of()) as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            self._assert_kept(self._reap(), "its run is still going")
+
+    def _dead_parent_with_a_live_worker(self) -> tuple:
+        """check.sh's own lock and labels; the parent is SIGKILLed and a
+        background worker lives on. Returns (worker pid, lock path)."""
+        p = self._bash(f"""set -euo pipefail
+. "{REAP_SH}"
+docker_resolve
+run_lock_take "{self.dir}/locks"
+dk run -d --name capsule-emit-check-$$-mysql "${{run_labels[@]}}" mysql:8.4
+( sleep 60; : ) > /dev/null 2>&1 &
+echo "$! $run_lock"
+kill -9 $$
+""")
+        self.assertEqual(p.returncode, -signal.SIGKILL, p.stderr)
+        pid, lock = p.stdout.split()
+        self.addCleanup(self._kill_worker, int(pid))
+        self.assertTrue(self._calls("run")[0]["locked"])
+        return int(pid), Path(lock)
+
+    def _kill_worker(self, pid: int):
+        """Ends the worker subshell and its sleep, and waits for the lock to go."""
+        subprocess.run(["pkill", "-9", "-P", str(pid)], check=False)
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def test_a_dead_parent_with_a_live_worker_is_kept_until_the_worker_ends(self):
+        worker, lock = self._dead_parent_with_a_live_worker()
+        self._assert_kept(self._reap(), "its run is still going")
+        self._kill_worker(worker)
+        with open(lock) as f:
+            for _ in range(500):
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    time.sleep(0.01)
+        self.assertIn("removed capsule-emit-check-", self._reap())
+        self.assertEqual(self._names(), [])
+
+    def test_a_live_worker_whose_lock_path_was_deleted_is_kept(self):
+        _, lock = self._dead_parent_with_a_live_worker()
+        lock.unlink()
+        self._assert_kept(self._reap(), "is missing or unreadable")
+
+    def test_a_replaced_lock_file_is_not_that_runs_lock(self):
+        _, lock = self._dead_parent_with_a_live_worker()
+        new = lock.with_name("new")
+        new.write_text(lock.read_text())  # same token, another file, and free
+        new.replace(lock)
+        self._assert_kept(self._reap(), "is not its run's lock file")
+
+    def test_a_lock_file_with_another_token_is_not_that_runs_lock(self):
+        self._run_of().write_text("t2\n")
+        self._assert_kept(self._reap(), "is not its run's lock file")
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads any file")
+    def test_an_unreadable_lock_is_kept(self):
+        self._run_of().chmod(0)
+        self._assert_kept(self._reap(), "is missing or unreadable")
+
+    def test_another_hosts_container_is_kept(self):
+        self._run_of(host="elsewhere")
+        self._assert_kept(self._reap(), "made on host elsewhere")
+
+    def test_another_endpoints_container_is_kept(self):
+        self._run_of()
+        self._assert_kept(self._reap(DOCKER_CONTEXT="other"), f"made through {self.local}")
+
+    def test_a_remote_context_is_listed_only_and_keeps_its_context_flags(self):
+        self._run_of(endpoint="tcp://192.0.2.7:2376")
+        self._assert_kept(self._reap(DOCKER_CONTEXT="remote"), "is not a local Colima or Docker Desktop socket")
+        self.assertEqual(self._calls("ps")[0]["flags"], {"--context": "remote"})
+
+    def test_a_socket_outside_colima_and_docker_desktop_is_listed_only(self):
+        endpoint = f"unix://{self.dir}/forwarded.sock"
+        self._run_of(endpoint=endpoint)
+        self._assert_kept(self._reap(DOCKER_HOST=endpoint), "is not a local Colima or Docker Desktop socket")
+
+    def test_the_endpoint_is_the_one_the_cli_resolves(self):
+        for env, want in (({}, self.local), ({"DOCKER_CONTEXT": "other"}, self.other),
+                          # DOCKER_HOST wins over DOCKER_CONTEXT, as in the CLI
+                          ({"DOCKER_HOST": self.other, "DOCKER_CONTEXT": "colima"}, self.other)):
+            with self.subTest(env=env):
+                self.assertIn(f"check-reap: {want}\n", self._reap(**env))
+                self.assertEqual(self._calls("ps")[-1]["host"], want)
+
+    def test_a_symlinked_socket_is_resolved(self):
+        target = self.home / ".docker/run/docker.sock"
+        target.parent.mkdir(parents=True)
+        target.write_text("")
+        link = self.dir / "docker.sock"
+        link.symlink_to(target)
+        self._run_of(endpoint=f"unix://{target}")
+        self.assertIn("removed ", self._reap(DOCKER_HOST=f"unix://{link}"))
+
+    def test_unlabelled_containers_are_only_listed_with_their_evidence(self):
+        gone = subprocess.Popen([BASH, "-c", ":"])
+        gone.wait()
+        self._add(f"capsule-emit-check-{gone.pid}-mysql", {})
+        self._add(f"capsule-emit-check-{os.getpid()}-interlock", {})
+        out = self._reap()
+        self.assertIn(f"PID {gone.pid}, created 2026-01-02 03:04:05, no process has PID or process group {gone.pid}", out)
+        self.assertIn(f"a process with PID or process group {os.getpid()} is alive", out)
+        self.assertEqual(self._calls("rm"), [])
+        self.assertEqual(len(self._names()), 2)
+
+    # ---- scripts/check.sh --------------------------------------------------
+
+    def _cleanup_harness(self, body: str) -> str:
+        """check.sh's real cleanup and database functions, after its endpoint and lock."""
+        script = CHECK_SH.read_text()
+        funcs = "".join(_function(script, f) for f in ("cleanup", "db", "start_db", "db_port", "wait_db", "reset_dbs"))
+        return f"""set -euo pipefail
+. "{REAP_SH}"
+tmp="{self.dir}/tmp"; mkdir -p "$tmp"
+docker_resolve
+run_lock_take "{self.dir}/locks"
+{funcs}
+{body}
+"""
+
+    def test_check_sh_makes_every_docker_call_on_the_endpoint_resolved_at_start(self):
+        server = socket.socket()
+        self.addCleanup(server.close)
+        server.bind(("127.0.0.1", 0))
+        server.listen(8)
+        switched = json.dumps({**self._load(), "current": "other"})  # `docker context use` mid-run
+        p = self._bash(self._cleanup_harness(f"""lanes_running=0
+echo '{switched}' > "{self.state}"
+start_db mysql mysql:8.4
+start_db go-postgres postgres:17
+port=$(db_port mysql 3306)
+wait_db mysql "$port" true
+reset_dbs postgres
+cleanup"""), FAKE_DOCKER_PORT=str(server.getsockname()[1]))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        calls = [c for c in self._calls() if c["cmd"] != "context"]
+        self.assertEqual({c["cmd"] for c in calls}, {"run", "port", "exec", "ps", "rm"})
+        self.assertEqual({c["host"] for c in calls}, {self.local})
+        self.assertEqual(self._names(), [])
+        self.assertEqual(list((self.dir / "locks").iterdir()), [])
+
+    def test_check_sh_keeps_its_lock_file_while_a_lane_may_still_start_a_container(self):
+        p = self._bash(self._cleanup_harness("lanes_running=1\ncleanup"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(len(list((self.dir / "locks").iterdir())), 1)
+
+    def test_check_sh_calls_docker_only_through_the_pinned_endpoint(self):
+        direct = [line.strip() for line in CHECK_SH.read_text().splitlines()
+                  if not line.lstrip().startswith("#")
+                  and re.search(r"(?<![\w.-])docker (run|ps|port|exec|rm|logs|info|inspect)\b", line)]
+        self.assertEqual(direct, [])
+
+    def test_check_sh_locks_and_reaps_before_its_first_container(self):
+        for tool in ("go", "rustup", "cargo", "uv", "curl"):
+            stub = self.bin / tool
+            stub.write_text("#!/bin/sh\nexit 1\n")
+            stub.chmod(0o755)
+        self._run_of()
+        cache = self.dir / "cache"
+        p = subprocess.run([BASH, str(CHECK_SH)], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                           env={**self.env, "CAPSULE_EMIT_CHECK_CACHE": str(cache), "FAKE_DOCKER_RUN_FAILS": "1"})
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("removed capsule-emit-check-1-mysql", p.stdout)
+        cmds = [c["cmd"] for c in self._calls()]
+        self.assertLess(cmds.index("rm"), cmds.index("run"))
+        run = self._calls("run")[0]
+        self.assertTrue(run["locked"], "the run's lock was not held when its first container was started")
+        labels = dict(run["argv"][i + 1].split("=", 1) for i, a in enumerate(run["argv"]) if a == "--label")
+        self.assertEqual(labels["capsule-emit-check.host"], self.host)
+        self.assertEqual(labels["capsule-emit-check.endpoint"], self.local)
+        self.assertTrue(labels["capsule-emit-check.run"])
+        self.assertEqual(list((cache / "locks").iterdir()), [])
 
 
 if __name__ == "__main__":
