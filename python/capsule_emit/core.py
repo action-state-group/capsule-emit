@@ -819,6 +819,8 @@ def _emit_capsule_at(
             local-only — the whole point of this profile is that a required
             witness's absence must remain explicit, never silent. On success
             ``EmitResult.witness_outcome`` is ``"witness_receipt_obtained"``.
+            An ML-DSA signer is refused with ``ValueError`` before anything
+            is appended, because its checkpoints cannot be witnessed.
         human_disposed: Whether a human made the disposition decision. When True,
             ``approver`` MUST be ``"human"`` — raises ``ValueError`` otherwise.
         approver: Who approved the disposition: ``"human"`` or ``"policy"`` (default).
@@ -1046,6 +1048,8 @@ def _emit_capsule_at(
         signer_obj, capsule["capsule_id"]
     )
 
+    if require_witness:
+        _refuse_unwitnessable_signer(signer_obj)
     seq = _append_capsule(capsule, ledger, _resolution)
 
     # the witness kill switch (``witness=False`` / ``CAPSULE_WITNESS=off``)
@@ -1187,6 +1191,17 @@ def _cite_foreign(
         citation_purpose="responds_to",
     )
     return (*references, cite)
+
+
+def _refuse_unwitnessable_signer(signer: Signer) -> None:
+    """Refuse, before anything is appended, a required witness that cannot
+    happen: an ML-DSA key signs no checkpoint statement (capsule-emit#630)."""
+    algorithm = getattr(signer, "algorithm", None)
+    if algorithm in ("ML-DSA-65", "ML-DSA-87"):
+        raise ValueError(
+            f"require_witness=True cannot be met by an {algorithm} signer: its checkpoints are not "
+            "registered with a witness (capsule-emit#630). Nothing was appended."
+        )
 
 
 def _append_capsule(capsule: dict[str, Any], ledger: str | os.PathLike, resolution: Any = None) -> int:

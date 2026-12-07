@@ -128,7 +128,8 @@ def new_mldsa65_signing_identity(private_key: bytes | Any) -> SigningIdentity:
 
 def new_mldsa87_signing_identity(private_key: bytes | Any, *, cnsa2: bool = False) -> SigningIdentity:
     """Construct an ML-DSA-87 signing identity from an ``MLDSA87PrivateKey`` or
-    its 32-byte seed; ``cnsa2`` selects the CNSA 2.0 profile. See
+    its 32-byte seed; ``cnsa2`` selects the CNSA 2.0 profile, so one key can
+    appear under two ``key_id`` values. See
     :func:`new_mldsa65_signing_identity` for verification."""
     return SigningIdentity(_mldsa_private_key("ML-DSA-87", private_key), cnsa2=cnsa2)
 

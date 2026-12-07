@@ -21,6 +21,7 @@ from agent_action_capsule import producer_envelope as aac
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, mldsa
 
+from capsule_emit import log as ledger_log
 from capsule_emit import seal as ledger_seal
 from capsule_emit.ledger import read_ledger
 from capsule_emit.produce import (
@@ -42,7 +43,6 @@ from capsule_emit.signing import (
     _key_id,
     verify_capsule_signature_tristate,
 )
-from capsule_emit.witness import WitnessRequiredError
 
 # ``capsule_emit.produce.sign`` names the function; this is the module.
 produce_sign = sys.modules["capsule_emit.produce.sign"]
@@ -260,22 +260,42 @@ def test_mldsa_records_need_the_key_to_verify(tmp_path, monkeypatch):
     assert aac.verify_record_signature(capsule, [_cose_key(-49, signer.public_key)]) == (aac.AUTHORED, [])
 
 
-def test_mldsa_checkpoint_is_not_witnessed(tmp_path, monkeypatch):
-    """capsule-emit#630: a checkpoint statement is Ed25519 only, so requiring a
-    witness raises, after the record is already in the ledger."""
+@pytest.mark.parametrize("mode", [True, "stub"])
+@pytest.mark.parametrize("verb", ["seal", "log"])
+def test_required_witness_refuses_mldsa_before_appending(verb, mode, tmp_path, monkeypatch):
+    """capsule-emit#630: no ML-DSA checkpoint can be witnessed, so a caller
+    that requires a witness gets no record at all."""
     monkeypatch.chdir(tmp_path)
+    if mode == "stub":
+        monkeypatch.setenv("CAPSULE_WITNESS", "stub")
     signer = LocalKeypairSigner(tmp_path / "key.pem", algorithm="ML-DSA-65")
-    with pytest.warns(RuntimeWarning) as warned, pytest.raises(WitnessRequiredError):
-        ledger_seal(
-            {"amount": 1},
+    call = (lambda **kw: ledger_seal({"amount": 1}, anchor=False, **kw)) if verb == "seal" else (
+        lambda **kw: ledger_log(b"line", **kw)
+    )
+    with pytest.raises(ValueError, match="Nothing was appended"):
+        call(
             signer=signer,
             ledger="ledger/",
-            anchor=False,
-            witness=True,
+            witness=None if mode == "stub" else True,
             witness_url="http://127.0.0.1:1",
             require_witness=True,
         )
-    assert any("COSE-wire checkpoint serialization" in str(w.message) for w in warned)
+    assert not Path("ledger").exists() or list(read_ledger("ledger/")) == []
+
+
+def test_mldsa_checkpoint_is_not_witnessed(tmp_path, monkeypatch):
+    """Without require_witness the record is kept; a due checkpoint cannot be
+    serialized for a witness."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CAPSULE_WITNESS_CADENCE_ENTRIES", "1")
+    signer = LocalKeypairSigner(tmp_path / "key.pem", algorithm="ML-DSA-65")
+    with pytest.warns(RuntimeWarning, match="COSE-wire checkpoint serialization"):
+        ledger_seal(
+            {"amount": 1}, signer=signer, ledger="ledger/", anchor=False, witness=True, witness_url="http://127.0.0.1:1"
+        )
+        for thread in threading.enumerate():
+            if thread.name == "capsule-emit-witness":
+                thread.join(timeout=30)
     assert len(list(read_ledger("ledger/"))) == 1
 
 

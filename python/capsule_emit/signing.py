@@ -227,7 +227,8 @@ class LocalKeypairSigner:
     ``kid`` is the SHA-384 thumbprint. It is not stored in the key file, so
     pass it each time the key is loaded: ``signing_key_path=`` and
     ``CAPSULE_SIGNING_KEY_PATH`` load a key without it, so a CNSA 2.0
-    producer passes ``signer=``.
+    producer passes ``signer=``. Because the profile is chosen per load, one
+    ML-DSA-87 key can appear under two ``key_id`` values.
 
     ``key_id`` is the envelope ``kid``, hex-encoded: for Ed25519 the raw
     public key, which a verifier reconstructs directly from a capsule's
@@ -238,10 +239,9 @@ class LocalKeypairSigner:
     agent-action-capsule's ``verify_record_signature``. Keep each
     ``public_key`` for as long as its records must verify: nothing else holds
     it after :meth:`rotate`. Checkpoint statements
-    (:meth:`sign_cose_statement`) are Ed25519 only, so a checkpoint that would
-    be signed by an ML-DSA signer is not registered with a real witness, and
-    ``require_witness=True`` then raises after the record has been appended
-    (the offline ``CAPSULE_WITNESS=stub`` mode does not show this).
+    (:meth:`sign_cose_statement`) are Ed25519 only, so an ML-DSA signer's
+    checkpoints are not registered with a witness, and
+    ``require_witness=True`` refuses it before anything is appended.
 
     One signer object owns a key path: a second one rotating the same file is
     not detected.

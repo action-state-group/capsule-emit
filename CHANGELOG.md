@@ -65,14 +65,14 @@ Records admitted that way stay unindexed. To index them, run `Reindex`.
 When several identical `put`s found the record already stored, each held a shared lock from its failed `INSERT` and then read it `FOR UPDATE`, so they deadlocked one another and could use up the four retries and return MySQL error 1213. The duplicate check now reads `FOR SHARE`. A duplicate `put_tx` therefore takes a shared, not exclusive, lock on the record in the caller's transaction (a lock the transaction already holds stays) ([artifact store contract](docs/artifact-store.md#optional-transactional-extension)). The Rust crate has the same fix.
 ([#670](https://github.com/action-state-group/capsule-evidence/issues/670))
 
-### Added (go, python): ML-DSA-65 and ML-DSA-87 Producer Envelope signing, opt-in
+### Added (go, python): opt-in ML-DSA-65 and ML-DSA-87 Producer Envelope signing
 
-Go and Python can sign Producer Envelopes with ML-DSA-65 (-49) or ML-DSA-87 (-50) as well as Ed25519 (-8), following agent-action-capsule draft -07: the envelope `kid` of an ML-DSA key is its COSE Key Thumbprint (SHA-256, or SHA-384 for ML-DSA-87 under the CNSA 2.0 profile). Ed25519 stays the default and its envelope bytes are unchanged.
+Ed25519 stays the default, with unchanged bytes. Until [#630](https://github.com/action-state-group/capsule-emit/issues/630), capsule-emit's own readers refuse ML-DSA records (`verify`, the store-backed ledger, `verify_envelope`, Go `VerifyEnvelope`, the artifact store, the store core and the Collector record verifier). An ML-DSA signer cannot sign checkpoint statements, so its checkpoints are not registered with a witness, and `require_witness=True` refuses such a signer. To verify an ML-DSA envelope, use agent-action-capsule with the signer's public key as a candidate key.
 
-- Go: `NewMLDSA65SigningIdentity`, `NewMLDSA87SigningIdentity`, `SigningIdentity.WithCNSA2`, the accessors `Algorithm`, `PublicKey` and `KeyID`, and `NewSigningIdentity` now accepts external signers of all three algorithms (its public key argument is `[]byte`).
+Both languages sign ML-DSA-65 (-49) and ML-DSA-87 (-50) following agent-action-capsule draft -07: the envelope `kid` of an ML-DSA key is its COSE Key Thumbprint (SHA-256, or SHA-384 for ML-DSA-87 under the CNSA 2.0 profile).
+
+- Go: `NewMLDSA65SigningIdentity`, `NewMLDSA87SigningIdentity`, `SigningIdentity.WithCNSA2`, the accessors `Algorithm`, `PublicKey` and `KeyID`, and `NewSigningIdentity` now accepts external signers of all three algorithms (its public key argument is now `[]byte`: existing calls compile, but a stored function value of the old type does not).
 - Python: `new_mldsa65_signing_identity`, `new_mldsa87_signing_identity`, and `LocalKeypairSigner(path, algorithm=..., cnsa2=...)`. `LocalKeypairSigner.rotate` keeps the key's algorithm, and now signs the binding and writes the new key under one lock, switching to it only once it is on disk.
-
-capsule-emit's own readers do not accept ML-DSA records yet (`verify`, the store-backed ledger, `verify_envelope`, Go `VerifyEnvelope`, the artifact store and the store core), and an ML-DSA signer cannot sign checkpoint statements, so a checkpoint it would sign is not registered with a real witness ([#630](https://github.com/action-state-group/capsule-emit/issues/630)). Verify an ML-DSA envelope with agent-action-capsule and the signer's public key.
 - Go: the verifier's `citation_purpose` registry now knows `checkpoint_equivocation`, which the agent-action-capsule module this builds on seeds.
 ([#609](https://github.com/action-state-group/capsule-emit/issues/609))
 

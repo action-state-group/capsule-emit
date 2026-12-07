@@ -122,6 +122,24 @@ caller policy.
 Multiple signers call `Sign` independently with the same `BuiltPayload`.
 Envelope order and signer count do not change the Capsule or its ID.
 
+`Seal` is the recommended application-facing API. It computes
+`agent_input_digest` from non-nil `Payload`, computes `agent_output_digest` when
+`AgentOutput` is present, maps provider and model ID into
+`model_attestation`, maps runtime into `compute_attestation`, then delegates
+to `Build` and `Sign`. A nil payload, including a typed nil pointer, map, or
+slice, is absent; use a non-nil
+`json.RawMessage("null")` to commit explicit JSON null. Raw payload values never
+enter the Capsule.
+
+`DigestJSON`, `Build`, `BuildComposition`, and `Sign` remain public stable
+primitives for applications that need to control projections, commitments,
+construction, or signing separately. Effect request and response digests stay
+caller-owned; `Seal` does not replace them with the general agent digests.
+
+AAC drafts -04 and -05 define only `fyi` and `decide` as conformant `action_type`
+values. The package rejects other values so every `Build` result continues to
+pass the current AAC Class 1 verifier.
+
 ### ML-DSA signing (opt-in)
 
 Ed25519 is what the examples use. `NewMLDSA65SigningIdentity` and
@@ -145,25 +163,8 @@ result := envelope.VerifyWithKeys(capsuleID, producerEnvelope, []cosekey.Key{key
 ```
 
 This package's artifact store, store core and Collector record verifier do not
-accept ML-DSA records yet.
-
-`Seal` is the recommended application-facing API. It computes
-`agent_input_digest` from non-nil `Payload`, computes `agent_output_digest` when
-`AgentOutput` is present, maps provider and model ID into
-`model_attestation`, maps runtime into `compute_attestation`, then delegates
-to `Build` and `Sign`. A nil payload, including a typed nil pointer, map, or
-slice, is absent; use a non-nil
-`json.RawMessage("null")` to commit explicit JSON null. Raw payload values never
-enter the Capsule.
-
-`DigestJSON`, `Build`, `BuildComposition`, and `Sign` remain public stable
-primitives for applications that need to control projections, commitments,
-construction, or signing separately. Effect request and response digests stay
-caller-owned; `Seal` does not replace them with the general agent digests.
-
-AAC drafts -04 and -05 define only `fyi` and `decide` as conformant `action_type`
-values. The package rejects other values so every `Build` result continues to
-pass the current AAC Class 1 verifier.
+accept ML-DSA records yet
+([#630](https://github.com/action-state-group/capsule-emit/issues/630)).
 
 ## Optional artifact storage
 
