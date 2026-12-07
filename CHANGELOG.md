@@ -6,24 +6,13 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
-### Fixed (python): `seal_approval` seals a closure that meets the deferral binding rule, and `list_pending` counts only a bound closure as closing
+### Changed (ci, examples, python-store): internal CI installs agent-action-capsule from main
 
-Changed behavior to check first: after upgrading, a blocked capsule that an earlier release's approval or denial closed (a `supersedes` with a fresh `action_id`) is listed by `list_pending` again. That closure does not meet the deferral binding rule (agent-action-capsule spec -06, section 5.4.4), so a verifier that checks the rule does not count it. Sealing the approval or denial again with `seal_approval` closes it.
+The `disclose --policy` vectors are vendored under `python/tests/data/disclosure-policy`. (`capsulectl disclose` is unchanged: it builds an Evidence Bundle, not an envelope.)
 
-- `seal_approval`: an approval or denial over a blocked, deferred, escalated or expired capsule carries the parent's full `action_id`; an approval also carries the `effect.type` and `request_digest` (when present) of the farthest Effect Record up the parent's `supersedes` path (the original request); a denial carries no effect. The parent is found by recomputed `capsule_id`. It raises `ValueError` and seals nothing when the parent is missing or does not recompute, when an approval's path reaches a capsule that is missing or does not recompute (a denial needs only the parent), or when `effect_type=` disagrees with the original request's type. No argument is added.
-- `list_pending`: a `supersedes` counts as closing only when this binding holds, and an `escalated` (or `deferred`, `needs_decision`, `hitl_dispatched`) capsule with no valid closure is listed. A `hold.reserve` parent is closed as before, and a legacy `resolves` still closes its item, unchecked, as before.
-- `emit_capsule`'s effect takes an optional `request_digest`, written to the Effect Record; existing records are unchanged.
-- The `agent-action-capsule` floor stays 0.16.0. No release through 0.19.0 checks the deferral binding, and none accepts a planned Effect Record that carries `request_digest`, so a deferral that commits to a request digest needs a later release. Tested with 0.16.0 installed: it accepts the dispatched effect, with the digest, that an approval writes.
+Internal CI now installs agent-action-capsule from main (the commit is printed), and three breaks that exposed are fixed:
 
-([#604](https://github.com/action-state-group/capsule-emit/issues/604))
-
-### Added (python): `capsule-emit disclose --policy FILE --recipient ID` builds one recipient's envelope from a plain disclosure policy file
-
-`disclose` (CLI, and `capsule_emit.disclose.disclose(policy_text=..., recipient=...)`) reads the plain disclosure policy file agent-action-capsule defines and builds each selected record's Disclosure Envelope for the one recipient named, by agent-action-capsule's `build_disclosure_envelope_from_policy`; nothing is selected or checked here. The recipient id is a label, not an identity, and becomes the disclosure record's `audience`; the completeness statement is `selected` and the fields the policy withholds are recorded as `suppressed_fields`. `--policy` is refused with `--audience`, `--payloads` and `--suppress`; `--reveal` still supplies the originals. An unknown, empty or repeated recipient, a malformed policy, or a named field with no original fails with agent-action-capsule's `policy_*` or `disclosure_*` code, writes nothing and appends no disclosure record. Without `--policy` nothing changes. `--policy` needs an agent-action-capsule release after 0.19.0, because none through 0.19.0 provides `build_disclosure_envelope_from_policy`; on a release without it, `--policy` stops with one error line, exits 1 and writes nothing. (`capsulectl disclose` is unchanged: it builds an Evidence Bundle, not an envelope.) The vectors are vendored under `python/tests/data/disclosure-policy`.
-
-Same change, internal CI now installs agent-action-capsule from main (the commit is printed), and three breaks that exposed are fixed:
-
-- Fixed (python): `emit_capsule` takes an optional `action_id`, so a `supersedes` over a blocked, deferred, escalated or expired capsule can carry the parent's `action_id` as agent-action-capsule's deferral binding rule requires; the goose demo's escalation now binds to the blocked order ([#602](https://github.com/action-state-group/capsule-emit/issues/602)).
+- Fixed (examples): the goose demo's escalation now binds to the blocked order ([#602](https://github.com/action-state-group/capsule-emit/issues/602)).
 - Tests: the anchor honesty stub serves a verifiable receipt, so the anchor wait test passes on agent-action-capsule main (agent-action-capsule#685) as well as 0.19.0 ([#601](https://github.com/action-state-group/capsule-emit/issues/601)).
 - python-store: a ranged checkpoints request is written as `checkpoint_range` with agent-action-capsule 0.19+ (ER -03 section 3.1); on 0.19+ the old `{"checkpoints": [a, b]}` is refused `request_malformed`, so 0.17.x and 0.18.x readers cannot ask a 0.19+ store for a range. With 0.17.x the store keeps the old form and also answers `checkpoint_range` ([#603](https://github.com/action-state-group/capsule-emit/issues/603)).
 
@@ -34,74 +23,44 @@ Same change, internal CI now installs agent-action-capsule from main (the commit
 The producer-side store (record, shelf, book and request answering) is now built here, imported with its commit history: Go package `go/store` (with `go/store/adapter` and its interop programs), crate `rust/capsule-emit-store` (and the interlock crate `rust/capsule-emit-store-interop`) and the Python distribution `python-store` (import name `capsule_emit_store`). None of it imports an engine, deal or report package: the deal profiles, the row-status computation, the engine-running Python facade and the report code stay on the company side. Nothing is released or tagged; the new names are unreleased and change with the rename. The shared vectors live in `go/store/testdata`, and a new check (`scripts/store-interlock.sh`) runs the scripted shelf across Go, Python and Rust. `go/go.mod` moves to `agent-action-capsule/go` v0.25.0 and adds `checkpointed-local-log/go` v0.4.0, which the moved code needs.
 ([#537](https://github.com/action-state-group/capsule-emit/issues/537))
 
-### Fixed (python, go): readers check a sealed `org.agentactioncapsule.otel` block before using it
+### Fixed (go): readers check a sealed `org.agentactioncapsule.otel` block before using it
 
-Python `capsule_emit.otel.block.block_problems` and Go `capsuleexporter.BlockProblems` check a block, and on a sealed record (Python's readers, Go `RecordBlockProblems`) both return the same sorted problem codes: each id must be lowercase hex of its W3C length or a SHA-256 digest, all ids must share one form, `tracestate` must not appear in clear, and semconv and resource attributes must be allow-list rows with the value forms a producer writes. The agentgateway trace join shows a record whose block is malformed, a JSON `null` block included, in the new state `malformed trace context`, with cause `otel_block_malformed`, the row field `block_problems` and summary counts. It no longer stops with exit status 2 on such a record and no longer falls back to the record time for a malformed block; a well-formed planned record can still use its record time. `capsule-emit verify --store` prints a warning naming the record and the problem codes, and `capsule-verify-records` prints `warn line N <id>: ...` after that record's verdict (`warn line N: ...` when the record did not verify); neither prints the malformed value, and verdicts, totals and exit status are unchanged. Go `VerifyRecord` keeps its `(string, error)` contract. The must-fail vectors are in `test-vectors/otel/malformed`.
+Go `capsuleexporter.BlockProblems` checks a block, and on a sealed record (Go `RecordBlockProblems`) returns the same sorted problem codes: each id must be lowercase hex of its W3C length or a SHA-256 digest, all ids must share one form, `tracestate` must not appear in clear, and semconv and resource attributes must be allow-list rows with the value forms a producer writes. `capsule-verify-records` prints `warn line N <id>: ...` after that record's verdict (`warn line N: ...` when the record did not verify); it does not print the malformed value, and verdicts, totals and exit status are unchanged. Go `VerifyRecord` keeps its `(string, error)` contract. The must-fail vectors are in `test-vectors/otel/malformed`.
 ([#582](https://github.com/action-state-group/capsule-emit/issues/582))
 
-### Changed (python, go): the OTel block builders read allow-list tables callers cannot change
+### Changed (go): the OTel block builders read allow-list tables callers cannot change
 
-In Python, `capsule_emit.otel.RESOURCE_ATTRS` and `SEMCONV_ATTRS` are now read-only views, and the block builder reads private tables, so assigning into or rebinding the public names no longer changes what a block carries under its `semconv.source`. In Go, `capsuleexporter.BuildBlock` and `Config.Validate` read unexported tables; `ResourceAttributes` and `SemconvAttributes` are now deprecated detached copies, and changing them has no effect.
+In Go, `capsuleexporter.BuildBlock` and `Config.Validate` read unexported tables; `ResourceAttributes` and `SemconvAttributes` are now deprecated detached copies, and changing them has no effect.
 ([#586](https://github.com/action-state-group/capsule-emit/issues/586))
 
-### Changed (python, go): `status`, `verify --store` and `capsule-verify-records` count records by provenance
+### Changed (go): `capsule-verify-records` counts records by provenance
 
-`capsule-emit status` (text and `--json`) and `capsule-emit verify --store` count backfilled records (`provenance_mode.mode` `"backfilled"`) apart from contemporaneous ones, and show the top-level `provenance` each record declares as its own split; `verify --store` labels each line with both. `status --json` keeps `capsule_count` and adds `capsule_count_by_mode` and `capsule_count_by_provenance`, each summing to it. `capsule_count` and `records_awaiting_checkpoint` used to count padding leaves on a ledger that holds them; padding leaves are now excluded from both and from the new breakdowns. `capsule-verify-records` names each record's declared `provenance` on its line and splits its totals by it, so records declaring `collector` are counted apart from records declaring any other provenance.
+`capsule-verify-records` names each record's declared `provenance` on its line and splits its totals by it, so records declaring `collector` are counted apart from records declaring any other provenance.
 ([#578](https://github.com/action-state-group/capsule-emit/issues/578), [#583](https://github.com/action-state-group/capsule-emit/issues/583))
 
-### Changed (python): the agentgateway trace join counts the exporters' model calls and judges each record on its own block
+### Removed (go): the `semconv_source` override
 
-The agentgateway trace join (`python -m capsule_emit.adapters.agentgateway_join`) counts as model calls exactly the spans the exporters classify as model inference, through the new `capsule_emit.otel.signal.is_model_inference_span`: `embeddings` calls now count, and a span carrying a non-blank `gen_ai.tool.name` does not; `MODEL_OPERATIONS` now equals `GENAI_INFERENCE_OPERATIONS`. "no trace" now means only that a record carries no `org.agentactioncapsule.otel` block. A record whose trace is not in the export reads "trace not in export", and a row with no time at or before the call's start reads "can't place in time" and counts nothing, where an agentgateway outcome on its own row used to count from the response side. Each row is judged on its own block, so a planned record no longer borrows its outcome's. Records that carry the block and were sealed by the Python SDK exporter, `seal_otlp_file` or the Go Collector exporter are now joined too, from the start of the span they were sealed from when that span is in the export (a trace in the export without that span reads "can't place in time"); a record with no `effect` member is labelled with its `action_id` without the trailing UUID and shows "no status in this record". JSON rows gain `effect_member`, and the summary gains the two new states and the `no_request_side_boundary` cause.
-([#580](https://github.com/action-state-group/capsule-emit/issues/580), [#581](https://github.com/action-state-group/capsule-emit/issues/581))
-
-### Removed (python): `stamp_reverse_join` and the `aac.capsule_id` span attribute
-
-`capsule_emit.otel.stamp_reverse_join` and `REVERSE_JOIN_ATTRIBUTE` are removed, and no capsule-emit code writes the `aac.capsule_id` span attribute any more. Name a sealed record from its span with `stamp_capsule_reference(span, capsule_id, action_verb=..., decision=...)`, which sets the AAC telemetry-binding profile's `receipt.digest`, `action.verb` and, when the caller has a guard's verdict, `decision`. Unlike `stamp_reverse_join`, it refuses a second, different capsule on a span that already references one.
-([#579](https://github.com/action-state-group/capsule-emit/issues/579))
-
-### Removed (go, python): the `semconv_source` override
-
-The Collector exporter's `semconv_source` setting and the Python `semconv_source=` parameter of `CapsuleOTelSpanExporter`, `seal_otlp_file`, `process_span_facts` and `build_otel_block` are removed, as is `build_otel_block`'s `semconv_table=` parameter. `semconv.source` in the `org.agentactioncapsule.otel` block always names `open-telemetry/semantic-conventions-genai@8c1b98a`, the commit the one allow-list table was drawn from; before, any string, the empty one included, could be written there while the same table classified the span. A Collector configuration that still sets `semconv_source` now fails to load, and Python raises `TypeError` for the keyword.
+The Collector exporter's `semconv_source` setting is removed. `semconv.source` in the `org.agentactioncapsule.otel` block always names `open-telemetry/semantic-conventions-genai@8c1b98a`, the commit the one allow-list table was drawn from; before, any string, the empty one included, could be written there while the same table classified the span. A Collector configuration that still sets `semconv_source` now fails to load.
 ([#577](https://github.com/action-state-group/capsule-emit/issues/577))
 
-### Fixed (python): an OTel span with an empty name, and the tracestate digest, match the Go reference
+### Fixed (go, python): shared OTel vectors for an empty span name and the tracestate digest
 
-With `clear_trace_context` on, `CapsuleOTelSpanExporter` and `seal_otlp_file` wrote `span_name: "unknown"` for a span with an empty name; the block now omits `span_name`, as the Go Collector component does (the capsule's action is still named `unknown`). `tracestate_digest` is SHA-256 over the `tracestate` value as received in the Go component and `seal_otlp_file`. The OpenTelemetry Python SDK keeps no raw header, so the SDK exporter and `seal(..., trace_context="current")` digest the SDK's own serialization (`TraceState.to_header()`): the same digest when the header is already in that form, a different one when it carries optional whitespace around its members. The shared vectors in `test-vectors/otel` gain these cases, and the Go and Python runners check them.
+The shared vectors in `test-vectors/otel` gain these cases, and the Go and Python runners check them.
 ([#576](https://github.com/action-state-group/capsule-emit/issues/576))
 
-### Changed (python): OTel span classification reads the Go reference's table and recognizes only ASCII values
+### Changed (go, python): OTel table drift check and shared vectors
 
-The OTel span classification sets and the attribute allow-list now live in one table owned by the Go Collector component (`go/otelcollector/capsuleexporter/table.go`). The Python port reads a module generated from it, `capsule_emit/_otel_table.py`, and a drift check in the Collector component's checks fails when the two differ; the public names in `capsule_emit.otel` are unchanged. The read-only HTTP methods are in that table too, so `capsule_emit.connector` classifies an HTTP call from the generated set instead of its own copy; the module sits outside `capsule_emit.otel`, so importing `capsule_emit.connector` still loads no OTel code. `CapsuleOTelSpanExporter` and `seal_otlp_file`, like the Go component, now trim only ASCII whitespace from `db.operation.name` and `messaging.operation.type` and fold only ASCII case, and a value with any non-ASCII character is not recognized: that rule decides nothing, so a span no later rule decides seals by the fail-safe default. Before, Python trimmed U+001C to U+001F and Unicode spaces and case-mapped Unicode letters, so `"\x1cSELECT"`, `ſelect` (U+017F) and `"\u00a0SELECT"` read as `SELECT` and such a span was not sealed. When the HTTP method decides an OTel span, an `http.request.method` with a non-ASCII character, such as `OPTIONſ`, is now an effect instead of reading as `OPTIONS` (a GenAI inference span with no tool name is still an observation); `capsule_emit.connector.classify_signal_1` keeps its rule for its other callers. The shared vectors in `test-vectors/otel` gain a case for every table entry class and pin these values.
+A drift check in the Collector component's checks fails when the generated Python module and the table differ. The shared vectors in `test-vectors/otel` gain a case for every table entry class and pin these values.
 ([#534](https://github.com/action-state-group/capsule-emit/issues/534), [#552](https://github.com/action-state-group/capsule-emit/issues/552), [#553](https://github.com/action-state-group/capsule-emit/issues/553))
-
-### Changed (python): GenAI model-inference spans are no longer sealed as effects
-
-`CapsuleOTelSpanExporter` and `seal_otlp_file` classify a span whose `gen_ai.operation.name` is `chat`, `generate_content`, `text_completion` or `embeddings` as an observation and seal nothing for it, even when the span also carries `http.request.method: POST`. Before, such a span sealed an effect record by the fail-safe default, so a model call read as an action done. A span with a non-empty `gen_ai.tool.name` (an `execute_tool` span), the other GenAI operations and a span with no deciding attribute seal as before.
-([#516](https://github.com/action-state-group/capsule-emit/issues/516))
-
-### Fixed (python): an OTel span with a float attribute seals instead of failing
-
-A float attribute in the `org.agentactioncapsule.otel` block, also inside an array, is now carried as its RFC 8785 decimal string, so a span with `gen_ai.request.temperature` seals; before, the exporter and `seal_otlp_file` failed to seal it. NaN, infinities and integers outside ±(2^53−1) omit the attribute and the span still seals. `trace_flags` of `00` is omitted, and a `digest_only` row with a non-string value is omitted rather than digested as text. These rules match the Go Collector component, which is the reference, with the Python exporter and `seal_otlp_file` as its ports.
-([#519](https://github.com/action-state-group/capsule-emit/issues/519))
-
-### Added (python): span references in the telemetry-binding profile's field names
-
-`capsule_emit.otel.stamp_capsule_reference(span, capsule_id, action_verb=..., decision=...)` sets `receipt.digest`, `action.verb` and `decision` on a live span, as the AAC telemetry-binding profile names them. `action_verb` is required; `decision` is set only when given, and nothing is set when no capsule was sealed. A reference without `decision` is partial: the profile lists it as MUST, so such a span does not conform.
-([#517](https://github.com/action-state-group/capsule-emit/issues/517))
-
-### Added (python): `seal(..., trace_context="current")` carries the active span's trace context
-
-The capsule gets the active OpenTelemetry span's `org.agentactioncapsule.otel` block, the same digest-only block `CapsuleOTelSpanExporter` builds for that span. With no active span or without `opentelemetry` installed it seals without the block and raises nothing. Once the seal succeeds, the exporter in the same process does not seal that span again. In the slot form the block goes on the composition only.
-([#518](https://github.com/action-state-group/capsule-emit/issues/518))
 
 ### Added (go): an OpenTelemetry Collector exporter that seals effect spans in the tracing pipeline
 
 The `capsule` exporter (module `github.com/action-state-group/capsule-emit/go/otelcollector`, package `capsuleexporter`) classifies each span the Collector hands it and writes one signed Capsule per effect span, with the `org.agentactioncapsule.otel` block at `model_attestation.compute_attestation`, the same path as the Python producer. It is the reference for span classification, the default-deny allow-list and the block; the shared vectors in `test-vectors/otel` pin it, and the Python `seal_otlp_file` runs them in CI. It only observes: it hands signed records to its own writer through a queue bounded by count and bytes, so a slow disk never delays the pipeline, and it never returns an error to it. Records carry `provenance: "collector"` and `runtime: "otel-collector"`, and no `effect` member, since a tap never sees an effect's response. A float attribute is carried as its RFC 8785 decimal string. `examples/otel-collector/run.sh` runs a real Collector over the fixture, verifies each record with the new `capsule-verify-records` command, and compares the records with both Python ports' (`seal_otlp_file` and `CapsuleOTelSpanExporter`); `scripts/check.sh` and the new `OTel Collector component` workflow run it. The Go producer gains `Input.ComputeMembers` for extra `compute_attestation` members. Not released: the block must first be defined in the aac-otel -01 draft. Docs: `docs/extensions/otel-collector.md`.
 ([#519](https://github.com/action-state-group/capsule-emit/issues/519))
 
-### Fixed (python): the MCP and Goose tests pass on mcp 1.x and 2.x and run in CI
+### Fixed (python, examples): the MCP and Goose tests pass on mcp 1.x and 2.x and run in CI
 
-The FastMCP tests imported `mcp.server.fastmcp`, which mcp 2.x renamed to `mcp.server.mcpserver`, so 10 of them failed on a fresh `capsule-emit[mcp]` install; they now import either, as the server already did. On mcp 2.x, `MCPCapsuleEmitter` dropped the client's name and version from a tool's `Context`, because 2.x names the field `client_info`; it now reads either. The `mcp` extra is now `mcp>=1.0,<3`, the range the tests run on. The Goose `CAPSULE_ANCHOR=true` test now names an anchor endpoint, which core needs before it anchors (the server passes `anchor=True`; core's own `CAPSULE_ANCHOR` switch takes only `legacy-on`). The extras CI job (main, nightly, dispatch) gains `mcp`, `mcp-1` and `adk` entries, so these tests no longer skip there. `examples/goose-capsule/demo.py --help` prints usage and exits; before, it ran the demo, which anchors live by default. `docs/adapters/goose.md` and `docs/adapters/openai-agents.md` no longer pin mcp below 2.
+The FastMCP tests imported `mcp.server.fastmcp`, which mcp 2.x renamed to `mcp.server.mcpserver`, so 10 of them failed on a fresh `capsule-emit[mcp]` install; they now import either, as the server already did. The Goose `CAPSULE_ANCHOR=true` test now names an anchor endpoint, which core needs before it anchors (the server passes `anchor=True`; core's own `CAPSULE_ANCHOR` switch takes only `legacy-on`). The extras CI job (main, nightly, dispatch) gains `mcp`, `mcp-1` and `adk` entries, so these tests no longer skip there. `examples/goose-capsule/demo.py --help` prints usage and exits; before, it ran the demo, which anchors live by default. `docs/adapters/goose.md` and `docs/adapters/openai-agents.md` no longer pin mcp below 2.
 ([#531](https://github.com/action-state-group/capsule-emit/issues/531), [#365](https://github.com/action-state-group/capsule-emit/issues/365))
 
 ### Added (rust): a `scrapi+http(s)://` witness entry registers checkpoints with a SCRAPI Transparency Service
@@ -133,6 +92,92 @@ The new `artifact/postgres` package implements the artifact store contract on Po
 
 `emit.CanonicalizeForDigest` is the Go twin of Python's `canonicalize_for_digest`. A float in decoded tool arguments, such as `{"temperature":0.5}`, becomes its RFC 8785 decimal string so `DigestJSON` accepts it; integer tokens stay integers; NaN, infinities, binary64 overflow and integers outside ±(2^53−1) return an error naming the field. `DigestJSON` stays strict. Shared Python/Go vectors in `test-vectors/number-canonicalization` pin the same digest in both languages.
 ([#428](https://github.com/action-state-group/capsule-emit/issues/428))
+
+## 0.19.0 — 2026-12-06
+
+### Fixed (python): `seal_approval` seals a closure that meets the deferral binding rule, and `list_pending` counts only a bound closure as closing
+
+Changed behavior to check first: after upgrading, a blocked capsule that an earlier release's approval or denial closed (a `supersedes` with a fresh `action_id`) is listed by `list_pending` again. That closure does not meet the deferral binding rule (agent-action-capsule spec -06, section 5.4.4), so a verifier that checks the rule does not count it. Sealing the approval or denial again with `seal_approval` closes it.
+
+- `seal_approval`: an approval or denial over a blocked, deferred, escalated or expired capsule carries the parent's full `action_id`; an approval also carries the `effect.type` and `request_digest` (when present) of the farthest Effect Record up the parent's `supersedes` path (the original request); a denial carries no effect. The parent is found by recomputed `capsule_id`. It raises `ValueError` and seals nothing when the parent is missing or does not recompute, when an approval's path reaches a capsule that is missing or does not recompute (a denial needs only the parent), or when `effect_type=` disagrees with the original request's type. No argument is added.
+- `list_pending`: a `supersedes` counts as closing only when this binding holds, and an `escalated` (or `deferred`, `needs_decision`, `hitl_dispatched`) capsule with no valid closure is listed. A `hold.reserve` parent is closed as before, and a legacy `resolves` still closes its item, unchecked, as before.
+- `emit_capsule`'s effect takes an optional `request_digest`, written to the Effect Record; existing records are unchanged.
+- The `agent-action-capsule` floor stays 0.16.0. No release through 0.19.0 checks the deferral binding, and none accepts a planned Effect Record that carries `request_digest`, so a deferral that commits to a request digest needs a later release. Tested with 0.16.0 installed: it accepts the dispatched effect, with the digest, that an approval writes.
+
+([#604](https://github.com/action-state-group/capsule-emit/issues/604))
+
+### Added (python): `capsule-emit disclose --policy FILE --recipient ID` builds one recipient's envelope from a plain disclosure policy file
+
+`disclose` (CLI, and `capsule_emit.disclose.disclose(policy_text=..., recipient=...)`) reads the plain disclosure policy file agent-action-capsule defines and builds each selected record's Disclosure Envelope for the one recipient named, by agent-action-capsule's `build_disclosure_envelope_from_policy`; nothing is selected or checked here. The recipient id is a label, not an identity, and becomes the disclosure record's `audience`; the completeness statement is `selected` and the fields the policy withholds are recorded as `suppressed_fields`. `--policy` is refused with `--audience`, `--payloads` and `--suppress`; `--reveal` still supplies the originals. An unknown, empty or repeated recipient, a malformed policy, or a named field with no original fails with agent-action-capsule's `policy_*` or `disclosure_*` code, writes nothing and appends no disclosure record. Without `--policy` nothing changes. `--policy` needs an agent-action-capsule release after 0.19.0, because none through 0.19.0 provides `build_disclosure_envelope_from_policy`; on a release without it, `--policy` stops with one error line, exits 1 and writes nothing.
+
+- Fixed (python): `emit_capsule` takes an optional `action_id`, so a `supersedes` over a blocked, deferred, escalated or expired capsule can carry the parent's `action_id` as agent-action-capsule's deferral binding rule requires ([#602](https://github.com/action-state-group/capsule-emit/issues/602)).
+
+([#599](https://github.com/action-state-group/capsule-emit/issues/599))
+
+### Fixed (python): readers check a sealed `org.agentactioncapsule.otel` block before using it
+
+Python `capsule_emit.otel.block.block_problems` checks a block, and on a sealed record (Python's readers) returns the same sorted problem codes: each id must be lowercase hex of its W3C length or a SHA-256 digest, all ids must share one form, `tracestate` must not appear in clear, and semconv and resource attributes must be allow-list rows with the value forms a producer writes. The agentgateway trace join shows a record whose block is malformed, a JSON `null` block included, in the new state `malformed trace context`, with cause `otel_block_malformed`, the row field `block_problems` and summary counts. It no longer stops with exit status 2 on such a record and no longer falls back to the record time for a malformed block; a well-formed planned record can still use its record time. `capsule-emit verify --store` prints a warning naming the record and the problem codes; it does not print the malformed value, and verdicts, totals and exit status are unchanged.
+([#582](https://github.com/action-state-group/capsule-emit/issues/582))
+
+### Changed (python): the OTel block builders read allow-list tables callers cannot change
+
+In Python, `capsule_emit.otel.RESOURCE_ATTRS` and `SEMCONV_ATTRS` are now read-only views, and the block builder reads private tables, so assigning into or rebinding the public names no longer changes what a block carries under its `semconv.source`.
+([#586](https://github.com/action-state-group/capsule-emit/issues/586))
+
+### Changed (python): `status` and `verify --store` count records by provenance
+
+`capsule-emit status` (text and `--json`) and `capsule-emit verify --store` count backfilled records (`provenance_mode.mode` `"backfilled"`) apart from contemporaneous ones, and show the top-level `provenance` each record declares as its own split; `verify --store` labels each line with both. `status --json` keeps `capsule_count` and adds `capsule_count_by_mode` and `capsule_count_by_provenance`, each summing to it. `capsule_count` and `records_awaiting_checkpoint` used to count padding leaves on a ledger that holds them; padding leaves are now excluded from both and from the new breakdowns.
+([#578](https://github.com/action-state-group/capsule-emit/issues/578), [#583](https://github.com/action-state-group/capsule-emit/issues/583))
+
+### Changed (python): the agentgateway trace join counts the exporters' model calls and judges each record on its own block
+
+The agentgateway trace join (`python -m capsule_emit.adapters.agentgateway_join`) counts as model calls exactly the spans the exporters classify as model inference, through the new `capsule_emit.otel.signal.is_model_inference_span`: `embeddings` calls now count, and a span carrying a non-blank `gen_ai.tool.name` does not; `MODEL_OPERATIONS` now equals `GENAI_INFERENCE_OPERATIONS`. "no trace" now means only that a record carries no `org.agentactioncapsule.otel` block. A record whose trace is not in the export reads "trace not in export", and a row with no time at or before the call's start reads "can't place in time" and counts nothing, where an agentgateway outcome on its own row used to count from the response side. Each row is judged on its own block, so a planned record no longer borrows its outcome's. Records that carry the block and were sealed by the Python SDK exporter, `seal_otlp_file` or the Go Collector exporter are now joined too, from the start of the span they were sealed from when that span is in the export (a trace in the export without that span reads "can't place in time"); a record with no `effect` member is labelled with its `action_id` without the trailing UUID and shows "no status in this record". JSON rows gain `effect_member`, and the summary gains the two new states and the `no_request_side_boundary` cause.
+([#580](https://github.com/action-state-group/capsule-emit/issues/580), [#581](https://github.com/action-state-group/capsule-emit/issues/581))
+
+### Removed (python): `stamp_reverse_join` and the `aac.capsule_id` span attribute
+
+`capsule_emit.otel.stamp_reverse_join` and `REVERSE_JOIN_ATTRIBUTE` are removed, and no capsule-emit code writes the `aac.capsule_id` span attribute any more. Name a sealed record from its span with `stamp_capsule_reference(span, capsule_id, action_verb=..., decision=...)`, which sets the AAC telemetry-binding profile's `receipt.digest`, `action.verb` and, when the caller has a guard's verdict, `decision`. Unlike `stamp_reverse_join`, it refuses a second, different capsule on a span that already references one.
+([#579](https://github.com/action-state-group/capsule-emit/issues/579))
+
+### Removed (python): the `semconv_source` override
+
+The Python `semconv_source=` parameter of `CapsuleOTelSpanExporter`, `seal_otlp_file`, `process_span_facts` and `build_otel_block` is removed, as is `build_otel_block`'s `semconv_table=` parameter. `semconv.source` in the `org.agentactioncapsule.otel` block always names `open-telemetry/semantic-conventions-genai@8c1b98a`, the commit the one allow-list table was drawn from; before, any string, the empty one included, could be written there while the same table classified the span. Python raises `TypeError` for the keyword.
+([#577](https://github.com/action-state-group/capsule-emit/issues/577))
+
+### Fixed (python): an OTel span with an empty name, and the tracestate digest, match the Go reference
+
+With `clear_trace_context` on, `CapsuleOTelSpanExporter` and `seal_otlp_file` wrote `span_name: "unknown"` for a span with an empty name; the block now omits `span_name`, as the Go Collector component does (the capsule's action is still named `unknown`). `tracestate_digest` is SHA-256 over the `tracestate` value as received in the Go component and `seal_otlp_file`. The OpenTelemetry Python SDK keeps no raw header, so the SDK exporter and `seal(..., trace_context="current")` digest the SDK's own serialization (`TraceState.to_header()`): the same digest when the header is already in that form, a different one when it carries optional whitespace around its members.
+([#576](https://github.com/action-state-group/capsule-emit/issues/576))
+
+### Changed (python): OTel span classification reads the Go reference's table and recognizes only ASCII values
+
+The OTel span classification sets and the attribute allow-list now live in one table owned by the Go Collector component (`go/otelcollector/capsuleexporter/table.go`). The Python port reads a module generated from it, `capsule_emit/_otel_table.py`; the public names in `capsule_emit.otel` are unchanged. The read-only HTTP methods are in that table too, so `capsule_emit.connector` classifies an HTTP call from the generated set instead of its own copy; the module sits outside `capsule_emit.otel`, so importing `capsule_emit.connector` still loads no OTel code. `CapsuleOTelSpanExporter` and `seal_otlp_file`, like the Go component, now trim only ASCII whitespace from `db.operation.name` and `messaging.operation.type` and fold only ASCII case, and a value with any non-ASCII character is not recognized: that rule decides nothing, so a span no later rule decides seals by the fail-safe default. Before, Python trimmed U+001C to U+001F and Unicode spaces and case-mapped Unicode letters, so `"\x1cSELECT"`, `ſelect` (U+017F) and `"\u00a0SELECT"` read as `SELECT` and such a span was not sealed. When the HTTP method decides an OTel span, an `http.request.method` with a non-ASCII character, such as `OPTIONſ`, is now an effect instead of reading as `OPTIONS` (a GenAI inference span with no tool name is still an observation); `capsule_emit.connector.classify_signal_1` keeps its rule for its other callers.
+([#534](https://github.com/action-state-group/capsule-emit/issues/534), [#552](https://github.com/action-state-group/capsule-emit/issues/552), [#553](https://github.com/action-state-group/capsule-emit/issues/553))
+
+### Changed (python): GenAI model-inference spans are no longer sealed as effects
+
+`CapsuleOTelSpanExporter` and `seal_otlp_file` classify a span whose `gen_ai.operation.name` is `chat`, `generate_content`, `text_completion` or `embeddings` as an observation and seal nothing for it, even when the span also carries `http.request.method: POST`. Before, such a span sealed an effect record by the fail-safe default, so a model call read as an action done. A span with a non-empty `gen_ai.tool.name` (an `execute_tool` span), the other GenAI operations and a span with no deciding attribute seal as before.
+([#516](https://github.com/action-state-group/capsule-emit/issues/516))
+
+### Fixed (python): an OTel span with a float attribute seals instead of failing
+
+A float attribute in the `org.agentactioncapsule.otel` block, also inside an array, is now carried as its RFC 8785 decimal string, so a span with `gen_ai.request.temperature` seals; before, the exporter and `seal_otlp_file` failed to seal it. NaN, infinities and integers outside ±(2^53−1) omit the attribute and the span still seals. `trace_flags` of `00` is omitted, and a `digest_only` row with a non-string value is omitted rather than digested as text. These rules match the Go Collector component, which is the reference, with the Python exporter and `seal_otlp_file` as its ports.
+([#519](https://github.com/action-state-group/capsule-emit/issues/519))
+
+### Added (python): span references in the telemetry-binding profile's field names
+
+`capsule_emit.otel.stamp_capsule_reference(span, capsule_id, action_verb=..., decision=...)` sets `receipt.digest`, `action.verb` and `decision` on a live span, as the AAC telemetry-binding profile names them. `action_verb` is required; `decision` is set only when given, and nothing is set when no capsule was sealed. A reference without `decision` is partial: the profile lists it as MUST, so such a span does not conform.
+([#517](https://github.com/action-state-group/capsule-emit/issues/517))
+
+### Added (python): `seal(..., trace_context="current")` carries the active span's trace context
+
+The capsule gets the active OpenTelemetry span's `org.agentactioncapsule.otel` block, the same digest-only block `CapsuleOTelSpanExporter` builds for that span. With no active span or without `opentelemetry` installed it seals without the block and raises nothing. Once the seal succeeds, the exporter in the same process does not seal that span again. In the slot form the block goes on the composition only.
+([#518](https://github.com/action-state-group/capsule-emit/issues/518))
+
+### Fixed (python): `MCPCapsuleEmitter` reads the client's name and version on mcp 2.x, and the `mcp` extra is `mcp>=1.0,<3`
+
+On mcp 2.x, `MCPCapsuleEmitter` dropped the client's name and version from a tool's `Context`, because 2.x names the field `client_info`; it now reads either. The `mcp` extra is now `mcp>=1.0,<3`, the range the tests run on.
+([#531](https://github.com/action-state-group/capsule-emit/issues/531), [#365](https://github.com/action-state-group/capsule-emit/issues/365))
 
 ## 0.18.0 — 2026-11-21
 
