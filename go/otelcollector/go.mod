@@ -3,7 +3,7 @@ module github.com/action-state-group/capsule-emit/go/otelcollector
 go 1.27.0
 
 require (
-	github.com/action-state-group/capsule-emit/go v0.0.0
+	github.com/action-state-group/capsule-emit/go v0.6.0
 	github.com/google/uuid v1.6.0
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/collector/component v1.72.0
@@ -198,7 +198,3 @@ require (
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
-
-// The component builds against the producer in this repository. A release
-// replaces this with the producer's tagged version.
-replace github.com/action-state-group/capsule-emit/go => ../

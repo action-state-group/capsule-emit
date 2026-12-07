@@ -19,6 +19,17 @@ updates:
       - "github.com/action-state-group/*"
     allow:
       - dependency-name: "github.com/action-state-group/*"
+  # The Collector component's requirement on the root module
+  # (go/otelcollector/go.mod). Its checks swap this checkout's go/ in through a
+  # temporary workspace (examples/otel-collector/run.sh), so the pin follows
+  # each root release rather than the checkout.
+  - package-ecosystem: "gomod"
+    directory: "/go/otelcollector"
+    multi-ecosystem-group: "asg-libraries"
+    patterns:
+      - "github.com/action-state-group/capsule-emit/go"
+    allow:
+      - dependency-name: "github.com/action-state-group/capsule-emit/go"
   # The Python package's floor on agent-action-capsule (python/pyproject.toml):
   # Dependabot raises it with each release, so a change that needs a newer entry
   # point lands with CI on main and the floor follows the next release.

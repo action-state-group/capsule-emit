@@ -2,7 +2,9 @@
 # The one entry for the OTel Collector component, used by scripts/check.sh and
 # .github/workflows/otel-collector.yml alike:
 #
-#   1. go/otelcollector: gofmt, go mod tidy, go vet, go test -race (which
+#   1. go/otelcollector: gofmt, go mod tidy (against the released root module
+#      its go.mod requires, GOWORK=off), then, in a temporary workspace that
+#      swaps this checkout's go/ in for that requirement, go vet, go test -race (which
 #      includes the shared vectors in test-vectors/otel and the leak tests),
 #      then, uncached, the drift check of the generated Python table
 #      (python/capsule_emit/_otel_table.py against capsuleexporter/table.go)
@@ -15,6 +17,12 @@
 #      the same fixture, both producers' blocks at the same path against the
 #      reference, the exact set of sealed spans, provenance "collector", and
 #      the never-enters leak scan.
+#
+# The workspace is a go.work in a temporary directory outside the repository,
+# made here and removed on exit; none is committed. It makes the checks and the
+# build test the producer in this checkout, so a change to go/ and to the
+# Collector that needs it are checked together before the producer is released.
+# Dependabot moves the require in go/otelcollector/go.mod to each release.
 #
 # Needs go, curl, openssl, and PYTHON (default python3) with capsule-emit
 # installed from this checkout.
@@ -35,6 +43,9 @@ trap cleanup EXIT
 
 echo "==> go/otelcollector: format, tidy, vet, test -race"
 cd "$repo/go/otelcollector"
+# The tidy check runs without the workspace: it must resolve the released
+# version go.mod requires. Every other command below uses the workspace.
+export GOWORK=off
 test -z "$(gofmt -l .)" || { gofmt -l .; echo "run gofmt" >&2; exit 1; }
 cp go.mod "$tmp/go.mod" && cp go.sum "$tmp/go.sum"
 go mod tidy
@@ -43,6 +54,9 @@ if ! cmp -s go.mod "$tmp/go.mod" || ! cmp -s go.sum "$tmp/go.sum"; then
   echo "go/otelcollector: go.mod or go.sum is not tidy: run go mod tidy" >&2
   exit 1
 fi
+mkdir "$tmp/ws"
+(cd "$tmp/ws" && go work init "$repo/go" "$repo/go/otelcollector")
+export GOWORK="$tmp/ws/go.work"
 go vet ./...
 go test -race ./...
 # Go's test cache does not recheck files outside the module, so a change to
