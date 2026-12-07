@@ -320,7 +320,7 @@ capsule-verify-records -public-key-file app.pub.pem -public-key-file collector.p
 
 Several files and keys need a `capsule-verify-records` newer than `go/otelcollector` v0.1.0.
 Until that release, build it from a checkout of this repository, with Go 1.27 or later, and run
-`./capsule-verify-records` in place of `capsule-verify-records`:
+the binary it writes at the checkout's root in place of `capsule-verify-records`:
 
 ```bash
 (cd go/otelcollector && go build -o ../../capsule-verify-records ./cmd/capsule-verify-records)
@@ -332,7 +332,19 @@ and `warn` line names the file and line. After the totals, the report lists the 
 by the span their block names:
 
 ```
-SAMPLE
+ok   b86f…12 [provenance not declared]
+ok   c761…cd [provenance "collector"]
+ok   f7a8…94 [provenance "collector"]
+3 records, 0 failed
+by declared provenance:
+  "collector": 2 records, 0 failed
+  not declared: 1 record, 0 failed
+by span (trace and span id digests; records listed together name the same span, and none is evidence for another):
+  trace 4853…29 span 1664…d4: 2 records
+    app.jsonl:1 b86f…12 [provenance not declared]
+    records.jsonl:1 c761…cd [provenance "collector"]
+  trace 006a…47 span 647a…a8: 1 record
+    records.jsonl:2 f7a8…94 [provenance "collector"]
 ```
 
 - Records are listed together when their blocks name the same trace id and the same span id,
