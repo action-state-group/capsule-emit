@@ -57,6 +57,9 @@ fi
 mkdir "$tmp/ws"
 (cd "$tmp/ws" && go work init "$repo/go" "$repo/go/otelcollector")
 export GOWORK="$tmp/ws/go.work"
+# Without this the checks would silently fall back to the released module.
+resolved=$(go list -m -f '{{.Dir}}' github.com/action-state-group/capsule-emit/go)
+[[ "$resolved" == "$repo/go" ]] || { echo "go/otelcollector: the workspace resolved the producer to $resolved, not $repo/go" >&2; exit 1; }
 go vet ./...
 go test -race ./...
 # Go's test cache does not recheck files outside the module, so a change to
