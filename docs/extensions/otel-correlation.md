@@ -334,7 +334,8 @@ keys are not tied to files: any of them may sign any record. A producer whose ke
 its older records with the old one; pass that key too, with another `-public-key-file`, or they
 fail. With several files, each `FAIL`
 and `warn` line names the file and line. After the totals, the report lists the verified records
-by the span their block names:
+by the span their block names. In this example the digests are shortened; the command prints
+them in full:
 
 ```
 ok   b86f…12 [provenance not declared]
@@ -361,7 +362,8 @@ by span (trace and span id digests; records listed together name the same span, 
   shown is what each record declares; an application's `seal()` record declares none unless you
   pass one.
 - A record that fails verification (a bad signature, or a key you did not pass), has a
-  [malformed block](#verification), or has no block is in no group; the last line counts them.
+  [malformed block](#verification), or has no block is in no group. When a record is left out,
+  a closing `not grouped: …` line counts them by reason.
 - With one input file, the list is printed only when some span has two or more records.
 - The export holds the records `ledger view` can read. Records in an archived ledger segment are
   not in it, so the report covers only what the files hold.
