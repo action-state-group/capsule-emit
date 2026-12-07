@@ -6,7 +6,7 @@ use capsule_emit_store::standard_history::{derive_card, AsOf, Policy, Window};
 use serde_json::{json, Value};
 
 const EMPTY_CARD: &str = r#"{"anchor":"abababababababababababababababababababababababababababababababab","bands":[],"class_missing":{"count":0,"of":0},"controller_class":"person_declared","derivation":"standard_history/1","disputes":{"raised":{"by_forum":{"auto":0,"external":0,"network":0,"of":0,"rail":0},"by_outcome":{"against":0,"for":0,"no_finding":0,"of":0,"open":0,"split":0,"withdrawn":0},"of":0},"received":{"by_forum":{"auto":0,"external":0,"network":0,"of":0,"rail":0},"by_outcome":{"against":0,"for":0,"no_finding":0,"of":0,"open":0,"split":0,"withdrawn":0},"of":0}},"happened":{"no_record":0,"of":0,"receipt_only":0,"stamped_by_both":0},"holder_kind":"person","in_window":{"counted":0,"not_counted":0,"of":0},"outcomes":{"did_not_hold":0,"held":0,"of":0,"undecided":0},"policy":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","roles":{"bought":0,"of":0,"provided":0},"since":"2026-09","window":{"all":true}}"#;
-const BANDED_CARD: &str = r#"{"anchor":"abababababababababababababababababababababababababababababababab","bands":[{"currency":"BTC","decade":-8,"did_not_hold":0,"held":1,"of":1,"undecided":0},{"currency":"JPY","decade":3,"did_not_hold":0,"held":1,"of":1,"undecided":0},{"currency":"USD","decade":null,"did_not_hold":0,"held":0,"of":1,"undecided":1},{"currency":"USD","decade":2,"did_not_hold":1,"held":0,"of":1,"undecided":0}],"class_missing":{"count":4,"of":4},"controller_class":"person_declared","derivation":"standard_history/1","disputes":{"raised":{"by_forum":{"auto":0,"external":0,"network":0,"of":0,"rail":0},"by_outcome":{"against":0,"for":0,"no_finding":0,"of":0,"open":0,"split":0,"withdrawn":0},"of":0},"received":{"by_forum":{"auto":0,"external":0,"network":0,"of":0,"rail":0},"by_outcome":{"against":0,"for":0,"no_finding":0,"of":0,"open":0,"split":0,"withdrawn":0},"of":0}},"happened":{"no_record":4,"of":4,"receipt_only":0,"stamped_by_both":0},"holder_kind":"person","in_window":{"counted":4,"not_counted":0,"of":4},"outcomes":{"did_not_hold":1,"held":2,"of":4,"undecided":1},"policy":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","roles":{"bought":4,"of":4,"provided":0},"since":"2026-09","window":{"all":true}}"#;
+const BANDED_CARD: &str = r#"{"anchor":"abababababababababababababababababababababababababababababababab","bands":[{"currency":"BTC","decade":-8,"did_not_hold":0,"held":1,"of":1,"undecided":0},{"currency":"JPY","decade":3,"did_not_hold":0,"held":1,"of":1,"undecided":0},{"currency":"USD","decade":null,"did_not_hold":0,"held":0,"of":1,"undecided":1},{"currency":"USD","decade":2,"did_not_hold":1,"held":1,"of":2,"undecided":0}],"class_missing":{"count":4,"of":5},"controller_class":"person_declared","derivation":"standard_history/1","disputes":{"raised":{"by_forum":{"auto":0,"external":0,"network":0,"of":0,"rail":0},"by_outcome":{"against":0,"for":0,"no_finding":0,"of":0,"open":0,"split":0,"withdrawn":0},"of":0},"received":{"by_forum":{"auto":0,"external":0,"network":0,"of":0,"rail":0},"by_outcome":{"against":0,"for":0,"no_finding":0,"of":0,"open":0,"split":0,"withdrawn":0},"of":0}},"happened":{"no_record":5,"of":5,"receipt_only":0,"stamped_by_both":0},"holder_kind":"person","in_window":{"counted":5,"not_counted":0,"of":5},"outcomes":{"did_not_hold":1,"held":3,"of":5,"undecided":1},"policy":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","roles":{"bought":5,"of":5,"provided":0},"since":"2026-09","window":{"all":true}}"#;
 
 fn as_of() -> AsOf {
     AsOf {
@@ -48,6 +48,9 @@ fn a_card_is_the_one_go_derives() {
             "outcome": outcome, "happened": "no_record", "disputes": []})
     };
     let text = |deals: &[Value]| String::from_utf8(derive(deals).unwrap()).unwrap();
+    // A second deal in d2's currency and decade, of a stated class.
+    let mut known = banded("d5", "12345", "USD", 2, "held");
+    known["counterparty_class"] = json!("business_agent");
     assert_eq!(text(&[]), EMPTY_CARD);
     assert_eq!(
         text(&[
@@ -55,6 +58,7 @@ fn a_card_is_the_one_go_derives() {
             banded("d2", "55880", "USD", 2, "did_not_hold"),
             banded("d3", "1", "BTC", 8, "held"),
             banded("d4", "1500", "JPY", 0, "held"),
+            known,
         ]),
         BANDED_CARD
     );
