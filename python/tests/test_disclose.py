@@ -18,6 +18,7 @@ import json
 import threading
 import time
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from _stub_receipt import (
@@ -1396,3 +1397,90 @@ def test_explicit_none_payloads_is_still_refused_without_a_policy(three_record_l
         disclose(ledger_path, cid, audience="auditor", payloads=None, reveal=_reveal_all(caps, payloads))
     with pytest.raises(DiscloseError, match="allowlist"):
         disclose(ledger_path, cid, policy_text=json.dumps(_POLICY), recipient="customer", payloads="all")
+
+
+# ---------------------------------------------------------------------------
+# An agent-action-capsule without build_disclosure_envelope_from_policy (no
+# release through 0.19.0 has it): --policy refuses plainly, writes nothing.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def no_policy_builder(monkeypatch):
+    import agent_action_capsule
+
+    # None, not delattr: a lazy module attribute would otherwise supply it again.
+    monkeypatch.setattr(agent_action_capsule, "build_disclosure_envelope_from_policy", None, raising=False)
+
+
+_MISSING_BUILDER = "build_disclosure_envelope_from_policy, which the installed agent-action-capsule "
+
+
+def _ledger_files(path):
+    """Every file under the ledger, with its bytes: a re-serialised ledger differs."""
+    return sorted((str(p), p.read_bytes()) for p in Path(path).rglob("*") if p.is_file())
+
+
+def test_policy_cli_without_the_aac_builder_refuses_in_one_line(
+    three_record_ledger, tmp_path, capsys, no_policy_builder
+):
+    ledger_path, caps, payloads = three_record_ledger
+    cid = caps[0]["capsule_id"]
+    before = _ledger_files(ledger_path)
+    out_file = tmp_path / "never.json"
+    rc = _policy_cli(
+        ledger_path,
+        cid,
+        _policy_file(tmp_path),
+        "customer",
+        *_reveal_files(ledger_path, caps, payloads),
+        "--json",
+        "--out",
+        str(out_file),
+    )
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert captured.out == ""
+    assert len(captured.err.splitlines()) == 1
+    assert captured.err.startswith("disclose: --policy needs agent-action-capsule's ")
+    assert _MISSING_BUILDER in captured.err
+    assert captured.err.rstrip().endswith("a later agent-action-capsule release is needed")
+    assert not out_file.exists()
+    assert _ledger_files(ledger_path) == before
+
+
+def test_policy_api_without_the_aac_builder_raises_disclose_error(three_record_ledger, no_policy_builder):
+    ledger_path, caps, payloads = three_record_ledger
+    before = _ledger_files(ledger_path)
+    with pytest.raises(DiscloseError, match="a later agent-action-capsule release is needed") as err:
+        disclose(ledger_path, caps[0]["capsule_id"], policy_text=json.dumps(_POLICY), recipient="customer")
+    assert _MISSING_BUILDER in str(err.value)
+    assert _ledger_files(ledger_path) == before
+
+
+def test_policy_api_refuses_before_reading_the_ledger(tmp_path, monkeypatch, no_policy_builder):
+    def _unread(*_a, **_k):
+        raise AssertionError("the ledger was read before the missing builder was reported")
+
+    monkeypatch.setattr("capsule_emit.ledger.read_ledger", _unread)
+    with pytest.raises(DiscloseError, match="a later agent-action-capsule release is needed"):
+        disclose(tmp_path / "nope", "x", policy_text=json.dumps(_POLICY), recipient="customer")
+
+
+def test_policy_argument_errors_still_come_before_the_missing_builder(tmp_path, no_policy_builder):
+    with pytest.raises(DiscloseError, match="needs both policy_text and recipient"):
+        disclose(tmp_path / "nope", "x", policy_text=json.dumps(_POLICY))
+    with pytest.raises(DiscloseError, match="a policy file is the allowlist"):
+        disclose(tmp_path / "nope", "x", policy_text=json.dumps(_POLICY), recipient="customer", audience="a")
+
+
+def test_disclose_without_policy_works_without_the_aac_builder(three_record_ledger, no_policy_builder):
+    ledger_path, caps, payloads = three_record_ledger
+    d = disclose(
+        ledger_path,
+        caps[0]["capsule_id"],
+        audience="auditor",
+        reveal={caps[0]["capsule_id"]: {"agent_input": payloads[0][0], "agent_output": payloads[0][1]}},
+    )
+    assert d.audience == "auditor"
+    assert len(d.record_ids) == 1

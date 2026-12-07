@@ -727,7 +727,9 @@ d = disclose("capsule-ledger", capsule_id, policy_text=policy_json, recipient="c
 - `--policy FILE` and `--recipient ID` go together and build that recipient's
   Disclosure Envelope for every selected record, and no other recipient's.
   A recipient id is a label you choose, not an identity: the file binds no id
-  to a key or an organization.
+  to a key or an organization. `--policy` needs an agent-action-capsule release
+  after 0.19.0; on 0.19.0 or earlier it stops with one error line and writes
+  nothing.
 - The output is the usual disclosure (envelopes, completeness statement and
   the sealed disclosure record appended to the ledger). The recipient id is
   its `audience`; the completeness statement is `selected`, and the fields the

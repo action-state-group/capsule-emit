@@ -400,6 +400,7 @@ def disclose(
                 "a policy file is the allowlist: do not pass audience (the recipient id is "
                 "the audience), payloads or suppress with it"
             )
+        build_policy_envelope = _policy_builder()
         audience = recipient
         payloads = "selected"
     else:
@@ -477,7 +478,7 @@ def disclose(
         # record that cannot be bundled yet, and nothing is sealed or appended.
         for r in selected:
             envelopes[r["capsule_id"]] = _policy_envelope(
-                r, supplied.get(r["capsule_id"], {}), policy_text, recipient
+                r, supplied.get(r["capsule_id"], {}), policy_text, recipient, build_policy_envelope
             )
     for r in selected:
         cid = r["capsule_id"]
@@ -545,13 +546,38 @@ def disclose(
     )
 
 
-def _policy_envelope(capsule: dict, record: dict[str, Any], policy_text: str, recipient: str) -> dict:
+def _policy_builder() -> Any:
+    """agent-action-capsule's ``build_disclosure_envelope_from_policy``, or a
+    ``DiscloseError`` when the installed release does not have it (none through
+    0.19.0 does). A feature check, not a version compare: it asks the package
+    for the function, so the first release that ships it works unchanged."""
+    import agent_action_capsule
+
+    builder = getattr(agent_action_capsule, "build_disclosure_envelope_from_policy", None)
+    if builder is None:
+        try:
+            from importlib.metadata import version
+
+            installed = version("agent-action-capsule")
+        except Exception:  # noqa: BLE001 - the version only decorates the message
+            installed = "unknown"
+        raise DiscloseError(
+            "--policy needs agent-action-capsule's build_disclosure_envelope_from_policy, which the "
+            f"installed agent-action-capsule {installed} does not provide; "
+            "a later agent-action-capsule release is needed"
+        )
+    return builder
+
+
+def _policy_envelope(
+    capsule: dict, record: dict[str, Any], policy_text: str, recipient: str, builder: Any = None
+) -> dict:
     """One record's envelope from the policy, by agent-action-capsule's entry
     point; its refusal (code before the first colon) is passed on verbatim."""
-    from agent_action_capsule import build_disclosure_envelope_from_policy
-
+    if builder is None:
+        builder = _policy_builder()
     try:
-        return build_disclosure_envelope_from_policy(capsule, record, policy_text, recipient)
+        return builder(capsule, record, policy_text, recipient)
     except ValueError as exc:
         raise DiscloseError(str(exc)) from exc
 
