@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import sqlite3
@@ -20,6 +21,7 @@ from capsule_emit.cli import main
 from capsule_emit.disclose import disclose
 from capsule_emit.holds import Action, HoldEngine
 from capsule_emit.ledger_layout import resolve_ledger
+from capsule_emit.ledger_migrate import export_ledger, export_to_file
 from capsule_emit.legacy_ledger import LegacyLedger, shared
 from capsule_emit.result import append_result
 from capsule_emit.status import compute_status
@@ -279,7 +281,7 @@ def test_ledger_export_is_refused(capsys, tmp_path, source, db):
     os.replace(db / "ledger.db", source / "ledger.db")
     capsys.readouterr()
     assert main(["ledger", "export", "--jsonl", str(source), "-o", str(tmp_path / "out.jsonl")]) == 1
-    assert "cannot be exported" in capsys.readouterr().err
+    assert "not a ledger store" in capsys.readouterr().err
     assert not (tmp_path / "out.jsonl").exists()
 
 
@@ -362,3 +364,78 @@ def test_a_process_holding_the_old_ledger_stops_writing_it(source, db):
     entry["capsule_id"] = "ef" * 32
     with pytest.raises(ledger_db.LedgerDbError):
         held.append_any(entry)
+
+
+def test_a_write_to_the_database_file_itself_is_refused(monkeypatch, db):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("a refused write resolved a signer")
+
+    monkeypatch.setattr(signing, "resolve_signer", forbidden)
+    before = (db / "ledger.db").read_bytes()
+    for write in (WRITES["seal"], WRITES["append_to_ledger"], WRITES["LegacyLedger"]):
+        with pytest.raises(ledger_db.LedgerDbError, match="does not write"):
+            write(db / "ledger.db")
+    assert (db / "ledger.db").read_bytes() == before
+
+
+def test_a_refused_checkpoint_keeps_no_dispatch_slot(monkeypatch, db):
+    monkeypatch.setenv("CAPSULE_WITNESS", "stub")
+    with pytest.raises(ledger_db.LedgerDbError, match="does not write"):
+        witness.maybe_checkpoint(str(db), cadence_entries=1)
+    assert not any(lock.locked() for lock in witness._dispatch_locks.values())
+
+
+def test_a_write_during_an_unlocked_read_discards_it(monkeypatch, db):
+    """``immutable=1`` takes no locks, so a writer another user starts is
+    noticed after the read."""
+    real = ledger_db._connect
+
+    def connect(path, *, immutable):
+        if not immutable:
+            raise sqlite3.OperationalError("unable to open database file")
+        conn = real(path, immutable=True)
+        os.utime(path, ns=(1, 1))
+        return conn
+
+    for suffix in ("-wal", "-shm"):
+        (db / f"ledger.db{suffix}").unlink(missing_ok=True)
+    monkeypatch.setattr(ledger_db, "_connect", connect)
+    monkeypatch.setattr(ledger_db.os, "access", lambda path, mode: False)
+    with pytest.raises(ledger_db.LedgerDbError, match="written to while"):
+        ledger.read_ledger_entries(db)
+
+
+def test_the_export_functions_refuse_it(tmp_path, source, db):
+    os.replace(db / "ledger.db", source / "ledger.db")
+    with pytest.raises(OSError, match="not a ledger store"):
+        export_ledger(source, io.BytesIO())
+    with pytest.raises(OSError, match="not a ledger store"):
+        export_to_file(source, tmp_path / "out.jsonl")
+    assert list(tmp_path.glob("*out.jsonl*")) == []
+
+
+def test_changed_content_the_store_checksum_accepts_is_graded_not_corrupt(capsys, db):
+    from capsule_emit.artifact.record import Record, storage_checksum
+
+    capsule_id = _signed_id(db)
+    ((capsule, envelope),) = _sql(db, "SELECT capsule_bytes,producer_envelope FROM capsule_store_capsules")
+    changed = capsule.replace(b'"acme"', b'"evil"')
+    assert changed != capsule
+    checksum = storage_checksum(Record(capsule_id, changed, envelope, []))
+    _sql(db, "UPDATE capsule_store_capsules SET capsule_bytes=?, record_sha256=?", changed, checksum)
+    assert ledger.read_ledger_entries(db)
+    capsys.readouterr()
+    assert main(["verify", "--store", str(db)]) == 1
+    assert "INVALID" in capsys.readouterr().out
+
+
+def test_bundle_refuses_a_line_with_a_repeated_key(db):
+    """As the legacy backend does: the line's bytes are decoded strictly."""
+    from capsule_emit.artifact.record import InvalidError
+
+    ((seq, line),) = _sql(db, "SELECT seq,line FROM emit_leaves WHERE line IS NOT NULL ORDER BY seq LIMIT 1")
+    capsule_id = json.loads(line)["capsule_id"]
+    repeated = line[:-1] + b',"capsule_id":"' + capsule_id.encode() + b'"}'
+    _sql(db, "UPDATE emit_leaves SET line=? WHERE seq=?", repeated, seq)
+    with pytest.raises(InvalidError):
+        ledger_db.LedgerDbLog(db).get(capsule_id)

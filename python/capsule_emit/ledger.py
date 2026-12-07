@@ -132,9 +132,12 @@ def is_ledger_store(path: str | os.PathLike) -> bool:
     keys on. ``False`` for a plain file path (this repo's own default
     ledger convention) or a directory with no manifest (an older node, or
     one that never migrated -- see ``read_ledger_entries``'s read-only flat
-    fallback)."""
+    fallback), and for a ``ledger.db`` directory, which is read from that file
+    even when a manifest is still beside it."""
+    from .ledger_db import is_ledger_db
+
     p = Path(path)
-    return p.is_dir() and (p / LEDGER_STORE_MANIFEST_FILENAME).exists()
+    return p.is_dir() and (p / LEDGER_STORE_MANIFEST_FILENAME).exists() and not is_ledger_db(p)
 
 # Physical write safety: two threads calling append_to_ledger for
 # *different* files never contend, but two threads appending to the SAME

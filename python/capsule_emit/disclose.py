@@ -388,7 +388,7 @@ def disclose(
     from .disclosure import DISCLOSURE_ELIGIBLE_FIELDS, DisclosureError
     from .disclosure import build_disclosure_envelope as _build_envelope
     from .ledger import DISCLOSURE_RECORD_KIND, append_to_ledger, read_ledger
-    from .ledger_db import refuse_write
+    from .ledger_db import refuse_write, snapshot
     from .record_proof import RecordProofError
     from .record_proof import record_proof as _record_proof
 
@@ -412,126 +412,128 @@ def disclose(
     if payloads not in _PAYLOAD_MODES:
         raise DiscloseError(f"payloads must be one of {_PAYLOAD_MODES!r}, got {payloads!r}")
 
-    records = read_ledger(path)
-    if not records:
-        raise DiscloseError(f"{path}: empty or not found")
+    # The selection and every record's proof describe one moment of the ledger.
+    with snapshot(path):
+        records = read_ledger(path)
+        if not records:
+            raise DiscloseError(f"{path}: empty or not found")
 
-    selected, records_mode = _resolve_selector(records, selector)
-    if policy_mode and not selected:
-        raise DiscloseError(f"{selector!r} selects no record, so there is nothing to build an envelope for")
-    selected_ids = {r["capsule_id"] for r in selected}
+        selected, records_mode = _resolve_selector(records, selector)
+        if policy_mode and not selected:
+            raise DiscloseError(f"{selector!r} selects no record, so there is nothing to build an envelope for")
+        selected_ids = {r["capsule_id"] for r in selected}
 
-    reveal = reveal or {}
-    for cid in reveal:
-        if cid not in selected_ids:
-            raise DiscloseError(
-                f"reveal supplied for capsule_id {cid!r}, which is not part of the {selector!r} selection"
-            )
-        for field in reveal[cid]:
-            if field not in DISCLOSURE_ELIGIBLE_FIELDS:
+        reveal = reveal or {}
+        for cid in reveal:
+            if cid not in selected_ids:
                 raise DiscloseError(
-                    f"reveal: {cid} names field {field!r}, not one of {sorted(DISCLOSURE_ELIGIBLE_FIELDS)}"
+                    f"reveal supplied for capsule_id {cid!r}, which is not part of the {selector!r} selection"
+                )
+            for field in reveal[cid]:
+                if field not in DISCLOSURE_ELIGIBLE_FIELDS:
+                    raise DiscloseError(
+                        f"reveal: {cid} names field {field!r}, not one of {sorted(DISCLOSURE_ELIGIBLE_FIELDS)}"
+                    )
+
+        suppress_set = frozenset(suppress or ())
+        unknown_suppress = suppress_set - DISCLOSURE_ELIGIBLE_FIELDS.keys()
+        if unknown_suppress:
+            raise DiscloseError(
+                f"suppress names unknown field(s) {sorted(unknown_suppress)}, not a subset of "
+                f"{sorted(DISCLOSURE_ELIGIBLE_FIELDS)}"
+            )
+        for cid, fields in reveal.items():
+            conflict = suppress_set & fields.keys()
+            if conflict:
+                raise DiscloseError(
+                    f"{cid}: reveal supplies {sorted(conflict)} but the same field(s) are in "
+                    "suppress — a field cannot be disclosed and suppressed in the same call"
                 )
 
-    suppress_set = frozenset(suppress or ())
-    unknown_suppress = suppress_set - DISCLOSURE_ELIGIBLE_FIELDS.keys()
-    if unknown_suppress:
-        raise DiscloseError(
-            f"suppress names unknown field(s) {sorted(unknown_suppress)}, not a subset of "
-            f"{sorted(DISCLOSURE_ELIGIBLE_FIELDS)}"
-        )
-    for cid, fields in reveal.items():
-        conflict = suppress_set & fields.keys()
-        if conflict:
-            raise DiscloseError(
-                f"{cid}: reveal supplies {sorted(conflict)} but the same field(s) are in "
-                "suppress — a field cannot be disclosed and suppressed in the same call"
-            )
+        unavailable: dict[str, dict[str, str]] = {}
+        supplied: dict[str, dict[str, Any]] = {cid: dict(fields) for cid, fields in reveal.items()}
+        if store is not None:
+            originals, unavailable = _store_originals(store, selected, reveal, suppress_set)
+            for cid, fields in originals.items():
+                supplied.setdefault(cid, {}).update(fields)
+            if policy_mode:
+                # A field the policy withholds is withheld, not unavailable; a listed
+                # field the store cannot supply refuses as policy_member_not_in_record.
+                unavailable = {}
 
-    unavailable: dict[str, dict[str, str]] = {}
-    supplied: dict[str, dict[str, Any]] = {cid: dict(fields) for cid, fields in reveal.items()}
-    if store is not None:
-        originals, unavailable = _store_originals(store, selected, reveal, suppress_set)
-        for cid, fields in originals.items():
-            supplied.setdefault(cid, {}).update(fields)
+        if payloads == "all" and not policy_mode:
+            missing = _missing_for_all(selected, supplied, suppress_set)
+            if missing:
+                detail = ", ".join(
+                    f"{cid[:12]}…:{field}" + (f" ({unavailable[cid][field]})" if field in unavailable.get(cid, {}) else "")
+                    for cid, field in missing
+                )
+                raise DiscloseError(
+                    f"payloads='all' but {len(missing)} eligible field(s) have no supplied "
+                    f"payload and are not suppressed: {detail} — supply a payload, add to "
+                    "suppress, or pass payloads='selected'"
+                )
+
+        envelopes: dict[str, dict] = {}
+        bundles: dict[str, Any] = {}
         if policy_mode:
-            # A field the policy withholds is withheld, not unavailable; a listed
-            # field the store cannot supply refuses as policy_member_not_in_record.
-            unavailable = {}
-
-    if payloads == "all" and not policy_mode:
-        missing = _missing_for_all(selected, supplied, suppress_set)
-        if missing:
-            detail = ", ".join(
-                f"{cid[:12]}…:{field}" + (f" ({unavailable[cid][field]})" if field in unavailable.get(cid, {}) else "")
-                for cid, field in missing
-            )
-            raise DiscloseError(
-                f"payloads='all' but {len(missing)} eligible field(s) have no supplied "
-                f"payload and are not suppressed: {detail} — supply a payload, add to "
-                "suppress, or pass payloads='selected'"
-            )
-
-    envelopes: dict[str, dict] = {}
-    bundles: dict[str, Any] = {}
-    if policy_mode:
-        # Every envelope first, so a policy refusal is the error reported even for a
-        # record that cannot be bundled yet, and nothing is sealed or appended.
+            # Every envelope first, so a policy refusal is the error reported even for a
+            # record that cannot be bundled yet, and nothing is sealed or appended.
+            for r in selected:
+                envelopes[r["capsule_id"]] = _policy_envelope(
+                    r, supplied.get(r["capsule_id"], {}), policy_text, recipient, build_policy_envelope
+                )
         for r in selected:
-            envelopes[r["capsule_id"]] = _policy_envelope(
-                r, supplied.get(r["capsule_id"], {}), policy_text, recipient, build_policy_envelope
-            )
-    for r in selected:
-        cid = r["capsule_id"]
-        try:
-            bundles[cid] = _record_proof(path, cid)
-        except RecordProofError as exc:
-            raise DiscloseError(f"{cid}: cannot bundle — {exc}") from exc
+            cid = r["capsule_id"]
+            try:
+                bundles[cid] = _record_proof(path, cid)
+            except RecordProofError as exc:
+                raise DiscloseError(f"{cid}: cannot bundle — {exc}") from exc
+
+            if policy_mode:
+                continue
+
+            fields = dict(supplied.get(cid, {}))
+            for suppressed_field in suppress_set:
+                fields.pop(suppressed_field, None)
+            try:
+                envelopes[cid] = _build_envelope(
+                    r,
+                    agent_input=fields.get("agent_input"),
+                    agent_output=fields.get("agent_output"),
+                    strict=True,
+                )
+            except DisclosureError as exc:
+                raise DiscloseError(f"{cid}: {exc}") from exc
+            # The envelope builder reads None as "withheld", so an original that
+            # is JSON null is checked against its digest and added here.
+            ca = (r.get("model_attestation") or {}).get("compute_attestation") or {}
+            for field in DISCLOSURE_ELIGIBLE_FIELDS:
+                if field in fields and fields[field] is None:
+                    if ca.get(DISCLOSURE_ELIGIBLE_FIELDS[field]) != json_digest(None):
+                        raise DiscloseError(f"{cid}: {field} does not match the committed digest")
+                    envelopes[cid]["disclosures"][field] = None
 
         if policy_mode:
-            continue
+            # What the policy withholds, from the envelopes it built: the same set on
+            # every record, since a listed member missing from any record refuses.
+            released = set().union(*(env["disclosures"].keys() for env in envelopes.values()))
+            suppress_set = frozenset(DISCLOSURE_ELIGIBLE_FIELDS) - released
 
-        fields = dict(supplied.get(cid, {}))
-        for suppressed_field in suppress_set:
-            fields.pop(suppressed_field, None)
-        try:
-            envelopes[cid] = _build_envelope(
-                r,
-                agent_input=fields.get("agent_input"),
-                agent_output=fields.get("agent_output"),
-                strict=True,
-            )
-        except DisclosureError as exc:
-            raise DiscloseError(f"{cid}: {exc}") from exc
-        # The envelope builder reads None as "withheld", so an original that
-        # is JSON null is checked against its digest and added here.
-        ca = (r.get("model_attestation") or {}).get("compute_attestation") or {}
-        for field in DISCLOSURE_ELIGIBLE_FIELDS:
-            if field in fields and fields[field] is None:
-                if ca.get(DISCLOSURE_ELIGIBLE_FIELDS[field]) != json_digest(None):
-                    raise DiscloseError(f"{cid}: {field} does not match the committed digest")
-                envelopes[cid]["disclosures"][field] = None
+        completeness = _completeness(selected, records_mode, payloads, tuple(sorted(suppress_set)), unavailable)
 
-    if policy_mode:
-        # What the policy withholds, from the envelopes it built: the same set on
-        # every record, since a listed member missing from any record refuses.
-        released = set().union(*(env["disclosures"].keys() for env in envelopes.values()))
-        suppress_set = frozenset(DISCLOSURE_ELIGIBLE_FIELDS) - released
-
-    completeness = _completeness(selected, records_mode, payloads, tuple(sorted(suppress_set)), unavailable)
-
-    record = {
-        "kind": DISCLOSURE_RECORD_KIND,
-        "v": 1,
-        "canonicalization_id": CANONICALIZATION_ID,
-        "audience": audience,
-        "selector": selector,
-        "disclosed_capsule_ids": [r["capsule_id"] for r in selected],
-        "disclosed_fields": {cid: sorted(envelopes[cid]["disclosures"].keys()) for cid in envelopes},
-        "suppressed_fields": sorted(suppress_set),
-        "completeness": completeness,
-        "timestamp": _now_iso(),
-    }
+        record = {
+            "kind": DISCLOSURE_RECORD_KIND,
+            "v": 1,
+            "canonicalization_id": CANONICALIZATION_ID,
+            "audience": audience,
+            "selector": selector,
+            "disclosed_capsule_ids": [r["capsule_id"] for r in selected],
+            "disclosed_fields": {cid: sorted(envelopes[cid]["disclosures"].keys()) for cid in envelopes},
+            "suppressed_fields": sorted(suppress_set),
+            "completeness": completeness,
+            "timestamp": _now_iso(),
+        }
     refuse_write(path)  # before the signer: a refused disclosure leaves nothing behind
     record = _seal_record(record, os.fspath(path), signer=signer, signing_key_path=signing_key_path)
     append_to_ledger(record, path)

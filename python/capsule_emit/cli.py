@@ -212,13 +212,6 @@ def _cmd_ledger_import(args: argparse.Namespace) -> int:
 
 
 def _cmd_ledger_export(args: argparse.Namespace) -> int:
-    from .ledger_db import is_ledger_db
-
-    # It reads a ledger store's segments, which such a directory may still
-    # hold but is not read from (capsule-emit#637 adds its export).
-    if is_ledger_db(args.store):
-        print("ledger export: a ledger.db ledger cannot be exported by this capsule-emit", file=sys.stderr)
-        return 1
     from .ledger_migrate import export_ledger, export_to_file
 
     try:
@@ -1314,6 +1307,13 @@ def _build_bundle(args: argparse.Namespace) -> int:
 
 
 def _cmd_disclose(args: argparse.Namespace) -> int:
+    from .ledger_db import snapshot
+
+    with snapshot(args.path):
+        return _disclose(args)
+
+
+def _disclose(args: argparse.Namespace) -> int:
     from .disclose import DiscloseError
     from .disclose import disclose as _disclose_fn
     from .ledger import read_ledger

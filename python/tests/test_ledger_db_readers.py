@@ -442,6 +442,81 @@ def test_open_ledger_keeps_flags_and_correlation_fields(tmp_path, ledgers):
         assert json.loads((store._root / "lookup_config.json").read_text())["correlation_fields"] == ["action_id"]
 
 
+# -- one read transaction per answer ---------------------------------------------
+
+
+def _quiet_cli(*argv):
+    assert main([str(a) for a in argv]) == 0
+
+
+def _record_proof_answer(ledgers):
+    record_proof(ledgers.db, ledgers.signed)
+
+
+def _join(ledgers):
+    from capsule_emit.adapters import agentgateway_join
+
+    assert agentgateway_join.main(["--ledger", str(ledgers.db), "--traces", str(ledgers.export)]) == 0
+
+
+def _server(ledgers):
+    pytest.importorskip("mcp")
+    from capsule_emit import server
+
+    server.capsule_verify(ledgers.signed, ledger=str(ledgers.db))
+
+
+def _scan(ledgers):
+    with ledger_io.open_ledger(ledgers.db) as store:
+        list(store.scan())
+
+
+def _disclose_answer(ledgers):
+    disclose(ledgers.db, ledgers.signed, audience="auditor", payloads="selected")
+
+
+def _reserve_answer(ledgers):
+    HoldEngine(ledger_path=ledgers.db, cap_minor={"money.transfer": 1_000}).evaluate_and_reserve(_hold(1))
+
+
+ANSWERS = {
+    "view": lambda x: _quiet_cli("ledger", "view", x.db),
+    "view chains": lambda x: _quiet_cli("ledger", "view", x.db, "--chains"),
+    "show": lambda x: _quiet_cli("ledger", "show", x.db, x.signed),
+    "verify": lambda x: _quiet_cli("verify", "--store", x.db),
+    "status": lambda x: _quiet_cli("status", x.db, "--offline"),
+    "evidence": lambda x: _quiet_cli("evidence", "--ledger", x.db, "--base-url", "https://verify.example"),
+    "bundle": lambda x: _quiet_cli("bundle", x.db, "--record", x.signed, "-o", x.db.parent / "b.json"),
+    "record proof": _record_proof_answer,
+    "disclose": _disclose_answer,
+    "witness backlog": lambda x: witness.checkpoint_witness_backlog(str(x.db), ["https://witness.example"]),
+    "server": _server,
+    "list pending": lambda x: list_pending(x.db),
+    "hold status": lambda x: HoldEngine(ledger_path=x.db, cap_minor={}).hold_status(x.reserve),
+    "hold reserve": _reserve_answer,
+    "otel backfill": lambda x: seal_otlp_file(x.export, operator="acme", developer="agent@v1", ledger=str(x.db)),
+    "agentgateway join": _join,
+    "open_ledger": _scan,
+}
+
+
+@pytest.mark.parametrize("answer", ANSWERS)
+def test_one_answer_reads_one_transaction(monkeypatch, ledgers, answer):
+    # The two answers that end in a write: the write is out of scope here.
+    monkeypatch.setattr(ledger_db, "refuse_write", lambda path: None)
+    monkeypatch.setattr(ledger, "append_to_ledger", lambda record, path, **kw: None)
+    monkeypatch.setattr(HoldEngine, "_append", lambda self, capsule: None)
+    real, opened = ledger_db._read_transaction, []
+
+    def counting(root):
+        opened.append(root)
+        return real(root)
+
+    monkeypatch.setattr(ledger_db, "_read_transaction", counting)
+    ANSWERS[answer](ledgers)
+    assert len(opened) == 1
+
+
 # -- keys ------------------------------------------------------------------------
 
 

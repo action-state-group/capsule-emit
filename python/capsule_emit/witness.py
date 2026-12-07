@@ -1569,6 +1569,7 @@ def maybe_checkpoint(
     if mode == "off":
         return
     refuse_stub_in_production(enabled)
+    refuse_write(ledger_path)  # before the dispatch slot is claimed
     is_stub = mode == "stub"
 
     urls = resolved_witness_urls(ts_url)

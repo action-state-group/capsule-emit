@@ -72,12 +72,23 @@ def is_ledger_db(path: str | os.PathLike) -> bool:
 
 def refuse_write(path: str | os.PathLike) -> None:
     """Raises :class:`LedgerDbError` when ``path`` is a ``ledger.db`` ledger,
-    which nothing here writes. Every write entry point calls it before it
+    or an SQLite file such as the ``ledger.db`` itself, which nothing here
+    writes. Every write entry point calls it before it
     resolves a signer (which may create a key), writes a file or contacts a
     witness, so a refused call has no effect; a directory also holding an old
     ledger store is refused too, so one ledger has one write target."""
-    if is_ledger_db(path):
+    if is_ledger_db(path) or _is_sqlite_file(path):
         raise LedgerDbError(f"{path} is a ledger.db ledger, which this capsule-emit reads but does not write")
+
+
+def _is_sqlite_file(path: str | os.PathLike) -> bool:
+    if not os.path.isfile(path):
+        return False
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(16) == b"SQLite format 3\x00"
+    except OSError:
+        return False  # the write itself reports what is wrong with the file
 
 
 def _connect(db: Path, *, immutable: bool) -> sqlite3.Connection:
@@ -93,14 +104,23 @@ def _connect(db: Path, *, immutable: bool) -> sqlite3.Connection:
     return conn
 
 
+def _file_state(db: Path) -> tuple[int, int, int]:
+    stat = db.stat()
+    return stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
 @contextlib.contextmanager
 def _read_transaction(root: Path) -> Iterator[sqlite3.Connection]:
     """A connection holding one read transaction over ``root/ledger.db``. A
     copy on read-only media, where SQLite cannot create the files a WAL reader
     needs, is opened with ``immutable=1``, and only when there is no ``-wal``
     file (with one, that would silently skip committed records) and the
-    directory cannot be written (in a writable one a writer may be starting)."""
+    directory cannot be written (in a writable one a writer may be starting).
+    Another user may still be able to write it, so what such a connection
+    read is refused if a ``-wal`` appeared or the file changed meanwhile."""
     db = Path(os.path.realpath(root / DB_FILENAME))
+    wal = db.with_name(db.name + "-wal")
+    unlocked = None  # the file as it was, when read with immutable=1
     try:
         conn = _connect(db, immutable=False)
     except sqlite3.OperationalError as exc:
@@ -108,13 +128,16 @@ def _read_transaction(root: Path) -> Iterator[sqlite3.Connection]:
         if (
             "locked" in message
             or "busy" in message
-            or db.with_name(db.name + "-wal").exists()
+            or wal.exists()
             or os.access(db.parent, os.W_OK)
         ):
             raise LedgerDbError(f"{db}: cannot open for reading: {exc}") from exc
+        unlocked = _file_state(db)
         conn = _connect(db, immutable=True)
     try:
         yield conn
+        if unlocked is not None and (wal.exists() or _file_state(db) != unlocked):
+            raise LedgerDbError(f"{db}: written to while it was read without locks; read it again")
     finally:
         conn.close()
 
@@ -192,9 +215,11 @@ def _record_line(conn: sqlite3.Connection, db: Path, seq: int, capsule_id: str) 
         raise LedgerDbCorruptError(f"{db}: leaf seq={seq} ({capsule_id}) has no body: no artifact record")
     capsule, envelope, checksum = row
     artifacts = [
-        Artifact(name=name, binding=binding, content=content, content_sha256=sha, state=state)
-        for name, binding, content, sha, state in conn.execute(
-            "SELECT name,digest_field,content_bytes,content_sha256,retention_state FROM capsule_store_artifacts "
+        # No content_bytes: a ledger line holds no original, and the checksum
+        # commits each one by its stored digest.
+        Artifact(name=name, binding=binding, content_sha256=sha, state=state)
+        for name, binding, sha, state in conn.execute(
+            "SELECT name,digest_field,content_sha256,retention_state FROM capsule_store_artifacts "
             "WHERE namespace=? AND capsule_id=? ORDER BY name",
             (NAMESPACE, capsule_id),
         )
@@ -264,9 +289,14 @@ class LedgerDbLog:
 
         self._entries: list = []
         self._lines: list[dict] = []
+        self._raw: list[bytes] = []
         self._records: dict[str, int] = {}
         previous = _EPOCH
-        for seq, obj in enumerate(read_entries(root), start=1):
+        with snapshot(root):
+            raws = [leaf.raw for leaf in read_leaves(root)]
+            entries = read_entries(root)
+        for seq, (raw, obj) in enumerate(zip(raws, entries), start=1):
+            self._raw.append(raw)
             previous = _line_time(seq, obj) or previous
             self._entries.append(Entry(seq, bytes.fromhex(obj["capsule_id"]), previous))
             self._lines.append(obj)
@@ -298,7 +328,13 @@ class LedgerDbLog:
         return CllState()
 
     def get(self, capsule_id: str):
-        from .artifact.record import InvalidError, NotFoundError, valid_id
+        from .artifact.record import (
+            InvalidError,
+            NotFoundError,
+            _StrictJSONError,
+            decode_strict_json,
+            valid_id,
+        )
         from .legacy_ledger import checked_record
 
         if not valid_id(capsule_id):
@@ -306,4 +342,9 @@ class LedgerDbLog:
         index = self._records.get(capsule_id)
         if index is None:
             raise NotFoundError("capsule not found")
-        return checked_record(capsule_id, self._lines[index])
+        # Decoded strictly from the line's bytes, as LegacyLedger.get does.
+        try:
+            obj = decode_strict_json(self._raw[index])
+        except _StrictJSONError as exc:
+            raise InvalidError(f"capsule verification: {exc}") from exc
+        return checked_record(capsule_id, obj)

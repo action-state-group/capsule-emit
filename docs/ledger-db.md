@@ -91,7 +91,9 @@ raw 32-byte Ed25519 public key. Nothing else of the bytes changes.
 - On read-only media SQLite cannot open a WAL database this way. Open it with
   `immutable=1` then, and **only when no `ledger.db-wal` file exists**: with
   one, committed records would be skipped. Where the directory can be written,
-  a writer may be starting, so do not use it there.
+  a writer may be starting, so do not use it there. Another user may still
+  write the file: if a `-wal` appears or the file changes while you read it,
+  discard what you read.
 - The entries, in order, are the leaves of `log_id` `ledger` in `seq` order.
 
 Each of these is **corruption**, reported as such and never skipped:
@@ -109,9 +111,22 @@ Each of these is **corruption**, reported as such and never skipped:
 
 ## Checkpoints and witnesses
 
-A checkpoint and each witness receipt for it are ledger lines, as in a ledger
-file ([legacy-ledger.md](legacy-ledger.md#the-cll-entry-log)), and leaves of the
-log. The `cll_nodes` and `cll_witnesses` tables and the checkpoint in
+Checkpoints and later witness receipts are ledger lines, as in a ledger file,
+and so leaves of the log. Each is a JSON object with a `kind`:
+
+- `checkpoint_stamp`: one checkpoint. `v` is `1`; `checkpoint` is the signed
+  checkpoint record, whose `witnesses` array holds the receipts obtained when it
+  was registered (they are no leaves of their own); `checkpoint_cose`, when
+  present, is the checkpoint's COSE_Sign1 statement in hex; `capsule_id` is the
+  checkpoint record's entry digest.
+- `checkpoint_witness_backfill`: one receipt obtained later. `v` is `1`;
+  `checkpoint_entry_digest` is the `capsule_id` of the stamp it belongs to;
+  `witness` is the receipt, replacing any the stamp holds for the same `ts_url`;
+  `capsule_id` is the lowercase hex SHA-256 of
+  `{"checkpoint_entry_digest":...,"witness":...}` as JSON with sorted keys, no
+  spaces and non-ASCII characters escaped.
+
+Neither is a record. The `cll_nodes` and `cll_witnesses` tables and the checkpoint in
 `cll_meta` are not written; a reader that wants CLL checkpoint state derives it
 from the checkpoint-stamp lines.
 
