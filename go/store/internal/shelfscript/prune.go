@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-
-	"github.com/action-state-group/capsule-emit/go/store"
 )
 
 // PruningInEffect opens the scripted shelf in dir as Go does and reports what
@@ -29,31 +27,53 @@ func PruningInEffect(ctx context.Context, dir string) (bool, error) {
 	return in, errors.Join(err, e.release())
 }
 
-// checkChains builds the cadence chain of every statement copy a tick still
-// holds, for the shelf's own logs (an imported legacy log's checkpoints belong
-// to another cadence log and have no chain here): pruning must leave every
-// proof the file had.
-func (e *env) checkChains(ctx context.Context) error {
-	last, ok, err := e.cadence.Last(ctx)
-	if err != nil || !ok {
+// checkChains builds the cadence chain of every checkpoint a receipt has
+// verified, for the shelf's own logs (an imported legacy log's checkpoints
+// belong to another cadence log and have no chain here), from the statement
+// copy of the tick cadence_witnessed names: pruning must leave every proof the
+// file had, so a missing copy or chain is an error.
+func (e *env) checkChains(ctx context.Context) (err error) {
+	rows, err := e.db.QueryContext(ctx, `SELECT log_id, checkpoint_sha256, tick FROM cadence_witnessed ORDER BY tick, log_id`)
+	if err != nil {
 		return err
 	}
-	for n := uint64(1); n <= last.N; n++ {
-		tick, err := e.cadence.Get(ctx, n)
+	type witnessed struct {
+		id, sha string
+		tick    uint64
+	}
+	var all []witnessed
+	for rows.Next() {
+		var w witnessed
+		if err := rows.Scan(&w.id, &w.sha, &w.tick); err != nil {
+			return errors.Join(err, rows.Close())
+		}
+		all = append(all, w)
+	}
+	// Closed before the loop: the script's database has one connection.
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, w := range all {
+		if strings.HasPrefix(w.id, "legacy/") {
+			continue
+		}
+		tick, err := e.cadence.Get(ctx, w.tick)
 		if err != nil {
 			return err
 		}
-		for id, leaf := range tick.Leaves.Deals {
-			if leaf.Statement == "" || strings.HasPrefix(id, "legacy/") {
-				continue
-			}
-			statement, err := base64.RawURLEncoding.DecodeString(leaf.Statement)
-			if err != nil {
-				return err
-			}
-			if _, err := e.cadence.Chain(ctx, statement); err != nil && !errors.Is(err, store.ErrNotFound) {
-				return fmt.Errorf("chain of %d %s: %w", n, id, err)
-			}
+		if tick.Leaves.Stamp != nil {
+			continue // a stamp's leaves are never pruned and have no chain
+		}
+		leaf := tick.Leaves.Deals[w.id]
+		if leaf.CheckpointSHA256 != w.sha || leaf.Statement == "" {
+			return fmt.Errorf("tick %d lost the statement copy of %s that cadence_witnessed names", w.tick, w.id)
+		}
+		statement, err := base64.RawURLEncoding.DecodeString(leaf.Statement)
+		if err != nil {
+			return err
+		}
+		if _, err := e.cadence.Chain(ctx, statement); err != nil {
+			return fmt.Errorf("chain of %d %s: %w", w.tick, w.id, err)
 		}
 	}
 	return nil

@@ -8,7 +8,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"math"
 	"sync"
 	"time"
 
@@ -344,13 +343,13 @@ func (b *Book) closeAdmittedLocked(statement CloseStatement) error {
 }
 
 // closeTotal is the number of records a close/v1 statement counts, held to
-// limit (the records before the Close): a larger sum is reported as limit+1,
-// so a count that overflows cannot pass for a plausible one.
+// limit (the records before the Close): counts that are negative or sum past
+// it count nothing, so no placed_records fits under them.
 func closeTotal(v1 *CloseStatement, limit uint64) int {
 	var n uint64
 	for _, c := range v1.CountsByKind {
 		if c < 0 || uint64(c) > limit || n+uint64(c) > limit {
-			return math.MaxInt
+			return 0
 		}
 		n += uint64(c)
 	}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -159,6 +160,11 @@ func TestACloseSaysHowManyPlacedRecordsItsWindowHolds(t *testing.T) {
 	inflated.PlacedRecords = 3
 	_, _, err = ReadClose(inflated)
 	assert.ErrorIs(t, err, ErrInvalid, "a Close cannot hold more placed records than its window counts")
+	overCounted := closed.Header
+	overCounted.Statement = json.RawMessage(strings.Replace(string(closed.Header.Statement), `"observation":2`, `"observation":1000`, 1))
+	require.NotEqual(t, string(closed.Header.Statement), string(overCounted.Statement))
+	_, _, err = ReadClose(overCounted)
+	assert.ErrorIs(t, err, ErrInvalid, "counts that sum past the records before the Close hold no placed record")
 	commit, err := time.Parse(time.RFC3339Nano, closed.Header.CommittedAt)
 	require.NoError(t, err)
 	assert.True(t, commit.After(period.End), "the Close of a past day is sealed after it, at the real time")

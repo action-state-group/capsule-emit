@@ -79,6 +79,9 @@ names and content comparators come from the calling profile.
 
 See [CHANGELOG.md](CHANGELOG.md).
 
+Every record the book seals carries a time marker, and the shelf prunes superseded
+checkpoint copies: see the [store notes](https://github.com/action-state-group/capsule-evidence/blob/main/docs/store/README.md).
+
 ## Test
 
 ```

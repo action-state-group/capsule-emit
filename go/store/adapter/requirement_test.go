@@ -67,3 +67,27 @@ func TestEvaluateNativeCheckReports(t *testing.T) {
 		t.Errorf("%+v", ev)
 	}
 }
+
+// A check reported once per target counts as its weakest report, whatever the
+// order.
+func TestEvaluateARepeatedCheck(t *testing.T) {
+	for _, c := range []struct {
+		statuses []Status
+		verdict  string
+	}{
+		{[]Status{Pass, Pass}, "met"},
+		{[]Status{Pass, Fail}, "not_met"},
+		{[]Status{NotPresent, Fail}, "not_met"},
+		{[]Status{Pass, NotChecked}, "not_evaluable"},
+		{[]Status{Pass, NotPresent}, "not_evaluable"},
+	} {
+		var res []PropertyResult
+		for _, s := range c.statuses {
+			res = append(res, PropertyResult{Property: "sig", Status: s, Method: "m"})
+		}
+		ev := Evaluate(res, Requirement{ID: "r", Relation: IsTheCheck, DependsOn: []string{"sig"}})
+		if ev.Verdict != c.verdict {
+			t.Errorf("%v: %+v, want %s", c.statuses, ev, c.verdict)
+		}
+	}
+}
