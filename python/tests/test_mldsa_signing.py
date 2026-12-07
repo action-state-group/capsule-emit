@@ -290,16 +290,17 @@ def test_mldsa_checkpoint_is_not_witnessed(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("CAPSULE_WITNESS_CADENCE_ENTRIES", "1")
     sent = []
-    monkeypatch.setattr(witness_module, "_register_with", lambda *args, **kwargs: sent.append(args))
+    url = "http://127.0.0.1:1/mldsa-checkpoint"  # this test's own, so other tests' workers do not count
+    monkeypatch.setattr(witness_module, "_register_with", lambda cose, to, *args, **kwargs: sent.append(to))
     signer = LocalKeypairSigner(tmp_path / "key.pem", algorithm="ML-DSA-65")
     before = set(threading.enumerate())
     with pytest.warns(RuntimeWarning, match="COSE-wire checkpoint serialization.*Ed25519"):
         ledger_seal(
-            {"amount": 1}, signer=signer, ledger="ledger/", anchor=False, witness=True, witness_url="http://127.0.0.1:1"
+            {"amount": 1}, signer=signer, ledger="ledger/", anchor=False, witness=True, witness_url=url
         )
         for thread in set(threading.enumerate()) - before:
             thread.join(timeout=30)
-    assert sent == []
+    assert url not in sent
     assert len(list(read_ledger("ledger/"))) == 1
 
 
