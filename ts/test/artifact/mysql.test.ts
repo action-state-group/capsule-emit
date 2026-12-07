@@ -1,7 +1,7 @@
 // Every MySQL test, over one server: conformance, record classes and
 // migrate(). Opt-in with ARTIFACT_MYSQL_TEST=1, which needs Docker, unless
 // ARTIFACT_MYSQL_URL names a server to use (as a user that may create
-// databases, such as mysql://root@127.0.0.1:3306).
+// databases and has PROCESS, such as mysql://root@127.0.0.1:3306).
 import { MySqlContainer } from "@testcontainers/mysql";
 import mysql from "mysql2/promise";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -180,4 +180,93 @@ describe.skipIf(!enabled)("mysql", () => {
       },
     });
   });
+
+  // Lock waits are counted server-wide, so these tests name a namespace of
+  // this run's own.
+  function ownStore(pool: mysql.Pool): MysqlArtifactStore {
+    return new MysqlArtifactStore(
+      pool,
+      `ts-locks-${process.pid}-${Date.now()}`,
+      [TRUSTED],
+      BOTH,
+    );
+  }
+
+  // Waits until n statements naming namespace are blocked on a row lock.
+  async function lockWaits(namespace: string, n: number): Promise<void> {
+    await expect
+      .poll(
+        async () => {
+          const [rows] = await admin.query<mysql.RowDataPacket[]>(
+            "SELECT COUNT(*) AS n FROM information_schema.innodb_trx WHERE trx_state='LOCK WAIT' AND trx_query LIKE ?",
+            [`%${namespace}%`],
+          );
+          return Number(rows[0]?.n);
+        },
+        { timeout: 30_000, interval: 150 },
+      )
+      .toBe(n);
+  }
+
+  // Identical puts queued behind an uncommitted first insert all see the
+  // duplicate key at once when it commits.
+  it("admits every identical put queued behind an insert", async () => {
+    const writers = 8; // each holds a connection; the pool has 10
+    const pool = await database();
+    await open(BOTH, pool);
+    const store = ownStore(pool);
+    for (let round = 0; round < 3; round += 1) {
+      const record = sizedEntry(1);
+      await pool.query("DELETE FROM capsule_store_capsules");
+      const connection = await pool.getConnection();
+      try {
+        await connection.beginTransaction();
+        await store.putTx(connection, record);
+        const puts = Promise.all(
+          Array.from({ length: writers }, () => store.put(record)),
+        );
+        puts.catch(() => {}); // awaited below, unless the lock wait fails
+        await lockWaits(store.namespace, writers);
+        await connection.commit();
+        await puts;
+      } finally {
+        await connection.rollback(); // releases the writers if the round failed
+        connection.release();
+      }
+    }
+  }, 120_000);
+
+  it("holds off a purge after a duplicate putTx", async () => {
+    const pool = await database();
+    await open(BOTH, pool);
+    const store = ownStore(pool);
+    const record = sizedEntry(1);
+    const connection = await pool.getConnection();
+    try {
+      await connection.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+      await connection.beginTransaction();
+      await connection.query("SELECT COUNT(*) FROM capsule_store_capsules");
+      await store.put(record);
+      await store.putTx(connection, record);
+      // Another duplicate does not wait for this transaction.
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        store.put(record),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("a duplicate put waited for a lock")),
+            10_000,
+          );
+        }),
+      ]).finally(() => clearTimeout(timer));
+      const purged = store.purge(record.capsuleId);
+      purged.catch(() => {}); // awaited below, unless the lock wait fails
+      await lockWaits(store.namespace, 1);
+      await connection.commit();
+      await purged;
+    } finally {
+      await connection.rollback();
+      connection.release();
+    }
+  }, 60_000);
 });

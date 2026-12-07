@@ -6,6 +6,11 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Fixed (go, python, ts): concurrent identical MySQL puts no longer deadlock
+
+When several identical `put`s found the record already stored, each held a shared lock from its failed `INSERT` and then read it `FOR UPDATE`, so they deadlocked one another and could use up the four retries and return MySQL error 1213. The duplicate check now reads `FOR SHARE`. A duplicate `put_tx` therefore takes a shared, not exclusive, lock on the record in the caller's transaction (a lock the transaction already holds stays) ([artifact store contract](docs/artifact-store.md#optional-transactional-extension)). The Rust crate has the same fix.
+([#670](https://github.com/action-state-group/capsule-evidence/issues/670))
+
 ### Added (python): record classes, any-signer and a record size setting in the artifact store
 
 The [artifact store contract](docs/artifact-store.md#record-classes) gains three record classes: `capsule` (the default, unchanged), `unsigned_capsule` and `entry` (opaque bytes that nothing authenticates). A store admits the new ones only when constructed with `admit`; otherwise it reports `unsupported`. `any_signer` accepts any producer while still verifying the envelope, and `max_record_bytes` sets the record size limit (8 MiB by default, 256 MiB at most). The Python stores implement all of it; Go, TypeScript and Rust follow in [#644](https://github.com/action-state-group/capsule-emit/issues/644). Existing records, checksums and JSONL lines do not change. A SQL database created before this needs one `migrate()` call to hold the new classes; until then it works for `capsule` records as before. New databases get a `record_class` column in every language. Until [#644](https://github.com/action-state-group/capsule-emit/issues/644), a Go, TypeScript or Rust store reports a SQL record of a new class as `corrupt` and a JSONL one as `invalid`: the library is older than the class, and the record was not altered.

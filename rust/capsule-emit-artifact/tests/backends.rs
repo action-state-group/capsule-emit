@@ -612,12 +612,23 @@ mod sqlite {
     }
 }
 
+/// One MySQL test at a time: together they exceed the connections of a small
+/// server (`scripts/check.sh` allows 50).
+#[cfg(feature = "mysql")]
+fn mysql_serial() -> std::sync::MutexGuard<'static, ()> {
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[cfg(feature = "mysql")]
 #[test]
 fn mysql_transactions_and_tampering() {
     use capsule_emit_artifact::mysql::MysqlStore;
     use capsule_emit_artifact::TxStore;
     use mysql::prelude::Queryable;
+    let _serial = mysql_serial();
     let Some(addr) = mysql_addr() else {
         return;
     };
@@ -659,6 +670,7 @@ fn mysql_locked_read_blocks_purge_and_duplicate_puts_reconcile() {
     use mysql::prelude::Queryable;
     use std::sync::{mpsc, Arc};
     use std::time::Duration;
+    let _serial = mysql_serial();
     let Some(addr) = mysql_addr() else {
         return;
     };
@@ -733,6 +745,7 @@ fn mysql_index_damaged_rows_and_transactions() {
     use capsule_emit_artifact::mysql::MysqlStore;
     use capsule_emit_artifact::TxStore;
     use mysql::prelude::Queryable;
+    let _serial = mysql_serial();
     let Some(addr) = mysql_addr() else {
         return;
     };
@@ -799,4 +812,131 @@ fn mysql_addr() -> Option<String> {
         }
         Err(_) => None,
     }
+}
+
+/// Waits until `n` statements naming `namespace` are blocked on a row lock.
+#[cfg(feature = "mysql")]
+fn mysql_wait_for_lock_waits(pool: &mysql::Pool, namespace: &str, n: u64) {
+    use mysql::prelude::Queryable;
+    let mut conn = pool.get_conn().unwrap();
+    for _ in 0..200 {
+        let waiting: Option<u64> = conn
+            .query_first(format!(
+                "SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_state='LOCK WAIT' AND trx_query LIKE '%{namespace}%'"
+            ))
+            .unwrap();
+        if waiting == Some(n) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+    panic!("{n} lock waits never appeared for {namespace}");
+}
+
+/// Identical puts queued behind an uncommitted first insert all see the
+/// duplicate key at once when it commits.
+#[cfg(feature = "mysql")]
+#[test]
+fn mysql_identical_puts_queued_behind_an_insert_all_succeed() {
+    use capsule_emit_artifact::mysql::MysqlStore;
+    use capsule_emit_artifact::TxStore;
+    use mysql::prelude::Queryable;
+    use std::sync::Arc;
+    let _serial = mysql_serial();
+    let Some(addr) = mysql_addr() else {
+        return;
+    };
+    let v = vectors();
+    let pool =
+        mysql::Pool::new(format!("mysql://root@{addr}/capsule_storage_test").as_str()).unwrap();
+    let store = Arc::new(MysqlStore::new(pool.clone(), "rust-queued", trusted(&v)).unwrap());
+    store.init().unwrap();
+    let mut conn = pool.get_conn().unwrap();
+    let effect = v.record("effect").unwrap();
+    for round in 0..3 {
+        for table in ["capsule_store_artifacts", "capsule_store_capsules"] {
+            conn.query_drop(format!("DELETE FROM {table} WHERE namespace='rust-queued'"))
+                .unwrap();
+        }
+        let mut tx = conn.start_transaction(mysql::TxOpts::default()).unwrap();
+        store.put_tx(&mut tx, &effect).unwrap();
+        let handles: Vec<_> = (0..16)
+            .map(|_| {
+                let (store, record) = (Arc::clone(&store), effect.clone());
+                std::thread::spawn(move || store.put(&record))
+            })
+            .collect();
+        mysql_wait_for_lock_waits(&pool, "rust-queued", 16);
+        tx.commit().unwrap();
+        for h in handles {
+            h.join()
+                .unwrap()
+                .unwrap_or_else(|e| panic!("round {round}: {e:?}"));
+        }
+        assert_eq!(
+            diff(
+                &v.record("effect.stored").unwrap(),
+                &store.get(&effect.capsule_id).unwrap()
+            ),
+            None
+        );
+    }
+}
+
+/// A duplicate `put_tx` reads past its transaction's snapshot and holds off
+/// a purge until that transaction ends.
+#[cfg(feature = "mysql")]
+#[test]
+fn mysql_duplicate_put_tx_reads_current_and_blocks_purge() {
+    use capsule_emit_artifact::mysql::MysqlStore;
+    use capsule_emit_artifact::TxStore;
+    use mysql::prelude::Queryable;
+    use std::sync::Arc;
+    let _serial = mysql_serial();
+    let Some(addr) = mysql_addr() else {
+        return;
+    };
+    let v = vectors();
+    let pool =
+        mysql::Pool::new(format!("mysql://root@{addr}/capsule_storage_test").as_str()).unwrap();
+    let store = Arc::new(MysqlStore::new(pool.clone(), "rust-dup", trusted(&v)).unwrap());
+    store.init().unwrap();
+    let mut conn = pool.get_conn().unwrap();
+    for table in ["capsule_store_artifacts", "capsule_store_capsules"] {
+        conn.query_drop(format!("DELETE FROM {table} WHERE namespace='rust-dup'"))
+            .unwrap();
+    }
+    let basic = v.record("basic").unwrap();
+    let mut tx = conn
+        .start_transaction(
+            mysql::TxOpts::default()
+                .set_isolation_level(Some(mysql::IsolationLevel::RepeatableRead)),
+        )
+        .unwrap();
+    let before: Option<u64> = tx
+        .query_first("SELECT COUNT(*) FROM capsule_store_capsules WHERE namespace='rust-dup'")
+        .unwrap();
+    assert_eq!(before, Some(0));
+    store.put(&basic).unwrap();
+    store.put_tx(&mut tx, &basic).unwrap();
+    // Another duplicate does not wait for this transaction.
+    let (done, finished) = std::sync::mpsc::channel();
+    let duplicate = {
+        let (store, record) = (Arc::clone(&store), basic.clone());
+        std::thread::spawn(move || done.send(store.put(&record)).unwrap())
+    };
+    finished
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("a duplicate put waited for another's lock")
+        .unwrap();
+    duplicate.join().unwrap();
+    let purger = {
+        let (store, id) = (Arc::clone(&store), basic.capsule_id.clone());
+        std::thread::spawn(move || store.purge(&id))
+    };
+    mysql_wait_for_lock_waits(&pool, "rust-dup", 1);
+    assert!(!purger.is_finished());
+    tx.commit().unwrap();
+    purger.join().unwrap().unwrap();
+    assert_eq!(store.put(&basic).unwrap_err().code(), Some("purged"));
 }
