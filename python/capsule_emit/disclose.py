@@ -388,6 +388,7 @@ def disclose(
     from .disclosure import DISCLOSURE_ELIGIBLE_FIELDS, DisclosureError
     from .disclosure import build_disclosure_envelope as _build_envelope
     from .ledger import DISCLOSURE_RECORD_KIND, append_to_ledger, read_ledger
+    from .ledger_db import refuse_write
     from .record_proof import RecordProofError
     from .record_proof import record_proof as _record_proof
 
@@ -531,6 +532,7 @@ def disclose(
         "completeness": completeness,
         "timestamp": _now_iso(),
     }
+    refuse_write(path)  # before the signer: a refused disclosure leaves nothing behind
     record = _seal_record(record, os.fspath(path), signer=signer, signing_key_path=signing_key_path)
     append_to_ledger(record, path)
 

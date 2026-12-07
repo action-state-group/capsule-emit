@@ -9,6 +9,8 @@ import``, and written during a deprecation window. See capsule-emit#358.
 **Choosing the ledger.** ``ledger=`` when given; else ``CAPSULE_LEDGER``; else the
 default. A chosen path resolves, in order, to:
 
+- a ``ledger.db`` directory (``docs/ledger-db.md``), which this release reads
+  and does not write;
 - a ledger store: a directory holding ``manifest.json``, an empty directory, or a
   path that does not exist and whose name has no ``.``;
 - a flat ledger: an existing regular file;
@@ -39,6 +41,7 @@ import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
+from .ledger_db import is_ledger_db
 from .ledger_store import MANIFEST_FILENAME, LedgerLayoutError, is_store_path, is_store_target
 
 __all__ = [
@@ -94,7 +97,7 @@ class Resolution:
     ``"argument"``, the environment variable's name, or ``"default"``."""
 
     path: Path
-    layout: str  # "store" or "flat"
+    layout: str  # "db", "store" or "flat"
     chosen: str
 
     @property
@@ -105,6 +108,8 @@ class Resolution:
 
 def _classify(path: Path, chosen: str) -> Resolution:
     if path.is_dir():
+        if is_ledger_db(path):
+            return Resolution(path, "db", chosen)
         if is_store_path(path):
             return Resolution(path, "store", chosen)
         what = "an unmanaged store or another tool's directory" if (path / "segments").is_dir() else "not a ledger store"
@@ -145,6 +150,8 @@ def resolve_ledger(ledger: str | os.PathLike | None = None, *, env: tuple[str, .
             return _classify(Path(value), name)
     store = Path(DEFAULT_STORE)
     if store.exists():
+        if is_ledger_db(store):
+            return Resolution(store, "db", "default")
         if store.is_dir() and is_store_path(store):
             return Resolution(store, "store", "default")
         raise LedgerLayoutError(

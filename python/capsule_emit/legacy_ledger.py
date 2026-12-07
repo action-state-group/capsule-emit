@@ -145,6 +145,7 @@ from .canonicalization import (
     UnsupportedCanonicalizationError,
     compute_capsule_id,
 )
+from .ledger_db import is_ledger_db, refuse_write
 from .verification import verify_capsule
 
 __all__ = ["CAPABILITIES", "DEFAULT_NAMESPACE", "LegacyLedger", "shared"]
@@ -366,6 +367,8 @@ class LegacyLedger:
             from .ledger_layout import resolve_ledger
 
             path = resolve_ledger(None).path
+        # The lower guard under every writer (capsule_emit.ledger_db).
+        refuse_write(path)
         if Path(path).is_dir() or _store.is_store_target(path):
             if Path(path).is_dir() and not _store.is_store_path(path):
                 raise _store.LedgerLayoutError(
@@ -750,6 +753,7 @@ class LegacyLedger:
         )
         with _ledger._append_lock, lock, self._lock, _as_artifact_errors():
             self._require_open()
+            refuse_write(self._path)  # a ledger.db that appeared since this was opened
             if precheck is not None:
                 precheck()  # may raise, writing nothing (ledger_layout.DefaultMoved)
             if self._store is not None:
@@ -830,6 +834,7 @@ def shared(path: str | os.PathLike) -> LegacyLedger:
     key = os.fspath(_store.store_root(path)) if _store.is_store_target(path) else os.path.abspath(os.fspath(path))
     with _shared_lock:
         store = _shared.get(key)
-        if store is None or store._closed:
+        # An instance opened before a ledger.db appeared there is not reused.
+        if store is None or store._closed or is_ledger_db(key):
             store = _shared[key] = LegacyLedger(key)
         return store

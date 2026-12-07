@@ -338,6 +338,10 @@ def read_ledger_entries(path: str | os.PathLike) -> list[dict]:
     """Read every entry of a ledger, capsules and checkpoint-stamp records
     alike, in append order.
 
+    A directory holding ``ledger.db`` is read from that file, whatever else it
+    holds (``capsule_emit.ledger_db``, ``docs/ledger-db.md``); damage there,
+    such as a leaf with no body, raises ``ledger_db.LedgerDbCorruptError``.
+
     Store-aware: a directory holding a ``cll.ledger.store.LedgerStore``
     (:func:`is_ledger_store`) is read from its segments
     (``capsule_emit.ledger_store.read_entries``), never through SQLite. An
@@ -354,8 +358,10 @@ def read_ledger_entries(path: str | os.PathLike) -> list[dict]:
     """
     p = Path(path)
     if p.is_dir():
-        from . import ledger_store
+        from . import ledger_db, ledger_store
 
+        if ledger_db.is_ledger_db(p):
+            return ledger_db.read_entries(p)
         if is_ledger_store(p):
             return ledger_store.read_entries(p)
         if not any(p.iterdir()):
@@ -601,6 +607,13 @@ def show(
     if out is None:
         out = sys.stdout
 
+    from .ledger_db import snapshot
+
+    with snapshot(path):
+        return _show_capsule(path, capsule_id, out)
+
+
+def _show_capsule(path: str | os.PathLike, capsule_id: str, out: Any) -> bool:
     records = read_ledger(path)
     cap = None
     for rec in records:

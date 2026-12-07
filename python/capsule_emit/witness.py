@@ -168,6 +168,7 @@ from pathlib import Path
 from typing import Any
 
 from . import signing as _signing
+from .ledger_db import refuse_write
 
 __all__ = [
     "maybe_checkpoint",
@@ -651,6 +652,7 @@ def _get_state(ledger_path: str, signer: _signing.Signer | None = None) -> _Witn
     precedence."""
     from .checkpoint import MmrLedger
 
+    refuse_write(ledger_path)
     key = _resolve_key(ledger_path)
     with _state_lock:
         state = _states.get(key)
@@ -1199,6 +1201,7 @@ def retry_pending_witness_stamps(
     """
     from . import witness_bindings as wb
 
+    refuse_write(ledger_path)  # a receipt that cannot be recorded is not requested
     if not witness_enabled(enabled):
         return {}
 
@@ -1425,6 +1428,7 @@ def push(
     Returns the built ``CheckpointRecord`` (see ``capsule_emit.checkpoint``),
     or ``None`` when witnessing is off or there was nothing to checkpoint.
     """
+    refuse_write(ledger_path)  # before any signer, key or witness
     mode = witness_mode(witness)
     if mode == "off":
         return None

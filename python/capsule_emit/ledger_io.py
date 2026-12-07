@@ -94,8 +94,6 @@ def _copy_store(source: Path, target: LedgerStore) -> None:
     lines included), into ``target``, keeping what the scan verbs query:
     authenticity (re-derived from each line's envelope, as CLL's ``reindex``
     does), the ``consequential`` flag and the correlation fields."""
-    from cll.ledger import SIGNED, AdmissionRequest, ProducerEnvelope
-
     from .ledger import read_positioned_entries
 
     # Segments first, then the index: every record the segments yield was
@@ -112,13 +110,30 @@ def _copy_store(source: Path, target: LedgerStore) -> None:
             source,
         )
     for entry in entries:
-        admission = None
-        if LedgerStore._reindex_authenticity(entry) == "signed":
-            admission = AdmissionRequest(
-                mode=SIGNED, envelopes=(ProducerEnvelope(envelope=entry["signature"], key_id=entry["key_id"]),)
-            )
-            entry = {k: v for k, v in entry.items() if k not in ("signature", "key_id")}
-        target.append(entry, consequential=flags.get(entry.get("capsule_id"), True), admission=admission)
+        _append_copy(target, entry, flags.get(entry.get("capsule_id"), True))
+
+
+def _append_copy(target: LedgerStore, entry: dict, consequential: bool) -> None:
+    """Append one ledger line to ``target``, its authenticity re-derived from
+    the line's envelope."""
+    from cll.ledger import SIGNED, AdmissionRequest, ProducerEnvelope
+
+    admission = None
+    if LedgerStore._reindex_authenticity(entry) == "signed":
+        admission = AdmissionRequest(
+            mode=SIGNED, envelopes=(ProducerEnvelope(envelope=entry["signature"], key_id=entry["key_id"]),)
+        )
+        entry = {k: v for k, v in entry.items() if k not in ("signature", "key_id")}
+    target.append(entry, consequential=consequential, admission=admission)
+
+
+def _copy_ledger_db(source: Path, target: LedgerStore) -> None:
+    """:func:`_copy_store` for a ``ledger.db`` directory: its lines and
+    ``consequential`` flags, from one read transaction."""
+    from .ledger_db import read_leaves
+
+    for leaf in read_leaves(source):
+        _append_copy(target, json.loads(leaf.raw), leaf.consequential)
 
 
 def _correlation_fields(source: Path) -> tuple[str, ...]:
@@ -130,7 +145,10 @@ def _correlation_fields(source: Path) -> tuple[str, ...]:
 
 @contextlib.contextmanager
 def open_ledger(path: str | os.PathLike) -> Iterator[LedgerStore]:
-    """A ``LedgerStore`` over ``path`` for the scan-query verbs. A managed
+    """A ``LedgerStore`` over ``path`` for the scan-query verbs. A ``ledger.db``
+    directory (``docs/ledger-db.md``) is never opened as a ``LedgerStore``: its
+    lines are copied into an ephemeral one, as a managed store's are, even when
+    it also holds a ``manifest.json``. A managed
     store (``manifest.json``, as ``seal()`` writes) is never opened: its
     entries are copied, from the segments, into an ephemeral store with their
     authenticity, ``consequential`` flag and the store's correlation fields,
@@ -140,10 +158,12 @@ def open_ledger(path: str | os.PathLike) -> Iterator[LedgerStore]:
     empty directory is an empty ledger and is left empty. An unmanaged store
     directory (no ``manifest.json``) is opened as before, and a JSONL file is
     imported into an ephemeral store, as before."""
+    from .ledger_db import is_ledger_db
     from .ledger_store import MANIFEST_FILENAME
 
     p = Path(path)
-    if p.is_dir() and any(p.iterdir()) and not (p / MANIFEST_FILENAME).is_file():
+    database = is_ledger_db(p)
+    if not database and p.is_dir() and any(p.iterdir()) and not (p / MANIFEST_FILENAME).is_file():
         store = LedgerStore(p)
         try:
             yield store
@@ -152,10 +172,12 @@ def open_ledger(path: str | os.PathLike) -> Iterator[LedgerStore]:
         return
 
     tmp_root = Path(tempfile.mkdtemp(prefix="capsule-ledger-cli-"))
-    managed = p.is_dir() and (p / MANIFEST_FILENAME).is_file()
-    store = LedgerStore(tmp_root, correlation_fields=_correlation_fields(p) if managed else ())
+    managed = not database and p.is_dir() and (p / MANIFEST_FILENAME).is_file()
+    store = LedgerStore(tmp_root, correlation_fields=_correlation_fields(p) if managed or database else ())
     try:
-        if managed:
+        if database:
+            _copy_ledger_db(p, store)
+        elif managed:
             _copy_store(p, store)
         elif not p.is_dir():
             store.import_jsonl(p)

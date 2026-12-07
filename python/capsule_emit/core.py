@@ -637,9 +637,11 @@ def _with_resolved_ledger(fn: Any, ledger: Any, args: tuple, kwargs: dict, *, en
     default, so its chain, ``confirms``, signer and witnessing all follow the
     store."""
     from . import ledger_layout as _layout
+    from .ledger_db import refuse_write
 
     for attempt in (1, 2):
         resolution = _layout.resolve_ledger(ledger, env=env or (_layout.LEDGER_ENV,))
+        refuse_write(resolution.path)  # before any signer, key or witness
         if resolution.layout == "flat":
             _layout.check_new_flat_record(resolution.path, resolution.chosen)
         try:

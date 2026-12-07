@@ -1,0 +1,364 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The ``ledger.db`` line source: snapshots, concurrent writers, read-only
+media, corruption, and the refusal of every write (capsule-emit#635)."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import os
+import sqlite3
+import stat
+from pathlib import Path
+
+import pytest
+from test_result_store_bundle import _record
+
+from capsule_emit import ledger, ledger_db, log, push, seal, signing, witness
+from capsule_emit.cli import main
+from capsule_emit.disclose import disclose
+from capsule_emit.holds import Action, HoldEngine
+from capsule_emit.ledger_layout import resolve_ledger
+from capsule_emit.legacy_ledger import LegacyLedger, shared
+from capsule_emit.result import append_result
+from capsule_emit.status import compute_status
+
+_spec = importlib.util.spec_from_file_location(
+    "ledger_db_build", Path(__file__).parent / "fixtures" / "ledger_db" / "build.py"
+)
+build = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(build)
+
+
+@pytest.fixture(autouse=True)
+def _stub_witness(monkeypatch):
+    monkeypatch.setenv("CAPSULE_WITNESS", "stub")
+    monkeypatch.delenv("CAPSULE_LEDGER", raising=False)
+    monkeypatch.delenv("CAPSULE_ENV", raising=False)
+
+    def reset():
+        for state in (witness._counts, witness._armed_at, witness._states, witness._dispatch_locks):
+            state.clear()
+
+    reset()
+    yield
+    reset()
+
+
+def _seal(source, n):
+    return seal({"n": n}, action=f"act-{n}", operator="acme", developer="agent@v1", anchor=False, ledger=source)
+
+
+@pytest.fixture
+def source(tmp_path) -> Path:
+    path = tmp_path / "today" / "capsule-ledger"
+    _seal(path, 1)
+    log(b"raw", ledger=path, operator="acme", developer="agent@v1")
+    push(path)
+    return path
+
+
+@pytest.fixture
+def db(tmp_path, source) -> Path:
+    return build.build(source, tmp_path / "db" / "capsule-ledger")
+
+
+def _sql(root: Path, statement: str, *args) -> list:
+    conn = sqlite3.connect(root / "ledger.db", isolation_level=None)
+    try:
+        return conn.execute(statement, args).fetchall()
+    finally:
+        conn.close()
+
+
+def _append(root: Path, entry: dict) -> None:
+    conn = sqlite3.connect(root / "ledger.db", isolation_level=None)
+    try:
+        build.append(conn, entry)
+    finally:
+        conn.close()
+
+
+def _stamp_copy(root: Path) -> dict:
+    stamp = dict(next(e for e in ledger.read_ledger_entries(root) if e.get("kind") == "checkpoint_stamp"))
+    stamp["capsule_id"] = "ab" * 32
+    return stamp
+
+
+# -- one snapshot per answer -----------------------------------------------------
+
+
+def test_status_reads_entries_and_witness_state_from_one_snapshot(monkeypatch, db):
+    """A write lands between status's two reads: neither sees it."""
+    stamp = _stamp_copy(db)
+    real = witness.checkpoint_witness_states
+    wrote = []
+
+    def write_then_read(path):
+        if not wrote:
+            _append(db, stamp)
+            wrote.append(True)
+        return real(path)
+
+    monkeypatch.setattr(witness, "checkpoint_witness_states", write_then_read)
+    during = compute_status(db, offline=True)
+    assert wrote and during["checkpoint_count"] == 1
+    assert compute_status(db, offline=True)["checkpoint_count"] == 2
+
+
+def test_snapshot_pins_one_read_and_releases_it(db, source):
+    stamp = _stamp_copy(db)
+    with ledger_db.snapshot(db):
+        _append(db, stamp)
+        assert len(ledger.read_ledger_entries(db)) == 3
+    assert len(ledger.read_ledger_entries(db)) == 4
+    with ledger_db.snapshot(source):  # another layout: nothing to pin
+        assert ledger.read_ledger_entries(source)
+
+
+# -- live writers and read-only media --------------------------------------------
+
+
+def test_reads_while_a_writer_holds_the_database(db):
+    entry = _stamp_copy(db)
+    writer = sqlite3.connect(db / "ledger.db", isolation_level=None)
+    try:
+        writer.execute("BEGIN IMMEDIATE")
+        writer.execute(
+            "INSERT INTO emit_leaves(seq,consequential,line) VALUES(4,1,?)", (build.line_bytes(entry),)
+        )
+        writer.execute(
+            "INSERT INTO cll_entries(log_id,seq,value,appended_at) VALUES('ledger',4,?,'2026-01-01T00:00:00.000Z')",
+            (bytes.fromhex(entry["capsule_id"]),),
+        )
+        assert len(ledger.read_ledger_entries(db)) == 3  # uncommitted: not seen, no wait
+        writer.execute("COMMIT")
+        assert len(ledger.read_ledger_entries(db)) == 4  # committed, still in the WAL
+        assert (db / "ledger.db-wal").stat().st_size > 0
+    finally:
+        writer.close()
+
+
+def test_reading_takes_no_writer_lock(db):
+    with ledger._append_lock, ledger._writer_lock(db):
+        assert ledger.read_ledger_entries(db)
+    assert ledger.read_ledger_entries(db)
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs file permissions to apply")
+def test_a_copy_on_read_only_media_reads(db):
+    for suffix in ("-wal", "-shm"):
+        (db / f"ledger.db{suffix}").unlink(missing_ok=True)
+    modes = {p: p.stat().st_mode for p in (db / "ledger.db", db)}
+    try:
+        (db / "ledger.db").chmod(stat.S_IRUSR)
+        db.chmod(stat.S_IRUSR | stat.S_IXUSR)
+        assert len(ledger.read_ledger_entries(db)) == 3
+        assert sorted(p.name for p in db.iterdir()) == ["ledger.db"]
+    finally:
+        db.chmod(modes[db])
+        (db / "ledger.db").chmod(modes[db / "ledger.db"])
+
+
+@pytest.mark.parametrize("wal", [False, True])
+def test_immutable_is_used_only_with_no_wal(monkeypatch, db, wal):
+    for suffix in ("-wal", "-shm"):
+        (db / f"ledger.db{suffix}").unlink(missing_ok=True)
+    if wal:
+        (db / "ledger.db-wal").write_bytes(b"")
+    real = ledger_db._connect
+    tried = []
+
+    def connect(path, *, immutable):
+        tried.append(immutable)
+        if not immutable:
+            raise sqlite3.OperationalError("unable to open database file")
+        return real(path, immutable=True)
+
+    monkeypatch.setattr(ledger_db, "_connect", connect)
+    monkeypatch.setattr(ledger_db.os, "access", lambda path, mode: False)
+    if wal:
+        with pytest.raises(ledger_db.LedgerDbError, match="cannot open"):
+            ledger.read_ledger_entries(db)
+        assert tried == [False]
+    else:
+        assert ledger.read_ledger_entries(db)
+        assert tried == [False, True]
+
+
+# -- corruption and formats ------------------------------------------------------
+
+
+def _signed_id(db: Path) -> str:
+    return _sql(db, "SELECT capsule_id FROM capsule_store_capsules")[0][0]
+
+
+DAMAGE = {
+    "no body: no record": lambda db: _sql(db, "DELETE FROM capsule_store_capsules"),
+    "no body: no emit_leaves row": lambda db: _sql(db, "DELETE FROM emit_leaves WHERE seq=2"),
+    "is no leaf": lambda db: _sql(db, "INSERT INTO emit_leaves(seq,consequential,line) VALUES(9,1,x'7b7d')"),
+    "not dense": lambda db: _sql(db, "DELETE FROM cll_entries WHERE seq=2"),
+    "is not the line of": lambda db: _sql(db, "UPDATE emit_leaves SET line=x'7b7d' WHERE seq=2"),
+    "is not JSON": lambda db: _sql(db, "UPDATE emit_leaves SET line=x'7b' WHERE seq=2"),
+    "not one line": lambda db: _sql(db, "UPDATE emit_leaves SET line='text' WHERE seq=2"),
+    "checksum does not match": lambda db: _sql(db, "UPDATE capsule_store_capsules SET capsule_bytes=x'7b7d'"),
+}
+
+
+@pytest.mark.parametrize("message", sorted(DAMAGE))
+def test_damage_is_reported_as_corruption(capsys, db, message):
+    from cll.log import CorruptError
+
+    DAMAGE[message](db)
+    expected = "no body" if message.startswith("no body") else message
+    with pytest.raises(ledger_db.LedgerDbCorruptError, match=expected) as caught:
+        ledger.read_ledger_entries(db)
+    assert isinstance(caught.value, CorruptError)
+    for argv in (["ledger", "view", str(db)], ["verify", "--store", str(db)], ["status", str(db), "--offline"]):
+        capsys.readouterr()
+        assert main(argv) == 1
+        assert expected in capsys.readouterr().err
+    assert main(["bundle", str(db), "--all", "-o", str(db.parent / "b.json")]) == 1
+    assert expected in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "statement, message",
+    [
+        ("UPDATE emit_meta SET value='2'", "format_version '2'"),
+        ("DELETE FROM emit_meta", "format_version none"),
+        ("DROP TABLE emit_meta", "no emit_meta table"),
+        ("DROP TABLE emit_leaves", "cannot read"),
+    ],
+)
+def test_an_unreadable_format_is_refused_without_falling_back(db, source, statement, message):
+    # The old store beside it is never read instead.
+    for name in ("ledger.db",):
+        os.replace(db / name, source / name)
+    _sql(source, statement)
+    with pytest.raises(ledger_db.LedgerDbError, match=message):
+        ledger.read_ledger_entries(source)
+
+
+def test_a_file_that_is_not_a_database(tmp_path):
+    root = tmp_path / "capsule-ledger"
+    root.mkdir()
+    (root / "ledger.db").write_bytes(b"not a database" * 100)
+    with pytest.raises(ledger_db.LedgerDbError):
+        ledger.read_ledger_entries(root)
+
+
+def test_immutable_is_not_used_in_a_writable_directory(monkeypatch, db):
+    for suffix in ("-wal", "-shm"):
+        (db / f"ledger.db{suffix}").unlink(missing_ok=True)
+
+    def connect(path, *, immutable):
+        assert not immutable
+        raise sqlite3.OperationalError("unable to open database file")
+
+    monkeypatch.setattr(ledger_db, "_connect", connect)
+    with pytest.raises(ledger_db.LedgerDbError, match="cannot open"):
+        ledger.read_ledger_entries(db)
+
+
+def test_a_record_of_another_capsule_is_corrupt(db):
+    """The store's checksum recomputed over swapped bytes is not enough."""
+    from capsule_emit.artifact.record import Record, storage_checksum
+
+    capsule_id = _signed_id(db)
+    ((capsule, envelope),) = _sql(db, "SELECT capsule_bytes,producer_envelope FROM capsule_store_capsules")
+    swapped = capsule.replace(capsule_id.encode(), b"0" * 64)
+    checksum = storage_checksum(Record(capsule_id, swapped, envelope, []))
+    _sql(db, "UPDATE capsule_store_capsules SET capsule_bytes=?, record_sha256=?", swapped, checksum)
+    with pytest.raises(ledger_db.LedgerDbCorruptError, match="another capsule_id"):
+        ledger.read_ledger_entries(db)
+
+
+def test_ledger_export_is_refused(capsys, tmp_path, source, db):
+    os.replace(db / "ledger.db", source / "ledger.db")
+    capsys.readouterr()
+    assert main(["ledger", "export", "--jsonl", str(source), "-o", str(tmp_path / "out.jsonl")]) == 1
+    assert "cannot be exported" in capsys.readouterr().err
+    assert not (tmp_path / "out.jsonl").exists()
+
+
+def test_an_empty_ledger(tmp_path):
+    root = tmp_path / "capsule-ledger"
+    build.create(root).close()
+    assert ledger.read_ledger_entries(root) == []
+
+
+def test_resolution(monkeypatch, db):
+    assert resolve_ledger(db).layout == "db"
+    monkeypatch.chdir(db.parent)
+    assert (resolve_ledger(None).layout, resolve_ledger(None).chosen) == ("db", "default")
+
+
+# -- writes are refused with no effect ---------------------------------------------
+
+
+def _tree(root: Path) -> dict:
+    """Every file under ``root`` and its digest, SQLite's reader files aside."""
+    return {
+        str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(root.rglob("*"))
+        if p.is_file() and not p.name.endswith(("-wal", "-shm"))
+    }
+
+
+def _hold():
+    return Action(
+        verb="transfer_funds", operator="acme", developer="agent@v1", action_class="money.transfer",
+        amount_minor=1, currency="EUR",
+    )
+
+
+def _signed_record(db):
+    return ledger.read_ledger_entries(db)[0]["capsule_id"]
+
+
+WRITES = {
+    "seal": lambda db: _seal(db, 9),
+    "seal with a witness required": lambda db: seal(
+        {"n": 9}, action="a", operator="acme", developer="agent@v1", ledger=db, require_witness=True
+    ),
+    "log": lambda db: log(b"x", ledger=db, operator="acme", developer="agent@v1"),
+    "append_to_ledger": lambda db: ledger.append_to_ledger({"capsule_id": "cd" * 32}, db),
+    "disclose": lambda db: disclose(db, _signed_record(db), audience="auditor", payloads="selected"),
+    "hold reserve": lambda db: HoldEngine(ledger_path=db).evaluate_and_reserve(_hold()),
+    "push": lambda db: push(db),
+    "witness retry": lambda db: witness.retry_pending_witness_stamps(str(db), ts_url="https://witness.example"),
+    "append_result": lambda db: append_result(_record("result"), db),
+    "LegacyLedger": lambda db: LegacyLedger(db),
+    "shared": lambda db: shared(db),
+}
+
+
+@pytest.mark.parametrize("with_old_store", [False, True])
+@pytest.mark.parametrize("name", sorted(WRITES))
+def test_every_write_is_refused_before_any_effect(monkeypatch, tmp_path, source, db, name, with_old_store):
+    if with_old_store:
+        os.replace(db / "ledger.db", source / "ledger.db")
+        db = source
+    signing._cache.clear()
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("a refused write resolved a signer or contacted a witness")
+
+    monkeypatch.setattr(signing, "resolve_signer", forbidden)
+    monkeypatch.setattr(witness, "_register_with", forbidden)
+    ledger.read_ledger_entries(db)  # create SQLite's reader files before the snapshot
+    before = _tree(db.parent)
+    with pytest.raises(ledger_db.LedgerDbError, match="reads but does not write"):
+        WRITES[name](db)
+    assert _tree(db.parent) == before
+
+
+def test_a_process_holding_the_old_ledger_stops_writing_it(source, db):
+    held = shared(source)
+    entry = json.loads(build.line_bytes(ledger.read_ledger_entries(source)[0]))
+    os.replace(db / "ledger.db", source / "ledger.db")
+    entry["capsule_id"] = "ef" * 32
+    with pytest.raises(ledger_db.LedgerDbError):
+        held.append_any(entry)

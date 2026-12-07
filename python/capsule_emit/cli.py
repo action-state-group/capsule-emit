@@ -71,6 +71,13 @@ from typing import Any
 
 
 def _cmd_ledger_view(args: argparse.Namespace) -> int:
+    from .ledger_db import snapshot
+
+    with snapshot(args.path):
+        return _ledger_view(args)
+
+
+def _ledger_view(args: argparse.Namespace) -> int:
     from .ledger import read_ledger
     from .ledger import view_chains as _view_chains
     from .viewer import render_table
@@ -205,6 +212,13 @@ def _cmd_ledger_import(args: argparse.Namespace) -> int:
 
 
 def _cmd_ledger_export(args: argparse.Namespace) -> int:
+    from .ledger_db import is_ledger_db
+
+    # It reads a ledger store's segments, which such a directory may still
+    # hold but is not read from (capsule-emit#637 adds its export).
+    if is_ledger_db(args.store):
+        print("ledger export: a ledger.db ledger cannot be exported by this capsule-emit", file=sys.stderr)
+        return 1
     from .ledger_migrate import export_ledger, export_to_file
 
     try:
@@ -454,7 +468,8 @@ def _build_parser() -> argparse.ArgumentParser:
     bundle_p.add_argument(
         "ledger",
         metavar="LEDGER",
-        help="a ledger.jsonl file, or a mesh ledger directory (capsules.jsonl, checkpoints.jsonl)",
+        help="a ledger.jsonl file, a ledger directory (ledger store or ledger.db), or a mesh ledger "
+        "directory (capsules.jsonl, checkpoints.jsonl)",
     )
     bundle_p.add_argument("--exchange", metavar="ID", default=None, help="the records of one exchange")
     bundle_p.add_argument("--peer", metavar="NODE", default=None, help="the records naming one peer node")
@@ -1172,9 +1187,14 @@ def _records_in_scope(
 def _open_bundle_log(args: argparse.Namespace):
     from .evidence_bundle import MeshLedgerLog
     from .ledger import is_ledger_store
+    from .ledger_db import LedgerDbLog, is_ledger_db
     from .legacy_ledger import LegacyLedger
 
     path = Path(args.ledger)
+    if is_ledger_db(path):
+        if args.signing_key is not None:
+            raise ValueError("--signing-key applies to a mesh ledger directory; a ledger.db carries its own COSE checkpoints")
+        return LedgerDbLog(path)
     if is_ledger_store(path):
         if args.signing_key is not None:
             raise ValueError("--signing-key applies to a mesh ledger directory; a ledger store carries its own COSE checkpoints")
@@ -1213,6 +1233,14 @@ class _PinnedLog:
 
 
 def _cmd_bundle(args: argparse.Namespace) -> int:
+    from .ledger_db import snapshot
+
+    # The records, the proofs and the witness receipts come from one snapshot.
+    with snapshot(args.ledger):
+        return _build_bundle(args)
+
+
+def _build_bundle(args: argparse.Namespace) -> int:
     from agent_action_capsule.bundle import (
         BundleBuildError,
         build_evidence_bundle,
@@ -1374,8 +1402,18 @@ def _check_disclose_options(parser: argparse.ArgumentParser, args: argparse.Name
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .ledger_db import LedgerDbError
+
     parser = _build_parser()
     args = parser.parse_args(argv)
+    try:
+        return _run(parser, args)
+    except LedgerDbError as exc:
+        print(f"{args.command}: {exc}", file=sys.stderr)
+        return 1
+
+
+def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
 
     if args.command == "ledger":
         if args.ledger_cmd == "view":

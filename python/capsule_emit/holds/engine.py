@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from ..ledger import append_to_ledger, read_ledger
+from ..ledger_db import refuse_write
 from ..ledger_layout import check_new_flat_record, resolve_ledger
 from ..verification import verify_capsule
 from .action import Action
@@ -111,6 +112,7 @@ class HoldEngine:
         self._scope_locks = scope_locks or ScopeLocks()
 
     def _append(self, capsule: dict) -> None:
+        refuse_write(self._ledger_path)
         if self._resolution.layout == "flat":
             # Checked here first so the warning names how this ledger was chosen.
             check_new_flat_record(self._ledger_path, self._resolution.chosen)

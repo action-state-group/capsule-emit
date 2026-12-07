@@ -194,12 +194,15 @@ def compute_status(
     from . import witness
     from .checkpoint import core
     from .ledger import read_positioned_entries
+    from .ledger_db import snapshot
 
-    entries = read_positioned_entries(path)
+    # The entries and the witness state of one answer come from one snapshot.
+    with snapshot(path):
+        entries = read_positioned_entries(path)
+        states = witness.checkpoint_witness_states(path)
     # Padding leaves and bookkeeping entries hold leaf positions but are not
     # capsules, so they are in no count below.
     capsules = [e for e in entries if is_capsule_entry(e)]
-    states = witness.checkpoint_witness_states(path)
 
     last_state = states[-1] if states else None
     last_cp = last_state.checkpoint if last_state is not None else None
