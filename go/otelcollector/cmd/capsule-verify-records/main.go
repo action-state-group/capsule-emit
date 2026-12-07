@@ -23,6 +23,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -38,26 +39,38 @@ import (
 const usage = "usage: capsule-verify-records -public-key-file pub.pem [-public-key-file more.pem] records.jsonl [more.jsonl ...]"
 
 func main() {
+	os.Exit(command(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// command parses args, loads the trusted keys and runs the report.
+func command(args []string, out, errOut io.Writer) int {
+	flags := flag.NewFlagSet("capsule-verify-records", flag.ContinueOnError)
+	flags.SetOutput(errOut)
 	var keyFiles []string
-	flag.Func("public-key-file", "PEM PKIX Ed25519 public key a record may be signed with (required; repeat for several)", func(path string) error {
+	flags.Func("public-key-file", "PEM PKIX Ed25519 public key a record may be signed with (required; repeat for several)", func(path string) error {
 		keyFiles = append(keyFiles, path)
 		return nil
 	})
-	flag.Parse()
-	if len(keyFiles) == 0 || flag.NArg() == 0 {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if len(keyFiles) == 0 || flags.NArg() == 0 {
+		fmt.Fprintln(errOut, usage)
+		return 2
 	}
 	trusted := make([]ed25519.PublicKey, 0, len(keyFiles))
 	for _, path := range keyFiles {
 		key, err := loadPublicKey(path)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(2)
+			fmt.Fprintln(errOut, err)
+			return 2
 		}
 		trusted = append(trusted, key)
 	}
-	os.Exit(run(flag.Args(), trusted, os.Stdout))
+	return run(flags.Args(), trusted, out, errOut)
 }
 
 // report is what accumulates across the input files.
@@ -73,7 +86,7 @@ type report struct {
 	noBlock, malformed int
 }
 
-func run(paths []string, trusted []ed25519.PublicKey, out io.Writer) int {
+func run(paths []string, trusted []ed25519.PublicKey, out, errOut io.Writer) int {
 	// Every input is opened before the first verdict, so a mistyped path
 	// never leaves a partial report.
 	files := make([]*os.File, 0, len(paths))
@@ -85,7 +98,7 @@ func run(paths []string, trusted []ed25519.PublicKey, out io.Writer) int {
 	for _, path := range paths {
 		file, err := openInput(path)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintf(errOut, "%s: %v\n", shown(path), cause(err))
 			return 2
 		}
 		files = append(files, file)
@@ -95,7 +108,7 @@ func run(paths []string, trusted []ed25519.PublicKey, out io.Writer) int {
 	for i, file := range files {
 		before := r.count
 		if line, err := r.read(paths[i], file); err != nil {
-			fmt.Fprintf(os.Stderr, "%s:%d: %v\n", shown(paths[i]), line, err)
+			fmt.Fprintf(errOut, "%s:%d: %v\n", shown(paths[i]), line, cause(err))
 			return 2
 		}
 		if r.count == before {
@@ -130,6 +143,15 @@ func shown(path string) string {
 	return strconv.Quote(path)
 }
 
+// cause is err without the path an *os.PathError repeats unquoted.
+func cause(err error) error {
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Err
+	}
+	return err
+}
+
 func openInput(path string) (*os.File, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -137,7 +159,7 @@ func openInput(path string) (*os.File, error) {
 	}
 	info, err := file.Stat()
 	if err == nil && info.IsDir() {
-		err = fmt.Errorf("%s: is a directory, not a JSON Lines file", shown(path))
+		err = errors.New("is a directory, not a JSON Lines file")
 	}
 	if err != nil {
 		file.Close()
@@ -155,15 +177,16 @@ func (r *report) read(path string, file io.Reader) (int, error) {
 	number := 0
 	for {
 		line, err := reader.ReadBytes('\n')
+		// A read error can come with part of a line, which is not a record.
+		if err != nil && err != io.EOF {
+			return number + 1, err
+		}
 		if len(line) > 0 {
 			number++
 			r.record(path, number, bytes.TrimSuffix(line, []byte("\n")))
 		}
 		if err == io.EOF {
 			return number, nil
-		}
-		if err != nil {
-			return number + 1, err
 		}
 	}
 }

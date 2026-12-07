@@ -8,12 +8,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -42,16 +44,16 @@ func TestRunVerifiesRecordsLargerThanAScannerLine(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "records.jsonl")
 	require.NoError(t, os.WriteFile(path, append(append(append(line, '\n'), small...), '\n'), 0o600))
-	require.Equal(t, 0, run([]string{path}, keys(public), io.Discard))
+	require.Equal(t, 0, run([]string{path}, keys(public), io.Discard, io.Discard))
 
 	other, _, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
-	require.Equal(t, 1, run([]string{path}, keys(other), io.Discard), "records signed by another key fail")
+	require.Equal(t, 1, run([]string{path}, keys(other), io.Discard, io.Discard), "records signed by another key fail")
 
 	empty := filepath.Join(t.TempDir(), "empty.jsonl")
 	require.NoError(t, os.WriteFile(empty, nil, 0o600))
 	var out bytes.Buffer
-	require.Equal(t, 1, run([]string{empty}, keys(public), &out), "a file with no record fails")
+	require.Equal(t, 1, run([]string{empty}, keys(public), &out, io.Discard), "a file with no record fails")
 	require.Equal(t, "0 records, 0 failed\n", out.String())
 }
 
@@ -89,7 +91,7 @@ func runCapture(t *testing.T, public ed25519.PublicKey, lines ...[]byte) (int, s
 	path := filepath.Join(t.TempDir(), "records.jsonl")
 	require.NoError(t, os.WriteFile(path, append(bytes.Join(lines, []byte("\n")), '\n'), 0o600))
 	var out bytes.Buffer
-	code := run([]string{path}, keys(public), &out)
+	code := run([]string{path}, keys(public), &out, io.Discard)
 	return code, out.String()
 }
 
@@ -189,7 +191,7 @@ func TestRunWarnsOnMalformedBlocks(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &expected))
 
 	var out bytes.Buffer
-	require.Equal(t, 0, run([]string{filepath.Join(dir, "records.ndjson")}, keys(public), &out))
+	require.Equal(t, 0, run([]string{filepath.Join(dir, "records.ndjson")}, keys(public), &out, io.Discard))
 	var want []string
 	for _, record := range expected.Records {
 		want = append(want, "ok   "+record.CapsuleID+` [provenance "collector"]`)
@@ -224,7 +226,7 @@ func TestRunWarnsOnMalformedBlockOfAFailedRecord(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, append(line, '\n'), 0o600))
 
 	var out bytes.Buffer
-	require.Equal(t, 1, run([]string{path}, keys(public), &out))
+	require.Equal(t, 1, run([]string{path}, keys(public), &out, io.Discard))
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
 	require.GreaterOrEqual(t, len(lines), 2)
 	assert.True(t, strings.HasPrefix(lines[0], "FAIL line 1 "), lines[0])
@@ -244,7 +246,7 @@ func vectorsRun(t *testing.T, files ...string) (int, string) {
 	collector, err := loadPublicKey("collector.pub.pem")
 	require.NoError(t, err)
 	var out bytes.Buffer
-	code := run(files, keys(app, collector), &out)
+	code := run(files, keys(app, collector), &out, io.Discard)
 	return code, out.String()
 }
 
@@ -337,7 +339,7 @@ func TestRunNamesTheFileInEveryDiagnostic(t *testing.T) {
 	require.NoError(t, os.WriteFile("a.jsonl", []byte("not json\n"), 0o600))
 	require.NoError(t, os.WriteFile("b.jsonl", []byte("not json\n"), 0o600))
 	var out bytes.Buffer
-	assert.Equal(t, 1, run([]string{"a.jsonl", "b.jsonl"}, keys(public), &out))
+	assert.Equal(t, 1, run([]string{"a.jsonl", "b.jsonl"}, keys(public), &out, io.Discard))
 	assert.Contains(t, out.String(), "FAIL a.jsonl:1 [provenance unreadable]: ")
 	assert.Contains(t, out.String(), "FAIL b.jsonl:1 [provenance unreadable]: ")
 	assert.Contains(t, out.String(), "by span: no verified record names a span\nnot grouped: 2 failed verification\n")
@@ -353,12 +355,14 @@ func TestRunRejectsInputsItCannotReport(t *testing.T) {
 	require.NoError(t, os.Mkdir("ledger", 0o700))
 
 	var out bytes.Buffer
-	assert.Equal(t, 1, run([]string{"good.jsonl", "empty.jsonl"}, keys(public), &out), "an empty input is not hidden by a good one")
+	assert.Equal(t, 1, run([]string{"good.jsonl", "empty.jsonl"}, keys(public), &out, io.Discard), "an empty input is not hidden by a good one")
 	assert.Contains(t, out.String(), "FAIL empty.jsonl: holds no record\n")
 
-	for _, bad := range []string{"missing.jsonl", "ledger"} {
+	for _, bad := range []string{"missing.jsonl", "ledger", "no\nsuch"} {
 		out.Reset()
-		assert.Equal(t, 2, run([]string{"good.jsonl", bad}, keys(public), &out), bad)
+		var errOut bytes.Buffer
+		assert.Equal(t, 2, run([]string{"good.jsonl", bad}, keys(public), &out, &errOut), bad)
+		assert.Equal(t, 1, strings.Count(errOut.String(), "\n"), errOut.String())
 		assert.Empty(t, out.String(), "no verdict before every input is open")
 	}
 
@@ -366,7 +370,40 @@ func TestRunRejectsInputsItCannotReport(t *testing.T) {
 	name := "x\nok   forged.jsonl"
 	require.NoError(t, os.WriteFile(name, []byte("not json\n"), 0o600))
 	out.Reset()
-	assert.Equal(t, 1, run([]string{"good.jsonl", name}, keys(public), &out))
+	assert.Equal(t, 1, run([]string{"good.jsonl", name}, keys(public), &out, io.Discard))
 	assert.Contains(t, out.String(), `FAIL "x\nok   forged.jsonl":1 `)
 	assert.NotContains(t, out.String(), "\nok   forged")
+}
+
+// The command takes several -public-key-file flags and files, and trusts
+// every key given.
+func TestCommandTrustsEveryKeyGiven(t *testing.T) {
+	t.Chdir(filepath.Join("..", "..", "..", "..", "test-vectors", "otel", "grouping"))
+	var out, errOut bytes.Buffer
+	code := command([]string{"-public-key-file", "app.pub.pem", "-public-key-file", "collector.pub.pem",
+		"app.ndjson", "collector.ndjson"}, &out, &errOut)
+	assert.Equal(t, 1, code, "the vectors hold two failing records")
+	assert.Contains(t, out.String(), "12 records, 2 failed\n")
+	assert.Contains(t, out.String(), ": 2 records\n    app.ndjson:1 ")
+	assert.Empty(t, errOut.String())
+
+	for _, args := range [][]string{nil, {"app.ndjson"}, {"-public-key-file", "app.pub.pem"}, {"-public-key-file", "missing.pem", "app.ndjson"}, {"-nope"}} {
+		out.Reset()
+		errOut.Reset()
+		assert.Equal(t, 2, command(args, &out, &errOut), args)
+		assert.Empty(t, out.String())
+		assert.NotEmpty(t, errOut.String())
+	}
+}
+
+// A read that fails partway through a line is an error at that line, and the
+// partial line is not judged.
+func TestReadErrorDoesNotJudgeAPartialLine(t *testing.T) {
+	var out bytes.Buffer
+	r := &report{out: &out, tallies: map[string]*tally{}}
+	reader := io.MultiReader(strings.NewReader("not json\n{\"par"), iotest.ErrReader(errors.New("disk gone")))
+	line, err := r.read("a.jsonl", reader)
+	assert.EqualError(t, err, "disk gone")
+	assert.Equal(t, 2, line)
+	assert.Equal(t, 1, r.count)
 }

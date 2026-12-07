@@ -297,22 +297,23 @@ two records together.
 
 It takes several files and several public keys. Get each producer's records as JSON Lines, and
 its public key. You need `jq` and OpenSSL 1.1.1 or later: the `openssl` that ships with macOS is
-LibreSSL, which cannot read Ed25519 keys, so there use Homebrew's
-(`$(brew --prefix openssl)/bin/openssl`). `CAPSULE_SIGNING_KEY_FILE` and `CAPSULE_OUTPUT_PATH`
-are the exporter's key and output file, as [the example](../../examples/otel-collector) sets them.
+LibreSSL, which cannot read Ed25519 keys, so there set `OPENSSL` to Homebrew's, as below.
+`CAPSULE_SIGNING_KEY_FILE` and `CAPSULE_OUTPUT_PATH` are the exporter's key and output file, as [the example](../../examples/otel-collector) sets them.
 
 ```bash
+OPENSSL=openssl   # on macOS: OPENSSL="$(brew --prefix openssl)/bin/openssl"
+
 # The application's records, from its seal() ledger. `ledger view --json` prints
 # only the capsules, as one JSON array.
 capsule-emit ledger view ./capsule-ledger --json | jq -c '.[]' > app.jsonl
 
 # The application's public key, from the key seal() created beside that ledger. If you
 # configured another signing key, use that one.
-openssl pkey -in capsule-ledger.signing_key.pem -pubout -out app.pub.pem
+"$OPENSSL" pkey -in capsule-ledger.signing_key.pem -pubout -out app.pub.pem
 
 # The Collector's public key, from the key its exporter signs with. Its records are already
 # JSON Lines: the file the exporter writes.
-openssl pkey -in "$CAPSULE_SIGNING_KEY_FILE" -pubout -out collector.pub.pem
+"$OPENSSL" pkey -in "$CAPSULE_SIGNING_KEY_FILE" -pubout -out collector.pub.pem
 
 capsule-verify-records -public-key-file app.pub.pem -public-key-file collector.pub.pem \
   app.jsonl "$CAPSULE_OUTPUT_PATH"
@@ -327,7 +328,9 @@ the binary it writes at the checkout's root in place of `capsule-verify-records`
 ```
 
 Every record is verified as before, and its signing key must be one of the keys you passed. The
-keys are not tied to files: any of them may sign any record. With several files, each `FAIL`
+keys are not tied to files: any of them may sign any record. A producer whose key changed signed
+its older records with the old one; pass that key too, with another `-public-key-file`, or they
+fail. With several files, each `FAIL`
 and `warn` line names the file and line. After the totals, the report lists the verified records
 by the span their block names:
 
