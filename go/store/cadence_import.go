@@ -43,7 +43,8 @@ type LegacyCadence struct {
 //     with such a receipt that is not VERIFIED (NOT_CHECKED or INVALID) is
 //     refused, naming the tick and the reason, and imports nothing. A tick
 //     already held witnessed is not checked again;
-//   - each witnessed tick's leaves get cadence_witnessed rows;
+//   - each witnessed tick's leaves get cadence_witnessed rows, and the
+//     statement copies they supersede are pruned (cadence_prune.go);
 //   - each registered log is live unless it has ended and has not grown
 //     past its largest witnessed checkpoint (the #36 rule).
 //
@@ -170,13 +171,37 @@ func (c *Cadence) ImportLegacy(ctx context.Context, legacy LegacyCadence) error 
 			}
 			return nil
 		}
+		// Finished ticks held before this import: the backlog adopts any a
+		// build that does not prune wrote; the import's own are pruned here.
+		newest, err := newestFinished(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := adoptForeignTicks(ctx, tx, newest); err != nil {
+			return err
+		}
+		// As Witnessed: the copies a newly witnessed tick supersedes go in
+		// this transaction.
 		witness := func(n uint64, tick CadenceTick) error {
+			named := map[string]uint64{}
+			for id, leaf := range tick.Leaves.Deals {
+				var old uint64
+				if err := tx.QueryRowContext(ctx, `SELECT tick FROM cadence_witnessed WHERE log_id = ? AND checkpoint_sha256 = ?`, id, leaf.CheckpointSHA256).Scan(&old); err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				named[id] = old
+			}
 			for id, leaf := range tick.Leaves.Deals {
 				if _, err := tx.ExecContext(ctx,
 					indexWitnessed,
 					id, leaf.CheckpointSHA256, leaf.Size, n); err != nil {
 					return err
 				}
+			}
+			// A strip that fails does not undo the import: the pass goes back
+			// to retry, and the marker says "not pruned" meanwhile.
+			if resume, err := stripSuperseded(ctx, tx, n, named, tick.Leaves.Deals); err != nil || resume > 0 {
+				return rewindPrune(ctx, tx, resume, n)
 			}
 			return nil
 		}
@@ -260,11 +285,27 @@ func (c *Cadence) ImportLegacy(ctx context.Context, legacy LegacyCadence) error 
 				}
 			}
 		}
-		return nil
+		// This build wrote the imported ticks: written_through moves past them.
+		newest, err = newestFinished(ctx, tx)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE shelf_prune SET written_through = MAX(written_through, ?) WHERE id = 1`, newest)
+		return err
 	})
 	if err != nil {
 		return err
 	}
 	// The witnessed ticks imported keep their receipts in shelf_receipts too.
-	return c.backfillReceiptsLocked(ctx)
+	if err := c.backfillReceiptsLocked(ctx); err != nil {
+		return err
+	}
+	s.pruneBacklogLocked(ctx, 0)
+	return nil
+}
+
+// newestFinished is the newest finished tick's number, 0 for none.
+func newestFinished(ctx context.Context, tx *sql.Tx) (n uint64, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(tick), 0) FROM cadence_ticks WHERE checkpoint_size > 0`).Scan(&n)
+	return n, err
 }
