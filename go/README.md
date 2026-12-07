@@ -159,13 +159,15 @@ public key from you, as raw bytes:
 result, err := emit.VerifyEnvelopeWithKeys(capsuleID, producerEnvelope, identity.PublicKey())
 ```
 
-A supplied key only resolves a signature. Keep the public key of every identity
+A key given to `VerifyEnvelopeWithKeys`, `ResolveKeys` or `ProducerKeys` only
+resolves a signature. Keep the public key of every identity
 you have signed with, including rotated ones. Elsewhere:
 
 - artifact stores: `artifact.TrustMLDSA(keys...)` authorizes ML-DSA producers,
   and `artifact.ResolveKeys(keys...)` only resolves them (with `AnySigner`);
 - window chains and report coverage: the `ProducerKeys` option;
-- the Collector record verifier: pass the key to `-public-key-file`.
+- the Collector record verifier: pass the key to `-public-key-file`, which also
+  trusts it.
 
 The store core's `Book` still signs, and admits caller-sealed records, with
 Ed25519 only. Evidence Bundles do not take ML-DSA keys yet

@@ -10,7 +10,7 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 - Python: `keys=` on the verify calls, record proof, disclosure, `append_result`, the store-backed ledger and the artifact stores; `trusted` lists take ML-DSA keys; `capsule-emit verify --store ... --public-key-file`.
 - Go: `VerifyEnvelopeWithKeys`; `artifact.TrustMLDSA` and `artifact.ResolveKeys`; `ProducerKeys` on window-chain and report-coverage options; `capsule-verify-records -public-key-file` takes ML-DSA keys.
-- A supplied key only resolves a signature. The store `Book` still signs with Ed25519 only; Evidence Bundles, ML-DSA checkpoint verification and witnessing are not covered.
+- `keys`, `ResolveKeys` and `capsule-emit`'s `--public-key-file` only resolve a signature; `trusted`, `TrustMLDSA`, `VerifyRecordTrustedKeys` and `capsule-verify-records -public-key-file` also trust the key. The store `Book` still signs with Ed25519 only; Evidence Bundles, ML-DSA checkpoint verification and witnessing are not covered.
 ([#630](https://github.com/action-state-group/capsule-evidence/issues/630))
 
 ### Fixed (python): a SQL ledger refuses a signature that fails verification and warns when it holds a line as an entry
