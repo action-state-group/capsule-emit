@@ -296,8 +296,8 @@ A deployment can seal one span twice: the application with
 two records together.
 
 It takes several files and several public keys. Get each producer's records as JSON Lines, and
-its public key. You need `jq` and OpenSSL 1.1.1 or later: the `openssl` that ships with macOS is
-LibreSSL, which cannot read Ed25519 keys, so there set `OPENSSL` to Homebrew's, as below.
+its public key. You need `jq` and OpenSSL 1.1.1 or later. The LibreSSL that ships with
+macOS cannot read Ed25519 keys, so there set `OPENSSL` to Homebrew's, as below.
 `CAPSULE_SIGNING_KEY_FILE` and `CAPSULE_OUTPUT_PATH` are the exporter's key and output file, as [the example](../../examples/otel-collector) sets them.
 
 ```bash
