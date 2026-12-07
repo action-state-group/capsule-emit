@@ -43,6 +43,12 @@ func TestLargeRecordReopenedByDefaultStore(t *testing.T) {
 func TestMissingMembersAreCorrupt(t *testing.T) {
 	id := strings.Repeat("a", 64)
 	good := map[string]string{"capsule": `""`, "producer_envelope": `""`, "artifacts": `[]`}
+	empty := filepath.Join(t.TempDir(), "empty.jsonl")
+	require.NoError(t, os.WriteFile(empty, []byte(`{"capsule_id":"`+id+`","class":"entry","capsule":"","producer_envelope":"","artifacts":[]}`+"\n"), 0o600))
+	reader, err := jsonlstore.New(empty, "ns", nil, artifact.AnySigner(), artifact.Admit(artifact.ClassEntry))
+	require.NoError(t, err)
+	_, err = reader.Get(t.Context(), id)
+	require.NoError(t, err, "empty members are not missing ones")
 	for _, member := range []string{"capsule", "producer_envelope", "artifacts"} {
 		for _, value := range []string{"", "null"} {
 			line := `{"capsule_id":"` + id + `","class":"entry"`

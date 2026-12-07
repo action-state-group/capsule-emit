@@ -15,7 +15,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -335,14 +334,9 @@ func (s *Store) readAt(entry indexEntry) (artifact.Record, error) {
 	if err := jsonv2.Unmarshal(buf, &record); err != nil {
 		return artifact.Record{}, fmt.Errorf("%w: parse failed: %v", artifact.ErrCorrupt, err)
 	}
-	// A missing or null member decodes like an empty one, which an entry or an
-	// unsigned capsule could not be told apart from.
-	var present struct {
-		Capsule          *string           `json:"capsule"`
-		ProducerEnvelope *string           `json:"producer_envelope"`
-		Artifacts        *[]jsontext.Value `json:"artifacts"`
-	}
-	if err := jsonv2.Unmarshal(buf, &present); err != nil || present.Capsule == nil || present.ProducerEnvelope == nil || present.Artifacts == nil {
+	// A missing or null member decodes to a nil slice, "" and [] do not: an
+	// entry or an unsigned capsule must not read from a line that lacks them.
+	if record.Capsule == nil || record.ProducerEnvelope == nil || record.Artifacts == nil {
 		return artifact.Record{}, fmt.Errorf("%w: malformed record", artifact.ErrCorrupt)
 	}
 	return record, nil
