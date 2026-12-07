@@ -1,0 +1,21 @@
+{
+  "identifier": "urn:air:shop.example:shopping:shop",
+  "displayName": "Example Shop",
+  "type": "application/json",
+  "url": "https://shop.example/.well-known/ucp",
+  "tags": [
+    "evidence-request"
+  ],
+  "trustManifest": {
+    "identity": "shop.example",
+    "attestations": [
+      {
+        "type": "evidence-commitment/1",
+        "uri": "https://shop.example/evidence/commitment.json",
+        "mediaType": "application/json",
+        "digest": "sha256:94c427bd2c9c820187956875eceff245bb19869bbff5d9b704895d4e34205e7e",
+        "description": "Answers evidence requests about its own records; verify the commitment, not this entry"
+      }
+    ]
+  }
+}

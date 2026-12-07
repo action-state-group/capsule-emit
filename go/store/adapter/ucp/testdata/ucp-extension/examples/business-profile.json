@@ -1,0 +1,100 @@
+{
+  "ucp": {
+    "version": "2026-08-25",
+    "services": {
+      "dev.ucp.shopping": [
+        {
+          "version": "2026-08-25",
+          "spec": "https://ucp.dev/2026-08-25/specification/overview/",
+          "transport": "rest",
+          "endpoint": "https://shop.example/ucp/v1",
+          "schema": "https://ucp.dev/2026-08-25/services/shopping/rest.openapi.json"
+        }
+      ]
+    },
+    "capabilities": {
+      "dev.ucp.shopping.checkout": [
+        {
+          "version": "2026-08-25",
+          "spec": "https://ucp.dev/2026-08-25/specification/shopping/checkout",
+          "schema": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json"
+        }
+      ],
+      "dev.ucp.shopping.order": [
+        {
+          "version": "2026-08-25",
+          "spec": "https://ucp.dev/2026-08-25/specification/shopping/order",
+          "schema": "https://ucp.dev/2026-08-25/schemas/shopping/order.json"
+        }
+      ],
+      "dev.ucp.common.payment.ap2_mandate": [
+        {
+          "version": "2026-08-25",
+          "spec": "https://ucp.dev/2026-08-25/specification/payment/extensions/ap2-mandates",
+          "schema": "https://ucp.dev/2026-08-25/schemas/common/payment_ap2_mandate.json",
+          "extends": "dev.ucp.shopping.checkout"
+        }
+      ],
+      "org.agentactioncapsule.shopping.evidence_link": [
+        {
+          "version": "2026-12-06",
+          "spec": "https://github.com/action-state-group/agent-action-capsule/blob/main/docs/interop/ucp-extension.md",
+          "schema": "https://agentactioncapsule.org/ucp/2026-12-06/schemas/evidence_link.json",
+          "extends": [
+            "dev.ucp.shopping.checkout",
+            "dev.ucp.shopping.order"
+          ],
+          "config": {
+            "record_kids": [
+              "records-2026"
+            ],
+            "card_forms": [
+              "standard_history/5"
+            ],
+            "sealed_terms": {
+              "type": "agent-action-capsule",
+              "digest_alg": "SHA-256",
+              "digest": "db5a737d502e71cf496a838d824c1774b0bfa9eaa7b56a377bb3b1e63b74ee5d",
+              "uri": "https://shop.example/records/terms-standing.json",
+              "document_uri": "https://shop.example/terms/standing.json"
+            }
+          }
+        }
+      ]
+    },
+    "payment_handlers": {
+      "com.example.test_tokenizer": [
+        {
+          "id": "test_tokenizer",
+          "version": "2026-08-25",
+          "spec": "https://example.com/ucp/test-tokenizer",
+          "schema": "https://example.com/ucp/test_tokenizer.json",
+          "available_instruments": [
+            {
+              "type": "card"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "keys": [
+    {
+      "kid": "rfc7515-appendix-a3",
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
+      "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0",
+      "use": "sig",
+      "alg": "ES256"
+    },
+    {
+      "kid": "records-2026",
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "x": "DznbVGNU8lbJksfKVLcgc4k7gVP5Y1qossSjkHX6Vn4",
+      "use": "sig",
+      "alg": "EdDSA"
+    }
+  ]
+}

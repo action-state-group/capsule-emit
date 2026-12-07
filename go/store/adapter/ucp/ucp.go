@@ -16,6 +16,12 @@
 // alone, prove possession of their octets only.
 //
 // The adapter makes no network calls. Keys come from the trust policy.
+//
+// A checkout or an order that carries the evidence_link extension's member
+// (ExtensionMember, agent-action-capsule docs/interop/ucp-extension.md) gets
+// the extension's checks as further reports; see evidence_link.go for the
+// trust-policy inputs that carry the capsules, the business profile and the
+// terms file.
 package ucp
 
 import (
@@ -49,10 +55,29 @@ func (Adapter) Name() string { return "ucp" }
 func (Adapter) Check(raw []byte, policy adapter.TrustPolicy) []adapter.PropertyResult {
 	trimmed := bytes.TrimLeft(raw, " \t\r\n")
 	if looksLikeResponse(trimmed) {
-		return checkResponse(trimmed, policy)
+		out := checkResponse(trimmed, policy)
+		if h, err := parseRequest(trimmed); err == nil {
+			out = append(out, bodyEvidenceLink(h.body, policy.Pin(PinKeysOrigin), policy, true)...)
+		}
+		return out
 	}
 	if looksLikeRequest(trimmed) {
-		return asReports(CheckOrder, checkWebhook(trimmed, policy))
+		out := asReports(CheckOrder, checkWebhook(trimmed, policy))
+		if h, err := parseRequest(trimmed); err == nil {
+			// The UCP-Agent origin names the merchant only when the webhook
+			// authenticates; otherwise the capsules are still checked, but
+			// the transaction's origin, and so attribution, is not known.
+			origin := ""
+			// The signing key's key set is bound to that origin only through
+			// the policy's ucp.keys.origin, so it must name the same origin.
+			if webhookAuthenticated(out) {
+				if o, _ := ucpAgentOrigin(h); o != "" && o == policy.Pin(PinKeysOrigin) {
+					origin = o
+				}
+			}
+			out = append(out, bodyEvidenceLink(h.body, origin, policy, false)...)
+		}
+		return out
 	}
 	v, err := ijson.Parse(raw)
 	if err == nil {
@@ -61,10 +86,24 @@ func (Adapter) Check(raw []byte, policy adapter.TrustPolicy) []adapter.PropertyR
 			return asReports(CheckCheckout, checkCheckout(nil, errNotObject, policy))
 		}
 		if _, isOrder := o["checkout_id"]; isOrder {
-			return asReports(CheckOrder, checkOrderBody(o, policy))
+			return append(asReports(CheckOrder, checkOrderBody(o, policy)), evidenceLinkReports(o, policy.Pin(PinKeysOrigin), policy, false)...)
 		}
 	}
-	return asReports(CheckCheckout, checkCheckout(v, err, policy))
+	out := asReports(CheckCheckout, checkCheckout(v, err, policy))
+	if o, ok := v.(map[string]any); err == nil && ok {
+		out = append(out, evidenceLinkReports(o, policy.Pin(PinKeysOrigin), policy, false)...)
+	}
+	return out
+}
+
+// bodyEvidenceLink reads the extension's member from a message body, which is
+// a checkout or an order.
+func bodyEvidenceLink(body []byte, origin string, policy adapter.TrustPolicy, response bool) []adapter.PropertyResult {
+	v, err := ijson.Parse(body)
+	if o, ok := v.(map[string]any); err == nil && ok {
+		return evidenceLinkReports(o, origin, policy, response)
+	}
+	return nil
 }
 
 var errNotObject = errorString("the JSON value is not an object")
@@ -135,7 +174,7 @@ func (Adapter) NativeObject() adapter.NativeObject {
 			"that a checkout is the last state of its session: each response signs one state",
 			"for a webhook: that the order state is current, that events arrived in the order sent, that an earlier snapshot was superseded, or that the business is the one that took the order",
 		},
-		Properties: []adapter.Property{
+		Properties: append([]adapter.Property{
 			{Name: PropCheckoutSchema, Object: "ucp.checkout", Method: "ucp-schema validate --response --op <operation>, UCP " + UCPVersion, Supports: "the object is a UCP checkout response at the pinned version (operation from the " + PinOperation + " pin, else inferred from status)"},
 			{Name: PropMAPresent, Object: "ucp.checkout", Method: methodMAPresent, Supports: "the checkout carries a merchant authorization (NOT_PRESENT: merchant_authorization_missing, or AP2 not negotiated)"},
 			{Name: PropMAForm, Object: "ucp.checkout", Method: methodMAForm, Supports: "the authorization is a detached JWS with alg and kid"},
@@ -152,6 +191,18 @@ func (Adapter) NativeObject() adapter.NativeObject {
 			{Name: CheckOrder, Object: "ucp.order", Method: methodNoSignature, Supports: "reported only for an order body held without its request (§4(d), §5): NOT_PRESENT. A webhook held whole has no single report; its native check passes when each ucp.order.schema and ucp.webhook.* report is PASS"},
 			{Name: PropBusinessTrust, Object: "each object", Method: "relying party policy <" + adapter.PinPolicyID + ">", Supports: "the relying party's policy accepts the business origin (PASS), rejects it (FAIL), does not list it or cannot decide (INCONCLUSIVE), or was not supplied (NOT_CHECKED); reported beside the native checks, never inside them"},
 			{Name: PropResponseSignature, Object: "operation response", Method: "RFC 9421 <alg> over <covered components>", Supports: "the holder of the business's HTTP signing key (a key in the retained keys[]) sent these response bytes: message-level provenance. Reported as its own property, beside the object's checks and outside them; it never makes the object's native_check PASS. FAIL on a digest mismatch, an uncovered required component (@status; content-digest and content-type with a body), a keyid not in keys[], or a bad signature; NOT_PRESENT when the response carried no signature or covered components were not kept; NOT_CHECKED without a retained key set"},
-		},
+		}, evidenceLinkProperties()...),
 	}
+}
+
+// webhookAuthenticated reports whether every row that authenticates the
+// webhook as a message of the business in UCP-Agent passed.
+func webhookAuthenticated(rs []adapter.PropertyResult) bool {
+	for _, name := range []string{PropWebhookCoverage, PropWebhookDigest, PropWebhookKey, PropWebhookSignature} {
+		r, ok := adapter.FindCheck(rs, name)
+		if !ok || r.Status != adapter.Pass {
+			return false
+		}
+	}
+	return true
 }

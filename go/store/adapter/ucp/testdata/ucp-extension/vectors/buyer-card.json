@@ -1,0 +1,166 @@
+{
+  "derivation": "standard_history/5",
+  "holder_kind": "person",
+  "controller_class": "person_declared",
+  "anchor": "0a3a88faf7a2294fa5590ee30ffeaf35182fd22e945cdc2431170de610cb2212",
+  "since": "2026-03",
+  "coverage_start": "2026-04",
+  "window": {
+    "months": 3
+  },
+  "policy": "2cc796d2069a0ced9a272cb5b15a05d6bef97a4f7599aad5124b1ae88ba770ec",
+  "in_window": {
+    "of": 16,
+    "counted": 16,
+    "not_counted": 0
+  },
+  "class_missing": {
+    "of": 16,
+    "count": 1
+  },
+  "outcomes": {
+    "of": 16,
+    "held": 4,
+    "did_not_hold": 5,
+    "undecided": 7
+  },
+  "remedied": {
+    "of": 5,
+    "count": 1
+  },
+  "not_honoured": {
+    "of": 5,
+    "count": 1
+  },
+  "local_times": {
+    "of": 16,
+    "count": 5
+  },
+  "shop_preauth": {
+    "of": 16,
+    "count": 2
+  },
+  "bands": [
+    {
+      "currency": "BTC",
+      "decade": -7,
+      "of": 1,
+      "held": 0,
+      "did_not_hold": 1,
+      "undecided": 0
+    },
+    {
+      "currency": "EUR",
+      "decade": 0,
+      "of": 1,
+      "held": 0,
+      "did_not_hold": 1,
+      "undecided": 0
+    },
+    {
+      "currency": "EUR",
+      "decade": 1,
+      "of": 1,
+      "held": 0,
+      "did_not_hold": 1,
+      "undecided": 0
+    },
+    {
+      "currency": "USD",
+      "decade": null,
+      "of": 1,
+      "held": 0,
+      "did_not_hold": 0,
+      "undecided": 1
+    },
+    {
+      "currency": "USD",
+      "decade": 0,
+      "of": 1,
+      "held": 1,
+      "did_not_hold": 0,
+      "undecided": 0
+    },
+    {
+      "currency": "USD",
+      "decade": 1,
+      "of": 6,
+      "held": 2,
+      "did_not_hold": 1,
+      "undecided": 3
+    },
+    {
+      "currency": "USD",
+      "decade": 2,
+      "of": 2,
+      "held": 0,
+      "did_not_hold": 1,
+      "undecided": 1
+    },
+    {
+      "currency": "USD",
+      "decade": 3,
+      "of": 1,
+      "held": 0,
+      "did_not_hold": 0,
+      "undecided": 1
+    }
+  ],
+  "unpriced": {
+    "of": 2,
+    "held": 1,
+    "did_not_hold": 0,
+    "undecided": 1
+  },
+  "roles": {
+    "of": 16,
+    "provided": 9,
+    "bought": 7
+  },
+  "happened": {
+    "of": 16,
+    "stamped_by_both": 5,
+    "receipt_only": 7,
+    "no_record": 4
+  },
+  "disputes": {
+    "raised": {
+      "of": 2,
+      "by_outcome": {
+        "of": 2,
+        "open": 1,
+        "for": 1,
+        "against": 0,
+        "split": 0,
+        "no_finding": 0,
+        "withdrawn": 0
+      },
+      "by_forum": {
+        "of": 2,
+        "auto": 0,
+        "network": 0,
+        "rail": 2,
+        "external": 0
+      }
+    },
+    "received": {
+      "of": 3,
+      "by_outcome": {
+        "of": 3,
+        "open": 2,
+        "for": 0,
+        "against": 1,
+        "split": 0,
+        "no_finding": 0,
+        "withdrawn": 0
+      },
+      "by_forum": {
+        "of": 3,
+        "auto": 0,
+        "network": 1,
+        "rail": 1,
+        "external": 1
+      }
+    }
+  }
+}

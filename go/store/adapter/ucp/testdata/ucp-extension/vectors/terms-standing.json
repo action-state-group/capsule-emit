@@ -1,0 +1,13 @@
+{
+  "terms": "standing",
+  "business": "shop.example",
+  "effective": "2026-11-01",
+  "returns": {
+    "window_days": 30,
+    "refund": "original_payment_method"
+  },
+  "card_forms_read": [
+    "standard_history/5"
+  ],
+  "card_use": "A buyer's history card is never required to buy. When read, it is used only as these terms state."
+}
