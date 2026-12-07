@@ -20,7 +20,7 @@ cross-network bilateral close.
 ## Run
 From the `boundary-seal` directory:
 ```bash
-pip install "capsule-emit" "a2a-sdk[fastapi]==1.1.1" "scitt-cose" uvicorn fastapi "opentelemetry-api<1.46"
+pip install "capsule-emit" "a2a-sdk[fastapi]==1.1.1" "scitt-cose" uvicorn "fastapi>=0.165.2" "opentelemetry-api!=1.46.0"
 (
   if curl -sf --max-time 2 http://127.0.0.1:8080/healthz >/dev/null; then
     echo "something already serves port 8080: stop it first" >&2; exit 1
@@ -44,10 +44,11 @@ server already holds, waits for this server, and stops it at the end.
 
 - `a2a-sdk[fastapi]` brings `sse-starlette`, which a2a-sdk's server routes
   import.
-- The `opentelemetry-api<1.46` bound is needed for now: fastapi 0.165.1's
-  telemetry fails every request with opentelemetry-api 1.46.0
-  (`TypeError: get_logger() takes 1 positional argument`). Drop it once a
-  fastapi release works with opentelemetry-api 1.46.
+- `fastapi>=0.165.2` and `opentelemetry-api!=1.46.0` keep a broken pair out:
+  fastapi 0.165.1's telemetry fails every request with opentelemetry-api 1.46.0
+  (`TypeError: get_logger() takes 1 positional argument`). fastapi 0.165.2 fixed
+  its side and opentelemetry-api 1.46.1 restored the call. 1.46.0 stays excluded
+  because no run has covered it with 0.165.2 (capsule-anchor#158, PR 159).
 - Both scripts anchor on the public transparency log by default. To rehearse
   against another capsule-anchor, such as a local one, run
   `export AAC_ANCHOR_URL=http://127.0.0.1:<port>` (its base URL) before the
