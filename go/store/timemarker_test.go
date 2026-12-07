@@ -18,6 +18,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// legacyRecordID is the record of testdata/time-marker/legacy-record.json.
+const legacyRecordID = "a329e29bf10f8c8cb5939a689f8b4b1eb901670d27417edbd1c0a73d5473a646"
+
 const timeMarkerSentinel = "SENTINEL-STATEMENT-DO-NOT-DISCLOSE"
 
 func sentinelEntry(entry Entry) Entry {
@@ -113,18 +116,28 @@ func timeMarkerCases(t *testing.T) []timeMarkerCase {
 	r := mustAppend(t, repro, sentinelEntry(observation("s", "one")))
 	add("reproduced-record", repro, r.RecordID, `{"reproduction":"caller","rule":1}`, TimeMarker{Known: true, Reproduced: true})
 
-	// A plain live book, which writes what every book wrote before the member
-	// existed: nothing in the capsule, and nothing known from it.
-	h := newFixture(t, "legacy", 4)
+	// A plain live book states the rule on every record it seals, marked or
+	// not (evidencebook#1336): a record of it is provably unmarked.
+	h := newFixture(t, "plain-live", 4)
 	plain := h.open(t)
-	old := mustAppend(t, plain, sentinelEntry(observation("s", "one")))
-	add("legacy-record", plain, old.RecordID, "", TimeMarker{})
+	plainRecord := mustAppend(t, plain, sentinelEntry(observation("s", "one")))
+	add("plain-live-record", plain, plainRecord.RecordID, `{"rule":1}`, TimeMarker{Known: true})
+
+	// A record sealed before the rule (a plain live book's before this
+	// change, or PR 1335's): its bundle was written then and is kept as it
+	// was, since the book cannot write it any more. No member, so unknown.
+	legacy, err := os.ReadFile(filepath.Join("testdata", "time-marker", "legacy-record.json"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(legacy), timeMarkerSentinel)
+	assert.Nil(t, peerOf(t, legacy, legacyRecordID).Header, "legacy-record: the header is withheld")
+	assert.Equal(t, TimeMarker{}, peerOf(t, legacy, legacyRecordID).TimeMarker)
+	cases = append(cases, timeMarkerCase{name: "legacy-record", root: legacyRecordID, bundle: legacy})
 	return cases
 }
 
 func TestTimeMarkerOfEachCaseIsInItsWithheldBundle(t *testing.T) {
 	cases := timeMarkerCases(t)
-	require.Len(t, cases, 5)
+	require.Len(t, cases, 6)
 	for _, c := range cases {
 		// The member is in the capsule the bundle carries, not in the header.
 		var wire struct {
@@ -240,15 +253,28 @@ func TestTheSealerAloneSetsTheTimeMarker(t *testing.T) {
 }
 
 func TestATimeMarkerThatDisagreesWithItsHeaderIsRefused(t *testing.T) {
-	// A plain book's unmarked header, sealed with a member claiming a
-	// placement: capsule_id and signature are valid, the member is not.
+	// A plain book's unmarked header, in a capsule sealed with a member
+	// claiming a placement: capsule_id and signature are valid, the member is
+	// not. The book's own sealer always writes the right member, so the
+	// capsule is sealed here the way a foreign producer could.
 	f := newFixture(t, "plain", 8)
 	book := f.open(t)
-	header := Header{Version: HeaderVersion, BookID: "plain", Seq: 1, RecordType: "observation", EpistemicType: ObservedEvent, CommittedAt: "2026-09-26T12:00:00Z", Links: []Link{}, SubjectRef: "s"}
+	at := time.Date(2026, 9, 26, 12, 0, 0, 0, time.UTC)
+	header := Header{Version: HeaderVersion, BookID: "plain", Seq: 1, RecordType: "observation", EpistemicType: ObservedEvent, CommittedAt: at.Format(time.RFC3339Nano), Links: []Link{}, SubjectRef: "s"}
 	headerBytes, err := canonicalJSON(header)
 	require.NoError(t, err)
-	_, err = book.seal(context.Background(), header, headerBytes, time.Date(2026, 9, 26, 12, 0, 0, 0, time.UTC),
-		map[string]json.RawMessage{TimeMarkerMember: json.RawMessage(`{"placement":"stated","rule":1}`)})
+	identity, err := signingIdentity(context.Background(), book.signer)
+	require.NoError(t, err)
+	sealed, err := emit.Seal(emit.SealInput{
+		Capsule: emit.Input{
+			ActionID: recordLocator(book.id, 1), ActionType: emit.ActionTypeFYI, Operator: book.operator, Developer: book.developer, Timestamp: at,
+			Extensions: capsuleMembers(map[string]json.RawMessage{TimeMarkerMember: json.RawMessage(`{"placement":"stated","rule":1}`)}),
+		},
+		Payload:  json.RawMessage(headerBytes),
+		Identity: identity,
+	})
+	require.NoError(t, err)
+	err = checkCapsuleCommitsHeader(sealed.CapsuleID, sealed.Payload, headerBytes)
 	assert.ErrorIs(t, err, ErrCorrupt)
 	assert.Contains(t, err.Error(), TimeMarkerMember)
 }
@@ -436,4 +462,56 @@ func TestAPlacedRecordsCountPastTwoToTheThirtyOneIsACount(t *testing.T) {
 	}
 	require.NoError(t, err)
 	assert.Equal(t, int64(3_000_000_000), int64(marker.PlacedRecords))
+}
+
+// A plain live book states the rule on every record it seals, a Close
+// included (evidencebook#1336).
+func TestAPlainLiveBookSealsTheRuleOnEveryRecord(t *testing.T) {
+	ctx := context.Background()
+	book := newFixture(t, "plain", 8).open(t)
+	live := mustAppend(t, book, observation("s", "one"))
+	closed, err := book.Close(ctx, CloseInput{Reconcile: ReconcileInput{Compare: SamePayloadCommitments}, Counterparty: "party-b", Period: ClosePeriod{Start: time.Date(2026, 9, 20, 0, 0, 0, 0, time.UTC), End: time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC)}})
+	require.NoError(t, err)
+	for _, id := range []string{live.RecordID, closed.RecordID} {
+		member, has := capsuleMember(t, book, id)
+		require.True(t, has, id)
+		assert.Equal(t, `{"rule":1}`, member)
+		assert.Equal(t, TimeMarker{Known: true}, peerOf(t, withheldBundle(t, book, id), id).TimeMarker, "provably unmarked")
+	}
+}
+
+// The cutover is the sealer's, not AppendCapsule's: a caller-sealed record of
+// a plain book states nothing and the book still takes it (the deal caller),
+// and a member it adds that the book's rule does not call for is refused.
+func TestACallerSealedRecordOfAPlainBookNeedsNoMarker(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, "plain", 8)
+	book := f.open(t)
+	identity, err := emit.NewEd25519SigningIdentity(seededKey(8))
+	require.NoError(t, err)
+	sealWith := func(value json.RawMessage) CapsuleSealer {
+		return func(_ Header, header []byte) (emit.Result, error) {
+			extensions := []emit.Extension{{Name: RecordHeaderMember, Value: header}}
+			if value != nil {
+				extensions = append(extensions, emit.Extension{Name: TimeMarkerMember, Value: value})
+			}
+			return emit.Seal(emit.SealInput{Capsule: emit.Input{
+				ActionID: "x#1", ActionType: emit.ActionTypeFYI, Operator: "plain-operator", Developer: "evidencebook",
+				Timestamp: time.Date(2026, 9, 26, 12, 0, 0, 0, time.UTC), Extensions: extensions,
+			}, Identity: identity, Payload: json.RawMessage(`{"a":1}`)})
+		}
+	}
+	entry := Entry{RecordType: "observation", EpistemicType: ObservedEvent, SubjectRef: "s"}
+	_, err = book.AppendCapsule(ctx, entry, nil, sealWith(json.RawMessage(`{"rule":1}`)))
+	assert.ErrorIs(t, err, ErrInvalid)
+	assert.Zero(t, book.Size())
+	record, err := book.AppendCapsule(ctx, entry, nil, sealWith(nil))
+	require.NoError(t, err)
+	_, has := capsuleMember(t, book, record.RecordID)
+	assert.False(t, has, "caller-sealed under the unchanged rule: no member, so unknown")
+	stored, err := book.storedLocked(ctx, record.RecordID)
+	require.NoError(t, err)
+	marker, err := ReadTimeMarker(stored.Capsule)
+	require.NoError(t, err)
+	assert.Equal(t, TimeMarker{}, marker)
 }

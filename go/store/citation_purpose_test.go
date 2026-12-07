@@ -173,6 +173,14 @@ func TestLegacyCitationPurposeRecordsStillVerify(t *testing.T) {
 	}
 	last := adjudications[0].RecordID
 	next := mustAppend(t, book, Entry{RecordType: "claim", EpistemicType: ProducerClaim, SubjectRef: "order-17", Links: []Link{{Cites, last}}})
+	// A record stored before the sealer stated the rule stays unknown (no
+	// member, never changed); the one the book seals now states it.
+	if _, has := capsuleMember(t, book, last); has {
+		t.Fatalf("a stored pre-change record gained a time marker")
+	}
+	if member, has := capsuleMember(t, book, next.RecordID); !has || member != `{"rule":1}` {
+		t.Fatalf("the record the book seals after the change carries %q (present %v), want {\"rule\":1}", member, has)
+	}
 	if _, purposes := capsuleReferences(t, storedCapsule(t, book, next.RecordID)); len(purposes) != 0 {
 		t.Fatalf("a record appended to a legacy book carries citation_purpose %q", purposes)
 	}

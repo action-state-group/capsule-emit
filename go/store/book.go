@@ -768,17 +768,18 @@ func (b *Book) seal(ctx context.Context, header Header, headerBytes []byte, at t
 	for _, link := range header.Links {
 		references = append(references, emit.Reference{Type: "agent-action-capsule", DigestAlg: "SHA-256", Digest: link.Target})
 	}
-	marker, err := b.TimeMarkerFor(header)
+	// The sealer states the marker rule on every record it seals, marked or
+	// not (evidencebook#1336); only a caller-sealed capsule keeps the book's
+	// TimeMarkerFor rule.
+	marker, err := timeMarkerFor(header, true)
 	if err != nil {
 		return emit.Result{}, err
 	}
-	if marker != nil {
-		members = maps.Clone(members)
-		if members == nil {
-			members = map[string]json.RawMessage{}
-		}
-		members[TimeMarkerMember] = marker
+	members = maps.Clone(members)
+	if members == nil {
+		members = map[string]json.RawMessage{}
 	}
+	members[TimeMarkerMember] = marker
 	sealed, err := emit.Seal(emit.SealInput{
 		Capsule: emit.Input{
 			ActionID: recordLocator(b.id, header.Seq), ActionType: emit.ActionTypeFYI,

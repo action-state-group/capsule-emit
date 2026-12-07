@@ -39,6 +39,16 @@
     "record_id": "1c6fc72449b6717718c92bf4da81017f63a76284a833af338572f27a694f0aee",
     "reproduced": false
   },
+  "plain-live-record": {
+    "known": true,
+    "member": {
+      "rule": 1
+    },
+    "placed": false,
+    "placed_records": 0,
+    "record_id": "9bbf0511e97cd030f59821386f4ebd2d7db711c006658d128a59fb60513a5376",
+    "reproduced": false
+  },
   "reproduced-record": {
     "known": true,
     "member": {

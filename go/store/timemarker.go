@@ -25,12 +25,15 @@ import (
 //	"reproduction":"caller"    a reproduced record (Header.Reproduction)
 //
 // "rule":1 says the member is authoritative: the record was sealed under the
-// rule that a book which can mark records states every marker here, so a
-// capsule carrying {"rule":1} alone is provably unmarked. A capsule without
-// the member proves nothing: records sealed before the rule keep their
-// markers only in the header, so a reader of one that does not show the
-// header cannot tell it from an unmarked record (ReadTimeMarker reports it
-// as not Known).
+// rule that the book's sealer states every marker here, so a capsule carrying
+// {"rule":1} alone is provably unmarked. The sealer writes the member on every
+// record it seals (evidencebook#1336), a plain live book's included. A capsule
+// without the member proves nothing: it was sealed before that change (a plain
+// live book's records between #1330 and #1336 included), or is caller-sealed
+// (AppendCapsule, whose rule stays TimeMarkerFor's), or comes from another
+// producer, so a reader that does not show the header cannot tell it from an
+// unmarked record (ReadTimeMarker reports it as not Known). Stored records
+// never change.
 //
 // Only the sealer sets it. The member is a function of the record's final
 // header (TimeMarkerFor); an entry's Members, a sent record's members and a
@@ -60,8 +63,9 @@ type timeMarkerWire struct {
 }
 
 // timeMarkerFor is the member's value for header: every marker the header
-// carries. A header with none gets {"rule":1} only when rule is set (a book
-// opened with AllowPlacement or Reproduction), and no member otherwise.
+// carries. A header with none gets {"rule":1} only when rule is set, and no
+// member otherwise. The book's sealer always sets it; a caller-sealed capsule's
+// rule is TimeMarkerFor's.
 func timeMarkerFor(h Header, rule bool) (json.RawMessage, error) {
 	if h.Placement == nil && h.PlacedRecords == 0 && h.Reproduction == nil && !rule {
 		return nil, nil
@@ -77,8 +81,10 @@ func timeMarkerFor(h Header, rule bool) (json.RawMessage, error) {
 }
 
 // TimeMarkerFor is the value of TimeMarkerMember the book requires on the
-// Capsule of the record carrying header, nil when the record carries no
-// member. A CapsuleSealer (AppendCapsule) adds it as the Capsule member
+// Capsule of a caller-sealed record carrying header, nil when it carries no
+// member: {"rule":1} alone only for a book opened with AllowPlacement or
+// Reproduction, so a plain book's caller-sealed record stays unmarked
+// (evidencebook#1336 changes the book's own sealer, not this rule). A CapsuleSealer (AppendCapsule) adds it as the Capsule member
 // TimeMarkerMember; the book refuses a sealed Capsule whose member differs.
 func (b *Book) TimeMarkerFor(h Header) (json.RawMessage, error) {
 	return timeMarkerFor(h, b.allowPlacement || b.reproduction)
