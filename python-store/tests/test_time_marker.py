@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-import evidencebook as eb
+import capsule_emit_store as eb
 from capsule_emit_store._capsule import seal_record
 from capsule_emit_store.book import _header_commitment
 from capsule_emit_store.errors import InvalidError
@@ -19,7 +19,7 @@ from capsule_emit_store.time_marker import TimeMarker, parse_time_marker, read_t
 
 from agent_action_capsule.canonical import jcs
 
-DIR = Path(__file__).resolve().parents[2] / "testdata" / "time-marker"
+DIR = Path(__file__).resolve().parents[2] / "go" / "store" / "testdata" / "time-marker"
 AT = datetime(2026, 9, 20, 9, 30, tzinfo=timezone.utc)
 
 

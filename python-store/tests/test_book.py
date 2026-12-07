@@ -1025,7 +1025,7 @@ def test_placement_header_vectors():
     from capsule_emit_store.record import Header
     from capsule_emit_store.subject_bundle import strict_header
 
-    path = Path(__file__).resolve().parents[2] / "testdata" / "placement" / "headers.json"
+    path = Path(__file__).resolve().parents[2] / "go" / "store" / "testdata" / "placement" / "headers.json"
     cases = json.loads(path.read_text())["cases"]
     assert cases
     for case in cases:
