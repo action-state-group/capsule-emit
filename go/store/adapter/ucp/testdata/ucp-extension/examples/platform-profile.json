@@ -1,0 +1,80 @@
+{
+  "ucp": {
+    "version": "2026-08-25",
+    "services": {
+      "dev.ucp.shopping": [
+        {
+          "version": "2026-08-25",
+          "spec": "https://ucp.dev/2026-08-25/specification/overview/",
+          "transport": "rest",
+          "endpoint": "https://platform.example/ucp/v1",
+          "schema": "https://ucp.dev/2026-08-25/services/shopping/rest.openapi.json"
+        }
+      ]
+    },
+    "capabilities": {
+      "dev.ucp.shopping.checkout": [
+        {
+          "version": "2026-08-25",
+          "spec": "https://ucp.dev/2026-08-25/specification/shopping/checkout",
+          "schema": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json"
+        }
+      ],
+      "dev.ucp.shopping.order": [
+        {
+          "version": "2026-08-25",
+          "spec": "https://ucp.dev/2026-08-25/specification/shopping/order",
+          "schema": "https://ucp.dev/2026-08-25/schemas/shopping/order.json",
+          "config": {
+            "webhook_url": "https://platform.example/webhooks/ucp/orders"
+          }
+        }
+      ],
+      "dev.ucp.common.payment.ap2_mandate": [
+        {
+          "version": "2026-08-25",
+          "spec": "https://ucp.dev/2026-08-25/specification/payment/extensions/ap2-mandates",
+          "schema": "https://ucp.dev/2026-08-25/schemas/common/payment_ap2_mandate.json",
+          "extends": "dev.ucp.shopping.checkout"
+        }
+      ],
+      "org.agentactioncapsule.shopping.evidence_link": [
+        {
+          "version": "2026-12-06",
+          "spec": "https://github.com/action-state-group/agent-action-capsule/blob/main/docs/interop/ucp-extension.md",
+          "schema": "https://agentactioncapsule.org/ucp/2026-12-06/schemas/evidence_link.json",
+          "extends": [
+            "dev.ucp.shopping.checkout",
+            "dev.ucp.shopping.order"
+          ]
+        }
+      ]
+    },
+    "payment_handlers": {
+      "com.example.test_tokenizer": [
+        {
+          "id": "test_tokenizer",
+          "version": "2026-08-25",
+          "spec": "https://example.com/ucp/test-tokenizer",
+          "schema": "https://example.com/ucp/test_tokenizer.json",
+          "available_instruments": [
+            {
+              "type": "card"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "keys": [
+    {
+      "kid": "platform-2026",
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "g9qU2it_EIR0POESCO1jIJZ4-U263ylZ2n_gyj-dVe4",
+      "y": "jYf3V3-hFIIS7UJfgBTRZBk1DuNm47e51Kpn9wWPDJo",
+      "use": "sig",
+      "alg": "ES256"
+    }
+  ]
+}

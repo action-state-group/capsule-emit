@@ -82,6 +82,12 @@ impl Shelf {
                 "a sent Capsule carries no {RECORD_HEADER_MEMBER}"
             )));
         }
+        if members.contains_key(crate::time_marker::TIME_MARKER_MEMBER) {
+            return Err(ShelfError::Invalid(format!(
+                "{} is set by the sealer of a book's records, not by a sent Capsule",
+                crate::time_marker::TIME_MARKER_MEMBER
+            )));
+        }
         let decoded: Value = serde_json::from_slice(payload)
             .map_err(|e| ShelfError::Invalid(format!("a sent record's payload is JSON: {e}")))?;
         if canonical::jcs(&decoded).ok().as_deref() != Some(payload.as_slice()) {

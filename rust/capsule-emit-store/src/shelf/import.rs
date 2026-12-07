@@ -170,16 +170,45 @@ impl Cadence {
             }
             Ok(())
         };
-        let witness =
-            |tx: &Transaction<'_>, n: i64, leaves: &TickLeaves| -> Result<(), ShelfError> {
-                for (id, leaf) in &leaves.deals {
-                    tx.execute(
-                        INDEX_WITNESSED,
-                        params![id, leaf.checkpoint_sha256, leaf.size as i64, n],
-                    )?;
-                }
-                Ok(())
-            };
+        // Finished ticks held before this import: the backlog adopts any a build
+        // that does not prune wrote, and the import's own are pruned below.
+        super::prune::adopt_foreign_ticks(&tx, super::prune::newest_finished(&tx)?)?;
+        // As `witnessed`: the copies a newly witnessed tick supersedes go in
+        // this transaction.
+        let witness = |tx: &Transaction<'_>,
+                       n: i64,
+                       leaves: &TickLeaves|
+         -> Result<(), ShelfError> {
+            let mut named: BTreeMap<String, i64> = BTreeMap::new();
+            for (id, leaf) in &leaves.deals {
+                let old: i64 = tx
+                        .query_row(
+                            "SELECT tick FROM cadence_witnessed WHERE log_id = ? AND checkpoint_sha256 = ?",
+                            params![id, leaf.checkpoint_sha256],
+                            |r| r.get(0),
+                        )
+                        .optional()?
+                        .unwrap_or(0);
+                named.insert(id.clone(), old);
+            }
+            for (id, leaf) in &leaves.deals {
+                tx.execute(
+                    INDEX_WITNESSED,
+                    params![id, leaf.checkpoint_sha256, leaf.size as i64, n],
+                )?;
+            }
+            let failed = super::prune::strip_superseded(
+                tx,
+                n,
+                &named,
+                &leaves.deals,
+                super::prune::PRUNE_WALK,
+            );
+            if failed != 0 {
+                super::prune::rewind_prune(tx, failed, n)?;
+            }
+            Ok(())
+        };
         for (i, tick) in ticks.iter().enumerate() {
             let held: Option<(i64, Vec<u8>, i64, String)> = tx
                 .query_row(
@@ -251,9 +280,17 @@ impl Cadence {
                 tx.execute("DELETE FROM cadence_live WHERE log_id = ?", [id])?;
             }
         }
+        // This build wrote the imported ticks: the marker's written_through
+        // moves past them.
+        tx.execute(
+            "UPDATE shelf_prune SET written_through = MAX(written_through, ?) WHERE id = 1",
+            [super::prune::newest_finished(&tx)?],
+        )?;
         tx.commit()?;
         // The witnessed ticks imported keep their receipts in shelf_receipts
         // too (Go `ImportLegacy`).
-        backfill_receipts(&mut db, self.cfg.witnesses.as_ref())
+        backfill_receipts(&mut db, self.cfg.witnesses.as_ref())?;
+        super::prune::prune_backlog(&mut db, 0);
+        Ok(())
     }
 }

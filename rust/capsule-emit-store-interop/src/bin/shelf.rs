@@ -8,6 +8,11 @@
 //! shelf migrate DIR     the migrate phase (a log of book facts), on DIR/shelf.db
 //! shelf recover DIR     the recover phase, on a DIR/shelf.db a crash left
 //!                       (Go's plant-tick and plant-migration plant one)
+//! shelf prune-writes DIR
+//!                       a witnessed tick on a pruned DIR/shelf.db, then the pruning check
+//! shelf prune-import DIR
+//!                       ImportLegacy into a pruned DIR/shelf.db, then the pruning check
+//! shelf prune-state DIR the pruning check alone: the marker is true and no copy regrew
 //! shelf dump DIR        the file's dump on stdout (it reads a copy)
 //! shelf handover DIR    the handover of the shelf at its newest stamp on stdout
 //!                       (evidencebook#461 §2.7; it reads a copy)
@@ -42,7 +47,7 @@ fn main() -> ExitCode {
 
 fn run(args: &[String]) -> Result<(), shelf::Error> {
     let [verb, dir, rest @ ..] = args else {
-        return Err("usage: shelf write|continue|migrate|recover|dump|handover|verify-handover|record-time|subject|hold|try DIR [ARG]".into());
+        return Err("usage: shelf write|continue|migrate|recover|prune-writes|prune-import|prune-state|dump|handover|verify-handover|record-time|subject|hold|try DIR [ARG]".into());
     };
     let dir = Path::new(dir);
     let n = || -> Result<u64, shelf::Error> {
@@ -59,6 +64,9 @@ fn run(args: &[String]) -> Result<(), shelf::Error> {
         "continue" => shelf::continue_(dir),
         "migrate" => shelf::migrate(dir),
         "recover" => shelf::recover(dir),
+        "prune-writes" => shelf::prune_writes(dir),
+        "prune-import" => shelf::prune_import(dir),
+        "prune-state" => shelf::prune_state(dir),
         "handover" => {
             std::io::stdout().write_all(shelf::handover(dir)?.as_bytes())?;
             Ok(())

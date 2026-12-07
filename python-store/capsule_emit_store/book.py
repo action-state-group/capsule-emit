@@ -128,6 +128,7 @@ from .request import (
 )
 from .signer import EvidenceSigner, Signer, key_id
 from .store import MemoryStore, Store, StoredRecord
+from .time_marker import TIME_MARKER_MEMBER, check_time_marker_header, read_time_marker, time_marker_for
 
 DERIVATION_STANDARD_HISTORY = sh.DERIVATION
 
@@ -313,6 +314,14 @@ def _header_commitment(record_id: str, capsule: Any, header: bytes) -> str:
             return "it carries a header other than its record's"
     elif not committed:
         return "it does not commit its header"
+    # The time marker member (evidencebook#1330), when present, is well
+    # formed and says what the header says.
+    try:
+        marker = read_time_marker(capsule)
+        if marker.known:
+            check_time_marker_header(marker, Header.from_value(json.loads(header)))
+    except InvalidError as exc:
+        return str(exc)
     return ""
 
 
@@ -943,6 +952,8 @@ class Book:
                 raise InvalidError(f"original {original.name!r} uses the name of a field opening")
         if RECORD_HEADER_MEMBER in entry.members:
             raise InvalidError(f"{RECORD_HEADER_MEMBER} is the record header's member, not a Capsule member an entry adds")
+        if TIME_MARKER_MEMBER in entry.members:
+            raise InvalidError(f"{TIME_MARKER_MEMBER} is set by the sealer, not a Capsule member an entry adds")
         if caller_seal is not None and entry.members:
             raise InvalidError("a caller-sealed record's Capsule members are the caller's to seal")
         if caller_seal is None:
@@ -1035,6 +1046,12 @@ class Book:
             raise InvalidError(f"the sealed capsule is not this record: {detail}")
         if RECORD_HEADER_MEMBER not in capsule:
             raise InvalidError(f"the sealed capsule does not carry its record header in {RECORD_HEADER_MEMBER}")
+        # The sealer's member, exactly (Go ``requireTimeMarker``): the book's
+        # value for this header, never a caller's other one.
+        want = time_marker_for(header)
+        have = capsule.get(TIME_MARKER_MEMBER)
+        if (want is None) != (TIME_MARKER_MEMBER not in capsule) or (want is not None and jcs(have) != jcs(want)):
+            raise InvalidError(f"the sealed capsule's {TIME_MARKER_MEMBER} is not the sealer's value {want!r}")
         try:
             verified = verify_envelope(capsule_id, envelope)
         except Exception as exc:

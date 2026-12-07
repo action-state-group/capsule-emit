@@ -80,6 +80,50 @@ _HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 #: ``lowercase_hex(SHA-256(JCS({"nonce": N, "text": T})))``, N 32 fresh
 #: random bytes in lowercase hex per committed text.
 COMMIT_ALG_NONCE256 = "sha256-jcs-nonce256"
+
+#: The only clock and time rung a ``placement`` names (evidencebook#1325): the
+#: caller stated the time, and a stated time is never witnessed.
+PLACEMENT_CLOCK_STATED = "stated"
+PLACEMENT_RUNG_SELF_ATTESTED = "self_attested"
+
+
+_STRICT_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})\Z")
+
+
+def _strict_time_ns(text: str) -> int | None:
+    """The one syntax of a placement member's times in every implementation:
+    an upper case T and Z (or a numeric offset), a "." fraction, no leap second."""
+    from ._time import parse_rfc3339_ns
+
+    m = _STRICT_TIME.match(text)
+    if m is None or int(m.group(1)) > 59:
+        return None
+    return parse_rfc3339_ns(text)
+
+
+def check_placement(committed_at: str, clock: str, time_rung: str, actual_commit_at: str) -> None:
+    """Go's placement checks: the marker's two values, both times RFC 3339,
+    and the actual commit not before the stated ``committed_at``."""
+    from ._time import parse_rfc3339_ns
+
+    if clock != PLACEMENT_CLOCK_STATED or time_rung != PLACEMENT_RUNG_SELF_ATTESTED:
+        raise InvalidError(f"placement is {{clock {clock!r}, time_rung {time_rung!r}}}, not {{{PLACEMENT_CLOCK_STATED!r}, {PLACEMENT_RUNG_SELF_ATTESTED!r}}}")
+    committed, actual = _strict_time_ns(committed_at), _strict_time_ns(actual_commit_at)
+    if committed is None or actual is None:
+        raise InvalidError(f"placement actual_commit_at {actual_commit_at!r} or committed_at {committed_at!r} is not an RFC 3339 time")
+    if actual < committed:
+        raise InvalidError(f"placement actual_commit_at {actual_commit_at} is before the stated committed_at {committed_at}")
+
+
+def check_placed_records(placed_records: int, record_type: str, placed: bool, seq: int) -> None:
+    """Go's rules: a Close is never placed; ``placed_records`` is a count on a
+    Close only, never on a placed record, and fewer than the records before it."""
+    if placed and record_type in ("close", "book_close"):
+        raise InvalidError(f"a {record_type} is committed at the book's clock, never placed")
+    if placed_records < 0 or (placed_records > 0 and (record_type != "close" or placed)):
+        raise InvalidError("placed_records is a count on a Close only")
+    if placed_records > 0 and placed_records >= seq:
+        raise InvalidError(f"placed_records {placed_records} is more than the {seq - 1} records before the Close")
 #: A field name: 1-56 of [a-z0-9_], starting with a letter or digit, so its
 #: opening's original name, ``opening.<field>``, fits capsule-emit's 64.
 FIELD_NAME = re.compile(r"[a-z0-9][a-z0-9_]{0,55}\Z")
@@ -171,6 +215,13 @@ class Header:
     #: scratch book (evidencebook#232), or ``""`` when absent. Part of the
     #: digested header: a reader that drops it would compute another identity.
     reproduction: str = ""
+    #: The ``placement`` marker of a placed record (evidencebook#1325) as
+    #: ``(clock, time_rung, actual_commit_at)``, or ``None`` when absent. Part of
+    #: the digested header, like ``reproduction``.
+    placement: tuple[str, str, str] | None = None
+    #: On a Close only: how many records of its window carry a placement; zero
+    #: (absent) when none.
+    placed_records: int = 0
 
     def value(self) -> dict:
         """The header as a JSON value, members omitted as Go omits them."""
@@ -196,6 +247,10 @@ class Header:
             out["correlation"] = self.correlation.value()
         if self.reproduction:
             out["reproduction"] = {"clock": self.reproduction}
+        if self.placement is not None:
+            out["placement"] = {"clock": self.placement[0], "time_rung": self.placement[1], "actual_commit_at": self.placement[2]}
+        if self.placed_records:
+            out["placed_records"] = self.placed_records
         if self.statement is not None:
             out["statement"] = self.statement
         return out
@@ -222,6 +277,8 @@ class Header:
             field_commitments=tuple(sorted((value.get("field_commitments") or {}).items())),
             commit_alg=value.get("commit_alg", ""),
             reproduction=cls._reproduction_clock(value.get("reproduction")),
+            placement=cls._placement(value.get("placement")),
+            placed_records=value.get("placed_records", 0),
         )
 
     @staticmethod
@@ -233,6 +290,17 @@ class Header:
         if not isinstance(marker, dict) or set(marker) != {"clock"} or not isinstance(marker["clock"], str) or not marker["clock"]:
             raise InvalidError(f"reproduction {marker!r} is not {{\"clock\": ...}}")
         return marker["clock"]
+
+    @staticmethod
+    def _placement(marker: Any) -> tuple[str, str, str] | None:
+        """The members of a ``placement``; any other shape is refused, since
+        dropping it would change the identity."""
+        if marker is None:
+            return None
+        names = ("clock", "time_rung", "actual_commit_at")
+        if not isinstance(marker, dict) or set(marker) != set(names) or not all(isinstance(marker[n], str) for n in names):
+            raise InvalidError(f"placement {marker!r} is not {{clock, time_rung, actual_commit_at}}")
+        return (marker["clock"], marker["time_rung"], marker["actual_commit_at"])
 
     def links_to(self, link_type: str) -> list[str]:
         """The targets of every link of type ``link_type``."""
@@ -251,6 +319,11 @@ class Header:
             raise InvalidError("commit_alg is present exactly when field_commitments are")
         if self.reproduction and self.reproduction != "caller":
             raise InvalidError(f"reproduction clock {self.reproduction!r} is not 'caller'")
+        if self.placement is not None:
+            if self.reproduction:
+                raise InvalidError("a record is placed or reproduced, not both")
+            check_placement(self.committed_at, *self.placement)
+        check_placed_records(self.placed_records, self.record_type, self.placement is not None, self.seq)
         if self.commit_alg and self.commit_alg != COMMIT_ALG_NONCE256:
             raise InvalidError(f"commit_alg {self.commit_alg!r} is not {COMMIT_ALG_NONCE256}")
         for name, digest in self.field_commitments:

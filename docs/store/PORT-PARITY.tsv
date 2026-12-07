@@ -44,6 +44,7 @@ package	kind	symbol	feature	rust	python
 .	func	ReadClose	close-record	frozen #629	frozen #628
 .	func	ReadShelfWindow	window-books	frozen #798	frozen #799
 .	func	ReadShelfWindowFrom	window-books	not needed	not needed
+.	func	ReadTimeMarker	time-marker	ported	ported
 .	func	RecomputeDealReconcile	deal-reconcile	frozen #631	frozen #630
 .	func	ReconcileAsked	reconcile-asked	frozen #642	frozen #641
 .	func	ReconcileHalves	reconcile-halves	ported	frozen #643
@@ -227,6 +228,7 @@ package	kind	symbol	feature	rust	python
 .	type	PairResult	reconcile-halves	ported	frozen #643
 .	type	PayloadsMode	evidence-bundle	ported	frozen #635
 .	type	PeerRecord	evidence-bundle	ported	frozen #635
+.	type	Placement	originals-and-stores	ported	ported
 .	type	PolicyChange	disclosure-policy	frozen #633	frozen #632
 .	type	PolicyStep	disclosure-policy	frozen #633	frozen #632
 .	type	ProofOutcome	shelf	ported	ported
@@ -312,6 +314,7 @@ package	kind	symbol	feature	rust	python
 .	type	TickLeaf	root-misc	ported	ported
 .	type	TickLeaves	root-misc	ported	ported
 .	type	TickResult	originals-and-stores	ported	ported
+.	type	TimeMarker	time-marker	ported	ported
 .	type	TokenIndex	indexes	frozen #638	frozen #637
 .	type	UnavailableError	originals-and-stores	frozen #640	ported
 .	type	VerificationEntry	request-reply-respond	frozen #131	frozen #131

@@ -1016,3 +1016,25 @@ def test_the_default_refusal_policy_is_uniform_and_specific_is_an_opt_in(clock):
         sent = q.request(eb.EvidenceRequest(eb.Subject("record", "0" * 64), eb.Coverage(expected_pin=pin)), "responder")
         reply, _ = r.respond(sent.message, PEERS)
         assert reply.refusal is not None and reply.refusal.reason == want
+
+
+def test_placement_header_vectors():
+    """The shared header vectors (testdata/placement/headers.json, read by Go
+    and Rust as well): the valid headers are taken as given, the others refused."""
+    from capsule_emit_store.errors import InvalidError
+    from capsule_emit_store.record import Header
+    from capsule_emit_store.subject_bundle import strict_header
+
+    path = Path(__file__).resolve().parents[2] / "go" / "store" / "testdata" / "placement" / "headers.json"
+    cases = json.loads(path.read_text())["cases"]
+    assert cases
+    for case in cases:
+        if case["valid"]:
+            _, value = strict_header(case["header"])
+            assert value == case["header"], case["name"]
+        else:
+            with pytest.raises(InvalidError):
+                strict_header(case["header"])
+        # The record type's own reader agrees on the digested form.
+        if case["valid"]:
+            assert Header.from_value(case["header"]).value() == case["header"], case["name"]

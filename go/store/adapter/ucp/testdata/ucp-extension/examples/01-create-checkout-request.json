@@ -1,0 +1,20 @@
+{
+  "line_items": [
+    {
+      "item": {
+        "id": "item_123"
+      },
+      "quantity": 2
+    }
+  ],
+  "currency": "USD",
+  "org.agentactioncapsule.shopping.evidence_link": {
+    "buyer_card": {
+      "form": "standard_history/5",
+      "digest_alg": "SHA-256",
+      "digest": "b73c6e2218d0e8c374c5556109935511bf38e2820db26d89c8c42474249df0cd",
+      "expected_pin": "0a3a88faf7a2294fa5590ee30ffeaf35182fd22e945cdc2431170de610cb2212",
+      "uri": "https://buyer.example/evidence"
+    }
+  }
+}

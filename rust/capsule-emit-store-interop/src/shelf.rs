@@ -12,8 +12,8 @@ use capsule_emit_artifact::sqlite::SqliteStore as ArtifactSqlite;
 use capsule_emit_artifact::Store as _;
 use capsule_emit_store::record::EpistemicType;
 use capsule_emit_store::shelf::{
-    BookEntry, Cadence, CadenceConfig, Handover, SeededStream, Shelf, ShelfConfig, ShelfError,
-    Time, WitnessReceipt, WITNESS_VERIFIED,
+    BookEntry, Cadence, CadenceConfig, Handover, LegacyCadence, SeededStream, Shelf, ShelfConfig,
+    ShelfError, Time, WitnessReceipt, WITNESS_VERIFIED,
 };
 use ciborium::Value as Cbor;
 use cll::log::EntryStore as _;
@@ -355,6 +355,126 @@ pub fn migrate(dir: &Path) -> Result<(), Error> {
 /// (Go's `plant-tick` or `plant-migration`) with a migration, then a stamp.
 pub fn recover(dir: &Path) -> Result<(), Error> {
     run(&file(dir), script()["recover_phase"].as_array().unwrap())
+}
+
+/// Fail unless the file is pruned (evidencebook#1356, #1359): the marker names
+/// the rule and its backlog is drained, and no tree tick's leaf holds a
+/// statement copy of a checkpoint `cadence_witnessed` names for a newer tick.
+pub fn prune_state(dir: &Path) -> Result<(), Error> {
+    let db = Connection::open(file(dir))?;
+    let marker: Option<(i64, i64, i64, i64, i64)> = db
+        .query_row(
+            "SELECT version, backlog_through, cursor, written_through, \
+             (SELECT COALESCE(MAX(tick), 0) FROM cadence_ticks WHERE checkpoint_size > 0) \
+             FROM shelf_prune WHERE id = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .ok();
+    if !matches!(marker, Some((1, through, cursor, written, newest)) if cursor >= through && newest <= written)
+    {
+        return Err(format!("pruning is not in effect: marker {marker:?}").into());
+    }
+    let mut ticks = db.prepare("SELECT tick, leaves FROM cadence_ticks ORDER BY tick")?;
+    let rows: Vec<(i64, String)> = ticks
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (n, text) in rows {
+        let leaves: Value = serde_json::from_str(&text)?;
+        if leaves.get("stamp").is_some() {
+            continue;
+        }
+        for (id, leaf) in leaves["deals"].as_object().into_iter().flatten() {
+            if leaf
+                .get("statement")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .is_empty()
+            {
+                continue;
+            }
+            let named: Option<i64> = db
+                .query_row(
+                    "SELECT tick FROM cadence_witnessed WHERE log_id = ? AND checkpoint_sha256 = ?",
+                    rusqlite::params![id, leaf["checkpoint_sha256"].as_str().unwrap_or("")],
+                    |r| r.get(0),
+                )
+                .ok();
+            if matches!(named, Some(t) if t > n) {
+                return Err(format!(
+                    "tick {n} regrew the copy of {id}'s checkpoint tick {} names",
+                    named.unwrap_or(0)
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A witnessed tick on a pruned shelf (evidencebook#1359), then
+/// [`prune_state`].
+pub fn prune_writes(dir: &Path) -> Result<(), Error> {
+    let env = open(&file(dir), "evidencebook shelf prune writes", start(), None)?;
+    let tick = env.tick()?;
+    env.witness(&tick)?;
+    env.release()?;
+    prune_state(dir)
+}
+
+/// ImportLegacy of a legacy cadence cut on a scratch shelf, into a pruned
+/// shelf (evidencebook#1359), then [`prune_state`]. The imported ticks are
+/// another log's, so the file is not dumped afterwards.
+pub fn prune_import(dir: &Path) -> Result<(), Error> {
+    let env = open(&file(dir), "evidencebook shelf prune import", start(), None)?;
+    let newest = env.cadence.last()?.map_or(0, |t| t.entry_seq);
+    let scratch = tempfile::tempdir()?;
+    let other = open(
+        &scratch.path().join("shelf.db"),
+        "evidencebook shelf prune legacy",
+        start(),
+        None,
+    )?;
+    let at = other.clock.now();
+    other
+        .shelf
+        .host_log("legacy/x", true)?
+        .write(|stores| -> Result<(), Error> {
+            stores.log.append(&cll::log::AppendInput {
+                value: Sha256::digest(b"legacy").to_vec(),
+                appended_at: cll::log::Timestamp::from_unix_millis(
+                    (at.unix_nanos() / 1_000_000) as i64,
+                ),
+            })?;
+            Ok(())
+        })?;
+    let mut cut: Vec<capsule_emit_store::shelf::CadenceTick> = Vec::new();
+    // At least two ticks past the cadence's newest, so the witnessed last one
+    // supersedes the first.
+    while cut.iter().filter(|t| t.entry_seq > newest).count() < 2 {
+        cut.push(other.tick()?);
+    }
+    other.witness(cut.last().unwrap())?;
+    // A pre-shelf writer kept every statement copy: put back what the scratch
+    // shelf's own pruning took out, so the importing shelf has to strip them.
+    let statement = other.cadence.get(cut.last().unwrap().n)?.leaves.deals["legacy/x"]
+        .statement
+        .clone();
+    let mut ticks = Vec::new();
+    for tick in &cut {
+        let mut held = other.cadence.get(tick.n)?;
+        if held.entry_seq > newest {
+            held.leaves.deals.get_mut("legacy/x").unwrap().statement = statement.clone();
+            ticks.push(held);
+        }
+    }
+    other.release()?;
+    env.cadence.import_legacy(&LegacyCadence {
+        logs: vec!["legacy/x".into()],
+        ticks,
+    })?;
+    env.release()?;
+    prune_state(dir)
 }
 
 /// Run `steps` on the shelf file at `path`, as Go's `shelfscript.Run`.

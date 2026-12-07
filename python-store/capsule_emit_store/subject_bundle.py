@@ -34,7 +34,7 @@ from ._cll import read_checkpoint
 from ._index import verify_key_range
 from ._limits import MAX_BUNDLE_BYTES, MAX_BUNDLE_VALUES, MAX_REPLY_DEPTH, MAX_REPLY_ITEMS, MAX_REPLY_RECEIPTS, json_depth_over, json_values_over
 from .errors import InvalidError
-from .record import ADJUDICATION, EPISTEMIC_TYPES, FIELD_NAME, LINK_TYPES, RECORD_TYPE_INDEX_ROOT, Header, Record
+from .record import ADJUDICATION, EPISTEMIC_TYPES, FIELD_NAME, LINK_TYPES, RECORD_TYPE_INDEX_ROOT, Header, Record, check_placed_records, check_placement
 from .subject import (
     CLOSES,
     MEMBERSHIP_LOG,
@@ -48,6 +48,7 @@ from .subject import (
     read_subject_close,
     read_subject_root,
 )
+from .time_marker import TIME_MARKER_MEMBER, check_time_marker_value, read_time_marker
 
 __all__ = [
     "DERIVATION_SUBJECT_BUNDLE",
@@ -103,6 +104,8 @@ _HEADER_SPEC = _go.Struct({
     "correlation": _go.Ptr(_go.Struct({"exchange_id": _go.STRING, "request_digest": _go.STRING,
                                        "twin_bracket_id": _go.STRING})),
     "reproduction": _go.Ptr(_go.Struct({"clock": _go.STRING})),
+    "placement": _go.Ptr(_go.Struct({"clock": _go.STRING, "time_rung": _go.STRING, "actual_commit_at": _go.STRING})),
+    "placed_records": _go.INT,
     "statement": _go.RAW,
 })
 
@@ -124,6 +127,10 @@ def _marshal_header(h: dict) -> dict:
         out["correlation"] = {k: v for k, v in h["correlation"].items() if v}
     if h["reproduction"] is not None:
         out["reproduction"] = h["reproduction"]
+    if h["placement"] is not None:
+        out["placement"] = h["placement"]
+    if h["placed_records"]:
+        out["placed_records"] = h["placed_records"]
     if h["statement"] is _go.JSON_NULL:
         out["statement"] = None
     elif h["statement"] is not None:
@@ -153,6 +160,12 @@ def _validate_header(h: dict) -> None:
             raise InvalidError(f"payload commitment {digest!r} is not a lowercase SHA-256 digest")
     if h["reproduction"] is not None and h["reproduction"]["clock"] != "caller":
         raise InvalidError(f"reproduction clock {h['reproduction']['clock']!r} is not 'caller'")
+    if h["placement"] is not None:
+        if h["reproduction"] is not None:
+            raise InvalidError("a record is placed or reproduced, not both")
+        p = h["placement"]
+        check_placement(h["committed_at"], p["clock"], p["time_rung"], p["actual_commit_at"])
+    check_placed_records(h["placed_records"], h["record_type"], h["placement"] is not None, h["seq"])
     if h["links"] is None:
         raise InvalidError("links must be present, possibly empty")
     for link in h["links"]:
@@ -362,19 +375,34 @@ def read_bundle(data: bytes) -> VerifiedBundle:
         outcome = result.capsule_results.get(record_id)
         capsule_ok = bool(outcome is not None and outcome.ok)
         seq = _uint(_get(_get(_get(memberships, record_id), "log_coordinates"), "seq")) or 0
+        try:
+            marker = read_time_marker(record)
+        except InvalidError as exc:
+            raise InvalidError(f"record {record_id}: {exc}") from None
         header, value, verified = None, None, False
         inline = _get(record, RECORD_HEADER_MEMBER)
+        if marker.known and isinstance(record, dict) and RECORD_HEADER_MEMBER in record and inline is None:
+            raise InvalidError(f"record {record_id} carries an empty {RECORD_HEADER_MEMBER} beside its {TIME_MARKER_MEMBER}")
         disclosed = _get(_get(disclosures, record_id), HEADER_MEMBER)
         if inline is not None:
             # capsule_id covers the member, so it is the record's header
             # exactly when the capsule verifies.
             _canonical(inline, "carried header")
-            if capsule_ok:
-                header, value, verified = _try_header(inline)
+            shown = True
+            header, value, verified = _try_header(inline)
         elif disclosed is not None and record_id in matched:
             _canonical(disclosed, "disclosed header")
+            shown = True
             header, value, verified = _try_header(disclosed)
-        out.records.append(PeerRecord(record_id, seq, header, verified, capsule_ok, value))
+        else:
+            shown = False
+        if marker.known and shown and not verified:
+            raise InvalidError(f"record {record_id} shows a header that does not parse beside its {TIME_MARKER_MEMBER}")
+        if inline is not None and not capsule_ok:
+            header, value, verified = None, None, False
+        if marker.known and verified:
+            check_time_marker_value(marker, value)
+        out.records.append(PeerRecord(record_id, seq, header, verified, capsule_ok, value, marker))
     payloads = _get(extensions, EXTENSION_PAYLOADS)
     for digest in sorted(payloads, key=lambda k: k.encode("utf-8")) if isinstance(payloads, dict) else ():
         text = payloads[digest]

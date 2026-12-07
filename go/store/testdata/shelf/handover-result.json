@@ -8,52 +8,16 @@
         "v": 1,
         "kind": "book_fact",
         "profile": "none",
-        "book_id": "1aa60ed643cc112e7cb09e40a56170417c17cfe64b8227355d4c8616d1fab1e9",
-        "log_id": "deal/c",
-        "size": 4,
-        "checkpoint_sha256": "86d8f10db04eb975c7d4006a9ff62156e0a0e60d1b828b692b6a574c12183ba1",
-        "prev_fact_size": 0,
-        "link_commitment": "4231aa853be4c3c9cf7ddde6d4c25bc5272b2b5cb680c717d145ecb18e3a13d5",
-        "status_commitment": "38826723edd902466f591d559710481bc53a991d3c2c9f6f5611a548adf0c025"
-      },
-      "status_opening": {
-        "salt": "aacae3373db778ada2950219b637165e782154c766ba26c4d75bd363d10435fe",
-        "value": {}
-      }
-    },
-    {
-      "fact": {
-        "v": 1,
-        "kind": "book_fact",
-        "profile": "none",
-        "book_id": "5a8852443eb94c7e6fa2bd3eb5351603290b0469992a39e25e5df9ff316fcba2",
-        "log_id": "deal/b",
-        "size": 10,
-        "checkpoint_sha256": "bbb3f1dd4035d35672a7a4b78f5c42ad3f76ef758966973c09ab5e8a05efa1f1",
-        "prev_fact_size": 0,
-        "link_commitment": "146d5f7b2c705a686c8ac5030a9aede9c930d356d7c0481a55843b60f2828c4e",
-        "status_commitment": "3439d672854f741576db64ecff0f9bc59bd02fbe3de936de369859b8a0636b44"
-      },
-      "status_opening": {
-        "salt": "de1257322eab48fc6048c28841f5e23ad4caf59103a147385c46ffb6bd39dfef",
-        "value": {}
-      }
-    },
-    {
-      "fact": {
-        "v": 1,
-        "kind": "book_fact",
-        "profile": "none",
-        "book_id": "990bbe6750b7f43f760fadc1d80cc975f89b201dd0600f625a911eca815afe26",
+        "book_id": "66cec2b1fef6e7596ea4b79bdfc572674c0187923b62eed1047cf5aa04927ec6",
         "log_id": "deal/a",
         "size": 32,
-        "checkpoint_sha256": "0c4109218dbff6d585ed1851f6048dbcd3e80250ec9e07105a345b10d9eba90f",
+        "checkpoint_sha256": "15197f8a6f9319ddb6552342bb873c32137ee70cc28e80da0c981a5c3ddf4893",
         "prev_fact_size": 25,
-        "link_commitment": "6387dac7e44a567cf7b1747d734ac289da0edc2f265252a0b5175382db4fcde5",
-        "status_commitment": "a1518ccc1a28f440c7fa4cc31cc86636e0aed06aba550314674f37b59319c726"
+        "link_commitment": "de1d029878a3c9dae98be93f9b0cda64545f16f300e6f3ea137db3c7dee18875",
+        "status_commitment": "488a8d01b42e09dda19376ea1f7aa81545e23d1bbcd4cb906e3ed686656e8da2"
       },
       "status_opening": {
-        "salt": "a99b62597a1ff64cb504da11bf3a6c32a4f6accff5e278ec8c2236b3db73f6bb",
+        "salt": "e338e3c93307dd186f2bf9937080acde66b58463ad80ddd9956b1c36b83ae24e",
         "value": {}
       }
     },
@@ -72,6 +36,42 @@
       },
       "status_opening": {
         "salt": "c0eea2e066f6be817486a9de29aeda24f4d79bc304bd21df17e073f0365f4c3f",
+        "value": {}
+      }
+    },
+    {
+      "fact": {
+        "v": 1,
+        "kind": "book_fact",
+        "profile": "none",
+        "book_id": "9b5fbf67df74b7e59181d53de7ea320b89e0b6f117db1292984ee810568db089",
+        "log_id": "deal/c",
+        "size": 4,
+        "checkpoint_sha256": "4a826f8bfc8d4144426142e8dac60e7591998e5f80c08df1a26ad5a0bccc4f10",
+        "prev_fact_size": 0,
+        "link_commitment": "2196aacd6a2ea1815ba693651d8b60f7ca8b4d580ed6c8f368e40c50a2afc423",
+        "status_commitment": "8eb9dda537b1cbc87f17f8246bb1b867b7747ebb982676220c7f3b70918e30b2"
+      },
+      "status_opening": {
+        "salt": "15742aee8353c17d9b0baf7dc414eff08a22a6b644e69447b09c157f406459ed",
+        "value": {}
+      }
+    },
+    {
+      "fact": {
+        "v": 1,
+        "kind": "book_fact",
+        "profile": "none",
+        "book_id": "be4acb8c45c5d049fd7304bd866d544ddb45e1216ee2a150468eb62a1665b46b",
+        "log_id": "deal/b",
+        "size": 10,
+        "checkpoint_sha256": "375c372bd4a19226e23804a50596cfcaba82c821fc9845dec651b7fb3a85291b",
+        "prev_fact_size": 0,
+        "link_commitment": "2aaa8c3f7c941edd445dcd828a132d1b6323e03c2b6119786b6ca9c89f1e4ea1",
+        "status_commitment": "1c8ea15612780fd6a4bb01ceecbf05a786fd89be764748701d9299dfd2a0a5ca"
+      },
+      "status_opening": {
+        "salt": "b35b9cdce96a0165a7a41114e5a8a948459a910af9addf1a468753d5a23626de",
         "value": {}
       }
     }

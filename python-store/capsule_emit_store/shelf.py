@@ -105,6 +105,16 @@ CREATE TABLE IF NOT EXISTS book_checkpoints (
 	UNIQUE (book_id, checkpoint_id)
 );
 CREATE TABLE IF NOT EXISTS shelf_meta (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL);
+-- The cadence store's pruning (evidencebook#1356, cadence.py, Go cadence_prune.go): the rule
+-- version, the backlog's end, how far the backlog pass has gone, and the newest tick
+-- this build knew of after its last write.
+CREATE TABLE IF NOT EXISTS shelf_prune (
+	id              INTEGER PRIMARY KEY CHECK (id = 1),
+	version         INTEGER NOT NULL,
+	backlog_through INTEGER NOT NULL,
+	cursor          INTEGER NOT NULL,
+	written_through INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS shelf_logs (log_id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('book', 'host', 'journal')));
 CREATE TABLE IF NOT EXISTS shelf_entries (
 	entry_seq      INTEGER PRIMARY KEY,
@@ -964,6 +974,22 @@ class Shelf:
         with self._db_lock:
             yield self._db
 
+    def pruning_in_effect(self) -> bool:
+        """Whether the file is pruned by the current rule: the marker names this
+        build's rule version and the backlog pass has drained every tick the
+        file held before the marker was written, and every finished tick was written by a
+        build that prunes (Go ``PruningInEffect``)."""
+        from .cadence import PRUNE_VERSION
+
+        with self._mu:
+            self._check_open()
+            with self._read() as db:
+                row = db.execute(
+                    "SELECT version, backlog_through, cursor, written_through, "
+                    "(SELECT COALESCE(MAX(tick), 0) FROM cadence_ticks WHERE checkpoint_size > 0) "
+                    "FROM shelf_prune WHERE id = 1").fetchone()
+        return row is not None and row[0] == PRUNE_VERSION and row[2] >= row[1] and row[4] <= row[3]
+
     def _check_open(self) -> None:
         if self._released:
             raise ReleasedError("the shelf is released")
@@ -1483,6 +1509,9 @@ def _init(db: sqlite3.Connection) -> None:
             if statement.strip():
                 db.execute(statement)
         _migrate_shelf_receipts(db)
+        from .cadence import init_prune
+
+        init_prune(db)
         if not versioned:
             db.execute("INSERT INTO shelf_meta (id, version) VALUES (1, ?)", (SHELF_VERSION,))
         if not had_logs:

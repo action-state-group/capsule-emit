@@ -47,6 +47,33 @@ for writer in $langs; do
 done
 )
 
+echo "==> Continue a shelf Go pruned, in Python and Rust, and check no writer regrows the copies"
+(
+# Go writes and continues the scripted shelf (its cadence store pruned); each
+# other language then cuts and witnesses a tick and imports a legacy cadence
+# into it. After each write no tree tick holds a statement copy of a checkpoint
+# a newer witnessed tick names (prune-state), every language dumps the shelf to
+# the same bytes, and Go reopens the file with pruning still in effect.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for continuer in py rs; do
+  dir="$work/go-$continuer"
+  "$RUNNER_TEMP/shelf-go" write "$dir" < /dev/null
+  "$RUNNER_TEMP/shelf-go" continue "$dir" < /dev/null
+  "$RUNNER_TEMP/shelf-$continuer" prune-state "$dir" < /dev/null
+  "$RUNNER_TEMP/shelf-$continuer" prune-writes "$dir" < /dev/null
+  for reader in go py rs; do
+    "$RUNNER_TEMP/shelf-$reader" dump "$dir" > "$dir/after-prune.$reader.json" < /dev/null
+  done
+  cmp "$dir/after-prune.go.json" "$dir/after-prune.py.json"
+  cmp "$dir/after-prune.go.json" "$dir/after-prune.rs.json"
+  "$RUNNER_TEMP/shelf-$continuer" prune-import "$dir" < /dev/null
+  "$RUNNER_TEMP/shelf-go" prune-state "$dir" < /dev/null
+  "$RUNNER_TEMP/shelf-$continuer" prune-state "$dir" < /dev/null
+  echo "pruned by go, continued by $continuer: no regrown copy, every dump equal"
+done
+)
+
 echo "==> Run the subject phase on a shelf another language wrote, and compare, in every pair of languages"
 (
 langs="go py rs"

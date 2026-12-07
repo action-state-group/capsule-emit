@@ -75,15 +75,14 @@ type Evaluation struct {
 //
 // A check the requirement rests on that was not reported counts as
 // NOT_PRESENT. A FAIL never yields met. Checks are matched by CheckName, so
-// a native_check report counts under the name in its detail.
+// a native_check report counts under the name in its detail. A check reported
+// more than once (once per target) counts as its weakest report: FAIL, then
+// NOT_PRESENT, then NOT_CHECKED or INCONCLUSIVE, then PASS.
 func Evaluate(results []PropertyResult, req Requirement) Evaluation {
 	ev := Evaluation{Requirement: req.ID}
 	byStatus := map[Status][]string{}
 	for _, name := range req.DependsOn {
-		st := NotPresent
-		if r, ok := FindCheck(results, name); ok {
-			st = r.Status
-		}
+		st := weakestStatus(results, name)
 		byStatus[st] = append(byStatus[st], name)
 	}
 	switch {
@@ -109,4 +108,27 @@ func Evaluate(results []PropertyResult, req Requirement) Evaluation {
 		}
 	}
 	return ev
+}
+
+// weakestStatus is the weakest status among the reports of the named check,
+// NOT_PRESENT when there is none.
+func weakestStatus(results []PropertyResult, name string) Status {
+	rank := func(s Status) int {
+		switch s {
+		case Pass:
+			return 0
+		case Fail:
+			return 3
+		case NotPresent:
+			return 2
+		}
+		return 1
+	}
+	weakest, found := NotPresent, false
+	for _, r := range results {
+		if CheckName(r) == name && (!found || rank(r.Status) > rank(weakest)) {
+			weakest, found = r.Status, true
+		}
+	}
+	return weakest
 }

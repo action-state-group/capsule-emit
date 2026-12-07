@@ -43,6 +43,22 @@
       "required": ["clock"],
       "properties": { "clock": { "const": "caller" } }
     },
+    "placement": {
+      "description": "Marks a placed record: committed_at is a time the caller stated (a backfilled case's source time), not the time the book committed the record, which actual_commit_at gives (evidencebook#1325). The stated time is self_attested and is never witnessed. Absent in a record committed at the book's own clock; never with reproduction.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["clock", "time_rung", "actual_commit_at"],
+      "properties": {
+        "clock": { "const": "stated" },
+        "time_rung": { "const": "self_attested" },
+        "actual_commit_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "placed_records": {
+      "description": "On a Close only: how many records of its own window carry placement. Absent when there are none.",
+      "type": "integer",
+      "minimum": 1
+    },
     "statement": {}
   },
   "dependentRequired": {

@@ -897,6 +897,15 @@ pub(crate) fn decode_stored(sr: &StoredRecord) -> Result<BookRecord, ShelfError>
         (None, false) => return Err(corrupt("capsule does not commit its header")),
         (None, true) => {}
     }
+    // The time marker member (evidencebook#1330), when present, is well
+    // formed and says what the header says.
+    let marker = crate::time_marker::read_time_marker(&capsule).map_err(|why| corrupt(&why))?;
+    if marker.known {
+        let record_header: crate::record::Header = serde_json::from_slice(&sr.header)
+            .map_err(|_| corrupt("header is not a record header"))?;
+        crate::time_marker::check_time_marker_header(&marker, &record_header)
+            .map_err(|why| corrupt(&why))?;
+    }
     let mut body = capsule;
     if let Some(m) = body.as_object_mut() {
         m.remove("capsule_id");

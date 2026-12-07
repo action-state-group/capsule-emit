@@ -1,0 +1,17 @@
+{
+  "set": "aac-ucp-extension-example-v0",
+  "note": "docs/interop/ucp-extension.md",
+  "ucp_commit": "87dd4b1fcff9105d68173120897237fa784c74ef",
+  "served": {
+    "https://shop.example/evidence/commitment.json": "commitment.json",
+    "https://shop.example/records/deal-7f3a1c-adj_1.json": "capsules/deal-7f3a1c-adj_1.json",
+    "https://shop.example/records/deal-7f3a1c-evt_2.json": "capsules/deal-7f3a1c-evt_2.json",
+    "https://shop.example/records/deal-7f3a1c.json": "capsules/deal-7f3a1c.json",
+    "https://shop.example/records/terms-standing.json": "capsules/terms-standing.json",
+    "https://shop.example/terms/standing.json": "terms-standing.json"
+  },
+  "card_source": {
+    "file": "vectors/standard-history-v0/vectors-5.json",
+    "case": "shop-purchases-counted"
+  }
+}

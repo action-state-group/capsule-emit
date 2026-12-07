@@ -52,6 +52,12 @@ type Config struct {
 	// caller-supplied Now by this alone; capsulectl-book gives Now only to a
 	// Reproduction book.
 	Reproduction bool
+	// AllowPlacement lets the book take entries with PlacedAt: records
+	// committed at a stated past time and marked with a Placement
+	// (evidencebook#1325). It is for a backfill path only; a book without it
+	// refuses every placed entry (ErrInvalid), and it cannot be a
+	// Reproduction book.
+	AllowPlacement bool
 
 	// Responder is the responder's cost and abuse policy for Respond
 	// (FR-37). The zero value answers uniformly (policy_declined) with no rate
@@ -77,6 +83,7 @@ type Book struct {
 	checkpointEvery         uint64
 	now                     func() time.Time
 	reproduction            bool
+	allowPlacement          bool
 
 	store       Store
 	commitments Substrate
@@ -145,6 +152,9 @@ func Open(ctx context.Context, cfg Config) (*Book, error) {
 	if cfg.Store == nil || cfg.Substrate == nil || cfg.Originals == nil || cfg.Signer == nil {
 		return nil, fmt.Errorf("%w: store, substrate, originals and signer are required", ErrInvalid)
 	}
+	if cfg.Reproduction && cfg.AllowPlacement {
+		return nil, fmt.Errorf("%w: a reproduction book takes no placed records", ErrInvalid)
+	}
 	if cfg.Reproduction && cfg.Now == nil {
 		return nil, fmt.Errorf("%w: a reproduction book needs the caller's time (Now)", ErrInvalid)
 	}
@@ -157,7 +167,7 @@ func Open(ctx context.Context, cfg Config) (*Book, error) {
 	b := &Book{
 		responder: cfg.Responder, standardHistory: cfg.StandardHistory, derivations: make(map[string]derivationEntry),
 		id: cfg.BookID, operator: cfg.Operator, developer: cfg.Developer,
-		checkpointEvery: cfg.CheckpointEvery, now: cfg.Now, reproduction: cfg.Reproduction,
+		checkpointEvery: cfg.CheckpointEvery, now: cfg.Now, reproduction: cfg.Reproduction, allowPlacement: cfg.AllowPlacement,
 		store: cfg.Store, commitments: cfg.Substrate, originals: cfg.Originals, signer: cfg.Signer,
 		operational: cfg.Operational, index: cfg.Authenticated, discovery: cfg.Discovery,
 		records: make(map[string]Record), roots: make(map[string]IndexRoot),
@@ -387,6 +397,19 @@ func checkCapsuleCommitsHeader(recordID string, capsule, header []byte) error {
 	case !inline && !committed:
 		return fmt.Errorf("%w: capsule %s does not commit its header", ErrCorrupt, recordID)
 	}
+	marker, err := ReadTimeMarker(capsule)
+	if err != nil {
+		return fmt.Errorf("%w: capsule %s: %v", ErrCorrupt, recordID, err)
+	}
+	if marker.Known {
+		h, err := strictHeader(header)
+		if err != nil {
+			return fmt.Errorf("%w: capsule %s: header: %v", ErrCorrupt, recordID, err)
+		}
+		if err := checkTimeMarkerHeader(marker, h); err != nil {
+			return fmt.Errorf("%w: capsule %s: %v", ErrCorrupt, recordID, err)
+		}
+	}
 	return nil
 }
 
@@ -546,6 +569,9 @@ func (b *Book) commitEntryLocked(ctx context.Context, entry Entry, originals []a
 	if _, inline := entry.Members[RecordHeaderMember]; inline {
 		return Record{}, fmt.Errorf("%w: %s is the record header's member, not a Capsule member an entry adds", ErrInvalid, RecordHeaderMember)
 	}
+	if _, set := entry.Members[TimeMarkerMember]; set {
+		return Record{}, fmt.Errorf("%w: %s is set by the sealer, not a Capsule member an entry adds", ErrInvalid, TimeMarkerMember)
+	}
 	for _, original := range originals {
 		if isOpening(original) {
 			return Record{}, fmt.Errorf("%w: original %q uses the name of a field opening", ErrInvalid, original.Name)
@@ -560,6 +586,15 @@ func (b *Book) commitEntryLocked(ctx context.Context, entry Entry, originals []a
 	}
 	seq := uint64(len(b.log)) + 1
 	committedAt := b.now().UTC().Truncate(time.Microsecond)
+	var placement *Placement
+	if !entry.PlacedAt.IsZero() {
+		placed, err := b.placeLocked(entry, committedAt, statementAt != nil)
+		if err != nil {
+			return Record{}, err
+		}
+		placement = &Placement{Clock: PlacementClockStated, TimeRung: PlacementRungSelfAttested, ActualCommitAt: committedAt.Format(time.RFC3339Nano)}
+		committedAt = placed
+	}
 	header := Header{
 		Version: HeaderVersion, BookID: b.id, Seq: seq,
 		RecordType: entry.RecordType, EpistemicType: entry.EpistemicType,
@@ -571,6 +606,7 @@ func (b *Book) commitEntryLocked(ctx context.Context, entry Entry, originals []a
 	if b.reproduction {
 		header.Reproduction = &Reproduction{Clock: ReproductionClockCaller}
 	}
+	header.Placement, header.PlacedRecords = placement, entry.placedRecords
 	if statementAt != nil {
 		if header.Statement, err = statementAt(seq, header.CommittedAt); err != nil {
 			return Record{}, err
@@ -654,6 +690,38 @@ func (b *Book) commitEntryLocked(ctx context.Context, entry Entry, originals []a
 	return record.detached(), nil
 }
 
+// placeLocked checks a placed entry against the book and returns its stated
+// time at microsecond precision, as committed_at is kept. real is the book's
+// clock now. A placed record is never later than the clock (the time is a past
+// one), and never earlier than the book's last record, so the book's times
+// keep moving forward: once a record is committed at the clock, no placed
+// record follows it.
+func (b *Book) placeLocked(entry Entry, real time.Time, closing bool) (time.Time, error) {
+	if !b.allowPlacement {
+		return time.Time{}, fmt.Errorf("%w: this book takes no placed records (PlacedAt needs Config.AllowPlacement)", ErrInvalid)
+	}
+	if closing || entry.RecordType == RecordTypeClose || entry.RecordType == RecordTypeBookClose {
+		return time.Time{}, fmt.Errorf("%w: a %s is committed at the book's clock, never placed", ErrInvalid, entry.RecordType)
+	}
+	placed := entry.PlacedAt.UTC().Truncate(time.Microsecond)
+	if placed.After(real) {
+		return time.Time{}, fmt.Errorf("%w: placed time %s is after this book's clock %s: a placement is a past time", ErrInvalid, placed.Format(time.RFC3339Nano), real.Format(time.RFC3339Nano))
+	}
+	if n := len(b.log); n > 0 {
+		last, err := time.Parse(time.RFC3339Nano, b.log[n-1].Header.CommittedAt)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("%w: committed_at of record %d: %v", ErrCorrupt, n, err)
+		}
+		if b.log[n-1].Header.Placement == nil {
+			return time.Time{}, fmt.Errorf("%w: the book's last record is committed at the book's clock, so nothing is placed after it", ErrInvalid)
+		}
+		if placed.Before(last) {
+			return time.Time{}, fmt.Errorf("%w: placed time %s is earlier than the book's last record (%s): a book's times only move forward, so nothing is placed behind a later record", ErrInvalid, placed.Format(time.RFC3339Nano), last.Format(time.RFC3339Nano))
+		}
+	}
+	return placed, nil
+}
+
 // checkCallerSealed runs a caller's sealer and accepts its capsule only if
 // it is a record of this book: it verifies, carries exactly this header, and
 // its envelope is signed by the book's signer.
@@ -669,6 +737,13 @@ func (b *Book) checkCallerSealed(seal CapsuleSealer, header Header, headerBytes 
 	}
 	if _, inline, _ := inlineHeader(sealed.Payload); !inline {
 		return emit.Result{}, fmt.Errorf("%w: the sealed capsule does not carry its record header in %s", ErrInvalid, RecordHeaderMember)
+	}
+	want, err := b.TimeMarkerFor(header)
+	if err != nil {
+		return emit.Result{}, err
+	}
+	if err := requireTimeMarker(sealed.Payload, want); err != nil {
+		return emit.Result{}, err
 	}
 	envelope, err := emit.VerifyEnvelope(sealed.CapsuleID, sealed.Envelope)
 	if err != nil {
@@ -693,6 +768,18 @@ func (b *Book) seal(ctx context.Context, header Header, headerBytes []byte, at t
 	for _, link := range header.Links {
 		references = append(references, emit.Reference{Type: "agent-action-capsule", DigestAlg: "SHA-256", Digest: link.Target})
 	}
+	// The sealer states the marker rule on every record it seals, marked or
+	// not (evidencebook#1336); only a caller-sealed capsule keeps the book's
+	// TimeMarkerFor rule.
+	marker, err := timeMarkerFor(header, true)
+	if err != nil {
+		return emit.Result{}, err
+	}
+	members = maps.Clone(members)
+	if members == nil {
+		members = map[string]json.RawMessage{}
+	}
+	members[TimeMarkerMember] = marker
 	sealed, err := emit.Seal(emit.SealInput{
 		Capsule: emit.Input{
 			ActionID: recordLocator(b.id, header.Seq), ActionType: emit.ActionTypeFYI,
@@ -709,6 +796,30 @@ func (b *Book) seal(ctx context.Context, header Header, headerBytes []byte, at t
 		return emit.Result{}, err
 	}
 	return sealed, nil
+}
+
+// requireTimeMarker refuses a caller-sealed capsule whose TimeMarkerMember is
+// not exactly want (nil: no member): the sealer's value, never the caller's.
+func requireTimeMarker(capsule, want []byte) error {
+	decoded, err := decodeJSON(capsule)
+	if err != nil {
+		return fmt.Errorf("%w: the sealed capsule: %v", ErrInvalid, err)
+	}
+	fields, _ := decoded.(map[string]any)
+	member, has := fields[TimeMarkerMember]
+	switch {
+	case !has && want == nil:
+		return nil
+	case !has:
+		return fmt.Errorf("%w: the sealed capsule lacks %s %s: add Book.TimeMarkerFor(header) to it", ErrInvalid, TimeMarkerMember, want)
+	case want == nil:
+		return fmt.Errorf("%w: the sealed capsule carries %s, which this record's header does not call for", ErrInvalid, TimeMarkerMember)
+	}
+	got, err := canonical.JCS(member)
+	if err != nil || !bytes.Equal(got, want) {
+		return fmt.Errorf("%w: the sealed capsule's %s is not the sealer's value %s", ErrInvalid, TimeMarkerMember, want)
+	}
+	return nil
 }
 
 // capsuleMembers are an entry's Members as Capsule extensions, in name

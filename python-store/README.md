@@ -116,6 +116,9 @@ and admits the subject convention v0 (`subject_root`, `subject_close`) and
 verifies subject bundles (`evidencebook.subject_bundle`), but does not
 build them.
 
+Every record the book seals carries a time marker, and the shelf prunes superseded
+checkpoint copies: see the [store notes](https://github.com/action-state-group/capsule-evidence/blob/main/docs/store/README.md).
+
 ## Development
 
 ```bash

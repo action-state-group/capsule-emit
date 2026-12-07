@@ -102,9 +102,10 @@ from .signer import Ed25519Signer, Signer
 from .staple import DERIVATION_STANDARD_HISTORY, DERIVATION_STANDARD_HISTORY_3, Staple, StapleCheck, check_staple, staple
 from .shelf import HeldLock, HostLog, HostLogStores, Shelf, ShelfRecord, ShelfRecords, SqliteStore, SqliteSubstrate
 from .store import FileStore, MemoryStore, Store, StoredRecord
+from .time_marker import TIME_MARKER_MEMBER, TimeMarker, read_time_marker
 
 __all__ = [
-    "Book", "CapsuleSealer", "Opening", "new_opening", "verify_opening", "RECORD_HEADER_MEMBER", "OPENING_PREFIX",
+    "Book", "TIME_MARKER_MEMBER", "TimeMarker", "read_time_marker", "CapsuleSealer", "Opening", "new_opening", "verify_opening", "RECORD_HEADER_MEMBER", "OPENING_PREFIX",
     "COMMIT_ALG_NONCE256", "Checkpoint", "Entry", "Header", "Link", "Correlation", "Record",
     "EvidenceRequest", "Subject", "checkpoint_range_subject", "Coverage", "Message", "Reply", "SentRequest", "ResponderKeys",
     "RespondOptions", "StandardHistorySource", "derive_standard_history", "SharePolicy", "ResponderPolicy", "RequestLimiter", "WindowLimiter", "DerivationDefinition",

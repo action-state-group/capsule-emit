@@ -75,6 +75,12 @@ type BundleRequest struct {
 	// the original bound to it (unless another, unsuppressed member is bound
 	// to the same bytes).
 	Suppress []string
+	// RefuseInlineHeaders refuses a bundle that suppresses HeaderMember while
+	// carrying a record its caller sealed (AppendCapsule), whose header
+	// travels inside its capsule whatever Suppress says (evidencebook#1334):
+	// the refusal names those records. Without it the bundle is built and its
+	// disclosure statement and Bundle.InlineHeaders list them.
+	RefuseInlineHeaders bool
 	// Withhold names payload digests this disclosure does not carry.
 	Withhold []string
 	// At pins the coverage anchor; nil checkpoints the book now.
@@ -133,6 +139,10 @@ type Bundle struct {
 	Digest     string
 	Anchor     Checkpoint
 	Disclosure Record
+	// InlineHeaders are the carried records whose header travels inline
+	// despite a suppressed HeaderMember (see DisclosureStatement); empty when
+	// the request did not suppress it.
+	InlineHeaders []string
 	// DisclosureEntry is, for a request with DisclosureRecordedElsewhere,
 	// the disclosure record this book would have appended: the host appends
 	// it where it records the disclosure, such as the current window's book
@@ -162,6 +172,11 @@ type DisclosureStatement struct {
 	Payloads         PayloadsMode   `json:"payloads"`
 	SuppressedFields []string       `json:"suppressed_fields"`
 	Withheld         []WithheldItem `json:"withheld"`
+	// InlineHeaders lists, when the request suppresses HeaderMember, every
+	// carried record whose header travels inline in its capsule despite the
+	// suppress (a caller-sealed record), so a bundle that looks withheld is
+	// never read as content-free (evidencebook#1334).
+	InlineHeaders []string `json:"inline_headers,omitempty"`
 }
 
 type completenessClaim struct {
@@ -329,6 +344,7 @@ func (b *Book) bundleLocked(ctx context.Context, req BundleRequest) (Bundle, err
 	// its capsule, so the header travels with the capsule: it is neither
 	// disclosed in the overlay nor listed as withheld.
 	inline := make(map[string]bool)
+	var inlineIDs []string
 	capsules := make(map[string]json.RawMessage, len(carried))
 	for _, id := range carried {
 		stored, err := b.storedLocked(ctx, id)
@@ -344,10 +360,17 @@ func (b *Book) bundleLocked(ctx context.Context, req BundleRequest) (Bundle, err
 			if err := b.refuseConductLocked(id, req); err != nil {
 				return Bundle{}, err
 			}
+			inlineIDs = append(inlineIDs, id)
 		}
 		if !slices.Contains(disclosed, id) && !inline[id] {
 			statement.Withheld = append(statement.Withheld, WithheldItem{RecordID: id, Member: HeaderMember, Digest: digestBytes(stored.Header)})
 		}
+	}
+	if slices.Contains(req.Suppress, HeaderMember) && len(inlineIDs) > 0 {
+		if req.RefuseInlineHeaders {
+			return Bundle{}, fmt.Errorf("%w: suppressing %s cannot withhold the header of a record its caller sealed, which travels inside its capsule: %s", ErrInvalid, HeaderMember, strings.Join(inlineIDs, ", "))
+		}
+		statement.InlineHeaders = inlineIDs
 	}
 	bound := make(map[string]map[string][]string)
 	for _, id := range disclosed {
@@ -468,13 +491,13 @@ func (b *Book) bundleLocked(ctx context.Context, req BundleRequest) (Bundle, err
 	}
 	entry := Entry{RecordType: RecordTypeDisclosure, EpistemicType: ProducerClaim, Links: links, Statement: body}
 	if req.DisclosureRecordedElsewhere {
-		return Bundle{JSON: data, Digest: statement.BundleDigest, Anchor: anchor, DisclosureEntry: &entry}, nil
+		return Bundle{JSON: data, Digest: statement.BundleDigest, Anchor: anchor, DisclosureEntry: &entry, InlineHeaders: statement.InlineHeaders}, nil
 	}
 	record, err := b.appendLocked(ctx, entry)
 	if err != nil {
 		return Bundle{}, err
 	}
-	return Bundle{JSON: data, Digest: statement.BundleDigest, Anchor: anchor, Disclosure: record}, nil
+	return Bundle{JSON: data, Digest: statement.BundleDigest, Anchor: anchor, Disclosure: record, InlineHeaders: statement.InlineHeaders}, nil
 }
 
 // checkConductPacks refuses a pack id that could never match: a Result's
@@ -666,6 +689,11 @@ type PeerRecord struct {
 	Header         *Header
 	HeaderVerified bool
 	CapsuleOK      bool
+	// TimeMarker is what the record's capsule says about its time
+	// (TimeMarkerMember), whether or not the bundle shows the header. A
+	// capsule without the member is not Known: its record may still be
+	// placed or reproduced.
+	TimeMarker TimeMarker
 }
 
 // VerifiedBundle is what a relying party learns from a bundle after the
@@ -907,6 +935,14 @@ func VerifyBundle(data []byte) (VerifiedBundle, error) {
 		}
 		peer := PeerRecord{RecordID: id, CapsuleOK: result.CapsuleResults[id].OK}
 		peer.Seq, _ = certificate.get("memberships").get(id).get("log_coordinates").get("seq").uint()
+		if record.has(TimeMarkerMember) {
+			if peer.TimeMarker, err = parseTimeMarker(record.get(TimeMarkerMember).value); err != nil {
+				return out, fmt.Errorf("record %s: %w", id, err)
+			}
+		}
+		if peer.TimeMarker.Known && record.has(RecordHeaderMember) && !record.get(RecordHeaderMember).present() {
+			return out, fmt.Errorf("%w: record %s carries an empty %s beside its %s", ErrInvalid, id, RecordHeaderMember, TimeMarkerMember)
+		}
 		if header := record.get(RecordHeaderMember); header.present() {
 			// capsule_id covers the member, so it is the record's header
 			// exactly when the capsule verifies.
@@ -914,7 +950,11 @@ func VerifyBundle(data []byte) (VerifiedBundle, error) {
 			if err != nil {
 				return out, fmt.Errorf("%w: carried header: %v", ErrInvalid, err)
 			}
-			if parsed, err := strictHeader(raw); err == nil && peer.CapsuleOK {
+			parsed, err := strictHeader(raw)
+			if err != nil && peer.TimeMarker.Known {
+				return out, fmt.Errorf("%w: record %s shows a header that does not parse (%v) beside its %s", ErrInvalid, id, err, TimeMarkerMember)
+			}
+			if err == nil && peer.CapsuleOK {
 				peer.Header, peer.HeaderVerified = &parsed, true
 			}
 		} else if header := tree.get("disclosures").get(id).get(HeaderMember); header.present() && matched[id] {
@@ -922,8 +962,17 @@ func VerifyBundle(data []byte) (VerifiedBundle, error) {
 			if err != nil {
 				return out, fmt.Errorf("%w: disclosed header: %v", ErrInvalid, err)
 			}
-			if parsed, err := strictHeader(raw); err == nil {
+			parsed, err := strictHeader(raw)
+			if err != nil && peer.TimeMarker.Known {
+				return out, fmt.Errorf("%w: record %s discloses a header that does not parse (%v) beside its %s", ErrInvalid, id, err, TimeMarkerMember)
+			}
+			if err == nil {
 				peer.Header, peer.HeaderVerified = &parsed, true
+			}
+		}
+		if peer.Header != nil && peer.HeaderVerified && peer.TimeMarker.Known {
+			if err := checkTimeMarkerHeader(peer.TimeMarker, *peer.Header); err != nil {
+				return out, fmt.Errorf("%w: record %s: %v", ErrInvalid, id, err)
 			}
 		}
 		out.Records = append(out.Records, peer)

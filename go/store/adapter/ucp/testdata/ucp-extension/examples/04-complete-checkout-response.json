@@ -1,0 +1,114 @@
+{
+  "ucp": {
+    "version": "2026-08-25",
+    "status": "success",
+    "capabilities": {
+      "dev.ucp.shopping.checkout": [
+        {
+          "version": "2026-08-25",
+          "spec": "https://ucp.dev/2026-08-25/specification/shopping/checkout",
+          "schema": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json"
+        }
+      ],
+      "dev.ucp.common.payment.ap2_mandate": [
+        {
+          "version": "2026-08-25",
+          "spec": "https://ucp.dev/2026-08-25/specification/payment/extensions/ap2-mandates",
+          "schema": "https://ucp.dev/2026-08-25/schemas/common/payment_ap2_mandate.json",
+          "extends": "dev.ucp.shopping.checkout"
+        }
+      ],
+      "org.agentactioncapsule.shopping.evidence_link": [
+        {
+          "version": "2026-12-06",
+          "spec": "https://github.com/action-state-group/agent-action-capsule/blob/main/docs/interop/ucp-extension.md",
+          "schema": "https://agentactioncapsule.org/ucp/2026-12-06/schemas/evidence_link.json",
+          "extends": "dev.ucp.shopping.checkout"
+        }
+      ]
+    },
+    "payment_handlers": {
+      "com.example.test_tokenizer": [
+        {
+          "id": "test_tokenizer",
+          "version": "2026-08-25",
+          "spec": "https://example.com/ucp/test-tokenizer",
+          "schema": "https://example.com/ucp/test_tokenizer.json",
+          "available_instruments": [
+            {
+              "type": "card"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "id": "chk_7f3a1c",
+  "status": "completed",
+  "currency": "USD",
+  "line_items": [
+    {
+      "id": "li_1",
+      "item": {
+        "id": "item_123",
+        "title": "Widget",
+        "price": 2500
+      },
+      "quantity": 2,
+      "totals": [
+        {
+          "type": "subtotal",
+          "amount": 5000
+        },
+        {
+          "type": "total",
+          "amount": 5000
+        }
+      ]
+    }
+  ],
+  "totals": [
+    {
+      "type": "subtotal",
+      "amount": 5000
+    },
+    {
+      "type": "tax",
+      "amount": 400
+    },
+    {
+      "type": "total",
+      "amount": 5400
+    }
+  ],
+  "links": [
+    {
+      "type": "terms_of_service",
+      "url": "https://shop.example/terms"
+    }
+  ],
+  "org.agentactioncapsule.shopping.evidence_link": {
+    "deal_id": "deal-7f3a1c",
+    "terms": {
+      "type": "agent-action-capsule",
+      "digest_alg": "SHA-256",
+      "digest": "db5a737d502e71cf496a838d824c1774b0bfa9eaa7b56a377bb3b1e63b74ee5d",
+      "uri": "https://shop.example/records/terms-standing.json",
+      "document_uri": "https://shop.example/terms/standing.json"
+    },
+    "buyer_card": {
+      "form": "standard_history/5",
+      "digest_alg": "SHA-256",
+      "digest": "b73c6e2218d0e8c374c5556109935511bf38e2820db26d89c8c42474249df0cd",
+      "expected_pin": "0a3a88faf7a2294fa5590ee30ffeaf35182fd22e945cdc2431170de610cb2212",
+      "uri": "https://buyer.example/evidence"
+    }
+  },
+  "order": {
+    "id": "ord_7f3a1c",
+    "permalink_url": "https://shop.example/orders/ord_7f3a1c"
+  },
+  "ap2": {
+    "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InJmYzc1MTUtYXBwZW5kaXgtYTMifQ..XMwl-JuHncCjlhP8kdZ98JX_wZ_YN9j9-RfGfzLp8f7OmKFyXdpY-o1227Nw3VUCz77ZDlT7mYVBEwB2apMNSQ"
+  }
+}

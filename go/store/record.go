@@ -145,6 +145,28 @@ type Reproduction struct {
 	Clock string `json:"clock"`
 }
 
+// Placement clock and time rung: the only values a Placement names.
+const (
+	PlacementClockStated      = "stated"
+	PlacementRungSelfAttested = "self_attested"
+)
+
+// Placement is the header marker of a placed record (evidencebook#1325): its
+// committed_at is a time the caller stated (a backfilled case's source time),
+// not the time the book committed it, and ActualCommitAt is when it was
+// committed. The member is part of the digested header, so it cannot be
+// stripped without changing the record's identity, and a reader that sees it
+// must not read committed_at as a real commit time or as the day anything
+// was observed. The stated time never rises above self_attested. Unlike
+// Reproduction a placed book is not a dead end: records committed at the
+// book's own clock follow its placed ones, unmarked, and a placed record never
+// follows one of them.
+type Placement struct {
+	Clock          string `json:"clock"`
+	TimeRung       string `json:"time_rung"`
+	ActualCommitAt string `json:"actual_commit_at"`
+}
+
 // Header is the durable, privacy-minimized record header (Evidence Layer §4).
 // Its canonical JSON is committed as the record capsule's agent_input_digest,
 // so every field below is fixed at commit.
@@ -176,8 +198,15 @@ type Header struct {
 	// commit time. It is part of the digested header, so it cannot be
 	// stripped without changing the record's identity. Absent in a book that
 	// stamps the wall clock.
-	Reproduction *Reproduction   `json:"reproduction,omitempty"`
-	Statement    json.RawMessage `json:"statement,omitempty"`
+	Reproduction *Reproduction `json:"reproduction,omitempty"`
+	// Placement marks a record whose committed_at the caller stated
+	// (evidencebook#1325); see Placement. Absent in every other record.
+	Placement *Placement `json:"placement,omitempty"`
+	// PlacedRecords is, on a Close only, the number of records of its own
+	// window that carry a Placement, so a Close read alone says that its
+	// window held placed records. Absent (zero) for a window with none.
+	PlacedRecords int             `json:"placed_records,omitempty"`
+	Statement     json.RawMessage `json:"statement,omitempty"`
 }
 
 // Record is one committed entry: its identity, position, and header.
@@ -205,6 +234,10 @@ func (r Record) detached() Record {
 	if h.Reproduction != nil {
 		reproduction := *h.Reproduction
 		h.Reproduction = &reproduction
+	}
+	if h.Placement != nil {
+		placement := *h.Placement
+		h.Placement = &placement
 	}
 	return r
 }
@@ -234,6 +267,14 @@ type Entry struct {
 	// seals carries them: AppendCapsule refuses them, since the caller
 	// seals that Capsule itself.
 	Members map[string]json.RawMessage
+	// PlacedAt, when set, places the record at the caller's stated time: its
+	// committed_at is PlacedAt and its header carries a Placement with the
+	// real commit time. Only a Book opened with Config.AllowPlacement takes
+	// it; the time may not be after the book's clock nor before its last
+	// record's committed_at.
+	PlacedAt time.Time
+	// placedRecords is set by Close alone (Header.PlacedRecords).
+	placedRecords int
 }
 
 func validateHeader(h Header) error {
@@ -268,6 +309,31 @@ func validateHeader(h Header) error {
 	if h.Reproduction != nil && h.Reproduction.Clock != ReproductionClockCaller {
 		return fmt.Errorf("%w: reproduction clock %q is not %q", ErrInvalid, h.Reproduction.Clock, ReproductionClockCaller)
 	}
+	if h.Placement != nil {
+		if h.Reproduction != nil {
+			return fmt.Errorf("%w: a record is placed or reproduced, not both", ErrInvalid)
+		}
+		if h.Placement.Clock != PlacementClockStated || h.Placement.TimeRung != PlacementRungSelfAttested {
+			return fmt.Errorf("%w: placement is {clock %q, time_rung %q}, not {%q, %q}", ErrInvalid, h.Placement.Clock, h.Placement.TimeRung, PlacementClockStated, PlacementRungSelfAttested)
+		}
+		committed, errC := parseStrictTime(h.CommittedAt)
+		actual, errA := parseStrictTime(h.Placement.ActualCommitAt)
+		if errC != nil || errA != nil {
+			return fmt.Errorf("%w: placement actual_commit_at %q or committed_at %q is not an RFC 3339 time", ErrInvalid, h.Placement.ActualCommitAt, h.CommittedAt)
+		}
+		if actual.Before(committed) {
+			return fmt.Errorf("%w: placement actual_commit_at %s is before the stated committed_at %s", ErrInvalid, h.Placement.ActualCommitAt, h.CommittedAt)
+		}
+	}
+	if h.Placement != nil && (h.RecordType == RecordTypeClose || h.RecordType == RecordTypeBookClose) {
+		return fmt.Errorf("%w: a %s is committed at the book's clock, never placed", ErrInvalid, h.RecordType)
+	}
+	if h.PlacedRecords < 0 || (h.PlacedRecords > 0 && (h.RecordType != RecordTypeClose || h.Placement != nil)) {
+		return fmt.Errorf("%w: placed_records is a count on a Close only", ErrInvalid)
+	}
+	if h.PlacedRecords > 0 && uint64(h.PlacedRecords) >= h.Seq {
+		return fmt.Errorf("%w: placed_records %d is more than the %d records before the Close", ErrInvalid, h.PlacedRecords, h.Seq-1)
+	}
 	if h.Links == nil {
 		return fmt.Errorf("%w: links must be present, possibly empty", ErrInvalid)
 	}
@@ -294,4 +360,16 @@ func (h Header) LinksTo(t LinkType) []string {
 		}
 	}
 	return out
+}
+
+// strictTime is the one time syntax of the placement member in every
+// implementation: RFC 3339 with an upper case T, an upper case Z or a numeric
+// offset, a "." fraction and no leap second.
+var strictTime = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$`)
+
+func parseStrictTime(s string) (time.Time, error) {
+	if !strictTime.MatchString(s) {
+		return time.Time{}, fmt.Errorf("%q is not an RFC 3339 time", s)
+	}
+	return time.Parse(time.RFC3339Nano, s)
 }

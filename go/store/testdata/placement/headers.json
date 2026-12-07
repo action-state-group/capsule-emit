@@ -1,0 +1,415 @@
+{
+ "description": "Header vectors for the placement and placed_records members (evidencebook#1325): Go (strictHeader), Rust (strict_header) and Python (strict_header) accept the valid ones as given and refuse the others.",
+ "cases": [
+  {
+   "name": "a live record",
+   "valid": true,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": []
+   }
+  },
+  {
+   "name": "a placed record",
+   "valid": true,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placement": {
+     "clock": "stated",
+     "time_rung": "self_attested",
+     "actual_commit_at": "2026-09-26T12:00:01Z"
+    }
+   }
+  },
+  {
+   "name": "a placed record with a fractional actual commit",
+   "valid": true,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placement": {
+     "clock": "stated",
+     "time_rung": "self_attested",
+     "actual_commit_at": "2026-09-26T12:00:01.123456789Z"
+    }
+   }
+  },
+  {
+   "name": "a placed record whose actual commit has an offset",
+   "valid": true,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placement": {
+     "clock": "stated",
+     "time_rung": "self_attested",
+     "actual_commit_at": "2026-09-26T07:00:01-05:00"
+    }
+   }
+  },
+  {
+   "name": "a Close holding placed records",
+   "valid": true,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 3,
+    "record_type": "close",
+    "epistemic_type": "producer_claim",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placed_records": 2
+   }
+  },
+  {
+   "name": "a Close holding none",
+   "valid": true,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "close",
+    "epistemic_type": "producer_claim",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": []
+   }
+  },
+  {
+   "name": "placement with reproduction",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placement": {
+     "clock": "stated",
+     "time_rung": "self_attested",
+     "actual_commit_at": "2026-09-26T12:00:01Z"
+    },
+    "reproduction": {
+     "clock": "caller"
+    }
+   }
+  },
+  {
+   "name": "placement of another clock",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placement": {
+     "clock": "wall",
+     "time_rung": "self_attested",
+     "actual_commit_at": "2026-09-26T12:00:01Z"
+    }
+   }
+  },
+  {
+   "name": "placement of a witnessed rung",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placement": {
+     "clock": "stated",
+     "time_rung": "witnessed",
+     "actual_commit_at": "2026-09-26T12:00:01Z"
+    }
+   }
+  },
+  {
+   "name": "placement whose actual commit precedes the stated time",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placement": {
+     "clock": "stated",
+     "time_rung": "self_attested",
+     "actual_commit_at": "2026-09-19T00:00:00Z"
+    }
+   }
+  },
+  {
+   "name": "placement whose actual commit is no time",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placement": {
+     "clock": "stated",
+     "time_rung": "self_attested",
+     "actual_commit_at": "yesterday"
+    }
+   }
+  },
+  {
+   "name": "placement with an undeclared member",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placement": {
+     "clock": "stated",
+     "time_rung": "self_attested",
+     "actual_commit_at": "2026-09-26T12:00:01Z",
+     "note": "x"
+    }
+   }
+  },
+  {
+   "name": "placement missing a member",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placement": {
+     "clock": "stated",
+     "time_rung": "self_attested"
+    }
+   }
+  },
+  {
+   "name": "placed_records on a record that is not a Close",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placed_records": 1
+   }
+  },
+  {
+   "name": "negative placed_records",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "close",
+    "epistemic_type": "producer_claim",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placed_records": -1
+   }
+  },
+  {
+   "name": "placed_records on a placed Close",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "close",
+    "epistemic_type": "producer_claim",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placed_records": 1,
+    "placement": {
+     "clock": "stated",
+     "time_rung": "self_attested",
+     "actual_commit_at": "2026-09-26T12:00:01Z"
+    }
+   }
+  },
+  {
+   "name": "a placed Close",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "close",
+    "epistemic_type": "producer_claim",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placement": {
+     "clock": "stated",
+     "time_rung": "self_attested",
+     "actual_commit_at": "2026-09-26T12:00:01Z"
+    }
+   }
+  },
+  {
+   "name": "a placed book_close",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "book_close",
+    "epistemic_type": "producer_claim",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placement": {
+     "clock": "stated",
+     "time_rung": "self_attested",
+     "actual_commit_at": "2026-09-26T12:00:01Z"
+    }
+   }
+  },
+  {
+   "name": "placed_records not before the Close's own position",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "close",
+    "epistemic_type": "producer_claim",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placed_records": 2
+   }
+  },
+  {
+   "name": "lower case t and z in actual_commit_at",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placement": {
+     "clock": "stated",
+     "time_rung": "self_attested",
+     "actual_commit_at": "2026-09-26t12:00:01z"
+    }
+   }
+  },
+  {
+   "name": "a comma fraction in actual_commit_at",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placement": {
+     "clock": "stated",
+     "time_rung": "self_attested",
+     "actual_commit_at": "2026-09-26T12:00:01,5Z"
+    }
+   }
+  },
+  {
+   "name": "a leap second in actual_commit_at",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2016-12-31T00:00:00Z",
+    "links": [],
+    "placement": {
+     "clock": "stated",
+     "time_rung": "self_attested",
+     "actual_commit_at": "2016-12-31T23:59:60Z"
+    }
+   }
+  },
+  {
+   "name": "an offset of 24 hours in actual_commit_at",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placement": {
+     "clock": "stated",
+     "time_rung": "self_attested",
+     "actual_commit_at": "2026-09-26T12:00:01+24:00"
+    }
+   }
+  },
+  {
+   "name": "an offset of 60 minutes in actual_commit_at",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [],
+    "placement": {
+     "clock": "stated",
+     "time_rung": "self_attested",
+     "actual_commit_at": "2026-09-26T12:00:01+00:60"
+    }
+   }
+  }
+ ]
+}

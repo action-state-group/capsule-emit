@@ -114,12 +114,12 @@ func TestPushBothCarriagesOneShelf(t *testing.T) {
 	s, _ := openPushShelf(t, v)
 	args := map[string]any{"record": b64([]byte(v.Records["a1"]))}
 	first := s.PushMCP("").Handle(context.Background(), mcpPushRequest(1, MCPToolRecordPush, args))
-	require.JSONEq(t, `{"record":{"digest":"03122616bfe44c7b8dedc9f2899dec73e6d892e8a6036178160fe3d9d147e549","stored":true,"duplicate":false,"deleted":false,"counted":true,"ask_for_book":false,"refused":""}}`,
+	require.JSONEq(t, `{"record":{"digest":"62c1b0f0ce9a2a5f2d4cdd8d15e11249fb5d004544ac89239f0b750158b88b38","stored":true,"duplicate":false,"deleted":false,"counted":true,"ask_for_book":false,"refused":""}}`,
 		string(answerData(t, "mcp", first)))
 	res := s.PushA2A().Handle(context.Background(), A2ARequest{Version: A2AProtocolVersion, Extensions: []string{A2APushExtensionURI},
 		Body: a2aPushRequest(2, a2aPushMessageOf(args, mediaTypeApplicationJSON))})
 	require.Equal(t, []string{A2APushExtensionURI}, res.Extensions)
-	require.JSONEq(t, `{"record":{"digest":"03122616bfe44c7b8dedc9f2899dec73e6d892e8a6036178160fe3d9d147e549","stored":false,"duplicate":true,"deleted":false,"counted":true,"ask_for_book":false,"refused":""}}`,
+	require.JSONEq(t, `{"record":{"digest":"62c1b0f0ce9a2a5f2d4cdd8d15e11249fb5d004544ac89239f0b750158b88b38","stored":false,"duplicate":true,"deleted":false,"counted":true,"ask_for_book":false,"refused":""}}`,
 		string(answerData(t, "a2a", res.Body)))
 }
 

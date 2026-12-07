@@ -322,6 +322,51 @@ pub(crate) fn rfc3339(s: &str) -> bool {
     }
 }
 
+/// The one syntax of a placement member's times in every implementation: an
+/// upper case `T`, an upper case `Z` or a numeric offset, a `.` fraction, and no
+/// leap second.
+pub(crate) fn strict_time(s: &str) -> bool {
+    rfc3339(s) && !s.contains(',') && s.get(17..19) != Some("60")
+}
+
+/// The instant of a time [`rfc3339`] accepts, as seconds since the Unix epoch
+/// and nanoseconds (fraction digits past nine are dropped), offset applied.
+pub(crate) fn rfc3339_instant(s: &str) -> Option<(i64, u32)> {
+    if !rfc3339(s) {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| -> i64 { s[r].parse().unwrap_or(0) };
+    let (y, mo, d) = (n(0..4), n(5..7), n(8..10));
+    let (h, mi, sec) = (n(11..13), n(14..16), n(17..19));
+    // Days from civil (proleptic Gregorian), 1970-01-01 = 0.
+    let y2 = if mo <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let doy = (153 * (if mo > 2 { mo - 3 } else { mo + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let mut at = 19;
+    let mut nanos = 0u32;
+    if s.as_bytes().get(at) == Some(&b'.') {
+        let digits: String = s[at + 1..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        at += 1 + digits.len();
+        let mut padded = digits.chars().take(9).collect::<String>();
+        while padded.len() < 9 {
+            padded.push('0');
+        }
+        nanos = padded.parse().unwrap_or(0);
+    }
+    let offset = match s.as_bytes().get(at) {
+        Some(b'+') => n(at + 1..at + 3) * 3600 + n(at + 4..at + 6) * 60,
+        Some(b'-') => -(n(at + 1..at + 3) * 3600 + n(at + 4..at + 6) * 60),
+        _ => 0,
+    };
+    Some((days * 86_400 + h * 3600 + mi * 60 + sec - offset, nanos))
+}
+
 /// A `[]byte` field under v2: `null` is nil; otherwise a string in padded
 /// standard base64 (an array is an error).
 pub(crate) fn bytes(v: &Value, into: &mut Option<Vec<u8>>, what: &str) -> Result<(), String> {

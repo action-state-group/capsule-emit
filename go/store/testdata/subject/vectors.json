@@ -11,10 +11,10 @@
       "member_count": 2,
       "closed": true,
       "subjects_of": {
-        "12f6d565183d2b8509735cd63f791763514f50cceb0b10c66cf327a889ab130b": [
+        "2e5a143a89082689a8807c377699c98b6058117eb08e5d6da3ce724307cedfd9": [
           "exchange-1"
         ],
-        "f69187650d8e961d99ca54c9baf365544725456d4042929254b89e109a629182": [
+        "5ba3f5399609c5b475d0a4b37a33584b4cef9202a491304b7f994059ee1d8ab1": [
           "exchange-1"
         ]
       }
@@ -34,10 +34,10 @@
       "member_count": 2,
       "closed": true,
       "subjects_of": {
-        "12f6d565183d2b8509735cd63f791763514f50cceb0b10c66cf327a889ab130b": [
+        "2e5a143a89082689a8807c377699c98b6058117eb08e5d6da3ce724307cedfd9": [
           "exchange-1"
         ],
-        "f69187650d8e961d99ca54c9baf365544725456d4042929254b89e109a629182": [
+        "5ba3f5399609c5b475d0a4b37a33584b4cef9202a491304b7f994059ee1d8ab1": [
           "exchange-1"
         ]
       }
@@ -51,7 +51,7 @@
       "subject_id": "exchange-1",
       "member_count": 1,
       "subjects_of": {
-        "b9430e33b85598ee49468e3542903015e29a634a6bd5b702438fba99b0800dd2": [
+        "b279e5bf3a7cb35b9328d19a8d3196906b02d3dd644bc9def458098f0c497bb9": [
           "exchange-1"
         ]
       }
@@ -80,10 +80,10 @@
       "member_count": 2,
       "closed": true,
       "subjects_of": {
-        "03ab36c1f1a500d720d3b88a373c41f7d9599b8d8289082ad3c330e34aaf1ced": [
+        "0ded1272ab696507dbff58debc1cb6094da1b06b77b41834c7192869cf87c93f": [
           "deal-1"
         ],
-        "efc75e99147fbe73a9cbdba8b373fd323fd9f6fa4e69d31e1b323b3198219b17": [
+        "a66d29c99a883526f280b0be84b6b874fe96648e0497cd8b2689d71b4ffe3165": [
           "deal-1"
         ]
       }
@@ -120,7 +120,7 @@
         "be370cd7388072a1c00eff40e213069d5a4c6030b0dd911079dff77994d5816b"
       ],
       "subjects_of": {
-        "eae981d46318124452b5af422b643151dbd45798124f8f6174534f924c9768f7": [
+        "1bb95bd59b0cc7c6fc51a32f16702998ee62d904cb425fda4561926467c84fba": [
           "exchange-1"
         ]
       }
@@ -147,7 +147,7 @@
         "be370cd7388072a1c00eff40e213069d5a4c6030b0dd911079dff77994d5816b"
       ],
       "subjects_of": {
-        "eae981d46318124452b5af422b643151dbd45798124f8f6174534f924c9768f7": [
+        "1bb95bd59b0cc7c6fc51a32f16702998ee62d904cb425fda4561926467c84fba": [
           "exchange-1"
         ]
       }
