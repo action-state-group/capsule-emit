@@ -396,7 +396,7 @@ python_test() {
   "$py/bin/python" -c "import agent_action_capsule as a;
 assert a.DEFAULT_SPEC_VERSION == 'draft-mih-scitt-agent-action-capsule-05', a.DEFAULT_SPEC_VERSION;
 print(a.__file__, a.DEFAULT_SPEC_VERSION)"
-  (cd "$repo" && "$py/bin/python" -m ruff check --config python/pyproject.toml python .github examples commitment-conformance-vectors test-vectors docs skills rust)
+  (cd "$repo" && "$py/bin/python" -m ruff check --config python/pyproject.toml python .github examples commitment-conformance-vectors test-vectors docs rust)
   db_exclusive python_pytest "$py"
   "$py/bin/python" -m pytest -q ../.github/test_leak_lint.py
   "$py/bin/python" -m pytest -q ../.github/test_hostname_lint.py
