@@ -538,7 +538,10 @@ rust_package() {
   cargo package --list -p capsule-emit
   cargo package --list -p capsule-emit-artifact
   cargo publish --locked --dry-run -p capsule-emit-artifact
-  cargo publish --dry-run -p capsule-emit
+  # As in rust.yml: only when every workspace dependency is on crates.io.
+  if grep -q '^  DEPS_ON_CRATES_IO: "true"' ../.github/workflows/rust.yml; then
+    cargo publish --dry-run -p capsule-emit
+  fi
 }
 
 # producer-interop.yml (main and nightly in CI). The vector generator rewrites

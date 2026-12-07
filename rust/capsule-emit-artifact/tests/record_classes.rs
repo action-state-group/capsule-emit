@@ -466,7 +466,7 @@ mod mysql_classes {
     use capsule_emit_artifact::mysql::{MysqlStore, SCHEMA};
     use capsule_emit_artifact::{storage_checksum, IndexStore, Query, TxStore};
     use mysql::prelude::Queryable;
-    use mysql::{Pool, TxOpts};
+    use mysql::{Opts, OptsBuilder, Pool, PoolConstraints, PoolOpts, TxOpts};
 
     struct Database {
         pool: Pool,
@@ -489,13 +489,21 @@ mod mysql_classes {
                 "local disposable server only"
             );
             let url = |db: &str| format!("mysql://root@{addr}/{db}");
-            let admin = Pool::new(url("capsule_storage_test").as_str()).unwrap();
+            // The default pool opens ten connections, and these tests run in
+            // parallel against a server with few.
+            let pool_of = |db: &str| {
+                let constraints = PoolConstraints::new(0, 3).unwrap();
+                let options = OptsBuilder::from_opts(Opts::from_url(&url(db)).unwrap())
+                    .pool_opts(PoolOpts::default().with_constraints(constraints));
+                Pool::new(options).unwrap()
+            };
+            let admin = pool_of("capsule_storage_test");
             let name = format!("capsule_rust_{label}_{}", std::process::id());
             let mut conn = admin.get_conn().unwrap();
             conn.query_drop(format!("DROP DATABASE IF EXISTS {name}"))
                 .unwrap();
             conn.query_drop(format!("CREATE DATABASE {name}")).unwrap();
-            let pool = Pool::new(url(&name).as_str()).unwrap();
+            let pool = pool_of(&name);
             let mut conn = pool.get_conn().unwrap();
             for statement in schema.split(';').filter(|s| !s.trim().is_empty()) {
                 conn.query_drop(statement).unwrap();
