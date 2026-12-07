@@ -520,6 +520,7 @@ def finish_stamp_locked(c: Any, tick: Any) -> Any:
         db.execute("UPDATE cadence_ticks SET entry_seq = ?, checkpoint_size = ?, checkpoint = ? WHERE tick = ?",
                    (last_seq, cp.tree_size, cp.statement, tick.n))
     tick = replace(tick, entry_seq=last_seq, checkpoint_size=cp.tree_size, checkpoint=cp.statement)
+    _cadence.prune_backlog_locked(shelf, tick.n)
     return _cadence.TickResult(True, tick.due_next, tick)
 
 

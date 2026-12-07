@@ -592,6 +592,7 @@ impl Cadence {
             "UPDATE cadence_ticks SET entry_seq = ?, checkpoint_size = ?, checkpoint = ? WHERE tick = ?",
             params![tick.entry_seq as i64, tick.checkpoint_size as i64, tick.checkpoint, tick.n as i64],
         )?;
+        super::prune::prune_backlog(&mut self.shelf.shared().db(), tick.n as i64);
         Ok(TickResult {
             ticked: true,
             due_next: tick.due_next,
@@ -659,6 +660,8 @@ impl Cadence {
             )?;
             keep_receipt(&tx, &tick.checkpoint, &receipt, &encoded, &verified)?;
             tx.commit()?;
+            drop(db);
+            super::prune::prune_backlog(&mut self.shelf.shared().db(), 0);
             return Ok(check);
         }
         let mut ended = BTreeMap::new();
@@ -676,6 +679,21 @@ impl Cadence {
             params![encoded, n as i64],
         )?;
         keep_receipt(&tx, &tick.checkpoint, &receipt, &encoded, &verified)?;
+        // The tick that held each name before this receipt (none: 0), so the
+        // copies this receipt supersedes are pruned in this transaction
+        // (evidencebook#1356, Go `Witnessed`).
+        let mut named: BTreeMap<String, i64> = BTreeMap::new();
+        for (id, leaf) in &tick.leaves.deals {
+            let old: i64 = tx
+                .query_row(
+                    "SELECT tick FROM cadence_witnessed WHERE log_id = ? AND checkpoint_sha256 = ?",
+                    params![id, leaf.checkpoint_sha256],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .unwrap_or(0);
+            named.insert(id.clone(), old);
+        }
         for (id, leaf) in &tick.leaves.deals {
             tx.execute(
                 INDEX_WITNESSED,
@@ -692,7 +710,21 @@ impl Cadence {
                 tx.execute("DELETE FROM cadence_live WHERE log_id = ?", [id])?;
             }
         }
+        // A strip that fails does not undo the receipt: the pass goes back to
+        // retry the tick, and the marker says "not pruned" meanwhile.
+        let failed = super::prune::strip_superseded(
+            &tx,
+            n as i64,
+            &named,
+            &tick.leaves.deals,
+            super::prune::PRUNE_WALK,
+        );
+        if failed != 0 {
+            super::prune::rewind_prune(&tx, failed, n as i64)?;
+        }
         tx.commit()?;
+        drop(db);
+        super::prune::prune_backlog(&mut self.shelf.shared().db(), 0);
         Ok(check)
     }
 

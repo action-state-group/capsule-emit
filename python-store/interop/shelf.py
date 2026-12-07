@@ -36,12 +36,12 @@ import base64
 import hashlib
 import json
 import os
-import re
 import shutil
 import sqlite3
 import sys
 import tempfile
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -54,7 +54,8 @@ from cll.log import AppendInput
 from capsule_emit_store import CITES, Correlation, Entry, Link, OBSERVED_EVENT
 from capsule_emit_store._gojson import go_json_indent
 from capsule_emit_store._random import deterministic_stream
-from capsule_emit_store.cadence import CadenceConfig, WitnessReceipt, WITNESS_VERIFIED
+from capsule_emit_store.cadence import (CadenceConfig, CadenceTick, LegacyCadence, TickLeaves, WitnessReceipt,
+                                  WITNESS_VERIFIED)
 from capsule_emit_store.errors import InvalidError, NotFoundError
 from capsule_emit_store.shelf import JOURNAL_LOG_ID, SHELF_VERSION_FACTS, Shelf
 from capsule_emit_store.shelf_handover import Handover, verify_handover
@@ -251,16 +252,6 @@ def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def dump_leaves(leaves: str) -> str:
-    """A tick's leaves text as the dump shows it: a tree tick's statement copies are left out
-    (evidencebook#1356: the Go build prunes them), a stamp tick's statements stay.
-    Temporary (evidencebook#1359): this also hides a Python writer that regrows the copies;
-    it goes when Python prunes too."""
-    if '"stamp":' in leaves:
-        return leaves
-    return re.sub(r',"statement":"[^"]*"', "", leaves)
-
-
 def dump(directory: str) -> bytes:
     """Everything the contract fixes in the scripted shelf's file, as Go's
     shelfscript.Dump writes it. It reads a copy, so it never changes the shelf."""
@@ -292,7 +283,7 @@ def dump(directory: str) -> bytes:
                                          "ORDER BY log_id, checkpoint_sha256")]
         state["cadence_ticks"] = [
             {"tick": n, "at": a, "due_next": d, "entry_seq": e, "checkpoint_size": s, "checkpoint": b64url(bytes(c)),
-             "leaves": dump_leaves(l), "witnessed": w, "receipt": r}
+             "leaves": l, "witnessed": w, "receipt": r}
             for n, a, d, e, s, c, l, w, r in db.execute(
                 "SELECT tick, at, due_next, entry_seq, checkpoint_size, checkpoint, leaves, witnessed, receipt "
                 "FROM cadence_ticks ORDER BY tick")]
@@ -484,7 +475,6 @@ def derive(path: str) -> dict:
         if last is None:
             raise RuntimeError("the scripted cadence has no tick")
         anchors, roots, chains = [], [], {}
-        carried, newest = [], {}
         for n in range(1, last.n + 1):
             tick = env.cadence.get(n)
             if tick.leaves.stamp is not None:
@@ -496,29 +486,103 @@ def derive(path: str) -> dict:
             anchors.append({"tick": anchor.tick.n, "anchor": anchor.anchor, "anchor_time": anchor.anchor_time,
                             "first_checkpoint_time": anchor.first_checkpoint_time, "extents": anchor.extents})
             for log_id in sorted(tick.leaves.deals):
-                leaf = tick.leaves.deals[log_id]
-                if not leaf.statement:
+                statement = tick.leaves.deals[log_id].statement
+                if not statement:
                     continue  # a fact whose checkpoint did not grow carries no new one
-                carried.append((n, log_id, leaf.statement))
-                newest[(log_id, leaf.checkpoint_sha256)] = n
-        # A checkpoint's chain is dumped once, at the newest tick that carries it with its statement:
-        # older copies are what the pruning of evidencebook#1356 removes (temporary, evidencebook#1359).
-        for n, log_id, statement in carried:
-            if newest[(log_id, env.cadence.get(n).leaves.deals[log_id].checkpoint_sha256)] != n:
-                continue
-            statement = base64.urlsafe_b64decode(statement + "=" * (-len(statement) % 4))
-            try:
-                chains[f"{n} {log_id}"] = env.cadence.chain(statement)
-            except NotFoundError:
-                chains[f"{n} {log_id}"] = {"error": "not_found"}
+                statement = base64.urlsafe_b64decode(statement + "=" * (-len(statement) % 4))
+                try:
+                    chains[f"{n} {log_id}"] = env.cadence.chain(statement)
+                except NotFoundError:
+                    chains[f"{n} {log_id}"] = {"error": "not_found"}
         return {"records": records, "tick_roots": roots, "standard_history_anchors": anchors, "chains": chains}
     finally:
         env.release()
 
 
+def prune_state(path: str) -> None:
+    """Fail unless the file is pruned (evidencebook#1356, #1359): the marker names
+    the rule and its backlog is drained, and no tree tick's leaf holds a statement
+    copy of a checkpoint ``cadence_witnessed`` names for a newer tick."""
+    db = sqlite3.connect(path)
+    try:
+        marker = db.execute("SELECT version, backlog_through, cursor, written_through, "
+                            "(SELECT COALESCE(MAX(tick), 0) FROM cadence_ticks WHERE checkpoint_size > 0) "
+                            "FROM shelf_prune WHERE id = 1").fetchone()
+        if marker is None or marker[0] != 1 or marker[2] < marker[1] or marker[4] > marker[3]:
+            raise RuntimeError(f"pruning is not in effect: marker {marker}")
+        for n, text in db.execute("SELECT tick, leaves FROM cadence_ticks ORDER BY tick").fetchall():
+            leaves = TickLeaves.decode(text)
+            if leaves.stamp is not None:
+                continue
+            for log_id, leaf in leaves.deals.items():
+                if not leaf.statement:
+                    continue
+                named = db.execute("SELECT tick FROM cadence_witnessed WHERE log_id = ? AND checkpoint_sha256 = ?",
+                                   (log_id, leaf.checkpoint_sha256)).fetchone()
+                if named is not None and named[0] > n:
+                    raise RuntimeError(f"tick {n} regrew the copy of {log_id}'s checkpoint tick {named[0]} names")
+    finally:
+        db.close()
+
+
+def prune_writes(path: str) -> None:
+    """A witnessed tick on a pruned shelf (evidencebook#1359), then
+    :func:`prune_state`."""
+    env = Env(path, "evidencebook shelf prune writes", START)
+    try:
+        tick = env.tick()
+        check = env.cadence.witnessed(tick.n, mint_receipt(tick.checkpoint))
+        if check.state != WITNESS_VERIFIED:
+            raise RuntimeError(f"tick {tick.n}'s receipt is {check.state}: {check.reason}")
+    finally:
+        env.release()
+    prune_state(path)
+
+
+def prune_import(path: str) -> None:
+    """ImportLegacy of a legacy cadence cut on a scratch shelf, into a pruned
+    shelf (evidencebook#1359), then :func:`prune_state`. The imported ticks are
+    another log's, so the file is not dumped afterwards."""
+    env = Env(path, "evidencebook shelf prune import", START)
+    try:
+        newest = env.cadence.last().entry_seq
+        scratch = tempfile.mkdtemp()
+        try:
+            other = Env(os.path.join(scratch, FILE), "evidencebook shelf prune legacy", START)
+            try:
+                other.shelf.host_log("legacy/x", True).write(
+                    lambda stores: stores.log.append(AppendInput(hashlib.sha256(b"legacy").digest(), other.clock())))
+                ticks = []
+                # At least two ticks past the cadence's newest, so the witnessed last one supersedes the first.
+                while sum(t.entry_seq > newest for t in ticks) < 2:
+                    ticks.append(other.tick())
+                witnessed = other.cadence.witnessed(ticks[-1].n, mint_receipt(ticks[-1].checkpoint))
+                if witnessed.state != WITNESS_VERIFIED:
+                    raise RuntimeError(f"legacy tick receipt is {witnessed.state}")
+                legacy = []
+                # A pre-shelf writer kept every statement copy: put back what the scratch shelf's own
+                # pruning took out, so the importing shelf is the one that has to strip them.
+                statement = other.cadence.get(ticks[-1].n).leaves.deals["legacy/x"].statement
+                for cut in ticks:
+                    held = other.cadence.get(cut.n)
+                    if held.entry_seq <= newest:
+                        continue  # the cadence holds its entries up to its newest tick
+                    held.leaves.deals["legacy/x"] = replace(held.leaves.deals["legacy/x"], statement=statement)
+                    legacy.append(CadenceTick(0, held.at, held.due_next, held.entry_seq, held.checkpoint_size,
+                                              held.checkpoint, held.leaves, held.witnessed, held.receipt))
+            finally:
+                other.release()
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        env.cadence.import_legacy(LegacyCadence(["legacy/x"], legacy))
+    finally:
+        env.release()
+    prune_state(path)
+
+
 def main(args: list[str]) -> int:
     if len(args) < 2:
-        print("usage: shelf.py write|continue|migrate|recover|dump|handover|record-time|subject|hold|try DIR [ARG]\n"
+        print("usage: shelf.py write|continue|migrate|recover|prune-writes|prune-import|prune-state|dump|handover|record-time|subject|hold|try DIR [ARG]\n"
               "       shelf.py verify-handover FILE", file=sys.stderr)
         return 1
     command, directory = args[0], args[1]
@@ -534,6 +598,12 @@ def main(args: list[str]) -> int:
         run(path, SCRIPT["migrate_phase"])
     elif command == "recover":
         run(path, SCRIPT["recover_phase"])
+    elif command == "prune-writes":
+        prune_writes(path)
+    elif command == "prune-import":
+        prune_import(path)
+    elif command == "prune-state":
+        prune_state(path)
     elif command == "dump":
         sys.stdout.buffer.write(dump(directory))
     elif command == "handover":

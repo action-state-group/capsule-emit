@@ -49,6 +49,16 @@ CREATE TABLE IF NOT EXISTS book_checkpoints (
 	UNIQUE (book_id, checkpoint_id)
 );
 CREATE TABLE IF NOT EXISTS shelf_meta (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL);
+-- The cadence store's pruning (evidencebook#1356, prune.rs, Go cadence_prune.go): the rule
+-- version, the backlog's end, how far the backlog pass has gone, and the newest tick
+-- this build knew of after its last write.
+CREATE TABLE IF NOT EXISTS shelf_prune (
+	id              INTEGER PRIMARY KEY CHECK (id = 1),
+	version         INTEGER NOT NULL,
+	backlog_through INTEGER NOT NULL,
+	cursor          INTEGER NOT NULL,
+	written_through INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS shelf_logs (log_id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('book', 'host', 'journal')));
 CREATE TABLE IF NOT EXISTS shelf_entries (
 	entry_seq      INTEGER PRIMARY KEY,
@@ -229,6 +239,7 @@ pub(crate) fn init(conn: &mut Connection) -> Result<(), ShelfError> {
     let has_logs = has_table("shelf_logs")?;
     tx.execute_batch(SCHEMA)?;
     migrate_shelf_receipts(&tx)?;
+    super::prune::init_prune(&tx)?;
     if !versioned {
         tx.execute(
             "INSERT INTO shelf_meta (id, version) VALUES (1, ?)",

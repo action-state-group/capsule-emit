@@ -57,6 +57,9 @@ mod hooks_tests;
 mod import;
 mod lock;
 mod log;
+mod prune;
+#[cfg(test)]
+mod prune_tests;
 mod push;
 mod random;
 mod receive;

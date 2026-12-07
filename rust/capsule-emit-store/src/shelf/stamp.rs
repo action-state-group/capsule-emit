@@ -912,6 +912,7 @@ impl Cadence {
             "UPDATE cadence_ticks SET entry_seq = ?, checkpoint_size = ?, checkpoint = ? WHERE tick = ?",
             params![tick.entry_seq as i64, tick.checkpoint_size as i64, tick.checkpoint, tick.n as i64],
         )?;
+        super::prune::prune_backlog(&mut self.shelf.shared().db(), tick.n as i64);
         Ok(TickResult {
             ticked: true,
             due_next: tick.due_next,
