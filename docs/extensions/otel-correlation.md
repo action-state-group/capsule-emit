@@ -361,9 +361,10 @@ by span (trace and span id digests; records listed together name the same span, 
   what its producer wrote, and one record of a span is not evidence for another. The provenance
   shown is what each record declares; an application's `seal()` record declares none unless you
   pass one.
-- A record that fails verification (a bad signature, or a key you did not pass), has a
-  [malformed block](#verification), or has no block is in no group. When a record is left out,
-  a closing `not grouped: …` line counts them by reason.
+- A record that fails verification (a bad signature, or a key you did not pass), has
+  [malformed trace context](#verification) (its `org.agentactioncapsule.otel` block), or has no
+  trace context is in no group. When a record is left out, a closing `not grouped: …` line
+  counts them by reason.
 - With one input file, the list is printed only when some span has two or more records.
 - The export holds the records `ledger view` can read. Records in an archived ledger segment are
   not in it, so the report covers only what the files hold.
