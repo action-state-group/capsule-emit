@@ -1610,7 +1610,11 @@ def maybe_checkpoint(
 
     # Only now -- once a checkpoint is actually due -- does this touch the
     # MMR-bearing state, which is what imports capsule_emit.checkpoint.
-    state = _get_state(ledger_path, signer)
+    try:
+        state = _get_state(ledger_path, signer)
+    except BaseException:
+        dispatch_lock.release()  # no worker took the slot over
+        raise
 
     def _worker() -> None:
         try:

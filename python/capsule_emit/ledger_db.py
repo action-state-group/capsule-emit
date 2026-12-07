@@ -28,7 +28,6 @@ __all__ = [
     "FORMAT_VERSION",
     "LedgerDbCorruptError",
     "LedgerDbError",
-    "LedgerDbLog",
     "Leaf",
     "is_ledger_db",
     "read_entries",
@@ -87,8 +86,8 @@ def _is_sqlite_file(path: str | os.PathLike) -> bool:
     try:
         with open(path, "rb") as fh:
             return fh.read(16) == b"SQLite format 3\x00"
-    except OSError:
-        return False  # the write itself reports what is wrong with the file
+    except OSError as exc:  # a file that cannot be checked is not written
+        raise LedgerDbError(f"{path}: cannot read it to check it is not a database: {exc}") from exc
 
 
 def _connect(db: Path, *, immutable: bool) -> sqlite3.Connection:
@@ -104,40 +103,31 @@ def _connect(db: Path, *, immutable: bool) -> sqlite3.Connection:
     return conn
 
 
-def _file_state(db: Path) -> tuple[int, int, int]:
-    stat = db.stat()
-    return stat.st_ino, stat.st_size, stat.st_mtime_ns
+def _read_only(db: Path) -> bool:
+    """Whether nothing can write ``db``: a read-only filesystem, or no write
+    permission on the file or its directory for anyone."""
+    if hasattr(os, "statvfs") and os.statvfs(db.parent).f_flag & os.ST_RDONLY:
+        return True
+    return not (db.stat().st_mode | db.parent.stat().st_mode) & 0o222
 
 
 @contextlib.contextmanager
 def _read_transaction(root: Path) -> Iterator[sqlite3.Connection]:
     """A connection holding one read transaction over ``root/ledger.db``. A
     copy on read-only media, where SQLite cannot create the files a WAL reader
-    needs, is opened with ``immutable=1``, and only when there is no ``-wal``
-    file (with one, that would silently skip committed records) and the
-    directory cannot be written (in a writable one a writer may be starting).
-    Another user may still be able to write it, so what such a connection
-    read is refused if a ``-wal`` appeared or the file changed meanwhile."""
+    needs, is opened with ``immutable=1``: only when there is no ``-wal`` file
+    (with one, that would silently skip committed records) and nothing can
+    write the file, since such a connection takes no locks."""
     db = Path(os.path.realpath(root / DB_FILENAME))
-    wal = db.with_name(db.name + "-wal")
-    unlocked = None  # the file as it was, when read with immutable=1
     try:
         conn = _connect(db, immutable=False)
     except sqlite3.OperationalError as exc:
         message = str(exc).lower()
-        if (
-            "locked" in message
-            or "busy" in message
-            or wal.exists()
-            or os.access(db.parent, os.W_OK)
-        ):
+        if "locked" in message or "busy" in message or db.with_name(db.name + "-wal").exists() or not _read_only(db):
             raise LedgerDbError(f"{db}: cannot open for reading: {exc}") from exc
-        unlocked = _file_state(db)
         conn = _connect(db, immutable=True)
     try:
         yield conn
-        if unlocked is not None and (wal.exists() or _file_state(db) != unlocked):
-            raise LedgerDbError(f"{db}: written to while it was read without locks; read it again")
     finally:
         conn.close()
 
@@ -274,77 +264,3 @@ def snapshot(path: str | os.PathLike) -> Iterator[None]:
         yield
     finally:
         _pinned.reset(token)
-
-
-class LedgerDbLog:
-    """A ``ledger.db`` as the two inputs of
-    ``agent_action_capsule.bundle.proof_source_from_cll(log, log)``: the entry
-    log with its checkpoint state, and a record store that resolves records in
-    both body places. Read once, when opened."""
-
-    def __init__(self, root: str | os.PathLike) -> None:
-        from cll.log import Entry
-
-        from .legacy_ledger import _EPOCH, _is_record, _line_time
-
-        self._entries: list = []
-        self._lines: list[dict] = []
-        self._raw: list[bytes] = []
-        self._records: dict[str, int] = {}
-        previous = _EPOCH
-        with snapshot(root):
-            raws = [leaf.raw for leaf in read_leaves(root)]
-            entries = read_entries(root)
-        for seq, (raw, obj) in enumerate(zip(raws, entries), start=1):
-            self._raw.append(raw)
-            previous = _line_time(seq, obj) or previous
-            self._entries.append(Entry(seq, bytes.fromhex(obj["capsule_id"]), previous))
-            self._lines.append(obj)
-            if _is_record(obj):
-                self._records[obj["capsule_id"]] = seq - 1
-
-    def scan_entries(self, after_seq: int, limit: int) -> list:
-        from cll.log.engine import check_scan
-
-        check_scan(after_seq, limit)
-        return self._entries[after_seq : after_seq + limit]
-
-    def load_cll(self):
-        """The checkpoint state of the newest stamp that verifies, as
-        ``LegacyLedger.load_cll`` derives it."""
-        from cll.log import CllState
-
-        from . import ledger as _ledger
-        from .legacy_ledger import _cll_state_at
-
-        values = [entry.value for entry in self._entries]
-        for obj in reversed(self._lines):
-            if obj.get("kind") != _ledger.CHECKPOINT_STAMP_KIND:
-                continue
-            try:
-                return _cll_state_at(values, bytes.fromhex(obj.get("checkpoint_cose") or ""))
-            except (TypeError, ValueError):
-                continue
-        return CllState()
-
-    def get(self, capsule_id: str):
-        from .artifact.record import (
-            InvalidError,
-            NotFoundError,
-            _StrictJSONError,
-            decode_strict_json,
-            valid_id,
-        )
-        from .legacy_ledger import checked_record
-
-        if not valid_id(capsule_id):
-            raise InvalidError("capsule id")
-        index = self._records.get(capsule_id)
-        if index is None:
-            raise NotFoundError("capsule not found")
-        # Decoded strictly from the line's bytes, as LegacyLedger.get does.
-        try:
-            obj = decode_strict_json(self._raw[index])
-        except _StrictJSONError as exc:
-            raise InvalidError(f"capsule verification: {exc}") from exc
-        return checked_record(capsule_id, obj)

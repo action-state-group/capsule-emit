@@ -179,7 +179,7 @@ def test_immutable_is_used_only_with_no_wal(monkeypatch, db, wal):
         return real(path, immutable=True)
 
     monkeypatch.setattr(ledger_db, "_connect", connect)
-    monkeypatch.setattr(ledger_db.os, "access", lambda path, mode: False)
+    monkeypatch.setattr(ledger_db, "_read_only", lambda path: True)
     if wal:
         with pytest.raises(ledger_db.LedgerDbError, match="cannot open"):
             ledger.read_ledger_entries(db)
@@ -320,6 +320,13 @@ def _signed_record(db):
     return ledger.read_ledger_entries(db)[0]["capsule_id"]
 
 
+def _append_a_result(db):
+    """With the records it cites taken as held, so it reaches its write."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(LegacyLedger, "_holds", lambda self, value: True)
+        return append_result(_record("result"), db)
+
+
 WRITES = {
     "seal": lambda db: _seal(db, 9),
     "seal with a witness required": lambda db: seal(
@@ -331,9 +338,10 @@ WRITES = {
     "hold reserve": lambda db: HoldEngine(ledger_path=db).evaluate_and_reserve(_hold()),
     "push": lambda db: push(db),
     "witness retry": lambda db: witness.retry_pending_witness_stamps(str(db), ts_url="https://witness.example"),
-    "append_result": lambda db: append_result(_record("result"), db),
-    "LegacyLedger": lambda db: LegacyLedger(db),
-    "shared": lambda db: shared(db),
+    "append_result": lambda db: _append_a_result(db),
+    "LegacyLedger.append_line": lambda db: LegacyLedger(db).append_line({"capsule_id": "ab" * 32}),
+    "LegacyLedger.init": lambda db: LegacyLedger(db).init(),
+    "shared": lambda db: shared(db).append_line({"capsule_id": "ab" * 32}),
 }
 
 
@@ -372,7 +380,7 @@ def test_a_write_to_the_database_file_itself_is_refused(monkeypatch, db):
 
     monkeypatch.setattr(signing, "resolve_signer", forbidden)
     before = (db / "ledger.db").read_bytes()
-    for write in (WRITES["seal"], WRITES["append_to_ledger"], WRITES["LegacyLedger"]):
+    for write in (WRITES["seal"], WRITES["append_to_ledger"], WRITES["LegacyLedger.append_line"]):
         with pytest.raises(ledger_db.LedgerDbError, match="does not write"):
             write(db / "ledger.db")
     assert (db / "ledger.db").read_bytes() == before
@@ -383,26 +391,6 @@ def test_a_refused_checkpoint_keeps_no_dispatch_slot(monkeypatch, db):
     with pytest.raises(ledger_db.LedgerDbError, match="does not write"):
         witness.maybe_checkpoint(str(db), cadence_entries=1)
     assert not any(lock.locked() for lock in witness._dispatch_locks.values())
-
-
-def test_a_write_during_an_unlocked_read_discards_it(monkeypatch, db):
-    """``immutable=1`` takes no locks, so a writer another user starts is
-    noticed after the read."""
-    real = ledger_db._connect
-
-    def connect(path, *, immutable):
-        if not immutable:
-            raise sqlite3.OperationalError("unable to open database file")
-        conn = real(path, immutable=True)
-        os.utime(path, ns=(1, 1))
-        return conn
-
-    for suffix in ("-wal", "-shm"):
-        (db / f"ledger.db{suffix}").unlink(missing_ok=True)
-    monkeypatch.setattr(ledger_db, "_connect", connect)
-    monkeypatch.setattr(ledger_db.os, "access", lambda path, mode: False)
-    with pytest.raises(ledger_db.LedgerDbError, match="written to while"):
-        ledger.read_ledger_entries(db)
 
 
 def test_the_export_functions_refuse_it(tmp_path, source, db):
@@ -438,4 +426,72 @@ def test_bundle_refuses_a_line_with_a_repeated_key(db):
     repeated = line[:-1] + b',"capsule_id":"' + capsule_id.encode() + b'"}'
     _sql(db, "UPDATE emit_leaves SET line=? WHERE seq=?", repeated, seq)
     with pytest.raises(InvalidError):
-        ledger_db.LedgerDbLog(db).get(capsule_id)
+        LegacyLedger(db).get(capsule_id)
+
+
+def test_a_checkpoint_refused_after_the_slot_is_claimed_releases_it(monkeypatch, tmp_path):
+    """A ``ledger.db`` published between the two checks."""
+
+    def refused(*args, **kwargs):
+        raise ledger_db.LedgerDbError("does not write")
+
+    monkeypatch.setenv("CAPSULE_WITNESS", "stub")
+    monkeypatch.setattr(witness, "_get_state", refused)
+    with pytest.raises(ledger_db.LedgerDbError):
+        witness.maybe_checkpoint(str(tmp_path / "ledger"), cadence_entries=1)
+    assert not any(lock.locked() for lock in witness._dispatch_locks.values())
+
+
+def test_a_file_that_cannot_be_checked_is_not_written(tmp_path):
+    path = tmp_path / "ledger.db"
+    path.write_bytes(b"SQLite format 3\x00")
+    path.chmod(stat.S_IWUSR)
+    try:
+        if os.access(path, os.R_OK):
+            pytest.skip("needs file permissions to apply")
+        with pytest.raises(ledger_db.LedgerDbError, match="cannot read it to check"):
+            ledger.append_to_ledger({"capsule_id": "ab" * 32}, path)
+        assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("ledger.db")) == ["ledger.db"]
+    finally:
+        path.chmod(stat.S_IRUSR | stat.S_IWUSR)
+
+
+def test_legacy_ledger_reads_it(source, db):
+    """The read side of ``LegacyLedger``, also on an instance opened before the
+    ``ledger.db`` appeared."""
+    opened = LegacyLedger(source)
+    assert len(opened.scan_entries(0, 10)) == len(LegacyLedger(db).scan_entries(0, 10))
+    store = LegacyLedger(db)
+    ids = [e["capsule_id"] for e in ledger.read_ledger_entries(db)]
+    assert [e.value.hex() for e in store.scan_entries(0, 10)] == ids
+    assert store.get_entry(bytes.fromhex(ids[-1])).seq == len(ids)
+    assert store.get(ids[0]).capsule_id == ids[0]
+    assert store.load_cll() == LegacyLedger(source).load_cll()
+    os.replace(db / "ledger.db", source / "ledger.db")
+    conn = sqlite3.connect(source / "ledger.db", isolation_level=None)
+    try:
+        conn.execute("DELETE FROM emit_leaves WHERE seq=(SELECT MAX(seq) FROM emit_leaves)")
+        conn.execute("DELETE FROM cll_entries WHERE seq=(SELECT MAX(seq) FROM cll_entries)")
+    finally:
+        conn.close()
+    assert [e.value.hex() for e in opened.scan_entries(0, 10)] == ids[:-1]
+
+
+def test_a_record_with_originals_rebuilds_its_line(db):
+    from capsule_emit.artifact.record import PRESENT, Artifact
+    from capsule_emit.artifact.sqlite import SqliteArtifactStore
+
+    capsule_id = _signed_id(db)
+    lines = [leaf.raw for leaf in ledger_db.read_leaves(db)]
+    key = bytes.fromhex(next(e["key_id"] for e in ledger.read_ledger_entries(db) if e["capsule_id"] == capsule_id))
+    conn = sqlite3.connect(db / "ledger.db", isolation_level=None)
+    try:
+        store = SqliteArtifactStore(conn, "ledger", [key])
+        record = store.get(capsule_id)
+        conn.execute("DELETE FROM capsule_store_capsules WHERE capsule_id=?", (capsule_id,))
+        record.artifacts = [Artifact(name="note", state=PRESENT, content=b"original bytes")]
+        store.put(record)
+        assert store.get(capsule_id).artifacts[0].content == b"original bytes"
+    finally:
+        conn.close()
+    assert [leaf.raw for leaf in ledger_db.read_leaves(db)] == lines

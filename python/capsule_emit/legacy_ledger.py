@@ -145,7 +145,7 @@ from .canonicalization import (
     UnsupportedCanonicalizationError,
     compute_capsule_id,
 )
-from .ledger_db import is_ledger_db, refuse_write
+from .ledger_db import is_ledger_db, read_leaves, refuse_write
 from .verification import verify_capsule
 
 __all__ = ["CAPABILITIES", "DEFAULT_NAMESPACE", "LegacyLedger", "shared"]
@@ -176,6 +176,8 @@ class _Line:
     capsule: bool
     #: The store segment holding the line; None in a flat file.
     segment: str | None = None
+    #: The line itself, for a ``ledger.db``, which has no offsets to read at.
+    raw: bytes | None = None
 
 
 class _Stamped:
@@ -367,9 +369,11 @@ class LegacyLedger:
             from .ledger_layout import resolve_ledger
 
             path = resolve_ledger(None).path
-        # The lower guard under every writer (capsule_emit.ledger_db).
-        refuse_write(path)
-        if Path(path).is_dir() or _store.is_store_target(path):
+        # A ledger.db is read here and written nowhere: init() and every
+        # write refuse it (capsule_emit.ledger_db).
+        if is_ledger_db(path):
+            self._path = Path(path)
+        elif Path(path).is_dir() or _store.is_store_target(path):
             if Path(path).is_dir() and not _store.is_store_path(path):
                 raise _store.LedgerLayoutError(
                     f"{path} is a directory that is neither a ledger store nor empty"
@@ -393,6 +397,7 @@ class LegacyLedger:
         self._consumed = 0
         self._tail: _Line | None = None
         self._identity: tuple | None = None
+        self._leaves: list | None = None  # the ledger.db read the index holds
 
     def _require_open(self) -> None:
         if self._closed:
@@ -423,6 +428,9 @@ class LegacyLedger:
 
     def _refresh(self) -> None:
         """Index lines appended since the last call. Caller holds ``_lock``."""
+        if is_ledger_db(self._path):  # even one that appeared after opening
+            self._refresh_db()
+            return
         if self._store is not None:
             self._refresh_store()
             return
@@ -467,6 +475,25 @@ class LegacyLedger:
             self._first.setdefault(line.entry.value, len(self._lines) - 1)
         self._consumed = offset
         self._tail = tail_line
+
+    def _refresh_db(self) -> None:
+        """``_refresh`` for a ``ledger.db``: one read of all its leaves, which
+        inside ``ledger_db.snapshot`` is the pinned one."""
+        leaves = read_leaves(self._path)
+        if leaves is self._leaves:
+            return
+        parsed: list[_Line] = []
+        previous = _EPOCH
+        for leaf in leaves:
+            line = self._parse(leaf.raw, 0, leaf.seq, previous)
+            assert line is not None  # read_leaves checked each line is JSON
+            parsed.append(_Line(line.entry, 0, line.length, line.capsule, raw=leaf.raw))
+            previous = line.entry.appended_at
+        self._reset()
+        self._leaves = leaves
+        for line in parsed:
+            self._lines.append(line)
+            self._first.setdefault(line.entry.value, len(self._lines) - 1)
 
     def _refresh_store(self) -> None:
         """``_refresh`` for a ledger store: its entries are complete lines,
@@ -518,6 +545,8 @@ class LegacyLedger:
         return None
 
     def _read_raw(self, line: _Line) -> bytes:
+        if line.raw is not None:
+            return line.raw
         if line.segment is not None:
             with open(self._path / "segments" / line.segment, "rb") as fh:
                 fh.seek(line.offset)
@@ -632,6 +661,7 @@ class LegacyLedger:
         """Creates an empty ledger when none exists: an empty file, or for a
         store path an empty capsule-emit store (never a regular file)."""
         self._require_open()
+        refuse_write(self._path)
         if self._store is not None:
             if not (self._path / _store.MANIFEST_FILENAME).is_file():
                 self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -714,6 +744,7 @@ class LegacyLedger:
         chosen: str = "argument",
     ) -> AppendResult:
         self._require_open()
+        refuse_write(self._path)  # before the lock file: a refused write leaves nothing
         capsule_id = line.get("capsule_id")
         if not valid_id(capsule_id) or (require_record and not _is_record(line)):
             raise InvalidError("capsule id")
@@ -834,7 +865,6 @@ def shared(path: str | os.PathLike) -> LegacyLedger:
     key = os.fspath(_store.store_root(path)) if _store.is_store_target(path) else os.path.abspath(os.fspath(path))
     with _shared_lock:
         store = _shared.get(key)
-        # An instance opened before a ledger.db appeared there is not reused.
-        if store is None or store._closed or is_ledger_db(key):
+        if store is None or store._closed:
             store = _shared[key] = LegacyLedger(key)
         return store

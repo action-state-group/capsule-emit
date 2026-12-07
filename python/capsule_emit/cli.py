@@ -1180,14 +1180,14 @@ def _records_in_scope(
 def _open_bundle_log(args: argparse.Namespace):
     from .evidence_bundle import MeshLedgerLog
     from .ledger import is_ledger_store
-    from .ledger_db import LedgerDbLog, is_ledger_db
+    from .ledger_db import is_ledger_db
     from .legacy_ledger import LegacyLedger
 
     path = Path(args.ledger)
     if is_ledger_db(path):
         if args.signing_key is not None:
             raise ValueError("--signing-key applies to a mesh ledger directory; a ledger.db carries its own COSE checkpoints")
-        return LedgerDbLog(path)
+        return LegacyLedger(path)
     if is_ledger_store(path):
         if args.signing_key is not None:
             raise ValueError("--signing-key applies to a mesh ledger directory; a ledger store carries its own COSE checkpoints")
