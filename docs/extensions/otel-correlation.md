@@ -305,7 +305,8 @@ OPENSSL=openssl   # on macOS: OPENSSL="$(brew --prefix openssl)/bin/openssl"
 
 # The application's records, from its seal() ledger. `ledger view --json` prints
 # only the capsules, as one JSON array.
-capsule-emit ledger view ./capsule-ledger --json | jq -c '.[]' > app.jsonl
+# umask 077 keeps the copy readable by you alone, whatever the ledger's own permissions.
+(umask 077; capsule-emit ledger view ./capsule-ledger --json | jq -c '.[]' > app.jsonl)
 
 # The application's public key, from the key seal() created beside that ledger. If you
 # configured another signing key, use that one.
