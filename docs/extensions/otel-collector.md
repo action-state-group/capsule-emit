@@ -280,11 +280,13 @@ more can be written until the restart.
 
    ```bash
    faulty=records.jsonl.faulty-$(date -u +%Y%m%dT%H%M%SZ)
-   test ! -e "$faulty" && mv records.jsonl "$faulty" && echo "$faulty"
+   mv -n records.jsonl "$faulty" && test ! -e records.jsonl && echo "$faulty"
    ```
 
-   Go on only when it prints the new name; if it prints nothing, run both lines
-   again.
+   Go on only when it prints the new name. `mv -n` replaces no file: if it
+   prints nothing and reports no error, the name was taken, so run both lines
+   again. If the disk is too full even to rename, free some space on it first,
+   leaving `records.jsonl` as it is.
 
 3. Count its complete lines with `wc -l < "$faulty"`. If that is 0, it holds
    no complete record: go to step 5. Otherwise copy those lines, leaving out a
