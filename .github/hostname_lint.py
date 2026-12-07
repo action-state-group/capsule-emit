@@ -3,8 +3,8 @@
 """hostname-lint — fail the build if a stale verify.*/witness.*actionstate.* reference appears.
 
 Canonical hosts: verify and witness live on agentactioncapsule.org.
-`skills/openclaw/SKILL.md` carried a stale verify.actionstate.ai link; this check exists so a
-recurrence, here or elsewhere in the repo, fails CI instead of shipping.
+An agent skill file in this repository once carried a stale verify.actionstate.ai link; this check
+exists so a recurrence, here or elsewhere in the repo, fails CI instead of shipping.
 
 Disallowed: verify.actionstate.<tld>, witness.actionstate.<tld> (case-insensitive, any TLD).
 Not matched: countersign.actionstate.<tld>, and any

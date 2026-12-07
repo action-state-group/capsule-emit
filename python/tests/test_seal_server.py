@@ -1,28 +1,33 @@
 # SPDX-License-Identifier: Apache-2.0
-"""skills/openclaw/seal_server.py says so when an upgrade would split its
+"""examples/seal-server/seal_server.py: its HTTP round trip and listen
+address, and it says so when an upgrade would split its
 history: its old default was the flat capsule_ledger.jsonl, and it now writes
 capsule-ledger/ (capsule-emit#358)."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import itertools
+import json
+import sys
 import warnings
 from pathlib import Path
 
 import pytest
 
-from capsule_emit import ledger_migrate, seal
+from capsule_emit import ledger_migrate, read_ledger, seal
 from capsule_emit.ledger_layout import LedgerDeprecationWarning
 
 pytest.importorskip("fastapi")
 
-_SERVER = Path(__file__).resolve().parents[2] / "skills" / "openclaw" / "seal_server.py"
+_SERVER = Path(__file__).resolve().parents[2] / "examples" / "seal-server" / "seal_server.py"
 _names = itertools.count()
 
 
 def _load():
-    spec = importlib.util.spec_from_file_location(f"openclaw_seal_server_{next(_names)}", _SERVER)
+    spec = importlib.util.spec_from_file_location(f"seal_server_{next(_names)}", _SERVER)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # FastAPI resolves the request model's annotations through it
     spec.loader.exec_module(module)
     return module
 
@@ -92,3 +97,56 @@ def test_the_split_check_is_worked_out_once_the_new_ledger_exists(tmp_path, monk
     for _ in range(3):
         server._warn_if_history_splits()
     assert calls == []  # startup already worked it out; requests never reread a ledger
+
+
+@pytest.mark.parametrize(("env", "host"), [(None, "127.0.0.1"), ("0.0.0.0", "0.0.0.0")])
+def test_listens_on_loopback_unless_told_otherwise(monkeypatch, env, host):
+    uvicorn = pytest.importorskip("uvicorn")
+    monkeypatch.delenv("CAPSULE_SEAL_HOST", raising=False)
+    if env:
+        monkeypatch.setenv("CAPSULE_SEAL_HOST", env)
+    seen = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(kw))
+    _load().main()
+    assert seen["host"] == host
+
+
+def test_a_dispatch_its_outcome_and_a_refusal_over_http(monkeypatch):
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("CAPSULE_WITNESS", "off")
+    client = TestClient(_load().app)
+
+    def post(**body):
+        response = client.post("/seal", json={"action": "pay_invoice", "operator": "acme", **body})
+        assert response.status_code == 200, response.text
+        return response.json()["capsule_id"]
+
+    may = post(input={"invoice_id": "INV-001"})
+    did = post(output={"status": "settled"}, effect_status="confirmed", confirms=may)
+    refusal = post(input={"invoice_id": "INV-002"}, verdict="blocked", effect_status="planned")
+
+    records = {r["capsule_id"]: r for r in read_ledger("capsule-ledger")}
+    assert records[did]["disposition"]["verdict_class"] == "executed"
+    assert records[did]["effect"]["status"] == "confirmed"
+    assert records[did]["chain"]["parent_capsule_id"] == may
+    assert records[refusal]["disposition"]["verdict_class"] == "blocked"
+    for capsule_id in (may, did, refusal):
+        result = client.get("/verify", params={"id": capsule_id}).json()
+        assert result["ok"] is True, result
+
+
+def test_the_reveal_notes_digest_recipe_matches_the_record(monkeypatch):
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("CAPSULE_WITNESS", "off")
+    value = {"b": 1, "a": "é"}  # non-ASCII: the digest is over UTF-8, not \\u escapes
+    body = TestClient(_load().app).post("/seal", json={"action": "act", "input": value, "reveal": True}).json()
+
+    assert "ensure_ascii=False" in body["reveal"]["note"]
+    recipe = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    [record] = read_ledger("capsule-ledger")
+    digest = record["model_attestation"]["compute_attestation"]["agent_input_digest"]
+    assert digest == hashlib.sha256(recipe.encode()).hexdigest()

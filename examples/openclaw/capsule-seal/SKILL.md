@@ -1,0 +1,42 @@
+---
+name: capsule-seal
+description: Record consequential actions as Agent Action Capsules through a local seal server, and verify them. Seal at dispatch, seal again when the outcome is known, and seal a refusal.
+---
+
+# capsule-seal
+
+Record what you do with the seal server at `${CAPSULE_SEAL_URL:-http://localhost:8042}`.
+Record consequential actions only (something that changes the world outside this
+conversation), not reasoning steps or reads.
+
+If a request fails or the server is down, say that no record was made. Do not
+claim a record you do not have a `capsule_id` for.
+
+## When
+
+1. Before you dispatch an action, seal it and keep the returned `capsule_id`.
+2. When the outcome is confirmed, seal again with `"effect_status": "confirmed"`
+   and `"confirms": "<the id from step 1>"`.
+3. When you decide not to act, seal with `"verdict": "blocked"` and
+   `"effect_status": "planned"`.
+
+## Seal
+
+```bash
+URL="${CAPSULE_SEAL_URL:-http://localhost:8042}"
+curl -s -X POST "$URL/seal" -H "Content-Type: application/json" \
+  -d '{"action":"send_order","operator":"<organization>","developer":"<agent>@<version>",
+       "input":{"order_id":"ORD-1","total":150}}'
+```
+
+The response holds `capsule_id`. Only digests of `input` and `output` are
+recorded. Floating-point numbers are refused: send amounts as integers or
+decimal strings.
+
+## Verify
+
+```bash
+curl -s "$URL/verify?id=<capsule_id>"
+```
+
+Report `ok` and, when it is `false`, the `findings` as returned.

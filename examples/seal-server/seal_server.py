@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""seal_server.py — thin HTTP facade over capsule-emit for OpenClaw agents.
+"""seal_server.py — a thin local HTTP facade over capsule-emit.
 
 Two required endpoints:
   POST /seal             seal a MAY or DID capsule; returns capsule_id
@@ -10,7 +10,11 @@ One optional endpoint:
 
 Run:
   pip install "capsule-emit" fastapi uvicorn
-  python seal_server.py          # listens on :8042
+  python seal_server.py          # listens on 127.0.0.1:8042
+
+The server has no authentication and a caller can name the ledger path, so it
+listens on loopback only. CAPSULE_SEAL_HOST changes the address; set it only
+where every host that can reach it is trusted.
 
 Every sealed capsule goes into a signed local ledger. Once CAPSULE_WITNESS_URL
 names a witness, async, digest-only CLL checkpoints of that ledger are built
@@ -128,7 +132,7 @@ _warn_if_history_splits(at_startup=True)
 app = FastAPI(
     title="capsule-seal",
     description=(
-        "Thin seal/verify facade for OpenClaw agents. "
+        "Thin local seal/verify facade over capsule-emit. "
         "POST /seal at the MAY boundary and again at DID. "
         "GET /verify?id= for anyone to verify without login."
     ),
@@ -157,10 +161,10 @@ class SealRequest(BaseModel):
     """Agent output.  Digest-only by default (same as input)."""
 
     verdict: str = "executed"
-    """'executed' (MAY), 'confirmed' (DID), or 'blocked' (refusal)."""
+    """'executed' (MAY and DID) or 'blocked' (refusal)."""
 
     effect_status: str = "dispatched"
-    """'dispatched' (MAY), 'confirmed' (DID), or 'blocked' (refusal)."""
+    """'dispatched' (MAY), 'confirmed' (DID), or 'planned' (refusal)."""
 
     confirms: str | None = None
     """capsule_id of the prior MAY capsule.  Required for DID capsules."""
@@ -228,7 +232,7 @@ def seal(req: SealRequest) -> JSONResponse:
             "output": req.output,
             "note": (
                 "Re-derive the digest with SHA-256(json.dumps(value, sort_keys=True, "
-                "separators=(',',':'))) and compare to compute_attestation."
+                "separators=(',',':'), ensure_ascii=False).encode()) and compare to compute_attestation."
                 "agent_input_digest / agent_output_digest in the capsule."
             ),
         }
@@ -246,7 +250,7 @@ def verify(id: str, ledger: str = _DEFAULT_LEDGER) -> JSONResponse:
         ok         — True when the capsule passes all invariant checks
         capsule_id — full 64-char id
         action     — the action name sealed in this capsule
-        verdict    — 'executed' | 'confirmed' | 'blocked'
+        verdict    — the sealed verdict_class, e.g. 'executed' or 'blocked'
         findings   — list of detail strings when ok=False
 
     Anchor status is a property of /seal's EmitResult, not the ledger record,
@@ -305,7 +309,15 @@ def health() -> dict:
     return {"ok": True, "version": capsule_emit.__version__}
 
 
-if __name__ == "__main__":
+def main() -> None:
     import uvicorn
-    port = int(os.environ.get("CAPSULE_SEAL_PORT", "8042"))
-    uvicorn.run("seal_server:app", host="0.0.0.0", port=port, reload=False)
+
+    uvicorn.run(
+        app,
+        host=os.environ.get("CAPSULE_SEAL_HOST", "127.0.0.1"),
+        port=int(os.environ.get("CAPSULE_SEAL_PORT", "8042")),
+    )
+
+
+if __name__ == "__main__":
+    main()
