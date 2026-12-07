@@ -16,7 +16,6 @@ on:
       - "commitment-conformance-vectors/**"
       - "examples/**"
       - "docs/**"
-      - "skills/**"
       - "flows/**"
       - "witnesses.json"
       - "go/testdata/**"
@@ -95,7 +94,7 @@ jobs:
 
       - name: ruff
         working-directory: .
-        run: python -m ruff check --config python/pyproject.toml python .github examples commitment-conformance-vectors test-vectors docs skills rust
+        run: python -m ruff check --config python/pyproject.toml python .github examples commitment-conformance-vectors test-vectors docs rust
 
       - name: pytest
         run: python -m pytest -q

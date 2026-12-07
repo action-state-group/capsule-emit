@@ -14,7 +14,7 @@ of CI jobs; the commands below run one part.
 # Python (repository root; Python 3.9 compatible)
 pip install -e "./python[dev]"
 (cd python && python -m pytest -q)
-python -m ruff check --config python/pyproject.toml python .github examples commitment-conformance-vectors test-vectors docs skills rust
+python -m ruff check --config python/pyproject.toml python .github examples commitment-conformance-vectors test-vectors docs rust
 python -m pytest -q .github/test_release.py          # release helper
 python -m unittest discover -s .github/tests          # consolidation and guard tests
 python .github/messaging_guard.py .                   # forbidden repositioning phrases
