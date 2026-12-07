@@ -305,8 +305,9 @@ OPENSSL=openssl   # on macOS: OPENSSL="$(brew --prefix openssl)/bin/openssl"
 
 # The application's records, from its seal() ledger. `ledger view --json` prints
 # only the capsules, as one JSON array.
-# Removing an older copy first, and umask 077, keep this one readable by you alone.
-(umask 077; rm -f app.jsonl; capsule-emit ledger view ./capsule-ledger --json | jq -c '.[]' > app.jsonl)
+# mktemp makes a new file that only you can read.
+app=$(mktemp app.jsonl.XXXXXX)
+capsule-emit ledger view ./capsule-ledger --json | jq -c '.[]' > "$app"
 
 # The application's public key, from the key seal() created beside that ledger. If you
 # configured another signing key, use that one.
@@ -317,7 +318,7 @@ OPENSSL=openssl   # on macOS: OPENSSL="$(brew --prefix openssl)/bin/openssl"
 "$OPENSSL" pkey -in "$CAPSULE_SIGNING_KEY_FILE" -pubout -out collector.pub.pem
 
 capsule-verify-records -public-key-file app.pub.pem -public-key-file collector.pub.pem \
-  app.jsonl "$CAPSULE_OUTPUT_PATH"
+  "$app" "$CAPSULE_OUTPUT_PATH"
 ```
 
 Several files and keys need a `capsule-verify-records` newer than `go/otelcollector` v0.1.0.
@@ -345,7 +346,7 @@ by declared provenance:
   not declared: 1 record, 0 failed
 by span (trace and span id digests; records listed together name the same span, and none is evidence for another):
   trace 4853…29 span 1664…d4: 2 records
-    app.jsonl:1 b86f…12 [provenance not declared]
+    app.jsonl.k3Vq1x:1 b86f…12 [provenance not declared]
     records.jsonl:1 c761…cd [provenance "collector"]
   trace 006a…47 span 647a…a8: 1 record
     records.jsonl:2 f7a8…94 [provenance "collector"]
