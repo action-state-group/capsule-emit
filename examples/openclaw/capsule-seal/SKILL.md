@@ -12,7 +12,8 @@ conversation), not reasoning steps or reads.
 Do not claim a record you do not have a `capsule_id` for. If the server refuses
 a request or cannot be reached, say that no record was made. If a request was
 sent and no response came back, say you cannot tell whether it was recorded,
-and look at `GET /ledger` before sending it again.
+and do not send it again on your own: `GET /ledger` cannot tell two requests
+for the same action apart.
 
 ## When
 

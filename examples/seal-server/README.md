@@ -106,7 +106,7 @@ Only `action` is required.
 | `input`, `output` | any JSON; the record commits only a SHA-256 digest of each. Floating-point numbers are refused: send amounts as integers or decimal strings |
 | `verdict`, `effect_status`, `confirms` | see the table above |
 | `ledger` | a ledger path other than the server's |
-| `reveal` | `true` echoes `input` and `output` in the response, to hand to someone who will check them against the digests |
+| `reveal` | `true` echoes `input` and `output` in the response, to hand to someone who will check them against the digests; a `null` value has no digest |
 
 ## Without the server
 

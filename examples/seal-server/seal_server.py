@@ -231,7 +231,8 @@ def seal(req: SealRequest) -> JSONResponse:
             "input": req.input,
             "output": req.output,
             "note": (
-                "Re-derive each digest with agent_action_capsule.canonical.json_digest(value) "
+                "For each value that is not null, re-derive its digest with "
+                "agent_action_capsule.canonical.json_digest(value) "
                 "(SHA-256 over RFC 8785 JSON) and compare to model_attestation.compute_attestation."
                 "agent_input_digest / agent_output_digest in the capsule."
             ),

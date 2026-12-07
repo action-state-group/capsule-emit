@@ -150,3 +150,5 @@ def test_the_reveal_notes_digest_recipe_matches_the_record(monkeypatch):
     [record] = read_ledger("capsule-ledger")
     digest = record["model_attestation"]["compute_attestation"]["agent_input_digest"]
     assert digest == json_digest(body["reveal"]["input"])
+    assert body["reveal"]["output"] is None  # and no digest, as the note says
+    assert "agent_output_digest" not in record["model_attestation"]["compute_attestation"]
