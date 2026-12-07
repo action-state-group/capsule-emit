@@ -4,7 +4,8 @@ The `capsule` exporter (`go/otelcollector/capsuleexporter`) runs in an
 OpenTelemetry Collector. For each span that classifies as an effect, it writes
 one signed Agent Action Capsule carrying the
 `org.agentactioncapsule.otel` block described in
-[otel-correlation.md](otel-correlation.md). An operator with one tracing
+[otel-correlation.md](otel-correlation.md) and defined in
+[draft-palanisamy-scitt-aac-otel-01](https://datatracker.ietf.org/doc/draft-palanisamy-scitt-aac-otel/01/). An operator with one tracing
 pipeline can seal without changing applications.
 
 It is the reference implementation of the span classification, the

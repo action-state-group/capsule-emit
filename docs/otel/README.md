@@ -353,12 +353,12 @@ From [`otel/3-export-digest/README.md`, line 11](https://github.com/action-state
 ([otel-collector.md](../extensions/otel-collector.md)) runs in an
 OpenTelemetry Collector and writes one signed record per effect span. A
 minimal Collector with it, and the tool that verifies its records, install with
-Go from the public module proxy:
+Go 1.27 or later from the public module proxy:
 
 - `go install github.com/action-state-group/capsule-emit/go/otelcollector/cmd/otelcol-capsule@v0.1.0`
 - `go install github.com/action-state-group/capsule-emit/go/otelcollector/cmd/capsule-verify-records@v0.1.0`
 
-The quickstart in capsule-examples builds the same Collector from capsule-emit's
+The quickstart in capsule-examples builds a minimal Collector with it from capsule-emit's
 source, at one commit of `main`, and needs Go. Its Collector configuration:
 
 ```yaml
