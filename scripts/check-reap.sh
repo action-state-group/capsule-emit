@@ -44,15 +44,25 @@ dk() { command docker "${docker_args[@]}" "$@"; }
 host_id() { scutil --get LocalHostName 2> /dev/null || uname -n; }
 
 # local_endpoint: a Colima or Docker Desktop socket of this user, the only
-# daemons the reaper removes containers from.
+# daemons the reaper removes containers from. The daemon must also name itself as
+# that one: another daemon's socket may be forwarded to the same path.
 local_endpoint() {
-  local home
+  local home profile
   home=$(cd "$HOME" && pwd -P) || return 1
   case "$docker_endpoint" in
-    "unix://$home/.colima/"*docker.sock | "unix://$home/.config/colima/"*docker.sock) return 0 ;;
-    "unix://$home/.docker/run/docker.sock" | "unix://$home/.docker/desktop/docker.sock") return 0 ;;
+    "unix://$home/.colima/"*docker.sock | "unix://$home/.config/colima/"*docker.sock)
+      profile=${docker_endpoint%/docker.sock}
+      profile=${profile##*/}
+      case "$profile" in
+        default | .colima | colima) profile= ;;
+      esac
+      [[ "$(dk info --format '{{.Name}}' 2> /dev/null)" == "colima${profile:+-$profile}" ]]
+      ;;
+    "unix://$home/.docker/run/docker.sock" | "unix://$home/.docker/desktop/docker.sock")
+      [[ "$(dk info --format '{{.OperatingSystem}}' 2> /dev/null)" == "Docker Desktop" ]]
+      ;;
+    *) return 1 ;;
   esac
-  return 1
 }
 
 # run_lock_take DIR: creates this run's lock file and locks it on descriptor 8,
@@ -80,9 +90,12 @@ run_lock_take() {
 # reap_one ID LOCK INODE TOKEN: removes container ID if this process gets the
 # run's lock. Exit 0 removed; 1 the removal failed; 3 the lock is missing or
 # unreadable; 4 it is not that run's file; 5 the run still holds it; 6 it is
-# free, but the endpoint is not local.
+# free, but the endpoint is not a local one.
 reap_one() {
   (
+    # The path comes from a label, and the file is deleted afterwards: it must be
+    # named as run_lock_take names it.
+    [[ "$4" =~ ^[0-9]+-[0-9]+-[0-9]+$ && "$2" == */locks/"$4" ]] || exit 4
     [[ -f "$2" ]] || exit 3
     { exec 7< "$2"; } 2> /dev/null || exit 3
     # The inode, the token and the lock are checked on the one open descriptor.
@@ -110,11 +123,19 @@ pid_evidence() {
 
 reap_containers() {
   local rows sep=$'\x1f' me id name created token host endpoint lock ino rc pid said
-  local gone=() failed=" "
-  rows=$(dk ps -a --no-trunc --filter 'name=^capsule-emit-check-' --format "{{.ID}}$sep{{.Names}}$sep{{.CreatedAt}}$sep{{.Label \"capsule-emit-check.run\"}}$sep{{.Label \"capsule-emit-check.host\"}}$sep{{.Label \"capsule-emit-check.endpoint\"}}$sep{{.Label \"capsule-emit-check.lock\"}}$sep{{.Label \"capsule-emit-check.lock-id\"}}") || return 1
+  local gone=() keep=" " status=0 format label
+  # Labels are read as JSON strings, so no value can hold a separator or a newline.
+  format="{{.ID}}$sep{{.Names}}$sep{{.CreatedAt}}"
+  for label in run host endpoint lock lock-id; do
+    format+="$sep{{json (.Label \"capsule-emit-check.$label\")}}"
+  done
+  rows=$(dk ps -a --no-trunc --filter 'name=^capsule-emit-check-' --format "$format") || return 1
   me=$(host_id)
   while IFS=$sep read -r id name created token host endpoint lock ino; do
     [[ -n "$id" ]] || continue
+    token=${token#\"} token=${token%\"} host=${host#\"} host=${host%\"}
+    endpoint=${endpoint#\"} endpoint=${endpoint%\"} lock=${lock#\"} lock=${lock%\"}
+    ino=${ino#\"} ino=${ino%\"}
     said="check-reap: kept $name:"
     if [[ -z "$token" ]]; then
       pid=${name#capsule-emit-check-}
@@ -138,14 +159,17 @@ reap_containers() {
         6) echo "$said its run's lock is free, but $docker_endpoint is not a local Colima or Docker Desktop socket" ;;
         *)
           echo "$said removing it failed"
-          failed+="$lock "
+          status=1
           ;;
       esac
+      # The lock file stays while any container of its run does.
+      ((rc == 0)) || keep+="$lock "
     fi
   done <<< "$rows"
   for lock in ${gone[@]+"${gone[@]}"}; do
-    [[ "$failed" == *" $lock "* ]] || rm -f "$lock"
+    [[ "$keep" == *" $lock "* ]] || rm -f "$lock"
   done
+  return "$status"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

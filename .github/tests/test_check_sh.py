@@ -373,6 +373,13 @@ status = 0
 if argv[:2] == ["context", "inspect"]:
     print(name)
     print(host)
+elif argv[0] == "info":
+    fmt = argv[argv.index("--format") + 1] if "--format" in argv else ""
+    profile = host.rsplit("/", 2)[-2] if "/.colima/" in host else ""
+    if fmt == "{{.Name}}":
+        print(state.get("daemon") or ("colima" if profile in ("", "default") else "colima-" + profile))
+    elif fmt == "{{.OperatingSystem}}":
+        print(state.get("daemon") or "Docker Desktop")
 elif argv[0] == "ps":
     for c in filter(matches, state["containers"]):
         if "-aq" in argv:
@@ -380,8 +387,10 @@ elif argv[0] == "ps":
             continue
         line = argv[argv.index("--format") + 1]
         line = line.replace("{{.ID}}", c["id"]).replace("{{.Names}}", c["name"]).replace("{{.CreatedAt}}", "2026-01-02 03:04:05")
-        print(re.sub(r'\{\{\.Label "([^"]+)"\}\}', lambda m: c["labels"].get(m.group(1), ""), line))
+        print(re.sub(r'\{\{json \(\.Label "([^"]+)"\)\}\}', lambda m: json.dumps(c["labels"].get(m.group(1), "")), line))
 elif argv[0] == "rm":
+    if os.environ.get("FAKE_DOCKER_RM_FAILS") in argv:
+        argv, status = [], 1
     state["containers"] = [c for c in state["containers"] if c["id"] not in argv]
 elif argv[0] == "run":
     lock = labels().get("capsule-emit-check.lock")
@@ -451,7 +460,7 @@ class ContainerReapTests(unittest.TestCase):
         state["containers"].append({"id": "id-" + name, "name": name, "labels": labels})
         self._save(state)
 
-    def _run_of(self, token="t1", name="capsule-emit-check-1-mysql", **override) -> Path:
+    def _run_of(self, token="1-2-3", name="capsule-emit-check-1-mysql", **override) -> Path:
         """A container of a run that is gone: its lock file exists and is free."""
         lock = self.dir / "locks" / token
         lock.write_text(token + "\n")
@@ -483,6 +492,31 @@ class ContainerReapTests(unittest.TestCase):
         self.assertEqual(self._names(), [])
         self.assertEqual([c["host"] for c in self._calls("rm")], [self.local] * 2)
         self.assertFalse(lock.exists())
+
+    def test_a_failed_removal_keeps_the_lock_and_fails_the_reap(self):
+        lock = self._run_of()
+        self._run_of(name="capsule-emit-check-1-go-postgres")
+        p = self._bash(f'"{BASH}" "{REAP_SH}"', FAKE_DOCKER_RM_FAILS="id-capsule-emit-check-1-mysql")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("kept capsule-emit-check-1-mysql: removing it failed", p.stdout)
+        self.assertEqual(self._names(), ["capsule-emit-check-1-mysql"])
+        self.assertTrue(lock.exists())
+
+    def test_a_lock_label_naming_another_file_is_not_a_lock(self):
+        other = self.dir / "notes"
+        other.write_text("1-2-3\n")
+        self._run_of(lock=str(other), **{"lock-id": str(other.stat().st_ino)})
+        self._assert_kept(self._reap(), "is not its run's lock file")
+        self.assertTrue(other.exists())
+
+    def test_a_label_cannot_add_a_row(self):
+        self._run_of(host="x\nid-victim\x1fvictim")
+        self._assert_kept(self._reap(), "kept capsule-emit-check-1-mysql: made on host x\\nid-victim\\u001fvictim")
+
+    def test_another_daemon_behind_a_colima_path_is_listed_only(self):
+        self._run_of()
+        self._save({**self._load(), "daemon": "buildbox"})
+        self._assert_kept(self._reap(), "is not a local Colima or Docker Desktop socket")
 
     def test_a_live_run_is_kept(self):
         with open(self._run_of()) as f:
@@ -542,7 +576,7 @@ kill -9 $$
         self._assert_kept(self._reap(), "is not its run's lock file")
 
     def test_a_lock_file_with_another_token_is_not_that_runs_lock(self):
-        self._run_of().write_text("t2\n")
+        self._run_of().write_text("1-2-4\n")
         self._assert_kept(self._reap(), "is not its run's lock file")
 
     @unittest.skipIf(os.geteuid() == 0, "root reads any file")
