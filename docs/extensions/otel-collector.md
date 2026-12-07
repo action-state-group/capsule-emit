@@ -132,7 +132,9 @@ existing file that group or others can access, or one that ends in a partial
 line (see Operating notes).
 
 Create a key with `openssl genpkey -algorithm ed25519 -out key.pem` and its
-public key with `openssl pkey -in key.pem -pubout -out pub.pem`.
+public key with `openssl pkey -in key.pem -pubout -out pub.pem`. Both need
+OpenSSL 1.1.1 or later; the `openssl` that ships with macOS is LibreSSL, so there
+run `brew install openssl` and use `$(brew --prefix openssl)/bin/openssl`.
 
 ## Building it into a Collector
 
