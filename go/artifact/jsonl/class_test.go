@@ -3,6 +3,7 @@ package jsonl_test
 import (
 	"crypto/ed25519"
 	"encoding/hex"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -36,4 +37,29 @@ func TestLargeRecordReopenedByDefaultStore(t *testing.T) {
 	got, err := reader.Get(t.Context(), large.CapsuleID)
 	require.NoError(t, err)
 	assert.Len(t, got.Capsule, 20<<20)
+}
+
+// Only a string, "" included, is a byte member, and artifacts is an array.
+func TestMissingMembersAreCorrupt(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	good := map[string]string{"capsule": `""`, "producer_envelope": `""`, "artifacts": `[]`}
+	for _, member := range []string{"capsule", "producer_envelope", "artifacts"} {
+		for _, value := range []string{"", "null"} {
+			line := `{"capsule_id":"` + id + `","class":"entry"`
+			for name, v := range good {
+				if name == member {
+					if v = value; v == "" {
+						continue
+					}
+				}
+				line += `,"` + name + `":` + v
+			}
+			path := filepath.Join(t.TempDir(), "a.jsonl")
+			require.NoError(t, os.WriteFile(path, []byte(line+"}\n"), 0o600))
+			store, err := jsonlstore.New(path, "ns", nil, artifact.AnySigner(), artifact.Admit(artifact.ClassEntry))
+			require.NoError(t, err)
+			_, err = store.Get(t.Context(), id)
+			require.ErrorIs(t, err, artifact.ErrCorrupt, "%s=%q", member, value)
+		}
+	}
 }

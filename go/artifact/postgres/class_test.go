@@ -57,7 +57,7 @@ func emptySchema(t *testing.T) *sql.DB {
 func TestMigrate(t *testing.T) { backend.Migration(t, emptySchema(t), "schema.sql") }
 
 func TestRecordClasses(t *testing.T) {
-	for name, limit := range map[string]int{"default": artifact.DefaultMaxRecordBytes, "configured": 24 << 20} {
+	for name, limit := range map[string]int{"default": artifact.DefaultMaxRecordBytes, "configured": 9 << 20} {
 		t.Run(name, func(t *testing.T) { backend.Classes(t, emptySchema(t), "classes", limit) })
 	}
 }
@@ -84,4 +84,36 @@ func TestRolledBackMigration(t *testing.T) {
 	require.NoError(t, tx.Rollback())
 	_, err = store.Get(t.Context(), basic.CapsuleID)
 	require.NoError(t, err)
+}
+
+// The column is probed on the table the statements use, here one that
+// search_path finds in its second schema.
+func TestRecordClassColumnInALaterSchema(t *testing.T) {
+	db := emptySchema(t)
+	var tables string
+	require.NoError(t, db.QueryRowContext(t.Context(), "SELECT current_schema()").Scan(&tables))
+	first := tables + "_first"
+	v, err := artifacttest.Load()
+	require.NoError(t, err)
+	provision, err := postgres.New(db, "conformance", nil, artifact.AnySigner())
+	require.NoError(t, err)
+	require.NoError(t, provision.Init(t.Context()))
+	for _, statement := range []string{"DROP SCHEMA IF EXISTS " + first + " CASCADE", "CREATE SCHEMA " + first} {
+		_, err = db.ExecContext(t.Context(), statement)
+		require.NoError(t, err)
+	}
+	t.Cleanup(func() {
+		_, err := db.Exec("DROP SCHEMA " + first + " CASCADE")
+		assert.NoError(t, err)
+	})
+	db.SetMaxOpenConns(1)
+	_, err = db.ExecContext(t.Context(), "SET search_path TO "+first+", "+tables)
+	require.NoError(t, err)
+	store, err := postgres.New(db, "conformance", nil, artifact.AnySigner(), artifact.Admit(artifact.ClassEntry))
+	require.NoError(t, err)
+	entry := v.Records["class.entry"]
+	require.NoError(t, store.Put(t.Context(), entry))
+	got, err := store.Get(t.Context(), entry.CapsuleID)
+	require.NoError(t, err)
+	assert.Equal(t, artifact.ClassEntry, got.Class)
 }

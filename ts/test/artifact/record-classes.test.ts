@@ -205,6 +205,7 @@ describe("construction options", () => {
     ["admit number", { admit: 1 }],
     ["admit string", { admit: "entry" }],
     ["admit of a number", { admit: [1] }],
+    ["admit with an uncallable iterator", { admit: { [Symbol.iterator]: 0 } }],
     ["anySigner number", { anySigner: 1 }],
     ["anySigner null", { anySigner: null }],
     ["maxRecordBytes boolean", { maxRecordBytes: true }],

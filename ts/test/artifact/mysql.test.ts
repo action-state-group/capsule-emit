@@ -34,6 +34,11 @@ describe.skipIf(!enabled)("mysql", () => {
     if (external === undefined) {
       container = await new MySqlContainer("mysql:8.4")
         .withRootPassword("capsule-password")
+        // Small, as the other test servers are: the suite runs beside them.
+        .withCommand([
+          "--performance-schema=OFF",
+          "--innodb-buffer-pool-size=32M",
+        ])
         .start();
       server = `mysql://root:capsule-password@${container.getHost()}:${container.getPort()}`;
     } else server = external.replace(/\/$/u, "");
@@ -105,8 +110,8 @@ describe.skipIf(!enabled)("mysql", () => {
   // max_allowed_packet of 64 MiB.
   it("limits a record to the configured size", async () => {
     await boundary(
-      await open({ admit: [ENTRY], maxRecordBytes: 16 * MIB }),
-      16 * MIB,
+      await open({ admit: [ENTRY], maxRecordBytes: 9 * MIB }),
+      9 * MIB,
     );
   }, 120_000);
 

@@ -89,6 +89,9 @@ func MaxRecordBytes(n int) Option { return func(o *options) { o.maxRecordBytes =
 func newOptions(trusted int, opts []Option) (options, error) {
 	o := options{maxRecordBytes: DefaultMaxRecordBytes}
 	for _, option := range opts {
+		if option == nil {
+			return options{}, fmt.Errorf("%w: nil option", ErrInvalid)
+		}
 		option(&o)
 	}
 	for _, c := range o.admit {

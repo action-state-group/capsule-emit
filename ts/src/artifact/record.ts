@@ -262,7 +262,8 @@ function admittedClasses(admit: unknown): ReadonlySet<RecordClass> {
   if (
     typeof admit !== "object" ||
     admit === null ||
-    !(Symbol.iterator in admit)
+    typeof (admit as { [Symbol.iterator]?: unknown })[Symbol.iterator] !==
+      "function"
   )
     throw new ArtifactError("invalid", "admit must list record classes");
   const names = [...(admit as Iterable<unknown>)];

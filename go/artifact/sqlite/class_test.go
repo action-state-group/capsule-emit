@@ -49,3 +49,18 @@ func TestRolledBackMigration(t *testing.T) {
 	_, err = store.Get(t.Context(), basic.CapsuleID)
 	require.NoError(t, err)
 }
+
+func TestNonTextRecordClassIsCorrupt(t *testing.T) {
+	db := openTestDB(t)
+	v, err := artifacttest.Load()
+	require.NoError(t, err)
+	store, err := sqlitestore.New(db, "conformance", nil, artifact.AnySigner(), artifact.Admit(artifact.ClassEntry))
+	require.NoError(t, err)
+	require.NoError(t, store.Init(t.Context()))
+	entry := v.Records["class.entry"]
+	require.NoError(t, store.Put(t.Context(), entry))
+	_, err = db.ExecContext(t.Context(), "UPDATE capsule_store_capsules SET record_class=CAST('entry' AS BLOB)")
+	require.NoError(t, err)
+	_, err = store.Get(t.Context(), entry.CapsuleID)
+	require.ErrorIs(t, err, artifact.ErrCorrupt)
+}

@@ -674,7 +674,7 @@ mod mysql_classes {
                 DEFAULT_MAX_RECORD_BYTES,
             ),
             // Twice it is below MySQL's default max_allowed_packet.
-            ("configured", limit(16 * MIB), 16 * MIB),
+            ("configured", limit(9 * MIB), 9 * MIB),
         ] {
             let Some(db) = Database::new(label, SCHEMA) else {
                 return;

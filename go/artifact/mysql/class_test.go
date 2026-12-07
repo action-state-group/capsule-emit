@@ -45,10 +45,10 @@ func emptyDB(t *testing.T) *sql.DB {
 
 func TestMigrate(t *testing.T) { backend.Migration(t, emptyDB(t), "schema.sql") }
 
-// 16 MiB is above the default, and twice it is below MySQL's default
+// 9 MiB is above the default, and twice it is below MySQL's default
 // max_allowed_packet of 64 MiB.
 func TestRecordClasses(t *testing.T) {
-	for name, limit := range map[string]int{"default": artifact.DefaultMaxRecordBytes, "configured": 16 << 20} {
+	for name, limit := range map[string]int{"default": artifact.DefaultMaxRecordBytes, "configured": 9 << 20} {
 		t.Run(name, func(t *testing.T) { backend.Classes(t, emptyDB(t), "classes", limit) })
 	}
 }

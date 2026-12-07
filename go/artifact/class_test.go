@@ -161,3 +161,8 @@ func TestClassDecoding(t *testing.T) {
 		assert.Error(t, jsonv2.Unmarshal([]byte(line), &r), line)
 	}
 }
+
+func TestNilOptionIsInvalid(t *testing.T) {
+	_, err := artifact.NewConfig("ns", nil, artifact.AnySigner(), nil)
+	require.ErrorIs(t, err, artifact.ErrInvalid)
+}

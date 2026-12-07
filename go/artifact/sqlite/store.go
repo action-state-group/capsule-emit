@@ -200,7 +200,8 @@ func (s *Store) read(ctx context.Context, tx *sql.Tx, id string) (_ artifact.Rec
 		return artifact.Record{}, artifact.ErrInvalid
 	}
 	record := artifact.Record{CapsuleID: id}
-	var expected, class string
+	var expected string
+	var class any
 	column, err := s.class.Select(ctx, tx)
 	if err != nil {
 		return artifact.Record{}, err
@@ -213,7 +214,12 @@ func (s *Store) read(ctx context.Context, tx *sql.Tx, id string) (_ artifact.Rec
 	if err != nil {
 		return artifact.Record{}, err
 	}
-	record.Class = artifact.StoredClass(class)
+	// Scanning into a string would accept a BLOB holding a class name.
+	name, ok := class.(string)
+	if !ok {
+		return artifact.Record{}, fmt.Errorf("%w: record_class is not text", artifact.ErrCorrupt)
+	}
+	record.Class = artifact.StoredClass(name)
 	rows, err := tx.QueryContext(ctx, `SELECT name,digest_field,content_bytes,content_sha256,retention_state FROM capsule_store_artifacts WHERE namespace=? AND capsule_id=? ORDER BY name`, s.namespace, id)
 	if err != nil {
 		return artifact.Record{}, err

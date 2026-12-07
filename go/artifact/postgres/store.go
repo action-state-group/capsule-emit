@@ -62,8 +62,9 @@ func rebind(query string) string {
 // PostgreSQL DDL can be rolled back, so a column once seen is not remembered.
 func classColumn() *sqlclass.Column {
 	return &sqlclass.Column{
-		Exists: `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=current_schema()` +
-			` AND table_name='capsule_store_capsules' AND column_name='record_class'`,
+		// The table the statements use, wherever search_path resolves it.
+		Exists: `SELECT COUNT(*) FROM pg_attribute WHERE attrelid=to_regclass('capsule_store_capsules')` +
+			` AND attname='record_class' AND NOT attisdropped`,
 		Add: `ALTER TABLE capsule_store_capsules ADD COLUMN IF NOT EXISTS record_class VARCHAR(32) COLLATE "C" NOT NULL DEFAULT 'capsule'`,
 	}
 }
