@@ -74,9 +74,10 @@ go build -o "$tmp/capsule-verify-records" ./cmd/capsule-verify-records
 openssl genpkey -algorithm ed25519 -out "$tmp/key.pem" 2> /dev/null
 openssl pkey -in "$tmp/key.pem" -pubout -out "$tmp/pub.pem"
 
-free_port() { "$python" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'; }
-port=$(free_port)
-export CAPSULE_METRICS_PORT=$(free_port)
+# Both sockets stay open until both ports are known, so the two differ.
+ports=$("$python" -c 'import socket; s = [socket.socket(), socket.socket()]; [x.bind(("127.0.0.1", 0)) for x in s]; print(*(x.getsockname()[1] for x in s))')
+read -r port metrics_port <<< "$ports"
+export CAPSULE_METRICS_PORT=$metrics_port
 export OTLP_HTTP_ENDPOINT="127.0.0.1:$port"
 export CAPSULE_SIGNING_KEY_FILE="$tmp/key.pem"
 export CAPSULE_OUTPUT_PATH="$tmp/records.jsonl"

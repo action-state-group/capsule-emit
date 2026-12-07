@@ -194,9 +194,11 @@ whether records were written.
 
 - **Prometheus scrape.** With nothing configured, the Collector serves
   `http://localhost:8888/metrics` with the names above. A `prometheus` reader
-  of your own appends `_total` to them unless it sets
-  `without_type_suffix: true`, as the example's
-  [`config.yaml`](../../examples/otel-collector/config.yaml) does.
+  of your own, such as the one in the example's
+  [`config.yaml`](../../examples/otel-collector/config.yaml), keeps them unless
+  it sets `without_type_suffix: false` or `without_units: false`, which add
+  suffixes (`_total`, and `_seconds` on the uptime the alerts below use).
+  Check the names in a scrape before you rely on a rule.
 - **OTLP push.** A periodic reader sends them to an OTLP endpoint:
 
   ```yaml
@@ -267,39 +269,46 @@ more can be written until the restart.
 
 1. Stop the Collector. Its `capsule exporter totals` log line gives the final
    `failed` and `dropped` counts of this run, which start again at 0 on the
-   next start; note them, with the time the `failed` counter first rose. If the
-   Collector's shutdown deadline passed before the writer finished, there is no
-   totals line: use the last scraped values, which are a lower bound.
-2. Move the output file aside and keep it unchanged:
+   next start; note them, with the time the fault began. If the Collector's
+   shutdown deadline passed before the writer finished, there is no totals
+   line: use the last scraped values, which are a lower bound.
+2. Move the output file aside, under a name no earlier recovery used, and keep
+   it unchanged:
 
    ```bash
-   mv records.jsonl records.jsonl.faulty
+   faulty=records.jsonl.faulty-$(date -u +%Y%m%dT%H%M%SZ)
+   mv records.jsonl "$faulty"
    ```
 
-3. Count its complete lines with `wc -l < records.jsonl.faulty`. If that is
+3. Count its complete lines with `wc -l < "$faulty"`. If that is
    0, it holds no complete record: go to step 5. Otherwise copy those lines,
-   leaving out a partial last line, to a disk with room for them:
+   leaving out a partial last line. Put the copy on a disk with room for it,
+   not on a full output disk:
 
    ```bash
-   (umask 077; head -n "$(wc -l < records.jsonl.faulty)" records.jsonl.faulty > records.jsonl.complete)
+   copy=/path/with/room/$faulty.complete   # choose the directory
+   (umask 077; head -n "$(wc -l < "$faulty")" "$faulty" > "$copy")
    ```
 
-4. Verify the copy. Verify the copy, not the original: the verifier also checks
-   a partial last line and reports it as a failure.
+4. Verify the copy, not the original: the verifier also checks a partial last
+   line and reports it as a failure. (From a checkout, run it as under
+   [Record](#record), with absolute paths.)
 
    ```bash
-   capsule-verify-records -public-key-file pub.pem records.jsonl.complete
+   capsule-verify-records -public-key-file pub.pem "$copy"
    ```
 
 5. Fix what made the write fail (a full disk, for example), then start the
    Collector. With the file moved, it creates a new one at `output_path`.
-6. Account for the gap. The final `failed` count from step 1 is the number of
-   effect spans in this run that have no record: the one whose write failed,
-   every one after it, and any that failed to seal. Subtract the value scraped
-   just before it rose to leave out earlier failures. `dropped` adds the spans
-   the queue refused. The exporter keeps nothing about them: find them, if you
-   need them, in the other backends the same pipeline exports to. Spans sent
-   while the Collector was stopped are in neither count.
+6. Account for the gap. The final `failed` and `dropped` counts from step 1
+   are the effect spans of the whole run that have no record: `failed` holds
+   the one whose write failed, every one after it and any that failed to seal,
+   `dropped` those the queue refused. For the fault alone, subtract from each
+   the value scraped just before the fault; without such a scrape the run's
+   count is the most the fault can have cost. The exporter keeps nothing about
+   these spans: find them, if you need them, in the other backends the same
+   pipeline exports to. Spans sent while the Collector was stopped are in
+   neither count.
 
 ## Tests
 
