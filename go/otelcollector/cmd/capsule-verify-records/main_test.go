@@ -263,12 +263,12 @@ func TestRunGroupsRecordsOfOneSpan(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(data, &expected))
 
-	code, out := vectorsRun(t, "app.jsonl", "collector.jsonl")
+	code, out := vectorsRun(t, "app.ndjson", "collector.ndjson")
 	assert.Equal(t, 1, code, "two records fail")
 
 	// Which record each name is, from the files themselves.
 	where := map[string]string{}
-	for _, file := range []string{"app.jsonl", "collector.jsonl"} {
+	for _, file := range []string{"app.ndjson", "collector.ndjson"} {
 		content, err := os.ReadFile(file)
 		require.NoError(t, err)
 		for i, line := range strings.Split(strings.TrimSuffix(string(content), "\n"), "\n") {
@@ -278,7 +278,7 @@ func TestRunGroupsRecordsOfOneSpan(t *testing.T) {
 			}
 			require.NoError(t, json.Unmarshal([]byte(line), &record))
 			label := "not declared"
-			if file == "collector.jsonl" {
+			if file == "collector.ndjson" {
 				label = `"collector"`
 			}
 			where[strings.TrimPrefix(record.ActionID, "grouping-vector/")] =
@@ -297,15 +297,15 @@ func TestRunGroupsRecordsOfOneSpan(t *testing.T) {
 	require.True(t, found, out)
 	assert.Equal(t, strings.Join(want, "\n")+"\n", "by span "+spans)
 
-	assert.Contains(t, out, "FAIL app.jsonl:4 [provenance not declared]: envelope is not signed by a trusted key\n")
-	assert.Contains(t, out, "FAIL app.jsonl:5 [provenance not declared]: ")
-	assert.Contains(t, out, "\nwarn app.jsonl:6 ")
+	assert.Contains(t, out, "FAIL app.ndjson:4 [provenance not declared]: envelope is not signed by a trusted key\n")
+	assert.Contains(t, out, "FAIL app.ndjson:5 [provenance not declared]: ")
+	assert.Contains(t, out, "\nwarn app.ndjson:6 ")
 	assert.Contains(t, out, "12 records, 2 failed\n")
 }
 
 // A single input in which no span has two records reports as before.
 func TestRunPrintsNoSpansForOneFileOfDistinctSpans(t *testing.T) {
-	code, out := vectorsRun(t, "collector.jsonl")
+	code, out := vectorsRun(t, "collector.ndjson")
 	assert.Equal(t, 0, code)
 	assert.NotContains(t, out, "by span")
 	assert.NotContains(t, out, "not grouped")
