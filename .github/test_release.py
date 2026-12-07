@@ -290,3 +290,107 @@ def test_cli_round_trip(repo: Path) -> None:
 def test_cli_rejects_an_unknown_package(repo: Path) -> None:
     result = run_cli(repo, "bump", "go", "patch")
     assert result.returncode == 2 and "unknown package" in result.stderr
+
+
+STORE = """[project]
+name = "store"
+version = "0.1.0"
+dependencies = [
+    "other>=1.0,<2",
+    "demo>=0.6.0,<0.8",
+]
+
+[tool.x]
+pin = "demo>=0.6.0,<0.8"
+"""
+
+
+def with_store(repo: Path, store: str = STORE, extra: str | None = None) -> dict:
+    (repo / "store").mkdir()
+    (repo / "store/pyproject.toml").write_text(store)
+    dependents = ["store/pyproject.toml"]
+    if extra is not None:
+        (repo / "store/other.toml").write_text(extra)
+        dependents.append("store/other.toml")
+    return {**CONFIG["python"], "dependents": dependents}
+
+
+def test_bump_without_dependents_touches_only_the_package(repo: Path) -> None:
+    (repo / "store").mkdir()
+    (repo / "store/pyproject.toml").write_text(STORE)
+    release.bump(repo, CONFIG["python"], "minor")
+    assert (repo / "store/pyproject.toml").read_text() == STORE
+
+
+@pytest.mark.parametrize(("bump", "bound"), [("minor", "demo>=0.6.0,<0.9"), ("major", "demo>=0.6.0,<2")])
+def test_bump_widens_the_dependents_ceiling_and_keeps_the_floor(repo: Path, bump: str, bound: str) -> None:
+    release.bump(repo, with_store(repo), bump)
+    # Only the dependency line moves, not the same text under [tool.x].
+    assert (repo / "store/pyproject.toml").read_text() == STORE.replace(
+        '    "demo>=0.6.0,<0.8",', f'    "{bound}",')
+
+
+def test_bump_major_from_a_stable_version_widens_to_the_next_major(repo: Path) -> None:
+    text = (repo / "python/pyproject.toml").read_text().replace("0.7.0", "1.2.3")
+    (repo / "python/pyproject.toml").write_text(text)
+    release.bump(repo, with_store(repo, STORE.replace(",<0.8", ",<2")), "major")
+    assert '"demo>=0.6.0,<3"' in (repo / "store/pyproject.toml").read_text()
+
+
+def test_bump_leaves_a_bound_that_already_admits_the_version(repo: Path) -> None:
+    entry = with_store(repo, STORE.replace(",<0.8", ",<0.9"))
+    release.bump(repo, entry, "minor")  # 0.8.0 is below <0.9
+    assert (repo / "store/pyproject.toml").read_text() == STORE.replace(",<0.8", ",<0.9")
+
+
+def test_bump_patch_leaves_the_ceiling_and_does_not_rewrite_the_file(repo: Path) -> None:
+    entry = with_store(repo)
+    store = repo / "store/pyproject.toml"
+    store.chmod(0o444)  # a write would fail
+    release.bump(repo, entry, "patch")  # 0.7.1 is below <0.8
+    assert store.read_text() == STORE
+
+
+def test_zero_padding_does_not_widen_needlessly() -> None:
+    pyproject = '[project]\ndependencies = ["demo>=0.1,<0.19"]\n'
+    assert release.widen_dependent(pyproject, "demo", "0.18.4", "s") == pyproject
+    assert "<0.20" in release.widen_dependent(pyproject, "demo", "0.19.0", "s")
+
+
+@pytest.mark.parametrize("store", [
+    '[project]\ndependencies = ["other>=1"]\n',
+    '[project]\ndependencies = ["demo>=0.6.0"]\n',
+    '[project]\ndependencies = ["demo>=0.6.0,<=0.8"]\n',
+    '[project]\ndependencies = ["demo>=0.6.0,<0.8,<0.9"]\n',
+    '[project]\ndependencies = ["demo[x]>=0.6.0,<0.8"]\n',
+    '[project]\ndependencies = ["demo>=0.6.0,<0.8", "Demo>=0.6.0,<0.8"]\n',
+    '[project]\nname = "store"\n',
+    '[project]\ndependencies = ["demo<0.8"]\n',
+    '[project]\ndependencies = ["demo>=0.5,>=0.6.0,<0.8"]\n',
+    "[project]\n# \"demo>=0.6.0,<0.8\"\ndependencies = ['demo>=0.6.0,<0.8']\n",
+])
+def test_bump_fails_loudly_on_a_missing_or_malformed_dependency(repo: Path, store: str) -> None:
+    with pytest.raises(ValueError, match="store/pyproject.toml"):
+        release.bump(repo, with_store(repo, store), "minor")
+
+
+def test_a_failed_dependent_leaves_every_file_untouched(repo: Path) -> None:
+    entry = with_store(repo, extra='[project]\ndependencies = ["demo>=0.6.0"]\n')
+    with pytest.raises(ValueError, match="other.toml"):
+        release.bump(repo, entry, "minor")
+    assert (repo / "python/pyproject.toml").read_text() == PYPROJECT
+    assert (repo / "store/pyproject.toml").read_text() == STORE
+
+
+def test_dependents_are_refused_on_other_kinds(repo: Path) -> None:
+    with pytest.raises(ValueError, match="python entries only"):
+        release.bump(repo, {**CONFIG["ts"], "dependents": ["x"]}, "minor")
+
+
+def test_cli_bump_widens_dependents(repo: Path) -> None:
+    config = json.loads((repo / ".github/releases.json").read_text())
+    config["python"] = with_store(repo)
+    (repo / ".github/releases.json").write_text(json.dumps(config))
+    result = run_cli(repo, "bump", "python", "minor")
+    assert result.returncode == 0 and result.stdout == "0.8.0\n"
+    assert '"demo>=0.6.0,<0.9"' in (repo / "store/pyproject.toml").read_text()
