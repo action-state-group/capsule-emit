@@ -1,7 +1,8 @@
 // MySQL artifact backend on mysql2 (MySQL 8.4/InnoDB). It mirrors the SQLite
 // backend's contract: immutable records, byte-identical retry admission, and
 // fail-closed reads that verify signer and original digests. The caller owns
-// the pool, credentials, TLS, and trusted keys.
+// the pool, credentials, TLS, and trusted keys. Configure max_allowed_packet to
+// at least twice the store's maxRecordBytes.
 import type {
   Pool,
   PoolConnection,
@@ -11,12 +12,15 @@ import type {
 
 import {
   ArtifactError,
-  prepare,
+  CAPSULE,
+  StoreConfig,
+  classOf,
   storageChecksum,
-  verify,
   type Artifact,
   type Record,
+  type RecordClass,
   type RetentionState,
+  type StoreOptions,
   type TxStore,
 } from "./record.js";
 import {
@@ -27,7 +31,6 @@ import {
 } from "./lookup.js";
 import { MYSQL_INDEX_SCHEMA, SqlIndex, type SqlTx } from "./lookup-sql.js";
 
-const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 const ID_PATTERN = /^[0-9a-f]{64}$/u;
 
 const SCHEMA = `
@@ -71,6 +74,13 @@ const DIALECT = {
   insertIgnore: "INSERT IGNORE INTO",
 };
 
+const CLASS_COLUMN_EXISTS =
+  "SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema=DATABASE()" +
+  " AND table_name='capsule_store_capsules' AND column_name='record_class'";
+const ADD_CLASS_COLUMN =
+  "ALTER TABLE capsule_store_capsules ADD COLUMN record_class " +
+  "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'capsule'";
+
 // mysql2 formats a bigint parameter inconsistently across versions; integers
 // past 2^53 are not stored here, so pass them as decimal strings.
 function sqlTx(connection: PoolConnection): SqlTx {
@@ -94,6 +104,7 @@ function sqlTx(connection: PoolConnection): SqlTx {
   };
 }
 
+const DUPLICATE_COLUMN = 1060;
 const DUPLICATE_KEY = 1062;
 const DEADLOCK = 1213;
 
@@ -114,23 +125,28 @@ function toBytes(value: Buffer): Uint8Array {
  * A namespace isolates a collection; it must not implicitly be a log ID.
  */
 export class MysqlArtifactStore implements TxStore<PoolConnection>, IndexStore {
-  private readonly trusted: Uint8Array[];
+  private readonly config: StoreConfig;
   private readonly lookup: SqlIndex;
+  // Set once the record_class column is seen; MySQL DDL commits, so it stays.
+  private classColumn = false;
 
   public constructor(
     private readonly pool: Pool,
     public readonly namespace: string,
     trusted: readonly Uint8Array[],
+    options?: StoreOptions,
   ) {
-    if (!NAME_PATTERN.test(namespace) || trusted.length === 0)
-      throw new ArtifactError("invalid", "store configuration");
-    this.trusted = [];
-    for (const key of trusted) {
-      if (key.length !== 32)
-        throw new ArtifactError("invalid", "public key size");
-      this.trusted.push(Uint8Array.from(key));
-    }
-    this.lookup = new SqlIndex(namespace, DIALECT);
+    this.config = new StoreConfig(namespace, trusted, options);
+    this.lookup = new SqlIndex(namespace, DIALECT, (tx) =>
+      this.hasClassColumn(tx),
+    );
+  }
+
+  private async hasClassColumn(tx: SqlTx): Promise<boolean> {
+    if (this.classColumn) return true;
+    const [row] = await tx.all(CLASS_COLUMN_EXISTS, []);
+    this.classColumn = Number(row?.n) > 0;
+    return this.classColumn;
   }
 
   /**
@@ -141,6 +157,24 @@ export class MysqlArtifactStore implements TxStore<PoolConnection>, IndexStore {
     for (const statement of (SCHEMA + MYSQL_INDEX_SCHEMA).split(";")) {
       if (statement.trim() === "") continue;
       await this.pool.query(statement);
+    }
+  }
+
+  /**
+   * Adds the `record_class` column to a database provisioned before it existed;
+   * does nothing once it is there. Run during provisioning, never within an
+   * application transaction: MySQL DDL implicitly commits.
+   */
+  public async migrate(): Promise<void> {
+    const connection = await this.pool.getConnection();
+    try {
+      if (await this.hasClassColumn(sqlTx(connection))) return;
+      await connection.query(ADD_CLASS_COLUMN);
+    } catch (error) {
+      // Another process migrated first.
+      if (errno(error) !== DUPLICATE_COLUMN) throw error;
+    } finally {
+      connection.release();
     }
   }
 
@@ -175,19 +209,26 @@ export class MysqlArtifactStore implements TxStore<PoolConnection>, IndexStore {
     connection: PoolConnection,
     record: Record,
   ): Promise<void> {
-    const prepared = prepare(record);
-    await verify(prepared, this.trusted);
+    const prepared = await this.config.admit(record);
     const hash = storageChecksum(prepared);
+    // A capsule record takes the column's default, so it is written the same
+    // way before and after migrate.
+    const classed = classOf(prepared) !== CAPSULE;
+    if (classed && !(await this.hasClassColumn(sqlTx(connection))))
+      throw new Error(
+        "capsule_store_capsules has no record_class column: run migrate()",
+      );
     try {
       await connection.query(
         `INSERT INTO capsule_store_capsules
-         (namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256,created_at) VALUES(?,?,?,?,?,UTC_TIMESTAMP(6))`,
+         (namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256${classed ? ",record_class" : ""},created_at) VALUES(?,?,?,?,?${classed ? ",?" : ""},UTC_TIMESTAMP(6))`,
         [
           this.namespace,
           prepared.capsuleId,
           Buffer.from(prepared.capsule),
           Buffer.from(prepared.producerEnvelope),
           hash,
+          ...(classed ? [prepared.class] : []),
         ],
       );
     } catch (error) {
@@ -218,6 +259,7 @@ export class MysqlArtifactStore implements TxStore<PoolConnection>, IndexStore {
       sqlTx(connection),
       prepared.capsuleId,
       prepared.capsule,
+      prepared.class,
     );
   }
 
@@ -254,8 +296,11 @@ export class MysqlArtifactStore implements TxStore<PoolConnection>, IndexStore {
   ): Promise<Record> {
     if (!ID_PATTERN.test(id)) throw new ArtifactError("invalid", "capsule id");
     const forUpdate = lock ? " FOR UPDATE" : "";
+    const classColumn = (await this.hasClassColumn(sqlTx(connection)))
+      ? ",record_class"
+      : "";
     const [capsuleRows] = await connection.query<RowDataPacket[]>(
-      `SELECT capsule_bytes,producer_envelope,record_sha256 FROM capsule_store_capsules WHERE namespace=? AND capsule_id=?${forUpdate}`,
+      `SELECT capsule_bytes,producer_envelope,record_sha256${classColumn} FROM capsule_store_capsules WHERE namespace=? AND capsule_id=?${forUpdate}`,
       [this.namespace, id],
     );
     const capsule = capsuleRows[0];
@@ -281,9 +326,13 @@ export class MysqlArtifactStore implements TxStore<PoolConnection>, IndexStore {
       producerEnvelope: toBytes(capsule.producer_envelope as Buffer),
       artifacts,
     };
+    const stored: unknown = classColumn === "" ? CAPSULE : capsule.record_class;
+    if (typeof stored !== "string")
+      throw new ArtifactError("corrupt", "record_class is not text");
+    if (stored !== CAPSULE) record.class = stored as RecordClass;
     if (storageChecksum(record) !== capsule.record_sha256)
       throw new ArtifactError("corrupt", "stored record integrity failure");
-    await verify(record, this.trusted);
+    await this.config.verify(record);
     return record;
   }
 

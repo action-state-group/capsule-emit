@@ -13,6 +13,10 @@
 //! | SQLite (bundled) | `sqlite` | `sqlite` | yes |
 //! | MySQL 8.4 | `mysql` | `mysql` | yes |
 //!
+//! A store keeps producer-signed `capsule` records; each backend's
+//! `with_options` constructor takes [`StoreOptions`] to admit the other
+//! [`RecordClass`]es, accept any signer or change the size limit.
+//!
 //! Without features the crate links no database driver. Every backend
 //! implements [`Store`] and the optional index extension [`IndexStore`]; the
 //! SQL backends also implement [`TxStore`].
@@ -35,9 +39,10 @@ mod store;
 pub use error::{ArtifactError, Result};
 pub use index::{IndexStore, Page, Query};
 pub use record::{
-    check_config, decode_record, decode_strict_json, encode_record, is_padding, prepare, purged,
-    storage_checksum, valid_id, valid_name, verify, Artifact, ArtifactVerification, Record,
-    RetentionState, AGENT_OUTPUT_DIGEST, EFFECT_REQUEST_DIGEST, EFFECT_RESPONSE_DIGEST,
-    PADDING_RECORD_TYPE, PAYLOAD_DIGEST,
+    check_class, check_config, check_config_with, decode_record, decode_strict_json, encode_record,
+    is_padding, prepare, prepare_with, purged, storage_checksum, valid_id, valid_name, verify,
+    verify_with, Artifact, ArtifactVerification, Record, RecordClass, RetentionState, StoreOptions,
+    AGENT_OUTPUT_DIGEST, DEFAULT_MAX_RECORD_BYTES, EFFECT_REQUEST_DIGEST, EFFECT_RESPONSE_DIGEST,
+    MAX_RECORD_BYTES_CEILING, PADDING_RECORD_TYPE, PAYLOAD_DIGEST,
 };
 pub use store::{Store, TxStore};

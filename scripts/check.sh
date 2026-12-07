@@ -655,7 +655,7 @@ artifact_interlock() {
   for format in jsonl sqlite mysql; do
     echo "--- interlock ($format)"
     .github/scripts/artifact-store-interlock.sh "$format"
-    for inject in report storage read; do
+    for inject in report storage read classes; do
       if INTERLOCK_INJECT=$inject .github/scripts/artifact-store-interlock.sh "$format" > /dev/null 2>&1; then
         echo "interlock ($format) passed with INTERLOCK_INJECT=$inject" >&2
         exit 1

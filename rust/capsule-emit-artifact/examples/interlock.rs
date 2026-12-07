@@ -18,7 +18,9 @@ use std::path::Path;
 use capsule_emit_artifact::jsonl::JsonlStore;
 use capsule_emit_artifact::mysql::MysqlStore;
 use capsule_emit_artifact::sqlite::SqliteStore;
-use capsule_emit_artifact::{encode_record, storage_checksum, Query, Record, Result, Store};
+use capsule_emit_artifact::{
+    encode_record, storage_checksum, Query, Record, RecordClass, Result, Store, StoreOptions,
+};
 use serde_json::Value;
 
 fn outcome<T>(result: Result<T>) -> (String, Option<T>) {
@@ -34,19 +36,25 @@ fn outcome<T>(result: Result<T>) -> (String, Option<T>) {
     }
 }
 
-fn open(format: &str, target: &str, namespace: &str, keys: &[Vec<u8>]) -> Result<Box<dyn Store>> {
+fn open(
+    format: &str,
+    target: &str,
+    namespace: &str,
+    keys: &[Vec<u8>],
+    options: StoreOptions,
+) -> Result<Box<dyn Store>> {
     Ok(match format {
-        "jsonl" => Box::new(JsonlStore::new(target, namespace, keys)?),
+        "jsonl" => Box::new(JsonlStore::with_options(target, namespace, keys, options)?),
         "sqlite" => {
             let conn = rusqlite::Connection::open(target).expect("open sqlite");
             conn.execute_batch("PRAGMA foreign_keys=ON;")
                 .expect("pragma");
-            Box::new(SqliteStore::new(conn, namespace, keys)?)
+            Box::new(SqliteStore::with_options(conn, namespace, keys, options)?)
         }
         "mysql" => {
             let url = format!("mysql://root@{target}");
             let pool = mysql::Pool::new(url.as_str()).expect("mysql pool");
-            Box::new(MysqlStore::new(pool, namespace, keys)?)
+            Box::new(MysqlStore::with_options(pool, namespace, keys, options)?)
         }
         other => panic!("unknown format {other}"),
     })
@@ -78,8 +86,18 @@ fn main() {
         .iter()
         .map(|k| hex::decode(vectors["keys"][k.as_str().unwrap()].as_str().unwrap()).unwrap())
         .collect();
-    let store = open(format, target, namespace, &keys).expect("store configuration");
-    if phase == "write" {
+    // The record classes the phase's store admits besides capsule.
+    let mut options = StoreOptions::default();
+    if let Some(classes) = plan["admit"].get(phase.as_str()) {
+        options.admit = classes
+            .as_array()
+            .expect("admit")
+            .iter()
+            .map(|c| RecordClass::from(c.as_str().expect("class name")))
+            .collect();
+    }
+    let store = open(format, target, namespace, &keys, options).expect("store configuration");
+    if phase == "write" || phase == "classes-write" {
         store.init().expect("init");
     }
     let mut out = std::io::stdout().lock();

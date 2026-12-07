@@ -24,6 +24,11 @@ def test_reproduces_golden_reports(fmt, tmp_path):
         out = io.StringIO()
         adapter.run([phase, fmt, target, "interlock", str(VECTORS)], out)
         assert out.getvalue() == (VECTORS / f"interlock-{phase}.txt").read_text(encoding="utf-8"), (fmt, phase)
+    classes = str(tmp_path / f"classes.{fmt}")
+    for phase in ("classes-write", "classes-read", "classes-closed"):
+        out = io.StringIO()
+        adapter.run([phase, fmt, classes, "interlock", str(VECTORS)], out)
+        assert out.getvalue() == (VECTORS / f"interlock-{phase}.txt").read_text(encoding="utf-8"), (fmt, phase)
 
 
 def test_rejects_bad_arguments(tmp_path):

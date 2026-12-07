@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde_json::Value;
 
 use crate::error::{ArtifactError, Result};
-use crate::record::decode_strict_json;
+use crate::record::{decode_strict_json, RecordClass};
 use crate::store::Store;
 
 /// The most paths one namespace may declare.
@@ -140,7 +140,11 @@ pub(crate) struct Extracted {
 /// A string value is one entry and each distinct string in an array is one
 /// entry; any other value, or a missing member, gives none. The bytes were
 /// verified at admission, so a decode failure is reported as corrupt.
-pub(crate) fn extract(capsule: &[u8], paths: &[String]) -> Result<Extracted> {
+/// An `entry` is opaque: it is not parsed and has no values and no time.
+pub(crate) fn extract(capsule: &[u8], paths: &[String], class: &RecordClass) -> Result<Extracted> {
+    if *class == RecordClass::ENTRY {
+        return Ok(Extracted::default());
+    }
     let root = decode_strict_json(capsule)
         .map_err(|e| ArtifactError::Corrupt(format!("capsule is not JSON: {e}")))?;
     let mut out = Extracted {
@@ -353,14 +357,14 @@ impl MemoryIndex {
 
     /// Indexes one record at the next position. A record already indexed is
     /// left where it is. Does nothing before a declaration.
-    pub fn add(&mut self, id: &str, capsule: &[u8]) -> Result<()> {
+    pub fn add(&mut self, id: &str, capsule: &[u8], class: &RecordClass) -> Result<()> {
         let Some(paths) = &self.paths else {
             return Ok(());
         };
         if self.position.contains_key(id) {
             return Ok(());
         }
-        let extracted = extract(capsule, paths)?;
+        let extracted = extract(capsule, paths, class)?;
         let position = self.ids.len() as i64 + 1;
         self.ids.push(id.to_string());
         self.position.insert(id.to_string(), position);
@@ -461,7 +465,7 @@ mod tests {
             );
             let line = serde_json::to_vec(&vectors["records"][name]).unwrap();
             let record = crate::decode_record(&line).unwrap();
-            let got = extract(&record.capsule, &paths).unwrap();
+            let got = extract(&record.capsule, &paths, &record.class).unwrap();
             let ts = got.ts.map(|t| t.to_string()).unwrap_or_default();
             assert_eq!(ts, row["ts"].as_str().unwrap(), "{name}");
             let mut entries: Vec<String> = got
@@ -560,7 +564,7 @@ mod tests {
         .iter()
         .map(|s| s.to_string())
         .collect();
-        let got = extract(capsule, &paths).unwrap();
+        let got = extract(capsule, &paths, &RecordClass::CAPSULE).unwrap();
         assert_eq!(got.ts, Some(1_792_108_800_000_000));
         let pair = |p: &str, v: &str| (p.to_string(), v.to_string());
         assert_eq!(
@@ -573,14 +577,29 @@ mod tests {
             ]
         );
         // A non-object root, a non-string timestamp and a malformed one.
-        assert_eq!(extract(b"[1]", &paths).unwrap(), Extracted::default());
-        assert_eq!(extract(br#"{"timestamp":1}"#, &[]).unwrap().ts, None);
         assert_eq!(
-            extract(br#"{"timestamp":"2026-10-16"}"#, &[]).unwrap().ts,
+            extract(b"[1]", &paths, &RecordClass::CAPSULE).unwrap(),
+            Extracted::default()
+        );
+        assert_eq!(
+            extract(br#"{"timestamp":1}"#, &[], &RecordClass::CAPSULE)
+                .unwrap()
+                .ts,
+            None
+        );
+        assert_eq!(
+            extract(br#"{"timestamp":"2026-10-16"}"#, &[], &RecordClass::CAPSULE)
+                .unwrap()
+                .ts,
             None
         );
         for bad in [&b"{"[..], b"{\"a\":1,\"a\":2}", b"\xff"] {
-            assert_eq!(extract(bad, &paths).unwrap_err().code(), Some("corrupt"));
+            assert_eq!(
+                extract(bad, &paths, &RecordClass::CAPSULE)
+                    .unwrap_err()
+                    .code(),
+                Some("corrupt")
+            );
         }
     }
 

@@ -18,6 +18,9 @@ func TestConformance(t *testing.T) {
 		Open: func(_ *testing.T, _ struct{}, namespace string, trusted []ed25519.PublicKey) (artifact.Store, error) {
 			return memory.New(namespace, trusted)
 		},
+		OpenWithOptions: func(_ *testing.T, _ struct{}, namespace string, trusted []ed25519.PublicKey, opts ...artifact.Option) (artifact.Store, error) {
+			return memory.New(namespace, trusted, opts...)
+		},
 	})
 }
 

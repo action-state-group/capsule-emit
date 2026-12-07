@@ -33,6 +33,23 @@ let stored = store.get(&record.capsule_id)?;
 store.purge(&record.capsule_id)?; // erases originals, keeps their commitments
 ```
 
+A store keeps producer-signed `capsule` records of up to 8 MiB. Each backend's
+`with_options` constructor takes `StoreOptions` to admit `unsigned_capsule` and
+`entry` records, accept any signer or change the size limit
+([record classes](https://github.com/action-state-group/capsule-emit/blob/main/docs/artifact-store.md#record-classes)).
+On a SQL database created by an earlier version, run `migrate()` before writing
+another class.
+
+```rust
+use capsule_emit_artifact::{jsonl::JsonlStore, RecordClass, StoreOptions};
+
+let options = StoreOptions {
+    admit: vec![RecordClass::ENTRY],
+    ..StoreOptions::default()
+};
+let store = JsonlStore::with_options("log.jsonl", "my-log", [trusted_public_key], options)?;
+```
+
 Every backend also implements the optional index extension, `IndexStore`: a
 namespace declares JSON paths into its Capsules with `init_index`, the store
 extracts their values when it admits a record, and `find` pages through the
@@ -51,7 +68,8 @@ let page = store.find(&query)?; // page.ids, then page.next as query.after
 
 `conformance::run` runs the shared, language-neutral conformance suite against
 any `Store`, including one you write; `conformance::run_limited` runs it for a
-store with capability limits.
+store with capability limits, and `conformance::run_record_classes` for a store
+with record classes.
 
 capsule-emit's existing ledger (`capsules.jsonl` + `signed-statements/`) is a
 `Store` too, in the `capsule-emit` crate (`capsule_emit::legacy_ledger`), which

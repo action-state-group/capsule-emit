@@ -9,6 +9,7 @@ this crate uses [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ### Changed
 
+- `legacy_ledger::LegacyLedger::put` refuses a record of a class other than `capsule` before any other check: `unsupported` for `unsigned_capsule` and `entry`, `invalid` for an unknown class (capsule-emit#644).
 - The anchor client moves from ureq 2 to ureq 3 with its default `rustls` feature (the aws-lc-rs provider and the bundled web PKI roots), so capsule-emit's own HTTP dependency no longer brings `ring`. `AnchorClient` and its errors are unchanged: no redirect is followed, the timeout is 10 seconds, a non-2xx answer is `AnchorError::Status` with its body (kept when it is readable and within the 1 MiB cap), a 404 from `check_inclusion` is `Ok(None)`, and a response is read up to 1 MiB. The agent ignores `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY`, as before (ureq 3 reads them by default). Two ureq behaviors differ and are not suppressed: a request now identifies itself as `ureq/3.x` rather than `ureq/2.x`, and ureq 3 no longer retries an idempotent GET once on a connection failure, so `check_inclusion` and `authority_pubkey` can return a transient connection error sooner. Tested with a local HTTPS server: a certificate from a trusted test root is accepted, and one from another root or issued for another host is refused. `ring` still reaches this crate's build through `checkpointed-local-log` until it moves to ureq 3 (checkpointed-local-log#191) (capsule-emit#612).
 
 ## 0.0.16

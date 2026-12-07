@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/action-state-group/capsule-emit/go/artifact"
+	"github.com/action-state-group/capsule-emit/go/artifact/internal/sqlclass"
 )
 
 // Dialect holds the SQL that differs between the SQL backends.
@@ -35,7 +36,9 @@ type Dialect struct {
 type SQL struct {
 	Dialect
 	Namespace string
-	exist     atomic.Bool
+	// Class is the backend's record_class column.
+	Class *sqlclass.Column
+	exist atomic.Bool
 }
 
 func (s *SQL) bind(q string) string {
@@ -84,16 +87,16 @@ func (s *SQL) declared(ctx context.Context, tx *sql.Tx, lock string) ([]string, 
 
 // Admit indexes a record that PutTx has just inserted, when the namespace
 // declares paths. Callers run it in the same transaction as the insert.
-func (s *SQL) Admit(ctx context.Context, tx *sql.Tx, id string, capsule []byte) error {
+func (s *SQL) Admit(ctx context.Context, tx *sql.Tx, id string, capsule []byte, class artifact.Class) error {
 	paths, ok, err := s.declared(ctx, tx, s.LockShared)
 	if err != nil || !ok {
 		return err
 	}
-	return s.add(ctx, tx, paths, id, capsule)
+	return s.add(ctx, tx, paths, id, capsule, class)
 }
 
-func (s *SQL) add(ctx context.Context, tx *sql.Tx, paths []string, id string, capsule []byte) error {
-	extracted, err := Extract(capsule, paths)
+func (s *SQL) add(ctx context.Context, tx *sql.Tx, paths []string, id string, capsule []byte, class artifact.Class) error {
+	extracted, err := Extract(capsule, paths, class)
 	if err != nil {
 		return err
 	}
@@ -187,15 +190,20 @@ func (s *SQL) backfill(ctx context.Context, tx *sql.Tx, paths []string) (err err
 	type stored struct {
 		id      string
 		capsule []byte
+		class   string
 	}
-	rows, err := s.query(ctx, tx, `SELECT capsule_id,capsule_bytes FROM capsule_store_capsules WHERE namespace=? ORDER BY created_at,capsule_id`+s.LockShared, s.Namespace)
+	column, err := s.Class.Select(ctx, tx)
+	if err != nil {
+		return err
+	}
+	rows, err := s.query(ctx, tx, `SELECT capsule_id,capsule_bytes,`+column+` FROM capsule_store_capsules WHERE namespace=? ORDER BY created_at,capsule_id`+s.LockShared, s.Namespace)
 	if err != nil {
 		return err
 	}
 	var all []stored
 	for rows.Next() {
 		var r stored
-		if err := rows.Scan(&r.id, &r.capsule); err != nil {
+		if err := rows.Scan(&r.id, &r.capsule, &r.class); err != nil {
 			return errors.Join(err, rows.Close())
 		}
 		all = append(all, r)
@@ -204,7 +212,7 @@ func (s *SQL) backfill(ctx context.Context, tx *sql.Tx, paths []string) (err err
 		return err
 	}
 	for _, r := range all {
-		if err := s.add(ctx, tx, paths, r.id, r.capsule); err != nil && !errors.Is(err, artifact.ErrCorrupt) {
+		if err := s.add(ctx, tx, paths, r.id, r.capsule, artifact.StoredClass(r.class)); err != nil && !errors.Is(err, artifact.ErrCorrupt) {
 			return err
 		}
 	}

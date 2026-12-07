@@ -350,6 +350,16 @@ requires it to already exist.
 `./artifact/memory` (`MemoryArtifactStore`) keeps records in process memory, for
 tests and short-lived tools.
 
+Every constructor takes an optional last argument, `StoreOptions`:
+`admit` lists the [record classes](../docs/artifact-store.md#record-classes)
+the store accepts besides `capsule` (`unsigned_capsule`, and `entry`, opaque
+bytes that nothing authenticates), `anySigner` accepts any producer and takes
+no trusted keys, and `maxRecordBytes` sets the largest record `put` admits
+(8 MiB by default, 256 MiB at most). A `Record` names its class in `class`,
+absent for `capsule`; a class the store does not admit is `unsupported`. On a
+SQL database created before record classes, run `migrate()` once during
+provisioning before writing another class.
+
 Every backend implements the `Store` interface (`namespace`, `init`, `put`,
 `get`, `purge`) from the shared
 [artifact store contract](../docs/artifact-store.md). The SQL backends also

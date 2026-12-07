@@ -25,8 +25,8 @@ pub enum ArtifactError {
     /// A stored or supplied checksum does not match the bytes.
     #[error("stored record integrity failure: {0}")]
     Corrupt(String),
-    /// The store declares it does not offer this operation (a capability
-    /// limit of the legacy ledger backend).
+    /// The store does not offer this operation: a record class it does not
+    /// admit, or a declared capability limit (the legacy ledger backend).
     #[error("unsupported: {0}")]
     Unsupported(String),
     /// A storage or driver failure, outside the contract's codes.

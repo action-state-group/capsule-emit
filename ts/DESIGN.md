@@ -155,8 +155,10 @@ dependency), and `./artifact/memory` in process memory. All implement one
 [docs/artifact-store.md](../docs/artifact-store.md) and checked by
 `./artifact/conformance`, with immutable records,
 byte-identical idempotent retry, `conflict` on divergence, fail-closed reads,
-purge tombstones, namespace scoping, and the v1 limits (64 artifacts,
-65,535-byte envelope, 8 MiB total); the SQL backends additionally implement
+purge tombstones, namespace scoping, and the limits (64 artifacts,
+65,535-byte envelope, `maxRecordBytes` total, 8 MiB by default); record classes
+beyond `capsule` are opt-in through `admit`, and the SQL backends add
+`migrate()` for databases created without the `record_class` column; the SQL backends additionally implement
 `TxStore` (`putTx(tx, record)`, `getTx(tx, id, lock)`) for caller-transaction
 joins, which the JSONL and memory backends do not.
 
@@ -167,7 +169,9 @@ and `omitempty` semantics — so a Go-written row and a TypeScript reader
 interoperate over a shared database. json/v2 encodes an empty inventory as `[]`
 (v1 used `null`), which `JSON.stringify([])` matches. Frozen Go golden vectors,
 including an empty-inventory case, pin this. MySQL integration tests are opt-in
-behind `ARTIFACT_MYSQL_TEST=1` and use testcontainers.
+behind `ARTIFACT_MYSQL_TEST=1` and use testcontainers, or the server
+`ARTIFACT_MYSQL_URL` names. `ARTIFACT_LARGE_TEST=1` runs the large JSONL record
+test at the 256 MiB ceiling instead of 24 MiB.
 
 ## Exclusions
 

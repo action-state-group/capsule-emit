@@ -40,8 +40,7 @@ Records of a class other than `capsule` are named `class.*` and carry `class`.
 Constructor vectors and store specs may set `admit`, `any_signer` and
 `max_record_bytes` ([construction options](../../docs/artifact-store.md#construction-options));
 a `reopen` step may set `admit` and `max_record_bytes`. A runner whose backend does not implement record
-classes skips them: the Go, Rust and TypeScript runners do so by name until
-[#644](https://github.com/action-state-group/capsule-emit/issues/644).
+classes skips them.
 
 Record names follow a convention: `basic` is an input, `basic.stored` is what
 `get` returns after `put basic` (with `content_sha256` filled in), and
@@ -106,9 +105,9 @@ format, so each backend tests it in its own suite rather than here.
 ## Cross-language interlock
 
 `interlock.json` drives the cross-language interlock
-(`.github/scripts/artifact-store-interlock.sh`, run by the `artifact-interlock`
-workflow on every pull request that touches artifact code, once per format:
-`jsonl`, `sqlite`, `mysql`). It lists the steps of each phase and the trusted
+(`.github/scripts/artifact-store-interlock.sh`, once per format: `jsonl`,
+`sqlite`, `mysql`; the [contract](../../docs/artifact-store.md#conformance-suite)
+says when it runs). It lists the steps of each phase and the trusted
 key names per phase (`default` unless a phase has its own). Each language has a
 small adapter that runs one phase against one store and prints one line per
 step: the step number, op and subject (a record name, or a JSON-encoded literal
@@ -136,8 +135,18 @@ record the language's codec cannot represent counts as `invalid`.
   The MySQL service runs in a non-UTC time zone, so a backend writing local
   time instead of UTC fails the dump's timestamp check.
 
+- `classes-write`, `classes-read` and `classes-closed`: the same exchange for
+  [record classes](../../docs/artifact-store.md#record-classes), in a store of
+  its own per language. A phase listed under `admit` opens its store admitting
+  those classes. Every language writes each class (the stores must be
+  byte-identical and hold four records), then every language reads, retries and
+  purges on copies of every language's store (`classes-read`), and
+  `classes-closed` checks that a store admitting no other class reports
+  `unsupported`.
+
 The workflow also runs negative controls (`INTERLOCK_INJECT=report`, `storage`,
-`read`), which corrupt one language's output and must make the run fail.
+`read`, `classes`), which corrupt one language's output and must make the run
+fail.
 
 The goldens come from the Go adapter (`go run ./artifact/internal/interlock`),
 whose test keeps them in sync; every other adapter must reproduce them exactly.

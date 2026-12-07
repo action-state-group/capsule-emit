@@ -6,10 +6,17 @@ this crate uses [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## Unreleased
 
+### Added
+
+- Record classes (`docs/artifact-store.md`, "Record classes"): `RecordClass` (`capsule`, `unsigned_capsule`, `entry`), checked by `check_class`; `StoreOptions` (`admit`, `any_signer`, `max_record_bytes`, 8 MiB by default and 256 MiB at most) through a `with_options` constructor on every backend; and `verify_with`, `prepare_with` and `check_config_with` for a backend of your own ([#644](https://github.com/action-state-group/capsule-emit/issues/644)).
+- `SqliteStore::migrate` and `MysqlStore::migrate` add the `record_class` column to a database provisioned before it existed. Until then such a database keeps reading and writing `capsule` records, and writing another class is a storage error.
+- `conformance::run_record_classes` runs the record class vectors, with `conformance::OpenWithOptions` to pass the construction options. `run`, `run_limited` and `run_with` skip them.
+
 ### Changed
 
-- A new SQLite or MySQL database gets a `record_class` column (default `capsule`) on `capsule_store_capsules`. The crate does not read it yet.
-- The conformance runner skips the record class vectors of the artifact store contract by name until the crate implements them ([#644](https://github.com/action-state-group/capsule-emit/issues/644)); `conformance::pending_record_classes` names them.
+- **Breaking:** `Record` gains a `class` field, so a struct literal needs `class: RecordClass::CAPSULE`. A `capsule` record's checksum and JSONL line are unchanged.
+- `conformance::diff` compares the class.
+- A new SQLite or MySQL database gets a `record_class` column (default `capsule`) on `capsule_store_capsules`.
 
 ## 0.0.4
 

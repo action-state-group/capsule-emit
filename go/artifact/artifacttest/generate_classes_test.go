@@ -15,9 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The record class vectors (docs/artifact-store.md, "Record classes"). The Go
-// stores do not implement classes yet, so the generator builds these records,
-// their checksums and their lines itself.
+// The record class vectors (docs/artifact-store.md, "Record classes"). The generator
+// builds these records, their checksums and their lines itself, so the vectors
+// check the stores against an independent encoding.
 
 // classRecord is a record with a class, in its JSONL member order.
 type classRecord struct {

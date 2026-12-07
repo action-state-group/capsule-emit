@@ -6,12 +6,15 @@ import type { Database } from "better-sqlite3";
 
 import {
   ArtifactError,
-  prepare,
+  CAPSULE,
+  StoreConfig,
+  classOf,
   storageChecksum,
-  verify,
   type Artifact,
   type Record,
+  type RecordClass,
   type RetentionState,
+  type StoreOptions,
   type TxStore,
 } from "./record.js";
 import {
@@ -22,7 +25,6 @@ import {
 } from "./lookup.js";
 import { SQLITE_INDEX_SCHEMA, SqlIndex, type SqlTx } from "./lookup-sql.js";
 
-const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 const ID_PATTERN = /^[0-9a-f]{64}$/u;
 
 const SCHEMA = `
@@ -63,6 +65,16 @@ const DIALECT = {
   insertIgnore: "INSERT OR IGNORE INTO",
 };
 
+const CLASS_COLUMN_EXISTS = `SELECT COUNT(*) AS n FROM pragma_table_info('capsule_store_capsules') WHERE name='record_class'`;
+const ADD_CLASS_COLUMN = `ALTER TABLE capsule_store_capsules ADD COLUMN record_class TEXT NOT NULL DEFAULT 'capsule'`;
+
+// Asked every time, on the caller's handle: SQLite DDL can be rolled back, so
+// a column once seen may be gone again.
+function hasClassColumn(db: Database): boolean {
+  const row = db.prepare(CLASS_COLUMN_EXISTS).get() as { n: number | bigint };
+  return Number(row.n) > 0;
+}
+
 function sqlTx(db: Database): SqlTx {
   return {
     all: async (sql, params) =>
@@ -81,6 +93,7 @@ interface CapsuleRow {
   capsule_bytes: Buffer;
   producer_envelope: Buffer;
   record_sha256: string;
+  record_class?: unknown;
 }
 
 interface ArtifactRow {
@@ -112,28 +125,39 @@ function isConstraint(error: unknown): boolean {
  * keys. A namespace isolates a collection; it must not implicitly be a log ID.
  */
 export class SqliteArtifactStore implements TxStore<Database>, IndexStore {
-  private readonly trusted: Uint8Array[];
+  private readonly config: StoreConfig;
   private readonly lookup: SqlIndex;
 
   public constructor(
     private readonly db: Database,
     public readonly namespace: string,
     trusted: readonly Uint8Array[],
+    options?: StoreOptions,
   ) {
-    if (!NAME_PATTERN.test(namespace) || trusted.length === 0)
-      throw new ArtifactError("invalid", "store configuration");
-    this.trusted = [];
-    for (const key of trusted) {
-      if (key.length !== 32)
-        throw new ArtifactError("invalid", "public key size");
-      this.trusted.push(Uint8Array.from(key));
-    }
-    this.lookup = new SqlIndex(namespace, DIALECT);
+    this.config = new StoreConfig(namespace, trusted, options);
+    // The index runs its statements on this store's own handle.
+    this.lookup = new SqlIndex(namespace, DIALECT, async () =>
+      hasClassColumn(db),
+    );
   }
 
   /** Creates v1 tables. Run explicitly during provisioning; no existing data is altered. */
   public async init(): Promise<void> {
     this.db.exec(SCHEMA + SQLITE_INDEX_SCHEMA);
+  }
+
+  /**
+   * Adds the `record_class` column to a database provisioned before it existed;
+   * does nothing once it is there. Run during provisioning.
+   */
+  public async migrate(): Promise<void> {
+    if (hasClassColumn(this.db)) return;
+    try {
+      this.db.exec(ADD_CLASS_COLUMN);
+    } catch (error) {
+      // Another process migrated first.
+      if (!String(error).includes("duplicate column name")) throw error;
+    }
   }
 
   /** Persists an immutable record atomically, accepting byte-identical retries. */
@@ -161,19 +185,26 @@ export class SqliteArtifactStore implements TxStore<Database>, IndexStore {
   public async putTx(first: Database | Record, second?: Record): Promise<void> {
     const [tx, record] = isDatabase(first) ? [first, second] : [this.db, first];
     if (record === undefined) throw new ArtifactError("invalid", "record");
-    const prepared = prepare(record);
-    await verify(prepared, this.trusted);
+    const prepared = await this.config.admit(record);
     const hash = storageChecksum(prepared);
+    // A capsule record takes the column's default, so it is written the same
+    // way before and after migrate.
+    const classed = classOf(prepared) !== CAPSULE;
+    if (classed && !hasClassColumn(tx))
+      throw new Error(
+        "capsule_store_capsules has no record_class column: run migrate()",
+      );
     try {
       tx.prepare(
         `INSERT INTO capsule_store_capsules
-           (namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256) VALUES(?,?,?,?,?)`,
+           (namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256${classed ? ",record_class" : ""}) VALUES(?,?,?,?,?${classed ? ",?" : ""})`,
       ).run(
         this.namespace,
         prepared.capsuleId,
         Buffer.from(prepared.capsule),
         Buffer.from(prepared.producerEnvelope),
         hash,
+        ...(classed ? [prepared.class] : []),
       );
     } catch (error) {
       if (!isConstraint(error)) throw error;
@@ -199,7 +230,12 @@ export class SqliteArtifactStore implements TxStore<Database>, IndexStore {
         a.contentSha256 ?? "",
         a.state,
       );
-    await this.lookup.admit(sqlTx(tx), prepared.capsuleId, prepared.capsule);
+    await this.lookup.admit(
+      sqlTx(tx),
+      prepared.capsuleId,
+      prepared.capsule,
+      prepared.class,
+    );
   }
 
   /** Loads a coherent snapshot and verifies authenticity and original digests. */
@@ -235,9 +271,10 @@ export class SqliteArtifactStore implements TxStore<Database>, IndexStore {
 
   private async read(tx: Database, id: string): Promise<Record> {
     if (!ID_PATTERN.test(id)) throw new ArtifactError("invalid", "capsule id");
+    const classColumn = hasClassColumn(tx) ? ",record_class" : "";
     const capsule = tx
       .prepare(
-        `SELECT capsule_bytes,producer_envelope,record_sha256 FROM capsule_store_capsules WHERE namespace=? AND capsule_id=?`,
+        `SELECT capsule_bytes,producer_envelope,record_sha256${classColumn} FROM capsule_store_capsules WHERE namespace=? AND capsule_id=?`,
       )
       .get(this.namespace, id) as CapsuleRow | undefined;
     if (capsule === undefined)
@@ -261,9 +298,13 @@ export class SqliteArtifactStore implements TxStore<Database>, IndexStore {
       producerEnvelope: toBytes(capsule.producer_envelope),
       artifacts,
     };
+    const stored = classColumn === "" ? CAPSULE : capsule.record_class;
+    if (typeof stored !== "string")
+      throw new ArtifactError("corrupt", "record_class is not text");
+    if (stored !== CAPSULE) record.class = stored as RecordClass;
     if (storageChecksum(record) !== capsule.record_sha256)
       throw new ArtifactError("corrupt", "stored record integrity failure");
-    await verify(record, this.trusted);
+    await this.config.verify(record);
     return record;
   }
 

@@ -7,7 +7,12 @@ import { createHash } from "node:crypto";
 
 import { asJsonObject, decodeStrictJson } from "../aac/index.js";
 import type { ParsedJson } from "../aac/index.js";
-import { ArtifactError, type Store } from "./record.js";
+import {
+  ArtifactError,
+  ENTRY,
+  type RecordClass,
+  type Store,
+} from "./record.js";
 
 /** The most paths one namespace may declare. */
 export const MAX_INDEX_PATHS = 32;
@@ -145,12 +150,15 @@ export interface Extracted {
  * Reads the declared paths and the top-level timestamp from Capsule bytes. A
  * string value is one entry and each distinct string in an array is one entry;
  * any other value, or a missing member, gives none. The bytes were verified at
- * admission, so a decode failure is reported as corrupt.
+ * admission, so a decode failure is reported as corrupt. An `entry` is opaque:
+ * it is not parsed and has no values and no time.
  */
 export function extract(
   capsule: Uint8Array,
   paths: readonly string[],
+  recordClass?: RecordClass,
 ): Extracted {
+  if (recordClass === ENTRY) return { entries: [], ts: undefined };
   let root: ParsedJson;
   try {
     // The strict decoder every language uses: duplicate members, invalid
@@ -359,9 +367,9 @@ export class MemoryIndex {
   }
 
   /** Indexes one record at the next position; does nothing before a declaration or for a record already indexed. */
-  public add(id: string, capsule: Uint8Array): void {
+  public add(id: string, capsule: Uint8Array, recordClass?: RecordClass): void {
     if (!this.declared || this.positions.has(id)) return;
-    const extracted = extract(capsule, this.paths);
+    const extracted = extract(capsule, this.paths, recordClass);
     this.ids.push(id);
     const position = this.ids.length;
     this.positions.set(id, position);

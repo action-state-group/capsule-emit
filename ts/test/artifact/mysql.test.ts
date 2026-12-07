@@ -1,0 +1,178 @@
+// Every MySQL test, over one server: conformance, record classes and
+// migrate(). Opt-in with ARTIFACT_MYSQL_TEST=1, which needs Docker, unless
+// ARTIFACT_MYSQL_URL names a server to use (as a user that may create
+// databases, such as mysql://root@127.0.0.1:3306).
+import { MySqlContainer } from "@testcontainers/mysql";
+import mysql from "mysql2/promise";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { runArtifactConformance } from "../../src/artifact/conformance.js";
+import { ENTRY, type StoreOptions } from "../../src/artifact/index.js";
+import { MysqlArtifactStore } from "../../src/artifact/mysql.js";
+import {
+  BOTH,
+  boundary,
+  checkChangedColumn,
+  checkMigration,
+  checkRollback,
+  MIB,
+  sizedEntry,
+  TRUSTED,
+} from "./classes-fixture.js";
+
+const enabled = process.env.ARTIFACT_MYSQL_TEST === "1";
+
+describe.skipIf(!enabled)("mysql", () => {
+  let container: Awaited<ReturnType<MySqlContainer["start"]>> | undefined;
+  let server: string;
+  let admin: mysql.Pool;
+  const pools: mysql.Pool[] = [];
+  const databases: string[] = [];
+
+  beforeAll(async () => {
+    const external = process.env.ARTIFACT_MYSQL_URL;
+    if (external === undefined) {
+      container = await new MySqlContainer("mysql:8.4")
+        .withRootPassword("capsule-password")
+        .start();
+      server = `mysql://root:capsule-password@${container.getHost()}:${container.getPort()}`;
+    } else server = external.replace(/\/$/u, "");
+    admin = mysql.createPool(server);
+  }, 180_000);
+  afterAll(async () => {
+    for (const pool of pools) await pool.end();
+    for (const name of databases) await admin.query(`DROP DATABASE ${name}`);
+    await admin?.end();
+    await container?.stop();
+  }, 60_000);
+
+  // A new, empty database of this run's own.
+  async function database(): Promise<mysql.Pool> {
+    const name = `capsule_ts_${process.pid}_${databases.length}`;
+    await admin.query(`DROP DATABASE IF EXISTS ${name}`);
+    await admin.query(`CREATE DATABASE ${name}`);
+    databases.push(name);
+    const pool = mysql.createPool(`${server}/${name}`);
+    pools.push(pool);
+    return pool;
+  }
+
+  async function open(
+    options?: StoreOptions,
+    pool?: mysql.Pool,
+  ): Promise<MysqlArtifactStore> {
+    const store = new MysqlArtifactStore(
+      pool ?? (await database()),
+      "conformance",
+      [TRUSTED],
+      options,
+    );
+    await store.init();
+    return store;
+  }
+
+  it("passes every conformance case", async () => {
+    const pool = await database();
+    const outcomes = await runArtifactConformance({
+      newBacking: async () => {
+        await new MysqlArtifactStore(pool, "conformance", [TRUSTED]).init();
+        for (const table of [
+          "capsule_store_artifacts",
+          "capsule_store_capsules",
+          "capsule_store_index",
+          "capsule_store_index_records",
+          "capsule_store_index_paths",
+        ])
+          await pool.query(`DELETE FROM ${table}`);
+        return pool;
+      },
+      open: (p: mysql.Pool, ns, keys, options) =>
+        new MysqlArtifactStore(p, ns, keys, options),
+      durable: true,
+      sharedBacking: true,
+      index: true,
+      durableIndex: true,
+      recordClasses: true,
+    });
+    expect(outcomes.filter((o) => o.status !== "pass")).toEqual([]);
+  }, 120_000);
+
+  it("limits a record to 8 MiB by default", async () => {
+    await boundary(await open({ admit: [ENTRY] }), 8 * MIB);
+  }, 120_000);
+
+  // Above the default, and twice it is below MySQL's default
+  // max_allowed_packet of 64 MiB.
+  it("limits a record to the configured size", async () => {
+    await boundary(
+      await open({ admit: [ENTRY], maxRecordBytes: 16 * MIB }),
+      16 * MIB,
+    );
+  }, 120_000);
+
+  it("stores empty bytes as zero-length blobs, not NULL", async () => {
+    const pool = await database();
+    await (await open(BOTH, pool)).put(sizedEntry(0));
+    const [rows] = await pool.query<mysql.RowDataPacket[]>(
+      "SELECT LENGTH(capsule_bytes) AS c, LENGTH(producer_envelope) AS e FROM capsule_store_capsules",
+    );
+    expect(rows).toEqual([{ c: 0, e: 0 }]);
+  });
+
+  it("reads a changed record_class column as corrupt", async () => {
+    const pool = await database();
+    await checkChangedColumn(await open(BOTH, pool), async (id, value) => {
+      await pool.query(
+        "UPDATE capsule_store_capsules SET record_class=? WHERE capsule_id=?",
+        [value, id],
+      );
+    });
+  });
+
+  it("rolls a transaction's class records back whole", async () => {
+    const pool = await database();
+    await checkRollback<mysql.PoolConnection>(
+      await open(BOTH, pool),
+      async (run) => {
+        const connection = await pool.getConnection();
+        try {
+          await connection.beginTransaction();
+          await run(connection);
+          await connection.rollback();
+        } finally {
+          connection.release();
+        }
+      },
+      async () => {
+        const [rows] = await pool.query<mysql.RowDataPacket[]>(
+          "SELECT count(*) AS n FROM capsule_store_index_records",
+        );
+        return Number(rows[0]?.n);
+      },
+    );
+  });
+
+  it("migrates a database provisioned before record classes", async () => {
+    const pool = await database();
+    await open(undefined, pool);
+    await pool.query(
+      "ALTER TABLE capsule_store_capsules DROP COLUMN record_class",
+    );
+    await checkMigration({
+      open: (options) =>
+        new MysqlArtifactStore(pool, "conformance", [TRUSTED], options),
+      columns: async () => {
+        const [, fields] = await pool.query(
+          "SELECT * FROM capsule_store_capsules WHERE 1=0",
+        );
+        return fields.map((f) => f.name);
+      },
+      checksums: async () => {
+        const [rows] = await pool.query<mysql.RowDataPacket[]>(
+          "SELECT CONCAT(capsule_id,' ',record_sha256) AS line FROM capsule_store_capsules ORDER BY capsule_id",
+        );
+        return rows.map((r) => String(r.line));
+      },
+    });
+  });
+});

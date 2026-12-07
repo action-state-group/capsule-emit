@@ -31,6 +31,7 @@ func TestStorageChecksumGolden(t *testing.T) {
 	// changing the persisted preimage also requires a migration plan.
 	var _ struct {
 		CapsuleID        string              `json:"capsule_id"`
+		Class            artifact.Class      `json:"class,omitzero"`
 		Capsule          []byte              `json:"capsule"`
 		ProducerEnvelope []byte              `json:"producer_envelope"`
 		Artifacts        []artifact.Artifact `json:"artifacts"`

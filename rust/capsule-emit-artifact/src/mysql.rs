@@ -1,7 +1,7 @@
 //! MySQL 8.4/InnoDB store (feature `mysql`), on the pure-Rust `mysql`
 //! client. Same tables and rows as the Go, TypeScript and Python MySQL
 //! stores. The caller owns the pool, credentials and TLS. Configure
-//! `max_allowed_packet` above 8 MiB.
+//! `max_allowed_packet` to at least twice the store's `max_record_bytes`.
 
 use std::time::Duration;
 
@@ -12,8 +12,8 @@ use crate::error::{ArtifactError, Result};
 use crate::index::{normalize_paths, IndexStore, Page, Query};
 use crate::index_sql::{Dialect, Param, SqlIndex, SqlTx};
 use crate::record::{
-    check_config, from_rows, has_purged, prepare, storage_checksum, valid_id, verify, Record,
-    StoredArtifact,
+    from_rows, has_purged, storage_checksum, valid_id, Record, RecordClass, StoreConfig,
+    StoreOptions, StoredArtifact,
 };
 use crate::store::{Store, TxStore};
 
@@ -25,8 +25,13 @@ static DIALECT: Dialect = Dialect {
     lock_shared: " FOR SHARE",
     lock_update: " FOR UPDATE",
     insert_ignore: "INSERT IGNORE INTO",
+    class_column_exists: "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='capsule_store_capsules' AND column_name='record_class'",
+    cache_class_column: true, // MySQL DDL commits implicitly
 };
 
+const ADD_CLASS_COLUMN: &str = "ALTER TABLE capsule_store_capsules ADD COLUMN record_class VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'capsule'";
+
+const DUPLICATE_COLUMN: u16 = 1060;
 const DUPLICATE_KEY: u16 = 1062;
 const DEADLOCK: u16 = 1213;
 const MAX_DEADLOCK_RETRIES: u32 = 4;
@@ -120,10 +125,19 @@ impl SqlTx for Tx<'_, '_> {
         i64::try_from(id).map_err(|_| ArtifactError::Corrupt("insert id".into()))
     }
 
-    fn query_capsules(&mut self, sql: &str, params: Vec<Param>) -> Result<Vec<(String, Vec<u8>)>> {
-        let rows: Vec<(Value, Value)> = self.0.exec(sql, positional(params)).map_err(storage)?;
+    fn query_capsules(
+        &mut self,
+        sql: &str,
+        params: Vec<Param>,
+    ) -> Result<Vec<(String, Vec<u8>, RecordClass)>> {
+        let rows: Vec<(Value, Value, Value)> =
+            self.0.exec(sql, positional(params)).map_err(storage)?;
         rows.into_iter()
-            .map(|(id, capsule)| Ok((text(id)?, bytes(capsule)?.unwrap_or_default())))
+            .map(|(id, capsule, class)| {
+                // A class that is not text names no class: get reports it.
+                let class = text(class).unwrap_or_default().into();
+                Ok((text(id)?, bytes(capsule)?.unwrap_or_default(), class))
+            })
             .collect()
     }
 
@@ -156,7 +170,7 @@ fn retry_deadlock(mut attempt: impl FnMut() -> Result<()>) -> Result<()> {
 pub struct MysqlStore {
     pool: Pool,
     namespace: String,
-    trusted: Vec<[u8; 32]>,
+    config: StoreConfig,
     lookup: std::sync::Arc<SqlIndex>,
 }
 
@@ -167,12 +181,40 @@ impl MysqlStore {
         namespace: &str,
         trusted: impl IntoIterator<Item = K>,
     ) -> Result<Self> {
+        Self::with_options(pool, namespace, trusted, StoreOptions::default())
+    }
+
+    /// [`MysqlStore::new`] with [`StoreOptions`].
+    pub fn with_options<K: AsRef<[u8]>>(
+        pool: Pool,
+        namespace: &str,
+        trusted: impl IntoIterator<Item = K>,
+        options: StoreOptions,
+    ) -> Result<Self> {
         Ok(MysqlStore {
-            trusted: check_config(namespace, trusted)?,
+            config: StoreConfig::new(namespace, trusted, options)?,
             namespace: namespace.to_string(),
             pool,
             lookup: std::sync::Arc::new(SqlIndex::new(&DIALECT, namespace)),
         })
+    }
+
+    /// Adds the `record_class` column to a database provisioned before it
+    /// existed; does nothing once it is there. Run during provisioning, never
+    /// inside an application transaction: MySQL DDL commits implicitly.
+    pub fn migrate(&self) -> Result<()> {
+        let present = self.with_tx(TxOpts::default(), |tx| {
+            self.lookup.has_class_column(&mut Tx(tx))
+        })?;
+        if present {
+            return Ok(());
+        }
+        let mut conn = self.pool.get_conn().map_err(storage)?;
+        match conn.query_drop(ADD_CLASS_COLUMN).map_err(storage) {
+            // Another process migrated first.
+            Err(e) if server_code(&e) == Some(DUPLICATE_COLUMN) => Ok(()),
+            result => result,
+        }
     }
 
     fn with_tx<T>(
@@ -192,13 +234,14 @@ impl MysqlStore {
             return Err(ArtifactError::Invalid("capsule id".into()));
         }
         let lock = if lock { " FOR UPDATE" } else { "" };
-        let row: Option<(Value, Value, Value)> = tx
+        let class = self.lookup.class_column(&mut Tx(tx))?;
+        let row: Option<(Value, Value, Value, Value)> = tx
             .exec_first(
-                format!("SELECT capsule_bytes,producer_envelope,record_sha256 FROM capsule_store_capsules WHERE namespace=? AND capsule_id=?{lock}"),
+                format!("SELECT capsule_bytes,producer_envelope,record_sha256,{class} FROM capsule_store_capsules WHERE namespace=? AND capsule_id=?{lock}"),
                 (&self.namespace, id),
             )
             .map_err(storage)?;
-        let (capsule, producer_envelope, expected) = row.ok_or(ArtifactError::NotFound)?;
+        let (capsule, producer_envelope, expected, class) = row.ok_or(ArtifactError::NotFound)?;
         let rows: Vec<(Value, Value, Value, Value, Value)> = tx
             .exec(
                 format!("SELECT name,digest_field,content_bytes,content_sha256,retention_state FROM capsule_store_artifacts WHERE namespace=? AND capsule_id=? ORDER BY name{lock}"),
@@ -218,12 +261,13 @@ impl MysqlStore {
         }
         let record = from_rows(
             id,
+            text(class)?.into(),
             bytes(capsule)?.unwrap_or_default(),
             bytes(producer_envelope)?.unwrap_or_default(),
             artifacts,
             &text(expected)?,
         )?;
-        verify(&record, &self.trusted)?;
+        self.config.verify(&record)?;
         Ok(record)
     }
 }
@@ -319,13 +363,26 @@ impl TxStore for MysqlStore {
     type Tx<'t> = Transaction<'t>;
 
     fn put_tx(&self, tx: &mut Transaction<'_>, record: &Record) -> Result<()> {
-        let prepared = prepare(record)?;
-        verify(&prepared, &self.trusted)?;
+        let prepared = self.config.prepare(record)?;
         let checksum = storage_checksum(&prepared);
-        let inserted = tx.exec_drop(
-            "INSERT INTO capsule_store_capsules (namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256,created_at) VALUES(?,?,?,?,?,UTC_TIMESTAMP(6))",
-            (&self.namespace, &prepared.capsule_id, &prepared.capsule, &prepared.producer_envelope, &checksum),
-        );
+        // A capsule record takes the column's default, so it is written the
+        // same way before and after migrate.
+        let inserted = if prepared.class.is_capsule() {
+            tx.exec_drop(
+                "INSERT INTO capsule_store_capsules (namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256,created_at) VALUES(?,?,?,?,?,UTC_TIMESTAMP(6))",
+                (&self.namespace, &prepared.capsule_id, &prepared.capsule, &prepared.producer_envelope, &checksum),
+            )
+        } else {
+            if !self.lookup.has_class_column(&mut Tx(tx))? {
+                return Err(ArtifactError::storage(std::io::Error::other(
+                    "capsule_store_capsules has no record_class column: run migrate()",
+                )));
+            }
+            tx.exec_drop(
+                "INSERT INTO capsule_store_capsules (namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256,record_class,created_at) VALUES(?,?,?,?,?,?,UTC_TIMESTAMP(6))",
+                (&self.namespace, &prepared.capsule_id, &prepared.capsule, &prepared.producer_envelope, &checksum, prepared.class.as_str()),
+            )
+        };
         match inserted {
             Ok(()) => {}
             Err(mysql::Error::MySqlError(e)) if e.code == DUPLICATE_KEY => {
@@ -359,8 +416,12 @@ impl TxStore for MysqlStore {
             )
             .map_err(storage)?;
         }
-        self.lookup
-            .admit(&mut Tx(tx), &prepared.capsule_id, &prepared.capsule)
+        self.lookup.admit(
+            &mut Tx(tx),
+            &prepared.capsule_id,
+            &prepared.capsule,
+            &prepared.class,
+        )
     }
 
     fn get_tx(&self, tx: &mut Transaction<'_>, id: &str, lock: bool) -> Result<Record> {

@@ -9,6 +9,16 @@
       "trusted"
     ]
   },
+  "admit": {
+    "classes-write": [
+      "unsigned_capsule",
+      "entry"
+    ],
+    "classes-read": [
+      "unsigned_capsule",
+      "entry"
+    ]
+  },
   "phases": {
     "write": [
       {
@@ -260,6 +270,156 @@
       {
         "op": "get",
         "record": "effect"
+      }
+    ],
+    "classes-write": [
+      {
+        "op": "put",
+        "record": "class.entry"
+      },
+      {
+        "op": "init_index",
+        "paths": [
+          "operator"
+        ]
+      },
+      {
+        "op": "put",
+        "record": "class.entry.json"
+      },
+      {
+        "op": "put",
+        "record": "class.unsigned"
+      },
+      {
+        "op": "put",
+        "record": "empty"
+      },
+      {
+        "op": "put",
+        "record": "class.entry"
+      },
+      {
+        "op": "put",
+        "record": "class.unsigned"
+      },
+      {
+        "op": "put",
+        "record": "class.entry.other"
+      },
+      {
+        "op": "put",
+        "record": "class.entry.under_empty"
+      },
+      {
+        "op": "put",
+        "record": "class.unknown"
+      },
+      {
+        "op": "put",
+        "record": "class.entry.with_envelope"
+      },
+      {
+        "op": "get",
+        "record": "class.entry"
+      },
+      {
+        "op": "get",
+        "record": "class.entry.json"
+      },
+      {
+        "op": "get",
+        "record": "class.unsigned"
+      },
+      {
+        "op": "get",
+        "record": "empty"
+      },
+      {
+        "op": "find",
+        "where": {}
+      }
+    ],
+    "classes-read": [
+      {
+        "op": "get",
+        "record": "class.entry"
+      },
+      {
+        "op": "get",
+        "record": "class.entry.json"
+      },
+      {
+        "op": "get",
+        "record": "class.unsigned"
+      },
+      {
+        "op": "get",
+        "record": "empty"
+      },
+      {
+        "op": "put",
+        "record": "class.entry"
+      },
+      {
+        "op": "put",
+        "record": "class.unsigned"
+      },
+      {
+        "op": "put",
+        "record": "class.entry.other"
+      },
+      {
+        "op": "purge",
+        "record": "class.unsigned"
+      },
+      {
+        "op": "get",
+        "record": "class.unsigned"
+      },
+      {
+        "op": "put",
+        "record": "class.unsigned"
+      },
+      {
+        "op": "init_index",
+        "paths": [
+          "operator"
+        ]
+      },
+      {
+        "op": "find",
+        "where": {}
+      }
+    ],
+    "classes-closed": [
+      {
+        "op": "get",
+        "record": "class.entry"
+      },
+      {
+        "op": "get",
+        "record": "class.unsigned"
+      },
+      {
+        "op": "get",
+        "record": "empty"
+      },
+      {
+        "op": "put",
+        "record": "class.entry"
+      },
+      {
+        "op": "put",
+        "record": "class.unsigned"
+      },
+      {
+        "op": "purge",
+        "record": "class.unsigned"
+      },
+      {
+        "op": "get",
+        "record": "class.unsigned"
       }
     ]
   }

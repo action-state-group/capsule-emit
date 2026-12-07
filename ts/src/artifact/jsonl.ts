@@ -12,12 +12,17 @@ import * as path from "node:path";
 
 import {
   ArtifactError,
-  prepare,
+  Base64,
+  CAPSULE,
+  StoreConfig,
+  classOf,
   storageChecksum,
-  verify,
+  wireJson,
   type Artifact,
   type Record,
+  type RecordClass,
   type RetentionState,
+  type StoreOptions,
 } from "./record.js";
 import {
   MemoryIndex,
@@ -27,7 +32,6 @@ import {
   type Query,
 } from "./lookup.js";
 
-const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 const ID_PATTERN = /^[0-9a-f]{64}$/u;
 
 /** Byte span of a single JSONL line (including its trailing \n). */
@@ -40,16 +44,15 @@ interface LineSpan {
 
 interface StoredArtifact {
   name: string;
-  // Explicit `undefined` is allowed so encodeRecord can build the fields in
-  // Go's struct order; JSON.stringify drops undefined-valued keys (omitempty).
-  binding?: string | undefined;
-  content?: string | undefined;
+  binding?: string;
+  content?: string;
   state: string;
-  content_sha256?: string | undefined;
+  content_sha256?: string;
 }
 
 interface StoredRecord {
   capsule_id: string;
+  class?: string;
   capsule: string;
   producer_envelope: string;
   artifacts: StoredArtifact[];
@@ -59,26 +62,38 @@ interface StoredRecord {
  * Serializes a Record to its one-line JSON wire form (no trailing newline). Keys
  * are emitted in the same order as the Go `artifact.Record` struct
  * (`name,binding,content,state,content_sha256`) so the bytes are byte-identical
- * across the Go and TypeScript stores. Exported for the shared golden-line test;
- * `JSON.stringify` drops `undefined` values, reproducing Go's `omitempty`.
+ * across the Go and TypeScript stores; `class` follows `capsule_id` and is
+ * omitted for `capsule`. Exported for the shared golden-line test;
+ * `undefined` values are dropped, reproducing Go's `omitempty`.
  */
 export function encodeRecord(record: Record): string {
-  const stored: StoredRecord = {
+  const stored = {
     capsule_id: record.capsuleId,
-    capsule: Buffer.from(record.capsule).toString("base64"),
-    producer_envelope: Buffer.from(record.producerEnvelope).toString("base64"),
+    class: classOf(record) === CAPSULE ? undefined : record.class,
+    capsule: new Base64(record.capsule),
+    producer_envelope: new Base64(record.producerEnvelope),
     artifacts: record.artifacts.map((a) => ({
       name: a.name,
       binding: a.binding || undefined,
-      content:
-        a.content !== undefined
-          ? Buffer.from(a.content).toString("base64")
-          : undefined,
+      content: a.content === undefined ? undefined : new Base64(a.content),
       state: a.state,
       content_sha256: a.contentSha256 || undefined,
     })),
   };
-  return JSON.stringify(stored);
+  return wireJson(stored);
+}
+
+// Standard base64 with padding, as Python's strict decoder reads it:
+// `Buffer.from` would skip what it cannot decode. The first character outside
+// the alphabet is searched for, because a record can be hundreds of MiB.
+function fromBase64(value: unknown): Uint8Array {
+  if (typeof value === "string" && value.length % 4 === 0) {
+    const end = value.search(/[^A-Za-z0-9+/]/u);
+    const padding = end === -1 ? "" : value.slice(end, end + 3);
+    if (padding === "" || padding === "=" || padding === "==")
+      return new Uint8Array(Buffer.from(value, "base64"));
+  }
+  throw new ArtifactError("corrupt", "invalid base64 in JSONL store");
 }
 
 /**
@@ -98,8 +113,7 @@ export function decodeRecord(line: string): Record {
   const stored = parsed as StoredRecord;
   if (
     typeof stored.capsule_id !== "string" ||
-    typeof stored.capsule !== "string" ||
-    typeof stored.producer_envelope !== "string" ||
+    (stored.class !== undefined && typeof stored.class !== "string") ||
     !Array.isArray(stored.artifacts)
   ) {
     throw new ArtifactError("corrupt", "malformed record in JSONL store");
@@ -108,26 +122,32 @@ export function decodeRecord(line: string): Record {
     if (raw === null || typeof raw !== "object")
       throw new ArtifactError("corrupt", "malformed artifact in JSONL store");
     const sa = raw as StoredArtifact;
-    if (typeof sa.name !== "string" || typeof sa.state !== "string")
+    if (
+      typeof sa.name !== "string" ||
+      typeof sa.state !== "string" ||
+      (sa.binding !== undefined && typeof sa.binding !== "string") ||
+      (sa.content_sha256 !== undefined && typeof sa.content_sha256 !== "string")
+    )
       throw new ArtifactError("corrupt", "malformed artifact in JSONL store");
     const a: Artifact = {
       name: sa.name,
       state: sa.state as RetentionState,
     };
     if (sa.binding !== undefined) a.binding = sa.binding as Artifact["binding"];
-    if (sa.content !== undefined)
-      a.content = new Uint8Array(Buffer.from(sa.content, "base64"));
+    if (sa.content !== undefined) a.content = fromBase64(sa.content);
     if (sa.content_sha256) a.contentSha256 = sa.content_sha256;
     return a;
   });
-  return {
+  const record: Record = {
     capsuleId: stored.capsule_id,
-    capsule: new Uint8Array(Buffer.from(stored.capsule, "base64")),
-    producerEnvelope: new Uint8Array(
-      Buffer.from(stored.producer_envelope, "base64"),
-    ),
+    capsule: fromBase64(stored.capsule),
+    producerEnvelope: fromBase64(stored.producer_envelope),
     artifacts,
   };
+  // An unknown name, "" included, is kept: verification reports it as invalid.
+  if (stored.class !== undefined && stored.class !== CAPSULE)
+    record.class = stored.class as RecordClass;
+  return record;
 }
 
 // ---- Index helpers ----------------------------------------------------------
@@ -154,39 +174,54 @@ function indexLine(
   }
 }
 
-function scanIndex(filePath: string): Map<string, LineSpan> {
-  const index = new Map<string, LineSpan>();
-  if (!fs.existsSync(filePath)) return index;
-  // Stream the file in fixed chunks so peak memory scales with one line, not
-  // the whole store; only the id -> (offset,length) index is retained. A
-  // trailing partial line (no final \n) is left unindexed.
+/** One line of the file: its bytes, with the "\n" unless the line is torn. */
+interface Line {
+  raw: Buffer;
+  offset: number;
+  complete: boolean;
+}
+
+// Streams the file in fixed chunks, so peak memory scales with one line, not
+// the whole store, which may exceed what one Buffer can hold. A line is joined
+// once, when its end is found: a record can be hundreds of MiB.
+function* readLines(filePath: string): Generator<Line> {
   const fd = fs.openSync(filePath, "r");
   try {
-    const CHUNK = 1 << 16;
-    const chunk = Buffer.allocUnsafe(CHUNK);
-    let carry = Buffer.alloc(0); // bytes of the current partial line
-    let lineStart = 0; // file offset where carry began
-    let filePos = 0; // file offset of the next unread byte
+    const chunk = Buffer.allocUnsafe(1 << 16);
+    let parts: Buffer[] = []; // the current partial line
+    let offset = 0; // file offset where it began
+    let position = 0; // file offset of the next unread byte
     for (;;) {
-      const n = fs.readSync(fd, chunk, 0, CHUNK, filePos);
+      const n = fs.readSync(fd, chunk, 0, chunk.length, position);
       if (n === 0) break;
-      const base = filePos; // file offset of chunk[0]
-      filePos += n;
+      const data = chunk.subarray(0, n);
       let from = 0;
-      for (;;) {
-        const nl = chunk.indexOf(0x0a, from);
-        if (nl === -1 || nl >= n) break;
-        const body = Buffer.concat([carry, chunk.subarray(from, nl)]);
-        indexLine(index, body, lineStart);
-        carry = Buffer.alloc(0);
+      for (let nl = data.indexOf(0x0a); nl !== -1; ) {
+        parts.push(data.subarray(from, nl + 1));
+        yield { raw: Buffer.concat(parts), offset, complete: true };
+        parts = [];
         from = nl + 1;
-        lineStart = base + nl + 1;
+        offset = position + from;
+        nl = data.indexOf(0x0a, from);
       }
-      if (from < n) carry = Buffer.concat([carry, chunk.subarray(from, n)]);
+      // Copied: the next read reuses the chunk.
+      if (from < n) parts.push(Buffer.from(data.subarray(from)));
+      position += n;
     }
+    if (parts.length > 0)
+      yield { raw: Buffer.concat(parts), offset, complete: false };
   } finally {
     fs.closeSync(fd);
   }
+}
+
+// A trailing partial line (no final \n) is left unindexed; only the
+// id -> (offset,length) index is retained.
+function scanIndex(filePath: string): Map<string, LineSpan> {
+  const index = new Map<string, LineSpan>();
+  if (!fs.existsSync(filePath)) return index;
+  for (const { raw, offset, complete } of readLines(filePath))
+    if (complete) indexLine(index, raw.subarray(0, raw.length - 1), offset);
   return index;
 }
 
@@ -217,7 +252,7 @@ function readSpan(filePath: string, span: LineSpan): string {
  * implicitly be a log ID.
  */
 export class JsonlArtifactStore implements IndexStore {
-  private readonly trusted: Uint8Array[];
+  private readonly config: StoreConfig;
   // Map iteration follows first insertion, which is admission order: purge
   // rebuilds it in file order.
   private index: Map<string, LineSpan>;
@@ -229,15 +264,9 @@ export class JsonlArtifactStore implements IndexStore {
     private readonly filePath: string,
     public readonly namespace: string,
     trusted: readonly Uint8Array[],
+    options?: StoreOptions,
   ) {
-    if (!NAME_PATTERN.test(namespace) || trusted.length === 0)
-      throw new ArtifactError("invalid", "store configuration");
-    this.trusted = [];
-    for (const key of trusted) {
-      if (key.length !== 32)
-        throw new ArtifactError("invalid", "public key size");
-      this.trusted.push(Uint8Array.from(key));
-    }
+    this.config = new StoreConfig(namespace, trusted, options);
     this.index = scanIndex(filePath);
   }
 
@@ -250,8 +279,7 @@ export class JsonlArtifactStore implements IndexStore {
 
   /** Persists an immutable record atomically, accepting byte-identical retries. */
   public async put(record: Record): Promise<void> {
-    const prepared = prepare(record);
-    await verify(prepared, this.trusted);
+    const prepared = await this.config.admit(record);
     const hash = storageChecksum(prepared);
 
     const existing = this.index.get(prepared.capsuleId);
@@ -264,7 +292,7 @@ export class JsonlArtifactStore implements IndexStore {
           "corrupt",
           "index points to a different capsule",
         );
-      await verify(stored, this.trusted);
+      await this.config.verify(stored);
       if (storageChecksum(stored) !== hash)
         throw new ArtifactError("conflict", "immutable record conflict");
       for (const a of stored.artifacts)
@@ -298,7 +326,7 @@ export class JsonlArtifactStore implements IndexStore {
     }
     fs.appendFileSync(this.filePath, Buffer.concat([prefix, lineBuf]));
     this.index.set(prepared.capsuleId, { offset, length: lineBuf.length });
-    this.lookup.add(prepared.capsuleId, prepared.capsule);
+    this.lookup.add(prepared.capsuleId, prepared.capsule, prepared.class);
   }
 
   /**
@@ -333,7 +361,8 @@ export class JsonlArtifactStore implements IndexStore {
     for (const [id, span] of this.index) {
       try {
         const record = decodeRecord(readSpan(this.filePath, span));
-        if (record.capsuleId === id) lookup.add(id, record.capsule);
+        if (record.capsuleId === id)
+          lookup.add(id, record.capsule, record.class);
       } catch (error) {
         if (!(error instanceof ArtifactError && error.code === "corrupt"))
           throw error;
@@ -352,7 +381,7 @@ export class JsonlArtifactStore implements IndexStore {
     const record = decodeRecord(line);
     if (record.capsuleId !== id)
       throw new ArtifactError("corrupt", "index points to a different capsule");
-    await verify(record, this.trusted);
+    await this.config.verify(record);
     return record;
   }
 
@@ -368,7 +397,6 @@ export class JsonlArtifactStore implements IndexStore {
     if (!this.index.has(id))
       throw new ArtifactError("not_found", "capsule not found");
 
-    const buf = fs.readFileSync(this.filePath);
     const srcMode = fs.statSync(this.filePath).mode & 0o777;
     const resolvedDir = path.dirname(path.resolve(this.filePath));
     const tmpPath = path.join(
@@ -385,15 +413,12 @@ export class JsonlArtifactStore implements IndexStore {
         // chmod after creation so the mode is not filtered by the process
         // umask; inside the try so the finally still closes outFd if it throws.
         fs.fchmodSync(outFd, srcMode);
-        let readOffset = 0;
-        while (readOffset < buf.length) {
-          const nlPos = buf.indexOf(0x0a, readOffset);
-          if (nlPos === -1) {
+        for (const { raw, complete } of readLines(this.filePath)) {
+          if (!complete) {
             // Keep a torn last line byte for byte, still unindexed.
-            fs.writeSync(outFd, buf.subarray(readOffset));
+            fs.writeFileSync(outFd, raw);
             break;
           }
-          const raw = buf.subarray(readOffset, nlPos + 1);
           const lineStr = raw.subarray(0, raw.length - 1).toString("utf8");
 
           // Default: copy the line's bytes unchanged.
@@ -436,9 +461,9 @@ export class JsonlArtifactStore implements IndexStore {
               length: outBuf.length,
             });
           }
-          fs.writeSync(outFd, outBuf);
+          // writeFileSync, unlike writeSync, never writes only a part.
+          fs.writeFileSync(outFd, outBuf);
           writeOffset += outBuf.length;
-          readOffset = nlPos + 1;
         }
       } finally {
         fs.closeSync(outFd);

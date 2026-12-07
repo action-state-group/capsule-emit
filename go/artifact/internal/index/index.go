@@ -108,7 +108,10 @@ type Extracted struct {
 // bytes. A string value is one entry and each distinct string in an array is
 // one entry; any other value, or a missing member, gives none. The bytes were
 // verified at admission, so a decode failure is reported as corrupt.
-func Extract(capsule []byte, paths []string) (Extracted, error) {
+func Extract(capsule []byte, paths []string, class artifact.Class) (Extracted, error) {
+	if class == artifact.ClassEntry {
+		return Extracted{}, nil // opaque: never parsed, no values and no time
+	}
 	var root any
 	if err := jsonv2.Unmarshal(capsule, &root); err != nil {
 		return Extracted{}, fmt.Errorf("%w: capsule is not JSON: %v", artifact.ErrCorrupt, err)
@@ -275,14 +278,14 @@ func (m *Memory) Reset(normalized []string) {
 
 // Add indexes one record at the next position. A record already indexed is
 // left where it is. Add does nothing before a declaration.
-func (m *Memory) Add(id string, capsule []byte) error {
+func (m *Memory) Add(id string, capsule []byte, class artifact.Class) error {
 	if !m.declared {
 		return nil
 	}
 	if _, ok := m.position[id]; ok {
 		return nil
 	}
-	extracted, err := Extract(capsule, m.paths)
+	extracted, err := Extract(capsule, m.paths, class)
 	if err != nil {
 		return err
 	}

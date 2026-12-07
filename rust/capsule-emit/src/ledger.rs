@@ -67,7 +67,7 @@
 
 use crate::jcs::{compute_capsule_id, decode_record};
 use crate::padding::{check_padding_shape, is_padding};
-use capsule_emit_artifact::{Artifact, ArtifactError, Record, RetentionState, Store};
+use capsule_emit_artifact::{Artifact, ArtifactError, Record, RecordClass, RetentionState, Store};
 use cll::log::{AppendInput, AppendOutcome, EntryStore, ErrorCode, Timestamp, MAX_SCAN_LIMIT};
 use serde_json::Value;
 use sha2::Digest;
@@ -380,6 +380,7 @@ fn to_record(capsule_id: &str, line: &Value, statement: &[u8]) -> Result<Record,
     }
     Ok(Record {
         capsule_id: capsule_id.to_string(),
+        class: RecordClass::CAPSULE,
         capsule: serde_json::to_vec(&Value::Object(object))?,
         producer_envelope: envelope,
         artifacts: vec![statement_artifact(statement.to_vec())],

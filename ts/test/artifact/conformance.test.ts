@@ -1,17 +1,14 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { MySqlContainer } from "@testcontainers/mysql";
 import Database from "better-sqlite3";
-import mysql from "mysql2/promise";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   artifactConformanceTests,
   conformanceVectors,
   diffRecords,
-  pendingRecordClasses,
   runArtifactConformance,
   vectorRecord,
   type ConformanceHarness,
@@ -27,7 +24,6 @@ import {
   JsonlArtifactStore,
 } from "../../src/artifact/jsonl.js";
 import { MemoryArtifactStore } from "../../src/artifact/memory.js";
-import { MysqlArtifactStore } from "../../src/artifact/mysql.js";
 import { SqliteArtifactStore } from "../../src/artifact/sqlite.js";
 
 const repo = join(import.meta.dirname, "..", "..", "..");
@@ -44,16 +40,20 @@ function register<B>(name: string, harness: ConformanceHarness<B>): void {
 
 register("memory", {
   newBacking: () => undefined,
-  open: (_b: undefined, ns, keys) => new MemoryArtifactStore(ns, keys),
+  open: (_b: undefined, ns, keys, options) =>
+    new MemoryArtifactStore(ns, keys, options),
   index: true,
+  recordClasses: true,
 });
 
 register("jsonl", {
   newBacking: () =>
     join(mkdtempSync(join(tmpdir(), "artifact-jsonl-")), "a.jsonl"),
-  open: (path: string, ns, keys) => new JsonlArtifactStore(path, ns, keys),
+  open: (path: string, ns, keys, options) =>
+    new JsonlArtifactStore(path, ns, keys, options),
   durable: true,
   index: true,
+  recordClasses: true,
 });
 
 register("sqlite", {
@@ -64,8 +64,8 @@ register("sqlite", {
     db.pragma("foreign_keys = ON");
     return db;
   },
-  open: (db: Database.Database, ns, keys) =>
-    new SqliteArtifactStore(db, ns, keys),
+  open: (db: Database.Database, ns, keys, options) =>
+    new SqliteArtifactStore(db, ns, keys, options),
   close: (db: Database.Database) => {
     db.close();
   },
@@ -73,52 +73,7 @@ register("sqlite", {
   sharedBacking: true,
   index: true,
   durableIndex: true,
-});
-
-// Opt-in: needs Docker. Enable with ARTIFACT_MYSQL_TEST=1.
-const mysqlEnabled = process.env.ARTIFACT_MYSQL_TEST === "1";
-describe.skipIf(!mysqlEnabled)("mysql conformance", () => {
-  let container: Awaited<ReturnType<MySqlContainer["start"]>>;
-  let pool: mysql.Pool;
-  beforeAll(async () => {
-    container = await new MySqlContainer("mysql:8.4")
-      .withDatabase("capsule")
-      .withUsername("capsule")
-      .withUserPassword("capsule-password")
-      .start();
-    pool = mysql.createPool(container.getConnectionUri());
-  }, 180000);
-  afterAll(async () => {
-    await pool?.end();
-    await container?.stop();
-  });
-  it("passes every case", async () => {
-    const outcomes = await runArtifactConformance({
-      newBacking: async () => {
-        await new MysqlArtifactStore(pool, "conformance", [
-          new Uint8Array(32),
-        ]).init();
-        for (const table of [
-          "capsule_store_artifacts",
-          "capsule_store_capsules",
-          "capsule_store_index",
-          "capsule_store_index_records",
-          "capsule_store_index_paths",
-        ])
-          await pool.query(
-            `DELETE FROM ${table} WHERE namespace IN ('conformance','alpha','beta')`,
-          );
-        return pool;
-      },
-      open: (p: mysql.Pool, ns, keys) => new MysqlArtifactStore(p, ns, keys),
-      durable: true,
-      sharedBacking: true,
-      index: true,
-      durableIndex: true,
-    });
-    expect(outcomes.filter((o) => o.status === "fail")).toEqual([]);
-    expect(outcomes.some((o) => o.status === "pass")).toBe(true);
-  });
+  recordClasses: true,
 });
 
 describe("conformance runner", () => {
@@ -170,11 +125,27 @@ describe("conformance runner", () => {
     expect(roundtrip?.detail).toContain("without a record");
   });
 
+  it("skips what needs record classes on a harness without them", async () => {
+    const outcomes = await runArtifactConformance({
+      newBacking: () => undefined,
+      open: (_b: undefined, ns, keys) => new MemoryArtifactStore(ns, keys),
+    });
+    expect(outcomes.filter((o) => o.status === "fail")).toEqual([]);
+    const skipped = outcomes.filter(
+      (o) => o.detail === "backend lacks capability record_classes",
+    );
+    expect(skipped.map((o) => o.name)).toContain("open/any_signer_with_keys");
+    expect(skipped.map((o) => o.name)).toContain("class_entry_roundtrip");
+  });
+
   it("diffRecords notices every difference", () => {
     const stored = vectorRecord("basic.stored");
     expect(diffRecords(stored, stored)).toBe("");
     expect(diffRecords(stored, vectorRecord("basic.purged"))).not.toBe("");
     expect(diffRecords(stored, vectorRecord("empty.stored"))).not.toBe("");
+    expect(diffRecords(stored, { ...stored, class: "entry" })).toContain(
+      "class",
+    );
     const blank = vectorRecord("blank.stored");
     const absent = {
       ...blank,
@@ -185,25 +156,14 @@ describe("conformance runner", () => {
 });
 
 describe("cross-language goldens", () => {
-  const implemented = <V extends { record: string }>(vectors: V[]): V[] =>
-    vectors.filter((v) => !pendingRecordClasses(v.record));
+  it.each(conformanceVectors.checksums)("storage checksum of $record", (v) => {
+    expect(storageChecksum(vectorRecord(v.record))).toBe(v.storage_checksum);
+  });
 
-  it.each(implemented(conformanceVectors.checksums))(
-    "storage checksum of $record",
-    (v) => {
-      expect(storageChecksum(vectorRecord(v.record))).toBe(v.storage_checksum);
-    },
-  );
-
-  it.each(implemented(conformanceVectors.lines))(
-    "jsonl line of $record",
-    (v) => {
-      expect(encodeRecord(vectorRecord(v.record))).toBe(v.line);
-      expect(diffRecords(vectorRecord(v.record), decodeRecord(v.line))).toBe(
-        "",
-      );
-    },
-  );
+  it.each(conformanceVectors.lines)("jsonl line of $record", (v) => {
+    expect(encodeRecord(vectorRecord(v.record))).toBe(v.line);
+    expect(diffRecords(vectorRecord(v.record), decodeRecord(v.line))).toBe("");
+  });
 });
 
 describe("transactional extension", () => {
@@ -262,90 +222,5 @@ describe("transactional extension", () => {
     db.close();
     await expect(store.get("bad")).rejects.toMatchObject({ code: "invalid" });
     await expect(store.purge("bad")).rejects.toMatchObject({ code: "invalid" });
-  });
-});
-
-describe("record classes (capsule-emit#644)", () => {
-  it("names every vector that needs them", () => {
-    for (const c of conformanceVectors.cases)
-      expect(pendingRecordClasses(c.name), c.name).toBe(
-        (c.requires ?? []).includes("record_classes"),
-      );
-  });
-
-  it("an older JSONL store refuses another class's line as invalid", async () => {
-    const trusted = Buffer.from(conformanceVectors.keys.trusted ?? "", "hex");
-    const pending = conformanceVectors.lines.filter((v) =>
-      pendingRecordClasses(v.record),
-    );
-    expect(pending).toHaveLength(4);
-    for (const { record, line } of pending) {
-      const path = join(mkdtempSync(join(tmpdir(), "older-")), "a.jsonl");
-      writeFileSync(path, `${line}\n`);
-      const store = new JsonlArtifactStore(path, "ns", [trusted]);
-      const { capsule_id: id } = conformanceVectors.records[record] as {
-        capsule_id: string;
-      };
-      await expect(store.get(id)).rejects.toMatchObject({ code: "invalid" });
-    }
-  });
-
-  it("an older store reads another class's SQL row as corrupt", async () => {
-    const db = new Database(":memory:");
-    db.pragma("foreign_keys = ON");
-    const trusted = Buffer.from(conformanceVectors.keys.trusted ?? "", "hex");
-    const store = new SqliteArtifactStore(db, "ns", [trusted]);
-    await store.init();
-    const empty = vectorRecord("empty");
-    await store.put(empty);
-    const pending = conformanceVectors.checksums.filter((v) =>
-      pendingRecordClasses(v.record),
-    );
-    expect(pending).toHaveLength(4);
-    for (const golden of pending) {
-      const record = vectorRecord(golden.record);
-      const { class: recordClass } = conformanceVectors.records[
-        golden.record
-      ] as { class: string };
-      expect(storageChecksum(record)).not.toBe(golden.storage_checksum);
-      for (const table of ["capsule_store_artifacts", "capsule_store_capsules"])
-        db.prepare(`DELETE FROM ${table} WHERE capsule_id=?`).run(
-          record.capsuleId,
-        );
-      db.prepare(
-        "INSERT INTO capsule_store_capsules (namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256,record_class) VALUES(?,?,?,?,?,?)",
-      ).run(
-        "ns",
-        record.capsuleId,
-        record.capsule,
-        record.producerEnvelope,
-        storageChecksum(record),
-        recordClass,
-      );
-      for (const a of record.artifacts)
-        db.prepare(
-          "INSERT INTO capsule_store_artifacts (namespace,capsule_id,name,digest_field,content_bytes,content_sha256,retention_state,purged_at) VALUES(?,?,?,?,?,?,?,?)",
-        ).run(
-          "ns",
-          record.capsuleId,
-          a.name,
-          a.binding ?? "",
-          a.state === "present" ? a.content : null,
-          a.contentSha256 ?? "",
-          a.state,
-          a.state === "purged" ? "2026-01-01T00:00:00Z" : null,
-        );
-      // Under the classless checksum these rows are not corrupt.
-      await expect(
-        store.get(record.capsuleId).catch((e: { code: string }) => e.code),
-      ).resolves.not.toBe("corrupt");
-      db.prepare(
-        "UPDATE capsule_store_capsules SET record_sha256=? WHERE capsule_id=?",
-      ).run(golden.storage_checksum, record.capsuleId);
-      await expect(store.get(record.capsuleId)).rejects.toMatchObject({
-        code: "corrupt",
-      });
-    }
-    await expect(store.get(empty.capsuleId)).resolves.toBeDefined();
   });
 });

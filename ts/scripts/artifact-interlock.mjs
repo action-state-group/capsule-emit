@@ -26,22 +26,26 @@ const keys = (plan.trusted[phase] ?? plan.trusted.default).map(
   (name) => new Uint8Array(Buffer.from(vectors.keys[name], "hex")),
 );
 
+// The record classes the phase's store admits besides capsule.
+const admit = plan.admit[phase];
+const options = admit === undefined ? undefined : { admit };
+
 let store;
 let close = async () => {};
 if (format === "jsonl") {
-  store = new JsonlArtifactStore(target, namespace, keys);
+  store = new JsonlArtifactStore(target, namespace, keys, options);
 } else if (format === "sqlite") {
   const { default: Database } = await import("better-sqlite3");
   const { SqliteArtifactStore } = await import("../dist/artifact/sqlite.js");
   const db = new Database(target);
   db.pragma("foreign_keys = ON");
-  store = new SqliteArtifactStore(db, namespace, keys);
+  store = new SqliteArtifactStore(db, namespace, keys, options);
   close = async () => db.close();
 } else if (format === "mysql") {
   const { default: mysql } = await import("mysql2/promise");
   const { MysqlArtifactStore } = await import("../dist/artifact/mysql.js");
   const pool = mysql.createPool(`mysql://root@${target}`); // host:port/database
-  store = new MysqlArtifactStore(pool, namespace, keys);
+  store = new MysqlArtifactStore(pool, namespace, keys, options);
   close = async () => pool.end();
 } else {
   throw new Error(`unknown format ${format}`);
@@ -57,7 +61,7 @@ async function outcome(call) {
   }
 }
 
-if (phase === "write") await store.init();
+if (phase === "write" || phase === "classes-write") await store.init();
 const lines = [];
 for (const [i, step] of steps.entries()) {
   const id = step.id ?? vectors.records[step.record]?.capsule_id ?? "";

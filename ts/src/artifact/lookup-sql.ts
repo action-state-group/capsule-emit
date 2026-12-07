@@ -1,6 +1,6 @@
 // The index extension's SQL, shared by the SQLite and MySQL backends. Each
 // backend adapts its driver to {@link SqlTx}. It imports no storage driver.
-import { ArtifactError } from "./record.js";
+import { ArtifactError, type RecordClass } from "./record.js";
 import {
   check,
   cursor,
@@ -35,6 +35,13 @@ export interface Dialect {
   /** Starts an insert that skips rows already present. */
   insertIgnore: string;
 }
+
+/**
+ * Whether `capsule_store_capsules` has `record_class`, asked on the caller's
+ * transaction. A database provisioned before it existed lacks it until
+ * `migrate()` runs.
+ */
+export type HasClassColumn = (tx: SqlTx) => Promise<boolean>;
 
 /** The DDL both SQL backends append to their v1 schema, per dialect. */
 export const SQLITE_INDEX_SCHEMA = `
@@ -95,6 +102,7 @@ export class SqlIndex {
   public constructor(
     private readonly namespace: string,
     private readonly dialect: Dialect,
+    private readonly hasClassColumn: HasClassColumn,
   ) {}
 
   // Databases provisioned before the index tables existed have no declaration
@@ -121,9 +129,11 @@ export class SqlIndex {
     tx: SqlTx,
     id: string,
     capsule: Uint8Array,
+    recordClass?: RecordClass,
   ): Promise<void> {
     const paths = await this.declared(tx, this.dialect.lockShared);
-    if (paths !== undefined) await this.add(tx, paths, id, capsule);
+    if (paths !== undefined)
+      await this.add(tx, paths, id, capsule, recordClass);
   }
 
   private async add(
@@ -131,8 +141,9 @@ export class SqlIndex {
     paths: readonly string[],
     id: string,
     capsule: Uint8Array,
+    recordClass: RecordClass | undefined,
   ): Promise<void> {
-    const extracted = extract(capsule, paths);
+    const extracted = extract(capsule, paths, recordClass);
     const result = await tx.run(
       `${this.dialect.insertIgnore} capsule_store_index_records (namespace,capsule_id,ts) VALUES(?,?,?)`,
       [this.namespace, id, extracted.ts ?? null],
@@ -190,8 +201,9 @@ export class SqlIndex {
   // Indexes the stored records in creation order. A record whose Capsule bytes
   // no longer decode is left out; get reports it as corrupt.
   private async backfill(tx: SqlTx, paths: readonly string[]): Promise<void> {
+    const classColumn = (await this.hasClassColumn(tx)) ? ",record_class" : "";
     const rows = await tx.all(
-      `SELECT capsule_id,capsule_bytes FROM capsule_store_capsules WHERE namespace=? ORDER BY created_at,capsule_id${this.dialect.lockShared}`,
+      `SELECT capsule_id,capsule_bytes${classColumn} FROM capsule_store_capsules WHERE namespace=? ORDER BY created_at,capsule_id${this.dialect.lockShared}`,
       [this.namespace],
     );
     for (const row of rows) {
@@ -201,6 +213,7 @@ export class SqlIndex {
           paths,
           String(row.capsule_id),
           new Uint8Array(row.capsule_bytes as Buffer),
+          row.record_class as RecordClass | undefined,
         );
       } catch (error) {
         if (!(error instanceof ArtifactError && error.code === "corrupt"))

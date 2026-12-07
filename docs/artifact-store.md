@@ -508,22 +508,19 @@ Data written by any language opens in the others:
   records as before, and refuses to write another class with a backend error.
 - **`memory`** has no persisted format.
 
-### Which languages implement record classes
+### Libraries that predate record classes
 
-Python implements record classes, the construction options and `migrate()`. Go,
-TypeScript and Rust do not yet
-([#644](https://github.com/action-state-group/capsule-emit/issues/644)): their
-stores write and read `capsule` records only, with the 8 MiB limit. They create
-the `record_class` column in a new database and ignore it. They read a SQL row
-of another class as `corrupt`, because their checksum has no `class`, and a
-`jsonl` line of another class as `invalid`, because it has no producer
-envelope. Neither code means the record was altered: the library is too old for
-its class.
+All four languages implement record classes, the construction options and, on
+the SQL backends, `migrate()`. A release made before its language did writes and
+reads `capsule` records only, with the 8 MiB limit. It reads a SQL row of
+another class as `corrupt`, because its checksum has no `class`, and a `jsonl`
+line of another class as `invalid`, because the line has no producer envelope.
+Neither code means the record was altered: the library is too old for its class.
 
-Their `init_index` and `reindex` do not know classes either: over a namespace
-that holds other classes, they parse an `entry` and add its values to the shared
-index. Do not run them there until those libraries implement record classes. If
-one has run, `reindex` with a library that implements them.
+Its `init_index` and `reindex` do not know classes either: over a namespace that
+holds other classes, they parse an `entry` and add its values to the shared
+index. Do not run them there. If one has run, `reindex` with a library that
+implements record classes.
 
 ## Limits and deployment
 

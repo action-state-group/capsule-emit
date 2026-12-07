@@ -7,7 +7,6 @@ package memory
 import (
 	"context"
 	"crypto/ed25519"
-	"fmt"
 	"regexp"
 	"sync"
 
@@ -15,49 +14,38 @@ import (
 	"github.com/action-state-group/capsule-emit/go/artifact/internal/index"
 )
 
-var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 var idPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 var _ artifact.IndexStore = (*Store)(nil)
 
 // Store holds prepared records by Capsule ID. It is safe for concurrent use.
 type Store struct {
-	namespace string
-	trusted   []ed25519.PublicKey
-	mu        sync.Mutex
-	records   map[string]artifact.Record
-	order     []string // Capsule IDs in admission order
-	lookup    index.Memory
+	config  artifact.Config
+	mu      sync.Mutex
+	records map[string]artifact.Record
+	order   []string // Capsule IDs in admission order
+	lookup  index.Memory
 }
 
-// New validates the namespace and trusted keys. The store starts empty.
-func New(namespace string, trusted []ed25519.PublicKey) (*Store, error) {
-	if !namePattern.MatchString(namespace) || len(trusted) == 0 {
-		return nil, artifact.ErrInvalid
+// New validates the namespace, trusted keys and options. The store starts empty.
+func New(namespace string, trusted []ed25519.PublicKey, opts ...artifact.Option) (*Store, error) {
+	config, err := artifact.NewConfig(namespace, trusted, opts...)
+	if err != nil {
+		return nil, err
 	}
-	s := &Store{namespace: namespace, records: map[string]artifact.Record{}}
-	for _, key := range trusted {
-		if len(key) != ed25519.PublicKeySize {
-			return nil, fmt.Errorf("%w: public key size", artifact.ErrInvalid)
-		}
-		s.trusted = append(s.trusted, append(ed25519.PublicKey(nil), key...))
-	}
-	return s, nil
+	return &Store{config: config, records: map[string]artifact.Record{}}, nil
 }
 
 // Namespace returns the explicit storage scope.
-func (s *Store) Namespace() string { return s.namespace }
+func (s *Store) Namespace() string { return s.config.Namespace() }
 
 // Init has nothing to provision.
 func (s *Store) Init(context.Context) error { return nil }
 
 // Put admits an immutable record, accepting byte-identical retries.
 func (s *Store) Put(_ context.Context, record artifact.Record) error {
-	prepared, err := artifact.Prepare(record)
+	prepared, err := s.config.Prepare(record)
 	if err != nil {
-		return err
-	}
-	if _, err := artifact.Verify(prepared, s.trusted); err != nil {
 		return err
 	}
 	hash, err := prepared.StorageChecksum()
@@ -70,9 +58,9 @@ func (s *Store) Put(_ context.Context, record artifact.Record) error {
 	if !exists {
 		s.records[prepared.CapsuleID] = prepared
 		s.order = append(s.order, prepared.CapsuleID)
-		return s.lookup.Add(prepared.CapsuleID, prepared.Capsule)
+		return s.lookup.Add(prepared.CapsuleID, prepared.Capsule, prepared.Class)
 	}
-	// existing was verified with these same keys when it was admitted, and
+	// existing was verified with this same configuration when it was admitted, and
 	// memory cannot be altered behind the store, so it needs no re-verification.
 	oldHash, err := existing.StorageChecksum()
 	if err != nil {
@@ -101,7 +89,7 @@ func (s *Store) Get(_ context.Context, id string) (artifact.Record, error) {
 		return artifact.Record{}, artifact.ErrNotFound
 	}
 	record := clone(stored)
-	if _, err := artifact.Verify(record, s.trusted); err != nil {
+	if err := s.config.Verify(record); err != nil {
 		return artifact.Record{}, err
 	}
 	return record, nil
@@ -169,7 +157,7 @@ func (s *Store) Reindex(_ context.Context, paths []string) error {
 
 func (s *Store) indexAll() error {
 	for _, id := range s.order {
-		if err := s.lookup.Add(id, s.records[id].Capsule); err != nil {
+		if err := s.lookup.Add(id, s.records[id].Capsule, s.records[id].Class); err != nil {
 			return err
 		}
 	}

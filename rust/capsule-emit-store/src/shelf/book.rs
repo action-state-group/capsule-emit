@@ -25,7 +25,9 @@ use crate::subject::{
     RECORD_TYPE_SUBJECT_ROOT, SUBJECT_ID_INDEX_NAME,
 };
 use crate::substrate::{Checkpoint as LogCheckpoint, StatedCheckpoint, SubstrateError};
-use capsule_emit_artifact::{Artifact, Record as ArtifactRecord, RetentionState as Held};
+use capsule_emit_artifact::{
+    Artifact, Record as ArtifactRecord, RecordClass, RetentionState as Held,
+};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
@@ -732,6 +734,7 @@ impl BookCore {
                 .originals
                 .put(&ArtifactRecord {
                     capsule_id: sealed.record_id.clone(),
+                    class: RecordClass::CAPSULE,
                     capsule: sealed.capsule.clone(),
                     producer_envelope: sealed.envelope.clone(),
                     artifacts,

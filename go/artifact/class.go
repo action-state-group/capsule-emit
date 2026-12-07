@@ -1,0 +1,120 @@
+package artifact
+
+import (
+	jsonv2 "encoding/json/v2"
+	"errors"
+	"fmt"
+	"slices"
+)
+
+// Class is a record's class (docs/artifact-store.md, Record classes). The zero
+// value means ClassCapsule, which encodings omit.
+type Class string
+
+const (
+	// ClassCapsule is the default: a producer-signed Capsule or padding record.
+	ClassCapsule Class = "capsule"
+	// ClassUnsignedCapsule is a well-formed Capsule that names no signer.
+	ClassUnsignedCapsule Class = "unsigned_capsule"
+	// ClassEntry is opaque bytes that nothing authenticates, kept under the
+	// Capsule ID the caller names.
+	ClassEntry Class = "entry"
+
+	// classEmpty keeps a stored or wire class written as "" apart from the zero
+	// value: it names no class, so it is refused.
+	classEmpty Class = "(empty)"
+)
+
+// IsZero reports whether c is the default class, which is left out of the
+// storage checksum and the JSONL line.
+func (c Class) IsZero() bool { return c == "" || c == ClassCapsule }
+
+// StoredClass returns the Class for a class name read from storage.
+func StoredClass(name string) Class {
+	switch name {
+	case string(ClassCapsule):
+		return ""
+	case "":
+		return classEmpty
+	}
+	return Class(name)
+}
+
+// UnmarshalJSON decodes a wire class member; it must be a string.
+func (c *Class) UnmarshalJSON(data []byte) error {
+	var name *string
+	if err := jsonv2.Unmarshal(data, &name); err != nil {
+		return err
+	}
+	if name == nil {
+		return errors.New("record class is not a string")
+	}
+	*c = StoredClass(*name)
+	return nil
+}
+
+// Construction option limits.
+const (
+	// DefaultMaxRecordBytes is the largest record a store admits unless
+	// MaxRecordBytes says otherwise.
+	DefaultMaxRecordBytes = 8 << 20
+	// MaxRecordBytesCeiling is the largest MaxRecordBytes a store accepts.
+	MaxRecordBytesCeiling = 256 << 20
+)
+
+// Option configures a store, or Verify.
+type Option func(*options)
+
+type options struct {
+	admit          []Class
+	anySigner      bool
+	maxRecordBytes int
+}
+
+// Admit lets a store keep records of the named classes besides ClassCapsule:
+// ClassUnsignedCapsule and ClassEntry. Any other value is ErrInvalid.
+func Admit(classes ...Class) Option {
+	copied := slices.Clone(classes)
+	return func(o *options) { o.admit = copied }
+}
+
+// AnySigner accepts a verified Producer Envelope from any signer. A store then
+// takes no trusted keys.
+func AnySigner() Option { return func(o *options) { o.anySigner = true } }
+
+// MaxRecordBytes sets the largest record Put admits, counting Capsule, envelope
+// and original bytes: 1 to MaxRecordBytesCeiling. It limits admission only.
+func MaxRecordBytes(n int) Option { return func(o *options) { o.maxRecordBytes = n } }
+
+func newOptions(trusted int, opts []Option) (options, error) {
+	o := options{maxRecordBytes: DefaultMaxRecordBytes}
+	for _, option := range opts {
+		option(&o)
+	}
+	for _, c := range o.admit {
+		if c != ClassUnsignedCapsule && c != ClassEntry {
+			return options{}, fmt.Errorf("%w: admit lists an unknown record class", ErrInvalid)
+		}
+	}
+	if o.anySigner && trusted > 0 {
+		return options{}, fmt.Errorf("%w: AnySigner takes no trusted keys", ErrInvalid)
+	}
+	if o.maxRecordBytes < 1 || o.maxRecordBytes > MaxRecordBytesCeiling {
+		return options{}, fmt.Errorf("%w: max record bytes must be 1 to %d", ErrInvalid, MaxRecordBytesCeiling)
+	}
+	return o, nil
+}
+
+// checkClass reports ErrInvalid for a class this library does not know and
+// ErrUnsupported for one that is not admitted.
+func (o options) checkClass(c Class) error {
+	switch {
+	case c.IsZero():
+		return nil
+	case c != ClassUnsignedCapsule && c != ClassEntry:
+		return fmt.Errorf("%w: record class", ErrInvalid)
+	case !slices.Contains(o.admit, c):
+		return fmt.Errorf("%w: the store does not admit %s records", ErrUnsupported, c)
+	}
+	return nil
+}

@@ -89,7 +89,7 @@ jobs:
       # The interlock must fail when a report or the stored data is corrupted.
       - name: Negative controls
         run: |
-          for inject in report storage read; do
+          for inject in report storage read classes; do
             if INTERLOCK_INJECT=$inject .github/scripts/artifact-store-interlock.sh ${{ matrix.format }} > /dev/null 2>&1; then
               echo "::error::interlock passed with INTERLOCK_INJECT=$inject"
               exit 1

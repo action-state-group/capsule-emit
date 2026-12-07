@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -15,16 +16,24 @@ const vectorsDir = "../../../../test-vectors/artifact-store"
 // goldens, for each local format.
 func TestReproducesGoldenReports(t *testing.T) {
 	want := map[string][]byte{}
-	for _, phase := range []string{"write", "read", "strict", "check"} {
+	phases := []string{"write", "read", "strict", "check"}
+	classPhases := []string{"classes-write", "classes-read", "classes-closed"}
+	for _, phase := range append(slices.Clone(phases), classPhases...) {
 		data, err := os.ReadFile(filepath.Join(vectorsDir, "interlock-"+phase+".txt"))
 		require.NoError(t, err)
 		want[phase] = data
 	}
 	for _, format := range []string{"jsonl", "sqlite"} {
 		target := filepath.Join(t.TempDir(), "store."+format)
-		for _, phase := range []string{"write", "read", "strict", "check"} {
+		for _, phase := range phases {
 			var out bytes.Buffer
 			require.NoError(t, run([]string{phase, format, target, "interlock", vectorsDir}, &out))
+			require.Equal(t, string(want[phase]), out.String(), "%s %s", format, phase)
+		}
+		classTarget := filepath.Join(t.TempDir(), "classes."+format)
+		for _, phase := range classPhases {
+			var out bytes.Buffer
+			require.NoError(t, run([]string{phase, format, classTarget, "interlock", vectorsDir}, &out))
 			require.Equal(t, string(want[phase]), out.String(), "%s %s", format, phase)
 		}
 	}
