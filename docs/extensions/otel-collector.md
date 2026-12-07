@@ -223,7 +223,7 @@ whether records were written.
   `invalid`, `failed` and `dropped`.
   Its logs never include a span name, id or attribute.
 - After a failed write the file may end in a partial line, so the exporter
-  stops writing and counts every later record as failed until it is restarted.
+  stops writing and counts every later effect span as failed until it is restarted.
   At the next start it refuses a file that ends in a partial line; follow
   [Recovering from a failed write](#recovering-from-a-failed-write).
 - A span delivered twice (a client or Collector retry) is sealed twice, as two
@@ -254,6 +254,10 @@ groups:
               and on (job, instance) otelcol_process_uptime < 300)
         annotations:
           summary: The capsule exporter failed to seal or write; check its output file.
+      - alert: CapsuleExporterFailedSinceStart
+        expr: otelcol_exporter_capsule_failed_spans > 0
+        annotations:
+          summary: The capsule exporter has failed spans since it started; after a failed write it writes nothing until restarted.
 ```
 
 `increase` sees a counter that rises between two scrapes in the window. The
@@ -265,8 +269,10 @@ longer than the window; the shutdown totals line, if it was logged, still has
 them.
 
 `failed` rises only while effect spans arrive: after a failed write on a quiet
-pipeline it stays at 1, and the alert clears after the window although nothing
-more can be written until the restart.
+pipeline it stays at 1, and `CapsuleExporterFailed` clears after the window
+although nothing more can be written until the restart.
+`CapsuleExporterFailedSinceStart` stays on until that restart (or after any
+other failure to seal).
 
 ### Recovering from a failed write
 
@@ -274,7 +280,7 @@ more can be written until the restart.
    `failed` and `dropped` counts of this run; note them, because they start
    again at 0 on the next start. If the Collector's shutdown deadline passed
    before the writer finished, there is no totals line: note the last scraped
-   values, which can only be low.
+   values, which may undercount.
 2. Move the output file aside, under a name no file has, and keep it
    unchanged. A rename needs no free space on a full disk:
 
