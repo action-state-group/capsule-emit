@@ -612,12 +612,23 @@ mod sqlite {
     }
 }
 
+/// One MySQL test at a time: together they exceed the connections of a small
+/// server (`scripts/check.sh` allows 50).
+#[cfg(feature = "mysql")]
+fn mysql_serial() -> std::sync::MutexGuard<'static, ()> {
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[cfg(feature = "mysql")]
 #[test]
 fn mysql_transactions_and_tampering() {
     use capsule_emit_artifact::mysql::MysqlStore;
     use capsule_emit_artifact::TxStore;
     use mysql::prelude::Queryable;
+    let _serial = mysql_serial();
     let Some(addr) = mysql_addr() else {
         return;
     };
@@ -659,6 +670,7 @@ fn mysql_locked_read_blocks_purge_and_duplicate_puts_reconcile() {
     use mysql::prelude::Queryable;
     use std::sync::{mpsc, Arc};
     use std::time::Duration;
+    let _serial = mysql_serial();
     let Some(addr) = mysql_addr() else {
         return;
     };
@@ -733,6 +745,7 @@ fn mysql_index_damaged_rows_and_transactions() {
     use capsule_emit_artifact::mysql::MysqlStore;
     use capsule_emit_artifact::TxStore;
     use mysql::prelude::Queryable;
+    let _serial = mysql_serial();
     let Some(addr) = mysql_addr() else {
         return;
     };
@@ -829,6 +842,7 @@ fn mysql_identical_puts_queued_behind_an_insert_all_succeed() {
     use capsule_emit_artifact::TxStore;
     use mysql::prelude::Queryable;
     use std::sync::Arc;
+    let _serial = mysql_serial();
     let Some(addr) = mysql_addr() else {
         return;
     };
@@ -878,6 +892,7 @@ fn mysql_duplicate_put_tx_reads_current_and_blocks_purge() {
     use capsule_emit_artifact::TxStore;
     use mysql::prelude::Queryable;
     use std::sync::Arc;
+    let _serial = mysql_serial();
     let Some(addr) = mysql_addr() else {
         return;
     };
