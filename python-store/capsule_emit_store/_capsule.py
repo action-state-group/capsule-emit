@@ -24,6 +24,7 @@ from ._time import capsule_timestamp
 from .errors import CorruptError
 from .record import Header
 from .signer import Signer, sign1
+from .time_marker import TIME_MARKER_MEMBER, time_marker_for
 
 _COSE_ALG_EDDSA = -8
 
@@ -33,7 +34,11 @@ def seal_record(header: Header, header_bytes: bytes, *, operator: str, developer
     """The record capsule for ``header`` (whose JCS is ``header_bytes``), its
     id, and its Producer Envelope: ``(capsule_id, capsule, envelope)``.
     ``members`` are further top-level members of the Capsule (Go
-    ``Entry.Members``), which its id and signature cover."""
+    ``Entry.Members``), which its id and signature cover. A header that
+    carries a time marker (placement, placed_records, reproduction) is sealed
+    with the member that states it (evidencebook#1330); ``{"rule": 1}`` for an
+    unmarked header is written by a Go book that can mark records, and this
+    plain write path adds none."""
     capsule: dict = {
         "spec_version": DEFAULT_SPEC_VERSION,
         "format_version": DEFAULT_FORMAT_VERSION,
@@ -50,7 +55,11 @@ def seal_record(header: Header, header_bytes: bytes, *, operator: str, developer
         capsule["references"] = [
             {"type": "agent-action-capsule", "digest_alg": "SHA-256", "digest": link.target} for link in header.links
         ]
-    _add_extensions(capsule, members or {})
+    members = dict(members or {})
+    marker = time_marker_for(header)
+    if marker is not None:
+        members[TIME_MARKER_MEMBER] = marker
+    _add_extensions(capsule, members)
     capsule_id = compute_capsule_id(capsule)
     capsule["capsule_id"] = capsule_id
     # The Producer Envelope signs the raw 32-byte id; its protected header is

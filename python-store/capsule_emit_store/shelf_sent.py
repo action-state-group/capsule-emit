@@ -18,6 +18,7 @@ from typing import Any
 from ._capsule import seal_payload
 from .book import RECORD_HEADER_MEMBER, _detached
 from .errors import InvalidError, ReleasedError
+from .time_marker import TIME_MARKER_MEMBER
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,8 @@ def seal_sent(shelf: Any, entry: Any, members: dict, action_id: str) -> SealedSe
         raise InvalidError("a sent record carries exactly one payload, its record")
     if RECORD_HEADER_MEMBER in members:
         raise InvalidError(f"a sent Capsule carries no {RECORD_HEADER_MEMBER}")
+    if TIME_MARKER_MEMBER in members:
+        raise InvalidError(f"{TIME_MARKER_MEMBER} is set by the sealer of a book's records, not by a sent Capsule")
     payload = bytes(entry.payloads[0])
     from agent_action_capsule.canonical import jcs
 

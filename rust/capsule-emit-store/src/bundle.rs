@@ -17,6 +17,7 @@ use crate::gojson;
 use crate::gojson_fold::SIMPLE_FOLD_LEAST;
 use crate::record::{is_digest, EpistemicType, LinkType, REPRODUCTION_CLOCK_CALLER};
 use crate::respond::DEFAULT_MAX_ANSWER_ITEMS;
+use crate::time_marker::{check_time_marker_map, read_time_marker, TimeMarker, TIME_MARKER_MEMBER};
 
 /// The disclosure member a bundle discloses a record's header under (Go
 /// `HeaderMember`).
@@ -83,6 +84,11 @@ pub struct PeerRecord {
     pub header: Option<Map<String, Value>>,
     pub header_verified: bool,
     pub capsule_ok: bool,
+    /// What the record's capsule says about its time
+    /// ([`TIME_MARKER_MEMBER`]), whether or not the bundle shows the header.
+    /// A capsule without the member is not `known`: its record may still be
+    /// placed or reproduced.
+    pub time_marker: TimeMarker,
 }
 
 /// What a relying party learns from a bundle (Go `VerifiedBundle`).
@@ -498,18 +504,38 @@ pub fn verify_bundle(data: &[u8]) -> Result<VerifiedBundle, BundleError> {
             header: None,
             header_verified: false,
             capsule_ok: result.capsule_results.get(id).is_some_and(|r| r.ok),
+            time_marker: read_time_marker(record)
+                .map_err(|why| BundleError(format!("record {id}: {why}")))?,
         };
+        if peer.time_marker.known
+            && record
+                .as_object()
+                .and_then(|r| r.get(RECORD_HEADER_MEMBER))
+                .is_some_and(Value::is_null)
+        {
+            return invalid(format!(
+                "record {id} carries an empty {RECORD_HEADER_MEMBER} beside its {TIME_MARKER_MEMBER}"
+            ));
+        }
         let carried = record
             .as_object()
             .and_then(|r| r.get(RECORD_HEADER_MEMBER))
             .filter(|v| !v.is_null());
         if let Some(header) = carried {
             jcs(header).map_err(|e| BundleError(format!("carried header: {}", e.0)))?;
-            if peer.capsule_ok {
-                if let Ok(h) = strict_header(header) {
-                    peer.header = Some(h);
-                    peer.header_verified = true;
+            match strict_header(header) {
+                Ok(h) => {
+                    if peer.capsule_ok {
+                        peer.header = Some(h);
+                        peer.header_verified = true;
+                    }
                 }
+                Err(why) if peer.time_marker.known => {
+                    return invalid(format!(
+                        "record {id} shows a header that does not parse ({why}) beside its {TIME_MARKER_MEMBER}"
+                    ));
+                }
+                Err(_) => {}
             }
         } else if let Some(header) = disclosures
             .and_then(|d| d.get(id))
@@ -517,10 +543,22 @@ pub fn verify_bundle(data: &[u8]) -> Result<VerifiedBundle, BundleError> {
             .filter(|v| !v.is_null() && matched.contains(id))
         {
             jcs(header).map_err(|e| BundleError(format!("disclosed header: {}", e.0)))?;
-            if let Ok(h) = strict_header(header) {
-                peer.header = Some(h);
-                peer.header_verified = true;
+            match strict_header(header) {
+                Ok(h) => {
+                    peer.header = Some(h);
+                    peer.header_verified = true;
+                }
+                Err(why) if peer.time_marker.known => {
+                    return invalid(format!(
+                        "record {id} discloses a header that does not parse ({why}) beside its {TIME_MARKER_MEMBER}"
+                    ));
+                }
+                Err(_) => {}
             }
+        }
+        if let (Some(h), true) = (&peer.header, peer.header_verified && peer.time_marker.known) {
+            check_time_marker_map(&peer.time_marker, h)
+                .map_err(|why| BundleError(format!("record {id}: {why}")))?;
         }
         out.records.push(peer);
     }

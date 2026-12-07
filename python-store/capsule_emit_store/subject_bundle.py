@@ -48,6 +48,7 @@ from .subject import (
     read_subject_close,
     read_subject_root,
 )
+from .time_marker import TIME_MARKER_MEMBER, check_time_marker_value, read_time_marker
 
 __all__ = [
     "DERIVATION_SUBJECT_BUNDLE",
@@ -374,19 +375,34 @@ def read_bundle(data: bytes) -> VerifiedBundle:
         outcome = result.capsule_results.get(record_id)
         capsule_ok = bool(outcome is not None and outcome.ok)
         seq = _uint(_get(_get(_get(memberships, record_id), "log_coordinates"), "seq")) or 0
+        try:
+            marker = read_time_marker(record)
+        except InvalidError as exc:
+            raise InvalidError(f"record {record_id}: {exc}") from None
         header, value, verified = None, None, False
         inline = _get(record, RECORD_HEADER_MEMBER)
+        if marker.known and isinstance(record, dict) and RECORD_HEADER_MEMBER in record and inline is None:
+            raise InvalidError(f"record {record_id} carries an empty {RECORD_HEADER_MEMBER} beside its {TIME_MARKER_MEMBER}")
         disclosed = _get(_get(disclosures, record_id), HEADER_MEMBER)
         if inline is not None:
             # capsule_id covers the member, so it is the record's header
             # exactly when the capsule verifies.
             _canonical(inline, "carried header")
-            if capsule_ok:
-                header, value, verified = _try_header(inline)
+            shown = True
+            header, value, verified = _try_header(inline)
         elif disclosed is not None and record_id in matched:
             _canonical(disclosed, "disclosed header")
+            shown = True
             header, value, verified = _try_header(disclosed)
-        out.records.append(PeerRecord(record_id, seq, header, verified, capsule_ok, value))
+        else:
+            shown = False
+        if marker.known and shown and not verified:
+            raise InvalidError(f"record {record_id} shows a header that does not parse beside its {TIME_MARKER_MEMBER}")
+        if inline is not None and not capsule_ok:
+            header, value, verified = None, None, False
+        if marker.known and verified:
+            check_time_marker_value(marker, value)
+        out.records.append(PeerRecord(record_id, seq, header, verified, capsule_ok, value, marker))
     payloads = _get(extensions, EXTENSION_PAYLOADS)
     for digest in sorted(payloads, key=lambda k: k.encode("utf-8")) if isinstance(payloads, dict) else ():
         text = payloads[digest]

@@ -20,6 +20,7 @@ from typing import Any, Callable, Iterable, Optional, Sequence
 from . import _gostruct as _go
 from ._index import SortedMerkleIndex
 from .errors import InvalidError
+from .time_marker import TimeMarker
 from .record import CITES, RECORD_TYPE_DISCLOSURE, RECORD_TYPE_INDEX_ROOT, RECORD_TYPE_REQUEST_ANSWERED, Header, Record
 
 __all__ = [
@@ -351,6 +352,10 @@ class PeerRecord:
     header_verified: bool = False
     capsule_ok: bool = False
     header_value: Optional[dict] = None
+    #: What the record's capsule says about its time (``evidence_time_marker``),
+    #: whether or not the bundle shows the header; not ``known`` for a capsule
+    #: without the member (evidencebook#1330).
+    time_marker: TimeMarker = TimeMarker()
 
     def value(self) -> Optional[dict]:
         if self.header is None:

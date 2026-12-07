@@ -28,6 +28,9 @@ use crate::canonical::{self, JcsError};
 use crate::ed25519::{self, Sign1};
 use crate::record::{Header, RecordError, HEADER_VERSION};
 use crate::substrate::Signer;
+use crate::time_marker::{
+    check_time_marker_header, read_time_marker, time_marker_for, TIME_MARKER_MEMBER,
+};
 use ciborium::Value as Cbor;
 use evidence_request::time::parse_utc;
 use serde_json::{json, Map, Value};
@@ -350,6 +353,7 @@ fn record_capsule(
     header_bytes: &[u8],
     operator: &str,
     developer: &str,
+    marker: Option<&Value>,
 ) -> Result<(Vec<u8>, String, Vec<u8>), SealRecordError> {
     // Each link is also a reference, with no citation_purpose: a link type
     // is an Evidence Layer link type, carried and committed in the header.
@@ -363,7 +367,9 @@ fn record_capsule(
         &capsule_timestamp(&header.committed_at),
         &sha256_hex(header_bytes),
         references,
-        &BTreeMap::new(),
+        &marker
+            .map(|m| BTreeMap::from([(TIME_MARKER_MEMBER.to_string(), m.clone())]))
+            .unwrap_or_default(),
         operator,
         developer,
     )
@@ -404,8 +410,18 @@ pub fn seal_record(
 ) -> Result<SealedRecord, SealRecordError> {
     let header_bytes = canonical_header(header)?;
     public_key_of(producer.signer)?;
-    let (body, record_id, capsule) =
-        record_capsule(header, &header_bytes, producer.operator, producer.developer)?;
+    // A marked header (placement, placed_records, reproduction) is sealed with
+    // the Capsule member that states it (evidencebook#1330). `{"rule":1}` for
+    // an unmarked header is written by a Go book that can mark records; this
+    // plain write path adds none.
+    let marker = time_marker_for(header, false);
+    let (body, record_id, capsule) = record_capsule(
+        header,
+        &header_bytes,
+        producer.operator,
+        producer.developer,
+        marker.as_ref(),
+    )?;
     let envelope = producer_envelope(&record_id, producer.signer)?;
     Ok(SealedRecord {
         record_id,
@@ -492,9 +508,25 @@ impl SealedRecord {
         let capsule: Value = serde_json::from_slice(&self.capsule)
             .map_err(|_| mismatch("the capsule is not JSON"))?;
         let named = |member: &str| capsule.get(member).and_then(Value::as_str).unwrap_or("");
-        let (body, record_id, expected) =
-            record_capsule(&header, &self.header, named("operator"), named("developer"))
-                .map_err(|e| mismatch(&format!("no record capsule of this header: {e}")))?;
+        // The member, when the capsule has one, must be well formed and say
+        // what the header says; the capsule is then rebuilt with exactly it.
+        // A capsule without it is one sealed before the rule (or by a book
+        // that adds none), and is rebuilt without.
+        let stated = read_time_marker(&capsule).map_err(|why| mismatch(&why))?;
+        let marker = if stated.known {
+            check_time_marker_header(&stated, &header).map_err(|why| mismatch(&why))?;
+            time_marker_for(&header, true)
+        } else {
+            None
+        };
+        let (body, record_id, expected) = record_capsule(
+            &header,
+            &self.header,
+            named("operator"),
+            named("developer"),
+            marker.as_ref(),
+        )
+        .map_err(|e| mismatch(&format!("no record capsule of this header: {e}")))?;
         if expected != self.capsule || body != self.body || record_id != self.record_id {
             return Err(mismatch(
                 "the capsule is not the record capsule of this header",
@@ -520,6 +552,44 @@ impl SealedRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A record sealed before the time marker member existed: a marked header,
+    /// no member. It still verifies, since absence is "unknown", not a refusal.
+    #[test]
+    fn a_marked_record_without_the_member_still_verifies() {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
+        let mut header = seal_header_for_test();
+        header.reproduction = Some(crate::record::Reproduction {
+            clock: "caller".into(),
+        });
+        let bytes = canonical_header(&header).unwrap();
+        let (body, record_id, capsule) =
+            record_capsule(&header, &bytes, "op", "dev", None).unwrap();
+        let envelope = producer_envelope(&record_id, &key).unwrap();
+        let legacy = SealedRecord {
+            record_id,
+            header: bytes,
+            capsule,
+            body,
+            envelope,
+        };
+        legacy.verify(&key.verifying_key().to_bytes()).unwrap();
+    }
+
+    fn seal_header_for_test() -> Header {
+        header(
+            "case",
+            1,
+            "2026-09-20T09:30:00Z",
+            &Entry {
+                record_type: "observation".into(),
+                epistemic_type: crate::record::EpistemicType::ObservedEvent,
+                links: Vec::new(),
+                statement: Value::Null,
+            },
+        )
+        .unwrap()
+    }
 
     #[test]
     fn times_are_written_as_go_writes_them() {
