@@ -146,7 +146,9 @@ func (s *Store) PutTx(ctx context.Context, tx *sql.Tx, record artifact.Record) e
 		if !errors.As(err, &mysqlErr) || mysqlErr.Number != 1062 {
 			return err
 		}
-		old, readErr := s.read(ctx, tx, record.CapsuleID, true)
+		// The failed INSERT left a shared lock on the record. Reading it FOR UPDATE
+		// would upgrade that lock, and identical puts upgrading together deadlock.
+		old, readErr := s.read(ctx, tx, record.CapsuleID, dialect.LockShared)
 		if readErr != nil {
 			return readErr
 		}
@@ -186,7 +188,7 @@ func (s *Store) Get(ctx context.Context, id string) (_ artifact.Record, err erro
 		return artifact.Record{}, err
 	}
 	defer finishRollback(tx, &err)
-	record, err := s.read(ctx, tx, id, false)
+	record, err := s.read(ctx, tx, id, "")
 	if err != nil {
 		return artifact.Record{}, err
 	}
@@ -202,10 +204,14 @@ func (s *Store) GetTx(ctx context.Context, tx *sql.Tx, id string, lock bool) (ar
 	if tx == nil {
 		return artifact.Record{}, artifact.ErrInvalid
 	}
-	return s.read(ctx, tx, id, lock)
+	clause := ""
+	if lock {
+		clause = dialect.LockUpdate
+	}
+	return s.read(ctx, tx, id, clause)
 }
 
-func (s *Store) read(ctx context.Context, tx *sql.Tx, id string, lock bool) (_ artifact.Record, err error) {
+func (s *Store) read(ctx context.Context, tx *sql.Tx, id, lock string) (_ artifact.Record, err error) {
 	if !idPattern.MatchString(id) {
 		return artifact.Record{}, artifact.ErrInvalid
 	}
@@ -215,10 +221,7 @@ func (s *Store) read(ctx context.Context, tx *sql.Tx, id string, lock bool) (_ a
 	if err != nil {
 		return artifact.Record{}, err
 	}
-	query := `SELECT capsule_bytes,producer_envelope,record_sha256,` + column + ` FROM capsule_store_capsules WHERE namespace=? AND capsule_id=?`
-	if lock {
-		query += ` FOR UPDATE`
-	}
+	query := `SELECT capsule_bytes,producer_envelope,record_sha256,` + column + ` FROM capsule_store_capsules WHERE namespace=? AND capsule_id=?` + lock
 	err = tx.QueryRowContext(ctx, query, s.namespace, id).Scan(&record.Capsule, &record.ProducerEnvelope, &expected, &class)
 	if errors.Is(err, sql.ErrNoRows) {
 		return artifact.Record{}, artifact.ErrNotFound
@@ -226,10 +229,7 @@ func (s *Store) read(ctx context.Context, tx *sql.Tx, id string, lock bool) (_ a
 	if err != nil {
 		return artifact.Record{}, err
 	}
-	query = `SELECT name,digest_field,content_bytes,content_sha256,retention_state FROM capsule_store_artifacts WHERE namespace=? AND capsule_id=? ORDER BY name`
-	if lock {
-		query += ` FOR UPDATE`
-	}
+	query = `SELECT name,digest_field,content_bytes,content_sha256,retention_state FROM capsule_store_artifacts WHERE namespace=? AND capsule_id=? ORDER BY name` + lock
 	record.Class = artifact.StoredClass(class)
 	rows, err := tx.QueryContext(ctx, query, s.namespace, id)
 	if err != nil {

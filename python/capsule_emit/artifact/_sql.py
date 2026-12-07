@@ -164,7 +164,9 @@ class SqlArtifactStore:
             except Exception as exc:
                 if not self._is_duplicate(exc):
                     raise
-                existing = self._read(tx, prepared.capsule_id, True)
+                # The failed INSERT left a shared lock on the record. Reading it FOR UPDATE
+                # would upgrade that lock, and identical puts upgrading together deadlock.
+                existing = self._read(tx, prepared.capsule_id, True, shared=True)
                 if storage_checksum(existing) != checksum:
                     raise ConflictError("immutable record conflict") from None
                 if has_purged(existing):
@@ -198,10 +200,10 @@ class SqlArtifactStore:
             raise InvalidError("transaction")
         return self._read(tx, capsule_id, lock)
 
-    def _read(self, tx: Any, capsule_id: str, lock: bool) -> Record:
+    def _read(self, tx: Any, capsule_id: str, lock: bool, shared: bool = False) -> Record:
         if not valid_id(capsule_id):
             raise InvalidError("capsule id")
-        lock_clause = self._lock_clause(lock)
+        lock_clause = self._lock_shared if shared else self._lock_clause(lock)
         cursor = tx.cursor()
         try:
             class_column = ",record_class" if self._has_class_column(cursor) else ""

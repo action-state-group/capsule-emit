@@ -233,7 +233,13 @@ export class MysqlArtifactStore implements TxStore<PoolConnection>, IndexStore {
       );
     } catch (error) {
       if (errno(error) !== DUPLICATE_KEY) throw error;
-      const existing = await this.read(connection, prepared.capsuleId, true);
+      // The failed INSERT left a shared lock on the record. Reading it FOR UPDATE
+      // would upgrade that lock, and identical puts upgrading together deadlock.
+      const existing = await this.read(
+        connection,
+        prepared.capsuleId,
+        DIALECT.lockShared,
+      );
       if (storageChecksum(existing) !== hash)
         throw new ArtifactError("conflict", "immutable record conflict");
       for (const a of existing.artifacts)
@@ -269,7 +275,7 @@ export class MysqlArtifactStore implements TxStore<PoolConnection>, IndexStore {
     const connection = await this.pool.getConnection();
     try {
       await connection.beginTransaction();
-      const record = await this.read(connection, id, false);
+      const record = await this.read(connection, id, "");
       await connection.commit();
       return record;
     } catch (error) {
@@ -286,28 +292,27 @@ export class MysqlArtifactStore implements TxStore<PoolConnection>, IndexStore {
     id: string,
     lock = false,
   ): Promise<Record> {
-    return this.read(connection, id, lock);
+    return this.read(connection, id, lock ? DIALECT.lockUpdate : "");
   }
 
   private async read(
     connection: PoolConnection,
     id: string,
-    lock: boolean,
+    lock: string,
   ): Promise<Record> {
     if (!ID_PATTERN.test(id)) throw new ArtifactError("invalid", "capsule id");
-    const forUpdate = lock ? " FOR UPDATE" : "";
     const classColumn = (await this.hasClassColumn(sqlTx(connection)))
       ? ",record_class"
       : "";
     const [capsuleRows] = await connection.query<RowDataPacket[]>(
-      `SELECT capsule_bytes,producer_envelope,record_sha256${classColumn} FROM capsule_store_capsules WHERE namespace=? AND capsule_id=?${forUpdate}`,
+      `SELECT capsule_bytes,producer_envelope,record_sha256${classColumn} FROM capsule_store_capsules WHERE namespace=? AND capsule_id=?${lock}`,
       [this.namespace, id],
     );
     const capsule = capsuleRows[0];
     if (capsule === undefined)
       throw new ArtifactError("not_found", "capsule not found");
     const [rows] = await connection.query<RowDataPacket[]>(
-      `SELECT name,digest_field,content_bytes,content_sha256,retention_state FROM capsule_store_artifacts WHERE namespace=? AND capsule_id=? ORDER BY name${forUpdate}`,
+      `SELECT name,digest_field,content_bytes,content_sha256,retention_state FROM capsule_store_artifacts WHERE namespace=? AND capsule_id=? ORDER BY name${lock}`,
       [this.namespace, id],
     );
     const artifacts: Artifact[] = rows.map((row) => ({

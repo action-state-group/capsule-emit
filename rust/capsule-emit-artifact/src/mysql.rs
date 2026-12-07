@@ -229,11 +229,10 @@ impl MysqlStore {
         Ok(value)
     }
 
-    fn read(&self, tx: &mut Transaction<'_>, id: &str, lock: bool) -> Result<Record> {
+    fn read(&self, tx: &mut Transaction<'_>, id: &str, lock: &str) -> Result<Record> {
         if !valid_id(id) {
             return Err(ArtifactError::Invalid("capsule id".into()));
         }
-        let lock = if lock { " FOR UPDATE" } else { "" };
         let class = self.lookup.class_column(&mut Tx(tx))?;
         let row: Option<(Value, Value, Value, Value)> = tx
             .exec_first(
@@ -298,7 +297,7 @@ impl Store for MysqlStore {
             return Err(ArtifactError::Invalid("capsule id".into()));
         }
         let opts = TxOpts::default().set_access_mode(Some(AccessMode::ReadOnly));
-        self.with_tx(opts, |tx| self.read(tx, id, false))
+        self.with_tx(opts, |tx| self.read(tx, id, ""))
     }
 
     /// Erases present originals. Requires only the record's existence in the
@@ -386,7 +385,9 @@ impl TxStore for MysqlStore {
         match inserted {
             Ok(()) => {}
             Err(mysql::Error::MySqlError(e)) if e.code == DUPLICATE_KEY => {
-                let existing = self.read(tx, &prepared.capsule_id, true)?;
+                // The failed INSERT left a shared lock on the record. Reading it FOR UPDATE
+                // would upgrade that lock, and identical puts upgrading together deadlock.
+                let existing = self.read(tx, &prepared.capsule_id, DIALECT.lock_shared)?;
                 if storage_checksum(&existing) != checksum {
                     return Err(ArtifactError::Conflict);
                 }
@@ -425,6 +426,7 @@ impl TxStore for MysqlStore {
     }
 
     fn get_tx(&self, tx: &mut Transaction<'_>, id: &str, lock: bool) -> Result<Record> {
+        let lock = if lock { DIALECT.lock_update } else { "" };
         self.read(tx, id, lock)
     }
 }

@@ -14,6 +14,8 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cbor2
@@ -31,6 +33,7 @@ from capsule_emit.artifact import (
     CorruptError,
     InvalidError,
     NotFoundError,
+    PurgedError,
     Record,
     Store,
     TxStore,
@@ -880,3 +883,81 @@ def test_legacy_ledger_admits_no_other_class(tmp_path):
             ledger.put(record(name))
     with pytest.raises(InvalidError):
         ledger.put(record("class.unknown"))
+
+
+def mysql_wait_for_lock_waits(namespace, n):
+    """Waits until ``n`` statements naming ``namespace`` are blocked on a row lock."""
+    watcher = mysql_connection()
+    watcher.autocommit(True)
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            with watcher.cursor() as cursor:
+                cursor.execute(
+                    "SELECT COUNT(*) FROM information_schema.innodb_trx "
+                    "WHERE trx_state='LOCK WAIT' AND trx_query LIKE %s",
+                    (f"%{namespace}%",),
+                )
+                if cursor.fetchone()[0] == n:
+                    return
+            time.sleep(0.15)
+        raise AssertionError(f"{n} lock waits never appeared for {namespace}")
+    finally:
+        watcher.close()
+
+
+def mysql_store(namespace):
+    connection = mysql_connection()
+    store = MysqlArtifactStore(connection, namespace, [TRUSTED])
+    store.init()
+    with connection.cursor() as cursor:
+        for table in INDEX_TABLES + ("capsule_store_artifacts", "capsule_store_capsules"):
+            cursor.execute(f"DELETE FROM {table} WHERE namespace=%s", (namespace,))
+    connection.commit()
+    return connection, store
+
+
+@pytest.mark.skipif(not MYSQL, reason="set CAPSULE_STORAGE_TEST_MYSQL for MySQL integration tests")
+def test_mysql_queued_identical_puts_all_succeed():
+    """Identical puts queued behind an uncommitted first insert all see the
+    duplicate key at once when it commits."""
+    writers = 16
+    for _ in range(3):
+        connection, store = mysql_store("py-queued")
+        connection.begin()
+        store.put_tx(connection, record("effect"))
+        others = [mysql_connection() for _ in range(writers)]
+        with ThreadPoolExecutor(writers) as pool:
+            results = [
+                pool.submit(MysqlArtifactStore(other, "py-queued", [TRUSTED]).put, record("effect")) for other in others
+            ]
+            mysql_wait_for_lock_waits("py-queued", writers)
+            connection.commit()
+            for result in results:
+                result.result(timeout=60)
+        assert store.get(record("effect").capsule_id).capsule_id
+        for each in others + [connection]:
+            each.close()
+
+
+@pytest.mark.skipif(not MYSQL, reason="set CAPSULE_STORAGE_TEST_MYSQL for MySQL integration tests")
+def test_mysql_duplicate_put_tx_reads_current_and_blocks_purge():
+    connection, store = mysql_store("py-dup")
+    other = mysql_connection()
+    other_store = MysqlArtifactStore(other, "py-dup", [TRUSTED])
+    connection.begin()
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT COUNT(*) FROM capsule_store_capsules WHERE namespace='py-dup'")
+        assert cursor.fetchone() == (0,)
+    other_store.put(record("basic"))
+    store.put_tx(connection, record("basic"))
+    with ThreadPoolExecutor(1) as pool:
+        purged = pool.submit(other_store.purge, record("basic").capsule_id)
+        mysql_wait_for_lock_waits("py-dup", 1)
+        assert not purged.done()
+        connection.commit()
+        purged.result(timeout=60)
+    with pytest.raises(PurgedError):
+        store.put(record("basic"))
+    connection.close()
+    other.close()

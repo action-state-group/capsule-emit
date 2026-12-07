@@ -6,6 +6,10 @@ this crate uses [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## Unreleased
 
+### Fixed
+
+- Concurrent identical `MysqlStore::put`s could return MySQL deadlock error 1213: each held a shared lock from its failed `INSERT` and then read the record `FOR UPDATE`. The duplicate check now reads `FOR SHARE`, so a duplicate `put_tx` leaves a shared, not exclusive, lock on the record in the caller's transaction ([#670](https://github.com/action-state-group/capsule-evidence/issues/670)).
+
 ### Added
 
 - Record classes (`docs/artifact-store.md`, "Record classes"): `RecordClass` (`capsule`, `unsigned_capsule`, `entry`), checked by `check_class`; `StoreOptions` (`admit`, `any_signer`, `max_record_bytes`, 8 MiB by default and 256 MiB at most) through a `with_options` constructor on every backend; and `verify_with`, `prepare_with` and `check_config_with` for a backend of your own. Nothing authenticates an `entry`, an `unsigned_capsule` names no signer, and with `any_signer` the envelope is verified but trusting its signer is the consumer's decision ([#644](https://github.com/action-state-group/capsule-emit/issues/644)).

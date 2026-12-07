@@ -180,4 +180,62 @@ describe.skipIf(!enabled)("mysql", () => {
       },
     });
   });
+
+  // Waits until n statements naming namespace are blocked on a row lock.
+  async function lockWaits(namespace: string, n: number): Promise<void> {
+    await expect
+      .poll(
+        async () => {
+          const [rows] = await admin.query<mysql.RowDataPacket[]>(
+            "SELECT COUNT(*) AS n FROM information_schema.innodb_trx WHERE trx_state='LOCK WAIT' AND trx_query LIKE ?",
+            [`%${namespace}%`],
+          );
+          return Number(rows[0]?.n);
+        },
+        { timeout: 30_000, interval: 150 },
+      )
+      .toBe(n);
+  }
+
+  // Identical puts queued behind an uncommitted first insert all see the
+  // duplicate key at once when it commits.
+  it("admits every identical put queued behind an insert", async () => {
+    const writers = 8; // each holds a connection; the pool has 10
+    const pool = await database();
+    const store = await open(BOTH, pool);
+    for (let round = 0; round < 3; round += 1) {
+      const record = sizedEntry(1);
+      await pool.query("DELETE FROM capsule_store_capsules");
+      const connection = await pool.getConnection();
+      try {
+        await connection.beginTransaction();
+        await store.putTx(connection, record);
+        const puts = Array.from({ length: writers }, () => store.put(record));
+        await lockWaits(store.namespace, writers);
+        await connection.commit();
+        await Promise.all(puts);
+      } finally {
+        connection.release();
+      }
+    }
+  }, 120_000);
+
+  it("holds off a purge after a duplicate putTx", async () => {
+    const pool = await database();
+    const store = await open(BOTH, pool);
+    const record = sizedEntry(1);
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.query("SELECT COUNT(*) FROM capsule_store_capsules");
+      await store.put(record);
+      await store.putTx(connection, record);
+      const purged = store.purge(record.capsuleId);
+      await lockWaits(store.namespace, 1);
+      await connection.commit();
+      await purged;
+    } finally {
+      connection.release();
+    }
+  }, 60_000);
 });

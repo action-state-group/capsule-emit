@@ -157,3 +157,60 @@ func TestMySQLSDKWritesUTC(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM capsule_store_artifacts WHERE namespace=? AND capsule_id=? AND purged_at >= created_at AND TIMESTAMPDIFF(SECOND,created_at,purged_at) < 30`, store.Namespace(), record.CapsuleID).Scan(&coherent))
 	assert.Equal(t, len(record.Artifacts), coherent)
 }
+
+// waitForLockWaits waits until n statements naming namespace are blocked on a
+// row lock.
+func waitForLockWaits(t *testing.T, db *sql.DB, namespace string, n int) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		var waiting int
+		err := db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_state='LOCK WAIT' AND trx_query LIKE ?`, "%"+namespace+"%").Scan(&waiting)
+		return err == nil && waiting == n
+	}, 30*time.Second, 150*time.Millisecond)
+}
+
+// Identical puts queued behind an uncommitted first insert all see the
+// duplicate key at once when it commits.
+func TestMySQLQueuedIdenticalPutsAllSucceed(t *testing.T) {
+	const writers = 16
+	db, store, record, _ := regressionStore(t)
+	for round := range 3 {
+		_, err := db.ExecContext(t.Context(), `DELETE FROM capsule_store_artifacts WHERE namespace=?`, store.Namespace())
+		require.NoError(t, err)
+		_, err = db.ExecContext(t.Context(), `DELETE FROM capsule_store_capsules WHERE namespace=?`, store.Namespace())
+		require.NoError(t, err)
+		tx, err := db.BeginTx(t.Context(), nil)
+		require.NoError(t, err)
+		require.NoError(t, store.PutTx(t.Context(), tx, record))
+		results := make(chan error, writers)
+		for range writers {
+			go func() { results <- store.Put(t.Context(), record) }()
+		}
+		waitForLockWaits(t, db, store.Namespace(), writers)
+		require.NoError(t, tx.Commit())
+		for range writers {
+			require.NoError(t, <-results, "round %d", round)
+		}
+		_, err = store.Get(t.Context(), record.CapsuleID)
+		require.NoError(t, err)
+	}
+}
+
+// A duplicate PutTx reads past its transaction's snapshot and holds off a
+// purge until that transaction ends.
+func TestMySQLDuplicatePutTxReadsCurrentAndBlocksPurge(t *testing.T) {
+	db, store, record, _ := regressionStore(t)
+	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	require.NoError(t, err)
+	var before int
+	require.NoError(t, tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM capsule_store_capsules WHERE namespace=?`, store.Namespace()).Scan(&before))
+	require.Zero(t, before)
+	require.NoError(t, store.Put(t.Context(), record))
+	require.NoError(t, store.PutTx(t.Context(), tx, record))
+	purged := make(chan error, 1)
+	go func() { purged <- store.Purge(t.Context(), record.CapsuleID) }()
+	waitForLockWaits(t, db, store.Namespace(), 1)
+	require.NoError(t, tx.Commit())
+	require.NoError(t, <-purged)
+	require.ErrorIs(t, store.Put(t.Context(), record), artifact.ErrPurged)
+}
