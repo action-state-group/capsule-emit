@@ -260,8 +260,8 @@ wait_db() {
 MYSQL_SMALL=(--performance-schema=OFF --innodb-buffer-pool-size=32M
   --innodb-log-buffer-size=4M --max-connections=50)
 # start_mysql NAME: "mysql" (shared) or "go-mysql". The shared server's cap is
-# higher: the artifact store tests' 16 MiB records, from Python twice and Rust
-# on one server, take mysqld to about 400 MB, where a 400 MB cap OOM-kills it.
+# higher: it was OOM-killed at 400m while the Python artifact store tests ran
+# their 16 MiB record.
 start_mysql() {
   local memory=400m
   if [[ "$1" == mysql ]]; then memory=600m; fi
