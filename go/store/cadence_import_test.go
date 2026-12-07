@@ -519,6 +519,7 @@ func TestImportLegacyPrunesSupersededCopies(t *testing.T) {
 	require.NoError(t, l.c.ImportLegacy(context.Background(), LegacyCadence{Logs: l.logs(), Ticks: l.ticks}))
 	assert.Equal(t, []uint64{2}, leafCopies(t, l.c, "deal/a"))
 	assert.Equal(t, 2, writtenThrough(t, l.shelf))
+	assert.Zero(t, countRows(t, l.shelf, `SELECT backlog_through FROM shelf_prune WHERE id = 1`), "the import's own ticks are not another writer's backlog")
 	assert.True(t, inEffect(t, l.shelf))
 }
 
