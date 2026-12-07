@@ -27,6 +27,10 @@
 #                             name's dashes become underscores); rust.yml's
 #                             conformance job resolves its checkouts with it.
 #
+# Its containers are removed when it exits. Those of a run that was killed are
+# removed by the next run, or by scripts/check-reap.sh, which says what it
+# removes and what it only lists.
+#
 # It cannot run the leak lint and the neutrality term scan (their vocabulary
 # is a repository secret) or the Rust tests on Linux; CI runs those.
 #
@@ -106,11 +110,20 @@ for v in aac_ts_pin rust_toolchain; do
   [[ -n "${!v}" ]] || { echo "check.sh: could not read $v from the workflows" >&2; exit 2; }
 done
 
+# shellcheck source=scripts/check-reap.sh
+. "$repo/scripts/check-reap.sh"
+
+# The lock file is removed only when no container is left and no lane can still
+# start one; otherwise it stays for the reaper.
+run_token= lanes_running=0
 cleanup() {
   local ids
-  ids=$(docker ps -aq --filter "name=^capsule-emit-check-$$-" 2> /dev/null) || true
-  # shellcheck disable=SC2086 # one container id per word
-  if [[ -n "$ids" ]]; then docker rm -f $ids > /dev/null 2>&1 || true; fi
+  if [[ -n "$run_token" ]] && ids=$(dk ps -aq --filter "label=capsule-emit-check.run=$run_token" 2> /dev/null); then
+    # shellcheck disable=SC2086 # one container id per word
+    if [[ -z "$ids" ]] || dk rm -f $ids > /dev/null 2>&1; then
+      ((lanes_running)) || rm -f "$run_lock"
+    fi
+  fi
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -123,7 +136,11 @@ need() {
   return "$missing"
 }
 need docker go rustup cargo uv git curl tar shasum perl
-docker info > /dev/null 2>&1 || { echo "check.sh: needs a running Docker daemon" >&2; exit 2; }
+docker_resolve || { echo "check.sh: cannot resolve the Docker endpoint" >&2; exit 2; }
+dk info > /dev/null 2>&1 || { echo "check.sh: needs a running Docker daemon" >&2; exit 2; }
+# The run's lock comes before any container; every lane inherits it.
+run_lock_take || { echo "check.sh: cannot lock this run" >&2; exit 2; }
+reap_containers || echo "check.sh: could not look for old containers" >&2
 
 # ---- shared setup ---------------------------------------------------------
 #
@@ -199,8 +216,8 @@ venv() {
   echo "$dir"
 }
 
-# Every container is named capsule-emit-check-<pid>-<name>; the EXIT trap
-# removes them all, including those a lane started.
+# Every container is named capsule-emit-check-<pid>-<name> and carries the run's
+# labels; the EXIT trap removes them all, including those a lane started.
 db() { echo "capsule-emit-check-$$-$1"; }
 # start_db NAME IMAGE DOCKER_ARGS... [-- SERVER_ARGS...]: starts a disposable
 # container; the arguments after "--" go to the image's server, after the image.
@@ -210,11 +227,11 @@ start_db() {
   shift 2
   while (($#)) && [[ "$1" != -- ]]; do opts+=("$1"); shift; done
   if (($#)); then shift; fi
-  docker run -d --rm --name "$name" ${opts[@]+"${opts[@]}"} "$image" ${@+"$@"} > /dev/null
+  dk run -d --rm --name "$name" "${run_labels[@]}" ${opts[@]+"${opts[@]}"} "$image" ${@+"$@"} > /dev/null
 }
 db_port() {
   local port
-  port=$(docker port "$(db "$1")" "$2" | head -n 1 | sed 's/.*://') || return 1
+  port=$(dk port "$(db "$1")" "$2" | head -n 1 | sed 's/.*://') || return 1
   [[ "$port" =~ ^[0-9]+$ ]] || { echo "check.sh: no host port for $1" >&2; return 1; }
   echo "$port"
 }
@@ -223,13 +240,13 @@ wait_db() {
   name=$(db "$1")
   shift 2
   for _ in $(seq 1 120); do
-    if docker exec "$name" "$@" > /dev/null 2>&1 && (exec 3<> "/dev/tcp/127.0.0.1/$port") 2> /dev/null; then
+    if dk exec "$name" "$@" > /dev/null 2>&1 && (exec 3<> "/dev/tcp/127.0.0.1/$port") 2> /dev/null; then
       return 0
     fi
     sleep 1
   done
   echo "check.sh: $name did not become ready" >&2
-  docker logs "$name" >&2 || true
+  dk logs "$name" >&2 || true
   return 1
 }
 # The lanes that use a database share one MySQL and one Postgres, each tuned to a
@@ -257,10 +274,10 @@ start_postgres() {
     -- -c shared_buffers=16MB -c max_connections=50
 }
 reset_dbs() {
-  docker exec "$(db mysql)" mysql -h127.0.0.1 -uroot \
+  dk exec "$(db mysql)" mysql -h127.0.0.1 -uroot \
     -e "DROP DATABASE IF EXISTS capsule_storage_test; CREATE DATABASE capsule_storage_test"
   if [[ "${1:-}" == postgres ]]; then
-    docker exec "$(db go-postgres)" psql -q -U postgres \
+    dk exec "$(db go-postgres)" psql -q -U postgres \
       -c "DROP DATABASE IF EXISTS capsule_storage_test" -c "CREATE DATABASE capsule_storage_test"
   fi
 }
@@ -853,6 +870,7 @@ lanes=(lints go otel_collector python:3.9 python:3.12 store:3.10 store:3.12 stor
 while IFS= read -r entry; do lanes+=("example:$entry"); done < <(bash "$repo/.github/scripts/examples.sh" --list)
 if ((full)); then lanes+=(extras); fi
 pids=()
+lanes_running=1
 for spec in "${lanes[@]}"; do
   lane=${spec/:/-}
   args=()
@@ -875,6 +893,7 @@ for i in "${!lanes[@]}"; do
   lane=${lanes[$i]/:/-}
   wait "${pids[$i]}" || echo "FAIL  lane $lane exited $?" >> "$tmp/results/$lane"
 done
+lanes_running=0
 
 failed=0
 for spec in "${lanes[@]}"; do
