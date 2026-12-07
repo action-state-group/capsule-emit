@@ -3,7 +3,10 @@
     "kind": "python",
     "manifest": "python/pyproject.toml",
     "tag_prefix": "python/v",
-    "workflow": "publish-python.yml"
+    "workflow": "publish-python.yml",
+    "dependents": [
+      "python-store/pyproject.toml"
+    ]
   },
   "ts": {
     "kind": "npm",
