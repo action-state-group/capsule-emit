@@ -42,7 +42,7 @@ an outside party a reference to check those ids against.
    payload verifier plus the producer-envelope check; a record carrying no
    signature at all is not failed by default — `capsule-emit verify` counts such
    records in a one-line summary after the tally, and, from 0.8.3, `--require-signature`
-   fails them (`INVALID`, exit 1) for ledgers whose producer always signs ([#185](https://github.com/action-state-group/capsule-emit/issues/185)), and the one check outside it
+   fails them (`INVALID`, exit 1) for ledgers whose producer always signs ([#185](https://github.com/action-state-group/capsule-evidence/issues/185)), and the one check outside it
    is the ledger's checkpoint against the transparency service — see
    [Network behavior](#network-behavior).
 
@@ -56,8 +56,8 @@ tool, a tool the model invented, and a `return_direct` tool — every record
 verified offline:
 
 ```shell
-git clone https://github.com/action-state-group/capsule-emit
-cd capsule-emit
+git clone https://github.com/action-state-group/capsule-evidence
+cd capsule-evidence
 python -m venv .venv && . .venv/bin/activate
 pip install "capsule-emit[llamaindex]" "llama-index-workflows<2.24"
 python examples/llamaindex-listener/demo.py
@@ -67,7 +67,7 @@ The second pin is temporary: on `llama-index-workflows` 2.24.0 (2026-09-16)
 `agent.run()` raises `TypeError: unhashable type: 'FunctionAgent'` before any
 tool runs, with or without this listener installed; on 2.23.x the demo is clean.
 The `[llamaindex]` extra carries the same pin from 0.8.3, and
-[capsule-emit#182](https://github.com/action-state-group/capsule-emit/issues/182)
+[capsule-emit#182](https://github.com/action-state-group/capsule-evidence/issues/182)
 tracks lifting it.
 
 You'll watch it seal `planned → confirmed` for `get_price` and `get_stock`

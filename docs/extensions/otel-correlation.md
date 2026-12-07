@@ -48,12 +48,12 @@ A record sealed from a span carries no `effect` member, because a span's end and
 not an observed response (the -05 confirmed-effect invariant); it carries `provenance:
 "collector"` and `runtime: "otel"`, and commits the span status only in
 `agent_output_digest`. Records sealed before this change
-([#545](https://github.com/action-state-group/capsule-emit/issues/545)) keep their
+([#545](https://github.com/action-state-group/capsule-evidence/issues/545)) keep their
 `effect` member.
 
 **The Go Collector component is the reference.** Span classification, the allow-list
 and this block are owned by capsule-emit's Go OpenTelemetry Collector component
-([#519](https://github.com/action-state-group/capsule-emit/issues/519)), with the Python
+([#519](https://github.com/action-state-group/capsule-evidence/issues/519)), with the Python
 exporter and `seal_otlp_file` as its ports. The classification's attribute names and values
 and the allow-list are one table in the Go component; the Python port reads a module generated
 from it, and a check fails when the two differ. Python matches
@@ -89,7 +89,7 @@ value with no such form (NaN, an infinity, or an integer outside ±(2^53−1), a
 array) is omitted, and the span still seals. A `digest_only` row digests a string value's
 UTF-8 bytes and omits any other value. `trace_flags` of `00` is omitted, since OTLP cannot tell
 an explicit zero from an absent field. These rules match the Go Collector component
-([#519](https://github.com/action-state-group/capsule-emit/issues/519)).
+([#519](https://github.com/action-state-group/capsule-evidence/issues/519)).
 
 **Allow-list, default-deny.** Any attribute not in the semconv table (`SEMCONV_ATTRS` is its read-only view) — including everything the
 draft marks `never-enters` (prompt/completion content, tool arguments/results, memory/retrieval
@@ -105,7 +105,7 @@ into them raises `TypeError`, and neither assigning into nor rebinding a public 
 a later block or its `semconv.source`. The Go exporter's `ResourceAttributes` and
 `SemconvAttributes` are deprecated copies that `BuildBlock` and config validation never read, so
 writing to or rebinding them has no effect either
-([#586](https://github.com/action-state-group/capsule-emit/issues/586)).
+([#586](https://github.com/action-state-group/capsule-evidence/issues/586)).
 
 **Conditional attributes are opt-in by name.** Six semconv rows are clear-safe only under a
 condition this library cannot check: `gen_ai.workflow.name` (fixed names only, never

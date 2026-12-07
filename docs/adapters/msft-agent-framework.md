@@ -48,7 +48,7 @@ an outside party a reference to check those ids against.
    payload verifier plus the producer-envelope check; a record carrying no
    signature at all is not failed by default — `capsule-emit verify` counts such
    records in a one-line summary after the tally, and, from 0.8.3, `--require-signature`
-   fails them (`INVALID`, exit 1) for ledgers whose producer always signs ([#185](https://github.com/action-state-group/capsule-emit/issues/185)), and the one check outside it
+   fails them (`INVALID`, exit 1) for ledgers whose producer always signs ([#185](https://github.com/action-state-group/capsule-evidence/issues/185)), and the one check outside it
    is the ledger's checkpoint against the transparency service — see
    [Network behavior](#network-behavior).
 
@@ -61,8 +61,8 @@ function-calling loop and both middleware pipelines are the real thing — every
 record verified offline:
 
 ```shell
-git clone https://github.com/action-state-group/capsule-emit
-cd capsule-emit
+git clone https://github.com/action-state-group/capsule-evidence
+cd capsule-evidence
 python -m venv .venv && . .venv/bin/activate
 pip install "capsule-emit[msft-agent-framework]" "opentelemetry-api!=1.46.0"
 python examples/msft-agent-framework/demo.py

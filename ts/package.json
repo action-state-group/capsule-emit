@@ -6,12 +6,12 @@
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/action-state-group/capsule-emit.git",
+    "url": "git+https://github.com/action-state-group/capsule-evidence.git",
     "directory": "ts"
   },
-  "homepage": "https://github.com/action-state-group/capsule-emit/tree/main/ts#readme",
+  "homepage": "https://github.com/action-state-group/capsule-evidence/tree/main/ts#readme",
   "bugs": {
-    "url": "https://github.com/action-state-group/capsule-emit/issues"
+    "url": "https://github.com/action-state-group/capsule-evidence/issues"
   },
   "exports": {
     ".": {

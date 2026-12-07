@@ -151,7 +151,7 @@ explicitly.
 
 The reference implementation of *this subsection* is the Go
 OpenTelemetry Collector component
-([#519](https://github.com/action-state-group/capsule-emit/issues/519)); the
+([#519](https://github.com/action-state-group/capsule-evidence/issues/519)); the
 Python port of the OTel-span row translation (the GenAI inference row,
 `db.operation.name`, `messaging.operation.type`, `rpc.method`) is
 `capsule_emit.otel.signal.classify_span_signal_1`. It does not

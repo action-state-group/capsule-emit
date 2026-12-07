@@ -33,8 +33,8 @@ independent verifier — as a dependency. The two sample ledgers live in this re
 [`fixtures/`](fixtures/); everything below reads them straight from there.
 
 ```console
-$ git clone https://github.com/action-state-group/capsule-emit
-$ cd capsule-emit/docs/tutorials/fixtures
+$ git clone https://github.com/action-state-group/capsule-evidence
+$ cd capsule-evidence/docs/tutorials/fixtures
 ```
 
 ---

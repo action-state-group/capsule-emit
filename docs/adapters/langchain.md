@@ -33,7 +33,7 @@ trace. A capsule is content-addressed and independently checkable, so it can.
    recomputes every digest and outcome link and checks every producer signature it
    finds — no account, no service, no network. A record carrying no signature at all is not failed by default — `capsule-emit verify` counts such
    records in a one-line summary after the tally, and, from 0.8.3, `--require-signature`
-   fails them (`INVALID`, exit 1) for ledgers whose producer always signs ([#185](https://github.com/action-state-group/capsule-emit/issues/185)); the one check outside it is
+   fails them (`INVALID`, exit 1) for ledgers whose producer always signs ([#185](https://github.com/action-state-group/capsule-evidence/issues/185)); the one check outside it is
    the ledger's checkpoint against the transparency service; the Python API for
    each check is under [Verification](#verification).
 
@@ -44,8 +44,8 @@ external network), real `langchain-core` tools, a call that succeeds and one
 that's refused, every record verified offline:
 
 ```shell
-git clone https://github.com/action-state-group/capsule-emit
-cd capsule-emit
+git clone https://github.com/action-state-group/capsule-evidence
+cd capsule-evidence
 python -m venv .venv && . .venv/bin/activate
 pip install "capsule-emit[langchain]"
 python examples/langchain-listener/demo.py
@@ -65,7 +65,7 @@ call through the exact same LangChain callback manager this listener already
 attaches to. This section adds `pip install "langgraph>=1.2,<2" langgraph-prebuilt`
 on top of the `[langchain]` extra — nothing else is LangGraph-specific.
 A runnable version of the proof below ships as
-[`examples/langchain-listener/langgraph_demo.py`](https://github.com/action-state-group/capsule-emit/blob/main/examples/langchain-listener/langgraph_demo.py).
+[`examples/langchain-listener/langgraph_demo.py`](https://github.com/action-state-group/capsule-evidence/blob/main/examples/langchain-listener/langgraph_demo.py).
 
 ### The call chain
 
@@ -400,7 +400,7 @@ before you run this in production:
 
 ## Resources
 
-- [GitHub](https://github.com/action-state-group/capsule-emit)
+- [GitHub](https://github.com/action-state-group/capsule-evidence)
 - [PyPI](https://pypi.org/project/capsule-emit/)
 - [Specification](https://github.com/action-state-group/agent-action-capsule)
-- [Issue tracker](https://github.com/action-state-group/capsule-emit/issues)
+- [Issue tracker](https://github.com/action-state-group/capsule-evidence/issues)

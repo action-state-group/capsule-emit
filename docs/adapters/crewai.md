@@ -36,7 +36,7 @@ can.
    recomputes every digest and outcome link and checks every producer signature it
    finds — no account, no service, no network. A record carrying no signature at all is not failed by default — `capsule-emit verify` counts such
    records in a one-line summary after the tally, and, from 0.8.3, `--require-signature`
-   fails them (`INVALID`, exit 1) for ledgers whose producer always signs ([#185](https://github.com/action-state-group/capsule-emit/issues/185)); the one check outside it is
+   fails them (`INVALID`, exit 1) for ledgers whose producer always signs ([#185](https://github.com/action-state-group/capsule-evidence/issues/185)); the one check outside it is
    the ledger's checkpoint against the transparency service.
 
 ## The 10-minute proof
@@ -46,8 +46,8 @@ network) — that drives capsule-emit's listener on the real CrewAI event bus wi
 succeeding tool-usage event and one failing one, then verifies every sealed record offline:
 
 ```shell
-git clone https://github.com/action-state-group/capsule-emit
-cd capsule-emit
+git clone https://github.com/action-state-group/capsule-evidence
+cd capsule-evidence
 python -m venv .venv && . .venv/bin/activate
 pip install "capsule-emit[crewai]"
 python examples/crewai-listener/demo.py
