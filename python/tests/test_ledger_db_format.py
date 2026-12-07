@@ -149,14 +149,23 @@ def test_reading_takes_no_writer_lock(db):
 
 
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs file permissions to apply")
-def test_a_copy_on_read_only_media_reads(db):
+@pytest.mark.parametrize("media_is_read_only", [True, False])
+def test_a_copy_its_reader_cannot_write(monkeypatch, db, media_is_read_only):
+    """SQLite cannot open it as usual. It is read without locks only on a
+    read-only filesystem, which permission bits do not show."""
     for suffix in ("-wal", "-shm"):
         (db / f"ledger.db{suffix}").unlink(missing_ok=True)
+    if media_is_read_only:
+        monkeypatch.setattr(ledger_db, "_on_read_only_media", lambda path: True)
     modes = {p: p.stat().st_mode for p in (db / "ledger.db", db)}
     try:
         (db / "ledger.db").chmod(stat.S_IRUSR)
         db.chmod(stat.S_IRUSR | stat.S_IXUSR)
-        assert len(ledger.read_ledger_entries(db)) == 3
+        if media_is_read_only:
+            assert len(ledger.read_ledger_entries(db)) == 3
+        else:
+            with pytest.raises(ledger_db.LedgerDbError, match="cannot open for reading"):
+                ledger.read_ledger_entries(db)
         assert sorted(p.name for p in db.iterdir()) == ["ledger.db"]
     finally:
         db.chmod(modes[db])
@@ -179,7 +188,7 @@ def test_immutable_is_used_only_with_no_wal(monkeypatch, db, wal):
         return real(path, immutable=True)
 
     monkeypatch.setattr(ledger_db, "_connect", connect)
-    monkeypatch.setattr(ledger_db, "_read_only", lambda path: True)
+    monkeypatch.setattr(ledger_db, "_on_read_only_media", lambda path: True)
     if wal:
         with pytest.raises(ledger_db.LedgerDbError, match="cannot open"):
             ledger.read_ledger_entries(db)
@@ -495,3 +504,19 @@ def test_a_record_with_originals_rebuilds_its_line(db):
     finally:
         conn.close()
     assert [leaf.raw for leaf in ledger_db.read_leaves(db)] == lines
+
+
+def test_legacy_ledger_returns_to_the_store_when_the_database_goes(source, db):
+    ids = [e["capsule_id"] for e in ledger.read_ledger_entries(source)]
+    opened = LegacyLedger(source)
+    assert [e.value.hex() for e in opened.scan_entries(0, 10)] == ids
+    conn = sqlite3.connect(db / "ledger.db", isolation_level=None)
+    try:
+        conn.execute("DELETE FROM emit_leaves WHERE seq>1")
+        conn.execute("DELETE FROM cll_entries WHERE seq>1")
+    finally:
+        conn.close()
+    os.replace(db / "ledger.db", source / "ledger.db")
+    assert [e.value.hex() for e in opened.scan_entries(0, 10)] == ids[:1]
+    (source / "ledger.db").unlink()
+    assert [e.value.hex() for e in opened.scan_entries(0, 10)] == ids

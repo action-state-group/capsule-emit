@@ -431,6 +431,10 @@ class LegacyLedger:
         if is_ledger_db(self._path):  # even one that appeared after opening
             self._refresh_db()
             return
+        if self._leaves is not None:  # the ledger.db is gone: read the layout from its start
+            self._reset()
+            if self._store is not None:
+                self._store = _store.StoreLines(self._path)
         if self._store is not None:
             self._refresh_store()
             return

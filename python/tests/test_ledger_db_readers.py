@@ -489,6 +489,9 @@ ANSWERS = {
     "bundle": lambda x: _quiet_cli("bundle", x.db, "--record", x.signed, "-o", x.db.parent / "b.json"),
     "record proof": _record_proof_answer,
     "disclose": _disclose_answer,
+    "disclose verb, two records": lambda x: _quiet_cli(
+        "disclose", x.db, f"{x.signed},{x.unsigned}", "--audience", "auditor", "--payloads", "selected"
+    ),
     "witness backlog": lambda x: witness.checkpoint_witness_backlog(str(x.db), ["https://witness.example"]),
     "server": _server,
     "list pending": lambda x: list_pending(x.db),
@@ -515,37 +518,6 @@ def test_one_answer_reads_one_transaction(monkeypatch, ledgers, answer):
     monkeypatch.setattr(ledger_db, "_read_transaction", counting)
     ANSWERS[answer](ledgers)
     assert len(opened) == 1
-
-
-def test_cli_disclose_of_two_records_reads_one_moment(monkeypatch, capsys, ledgers):
-    """A checkpoint committed between the two records' proofs is in neither."""
-    from capsule_emit import record_proof as record_proof_module
-
-    monkeypatch.setattr(ledger_db, "refuse_write", lambda path: None)
-    monkeypatch.setattr(ledger, "append_to_ledger", lambda record, path, **kw: None)
-    real, proofs = record_proof_module.record_proof, []
-    stamp = [e for e in ledger.read_ledger_entries(ledgers.db) if e.get("kind") == "checkpoint_stamp"][0]
-    later = dict(stamp, capsule_id="cd" * 32)
-
-    def appending(path, capsule_id):
-        proofs.append(real(path, capsule_id))
-        if len(proofs) == 1:
-            conn = __import__("sqlite3").connect(ledgers.db / "ledger.db", isolation_level=None)
-            try:
-                build.append(conn, later)
-            finally:
-                conn.close()
-        return proofs[-1]
-
-    monkeypatch.setattr(record_proof_module, "record_proof", appending)
-    before = len(ledger_db.read_leaves(ledgers.db))
-    selector = f"{ledgers.signed},{ledgers.unsigned}"
-    code, _, err = _cli(
-        capsys, "disclose", ledgers.db, selector, "--audience", "auditor", "--payloads", "selected"
-    )
-    assert code == 0, err
-    assert len(ledger_db.read_leaves(ledgers.db)) == before + 1
-    assert len(proofs) == 2 and proofs[0].checkpoint.to_dict() == proofs[1].checkpoint.to_dict()
 
 
 # -- keys ------------------------------------------------------------------------

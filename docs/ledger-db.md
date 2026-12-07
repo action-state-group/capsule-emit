@@ -90,9 +90,10 @@ raw 32-byte Ed25519 public key. Nothing else of the bytes changes.
   on a local disk.
 - Open it read-only as usual first; that works beside a writer and with an
   existing readable `-wal` and `-shm`. On read-only media SQLite cannot open a
-  WAL database that has neither. Open it with `immutable=1` then, and **only
-  when no `ledger.db-wal` file exists** (with one, committed records would be
-  skipped) **and nothing can write the file**: it takes no locks.
+  WAL database that has neither. Open it with `immutable=1` then, which takes
+  no locks, so **only on a read-only filesystem** (permission bits do not show
+  that nothing writes the file) and **only when no `ledger.db-wal` file
+  exists** (with one, committed records would be skipped).
 - The entries, in order, are the leaves of `log_id` `ledger` in `seq` order.
 
 Each of these is **corruption**, reported as such and never skipped:

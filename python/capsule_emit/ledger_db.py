@@ -103,28 +103,29 @@ def _connect(db: Path, *, immutable: bool) -> sqlite3.Connection:
     return conn
 
 
-def _read_only(db: Path) -> bool:
-    """Whether nothing can write ``db``: a read-only filesystem, or no write
-    permission on the file or its directory for anyone."""
-    if hasattr(os, "statvfs") and os.statvfs(db.parent).f_flag & os.ST_RDONLY:
-        return True
-    return not (db.stat().st_mode | db.parent.stat().st_mode) & 0o222
+def _on_read_only_media(db: Path) -> bool:
+    """Whether ``db`` is on a read-only filesystem, the one case where nothing
+    can write it: permission bits do not say, because of ACLs and owners."""
+    return hasattr(os, "statvfs") and bool(os.statvfs(db.parent).f_flag & os.ST_RDONLY)
 
 
 @contextlib.contextmanager
 def _read_transaction(root: Path) -> Iterator[sqlite3.Connection]:
     """A connection holding one read transaction over ``root/ledger.db``. A
     copy on read-only media, where SQLite cannot create the files a WAL reader
-    needs, is opened with ``immutable=1``: only when there is no ``-wal`` file
-    (with one, that would silently skip committed records) and nothing can
-    write the file, since such a connection takes no locks."""
+    needs, is opened with ``immutable=1``: only on a read-only filesystem,
+    since such a connection takes no locks, and only when there is no ``-wal``
+    file (with one, that would silently skip committed records)."""
     db = Path(os.path.realpath(root / DB_FILENAME))
     try:
         conn = _connect(db, immutable=False)
     except sqlite3.OperationalError as exc:
         message = str(exc).lower()
-        if "locked" in message or "busy" in message or db.with_name(db.name + "-wal").exists() or not _read_only(db):
-            raise LedgerDbError(f"{db}: cannot open for reading: {exc}") from exc
+        if "locked" in message or "busy" in message or db.with_name(db.name + "-wal").exists() or not _on_read_only_media(db):
+            raise LedgerDbError(
+                f"{db}: cannot open for reading: {exc}. A reader needs to write the -wal and -shm files "
+                "beside it, unless the filesystem itself is read-only"
+            ) from exc
         conn = _connect(db, immutable=True)
     try:
         yield conn
