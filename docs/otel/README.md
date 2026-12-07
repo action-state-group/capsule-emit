@@ -237,11 +237,9 @@ From [`otel/1-span-exporter/README.md`, line 11](https://github.com/action-state
 The exporter classifies each ended span by its own attributes and seals one
 record per effect span. In the quickstart, `policy.lookup` is a read and is
 not sealed, and `payments.pay` is a write and is sealed. `claims.decide` is a
-model call: capsule-emit `main` classifies a model call that names no tool as
-an observation and seals nothing for it
-([#516](https://github.com/action-state-group/capsule-emit/issues/516)); the
-latest release has no such rule and seals it as an effect by its fail-safe
-default.
+model call: capsule-emit 0.19.0 and later classify a model call that names no
+tool as an observation and seal nothing for it
+([#516](https://github.com/action-state-group/capsule-emit/issues/516)).
 
 - **What the record shows:** the exporter's report of one ended span of this
   trace, by digest: its allow-listed attributes and whether it ended in error.
@@ -651,9 +649,9 @@ technical brief with a claims quickstart
    [#545](https://github.com/action-state-group/capsule-emit/issues/545)) is on
    `main` and in no release; the latest release still writes
    `effect.status: confirmed` (`failed` for an error span) and no `provenance`.
-3. **The aac-otel draft and the code differ.** `draft-palanisamy-scitt-aac-otel-00`
-   frames the correlation block as a top-level payload member; capsule-emit
-   places it in `compute_attestation`
-   ([otel-correlation.md](../extensions/otel-correlation.md#where-the-block-lives-in-v0)).
-   The draft has no Collector provenance, and which epistemic type each
-   option's records carry is not yet defined.
+3. **Epistemic type is undefined.**
+   [`draft-palanisamy-scitt-aac-otel-01`](https://datatracker.ietf.org/doc/draft-palanisamy-scitt-aac-otel/01/)
+   matches capsule-emit on where the block lives and on Collector provenance;
+   its section 9 (Implementation Status) describes an earlier capsule-emit
+   commit. Which epistemic type each option's records carry is not yet
+   defined.
