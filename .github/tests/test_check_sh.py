@@ -378,8 +378,6 @@ elif argv[0] == "info":
     profile = host.rsplit("/", 2)[-2] if "/.colima/" in host else ""
     if fmt == "{{.ID}}":
         print(state.get("daemon") or "id-" + (profile or "default"))
-    elif fmt == "{{.OperatingSystem}}":
-        print(state.get("daemon") or "Docker Desktop")
 elif argv[0] == "ps":
     for c in filter(matches, state["containers"]):
         if "-aq" in argv:
@@ -521,7 +519,7 @@ class ContainerReapTests(unittest.TestCase):
     def test_another_daemon_behind_a_colima_path_is_listed_only(self):
         self._run_of()
         self._save({**self._load(), "daemon": "buildbox"})
-        self._assert_kept(self._reap(), "is not a local Colima or Docker Desktop socket")
+        self._assert_kept(self._reap(), "is not a local Colima socket")
 
     def test_a_live_run_is_kept(self):
         with open(self._run_of()) as f:
@@ -599,13 +597,16 @@ kill -9 $$
 
     def test_a_remote_context_is_listed_only_and_keeps_its_context_flags(self):
         self._run_of(endpoint="tcp://192.0.2.7:2376")
-        self._assert_kept(self._reap(DOCKER_CONTEXT="remote"), "is not a local Colima or Docker Desktop socket")
+        self._assert_kept(self._reap(DOCKER_CONTEXT="remote"), "is not a local Colima socket")
         self.assertEqual(self._calls("ps")[0]["flags"], {"--context": "remote"})
 
-    def test_a_socket_outside_colima_and_docker_desktop_is_listed_only(self):
-        endpoint = f"unix://{self.dir}/forwarded.sock"
-        self._run_of(endpoint=endpoint)
-        self._assert_kept(self._reap(DOCKER_HOST=endpoint), "is not a local Colima or Docker Desktop socket")
+    def test_a_socket_outside_colima_is_listed_only(self):
+        # Docker Desktop's too: nothing proves which machine answers on it
+        for n, path in enumerate((f"{self.dir}/forwarded.sock", f"{self.home}/.docker/run/docker.sock",
+                                  f"{self.home}/.docker/desktop/docker.sock")):
+            with self.subTest(path=path):
+                self._run_of(token=f"1-2-{n}", name=f"capsule-emit-check-{n}-mysql", endpoint=f"unix://{path}")
+                self._assert_kept(self._reap(DOCKER_HOST=f"unix://{path}"), "is not a local Colima socket")
 
     def test_the_endpoint_is_the_one_the_cli_resolves(self):
         for env, want in (({}, self.local), ({"DOCKER_CONTEXT": "other"}, self.other),
@@ -616,7 +617,7 @@ kill -9 $$
                 self.assertEqual(self._calls("ps")[-1]["host"], want)
 
     def test_a_symlinked_socket_is_resolved(self):
-        target = self.home / ".docker/run/docker.sock"
+        target = self.home / ".colima/default/docker.sock"
         target.parent.mkdir(parents=True)
         target.write_text("")
         link = self.dir / "docker.sock"

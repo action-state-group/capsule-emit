@@ -8,8 +8,9 @@
 #                           any container.
 #
 # A container is removed only when all of these hold: it has check.sh's labels,
-# they name this host and this Docker endpoint, the endpoint is a Colima or
-# Docker Desktop socket of this user, and the reaper itself gets the run's lock.
+# they name this host and this Docker endpoint, the endpoint is a Colima socket
+# of this user with that profile's own daemon behind it, and the reaper itself
+# gets the run's lock.
 # Everything else named capsule-emit-check-* is only listed.
 #
 # check.sh sources this file; the functions return non-zero themselves, because
@@ -43,29 +44,25 @@ dk() { command docker "${docker_args[@]}" "$@"; }
 
 host_id() { scutil --get LocalHostName 2> /dev/null || uname -n; }
 
-# local_endpoint: a Colima or Docker Desktop socket of this user, the only
-# daemons the reaper removes containers from. Another daemon's socket may be
-# forwarded to the same path, so a Colima one must have the ID that the profile's
-# VM reports over `colima ssh`, and a Desktop one must say it is Docker Desktop.
+# local_endpoint: a Colima socket of this user, the only daemons the reaper
+# removes containers from. Another daemon's socket may be forwarded to the same
+# path, so the daemon must have the ID that the profile's VM reports over
+# `colima ssh`. Docker Desktop offers no such second channel: it is only listed.
 local_endpoint() {
   local home profile id
   home=$(cd "$HOME" && pwd -P) || return 1
   case "$docker_endpoint" in
-    "unix://$home/.colima/"*docker.sock | "unix://$home/.config/colima/"*docker.sock)
-      profile=${docker_endpoint%/docker.sock}
-      profile=${profile##*/}
-      case "$profile" in
-        .colima | colima) profile=default ;;
-      esac
-      id=$(dk info --format '{{.ID}}' 2> /dev/null) && [[ -n "$id" ]] || return 1
-      # A connection ssh keeps open must not inherit a lock descriptor.
-      [[ "$(colima ssh --profile "$profile" -- docker info --format '{{.ID}}' 2> /dev/null < /dev/null 7<&- 8<&-)" == "$id" ]]
-      ;;
-    "unix://$home/.docker/run/docker.sock" | "unix://$home/.docker/desktop/docker.sock")
-      [[ "$(dk info --format '{{.OperatingSystem}}' 2> /dev/null)" == "Docker Desktop" ]]
-      ;;
+    "unix://$home/.colima/"*docker.sock | "unix://$home/.config/colima/"*docker.sock) ;;
     *) return 1 ;;
   esac
+  profile=${docker_endpoint%/docker.sock}
+  profile=${profile##*/}
+  case "$profile" in
+    .colima | colima) profile=default ;;
+  esac
+  id=$(dk info --format '{{.ID}}' 2> /dev/null) && [[ -n "$id" ]] || return 1
+  # A connection ssh keeps open must not inherit a lock descriptor.
+  [[ "$(colima ssh --profile "$profile" -- docker info --format '{{.ID}}' 2> /dev/null < /dev/null 7<&- 8<&-)" == "$id" ]]
 }
 
 # The one place for run locks, so every run finds every other's whatever its
@@ -161,7 +158,7 @@ reap_containers() {
         3) echo "$said its run's lock $lock is missing or unreadable" ;;
         4) echo "$said $lock is not its run's lock file" ;;
         5) echo "$said its run is still going" ;;
-        6) echo "$said its run's lock is free, but $docker_endpoint is not a local Colima or Docker Desktop socket" ;;
+        6) echo "$said its run's lock is free, but $docker_endpoint is not a local Colima socket" ;;
         *)
           echo "$said removing it failed"
           status=1
