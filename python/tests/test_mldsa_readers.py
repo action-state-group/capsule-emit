@@ -10,6 +10,7 @@ import json
 import pytest
 from agent_action_capsule import cosekey
 from cll.log.memory import MemoryStore
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
 from scitt_cose.cose_sign1 import sign_sign1
 from test_disclose import _clean_witness_state, _stamp_count, _wait_for, stub_ts  # noqa: F401, F811
@@ -27,6 +28,7 @@ from capsule_emit.artifact.record import (
 )
 from capsule_emit.cli import main
 from capsule_emit.disclose import disclose, verify_disclosure
+from capsule_emit.keys import load_public_key
 from capsule_emit.legacy_ledger import LegacyLedger, checked_record
 from capsule_emit.permalink import check_capsules
 from capsule_emit.produce import EnvelopeVerificationError, verify_envelope
@@ -202,8 +204,8 @@ def test_store_backed_ledger_appends_reopens_and_imports(tmp_path, algorithm, cn
     ledger.append(capsule, statement)
     reopened, _ = Ledger.open_stores(log, artifacts, keys=keys)
     assert reopened.lookup(capsule["capsule_id"]).capsule["key_id"] == signer.key_id
-    with pytest.raises(StatementInvalidError):
-        Ledger.open_stores(log, artifacts)  # no key to check the statement with
+    with pytest.raises(EnvelopeError):
+        Ledger.open_stores(log, artifacts)  # no key to resolve the record with
 
     imported, _ = import_flat("flat.jsonl", *_stores(keys), keys=keys)
     assert imported.chain_head == capsule["capsule_id"]
@@ -273,3 +275,33 @@ def test_cli_verify_takes_public_key_files(tmp_path, capsys):
     assert run() == 1
     assert run("--public-key-file", "pub.pem") == 0
     assert run("--public-key-file", "missing.pem") == 1
+
+
+def test_import_flat_takes_keys_from_an_iterator(tmp_path):
+    signer = _signer(tmp_path)
+    capsule = _sealed(signer, ledger="flat.jsonl")
+    keys = [signer.public_key]
+    imported, _ = import_flat("flat.jsonl", *_stores(keys), keys=iter(keys))
+    assert imported.chain_head == capsule["capsule_id"]
+
+
+def test_reopening_without_the_key_does_not_index_a_record_with_no_key_id(tmp_path):
+    signer = _signer(tmp_path)
+    _sealed(signer, ledger="flat.jsonl")
+    log, artifacts = _stores([signer.public_key])
+    import_flat("flat.jsonl", log, artifacts, keys=[signer.public_key])
+    with pytest.raises(EnvelopeError, match="does not resolve"):
+        Ledger.open_stores(log, artifacts, linear=False, require_statements=False)
+
+
+def test_a_pem_that_is_not_a_signing_key_is_refused(tmp_path):
+    pem = X25519PrivateKey.generate().public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
+    (tmp_path / "x25519.pem").write_bytes(pem)
+    with pytest.raises(ValueError, match="x25519.pem"):
+        load_public_key("x25519.pem")
+
+
+def test_artifact_verify_refuses_a_malformed_resolution_key(tmp_path):
+    record = _record(_sealed(_remember(_signer(tmp_path))))
+    with pytest.raises(InvalidError):
+        verify(record, [], any_signer=True, keys=[b"x"])

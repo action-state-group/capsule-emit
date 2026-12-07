@@ -130,11 +130,13 @@ def _cmd_task_request(args: argparse.Namespace) -> int:
 
 
 def _cmd_ledger_append_result(args: argparse.Namespace) -> int:
+    from .keys import load_public_key
     from .result import ResultRefused, append_result_file
 
     try:
-        done = append_result_file(args.record, args.ledger)
-    except (ResultRefused, OSError) as exc:
+        keys = [load_public_key(path) for path in args.public_key_files]
+        done = append_result_file(args.record, args.ledger, keys=keys)
+    except (ResultRefused, OSError, ValueError) as exc:
         print(f"ledger append-result: {exc}", file=sys.stderr)
         return 1
     verb = "appended" if done.appended else "already in the ledger:"
@@ -270,6 +272,15 @@ def _build_parser() -> argparse.ArgumentParser:
         help="append a sealed Evidence Result capsule (capsulectl result build --capsule-out) to a ledger store",
     )
     app.add_argument("record", help="the sealed Result's artifact record file")
+    app.add_argument(
+        "--public-key-file",
+        dest="public_key_files",
+        action="append",
+        default=[],
+        metavar="KEY.pem",
+        help="a producer public key (PEM), needed to check an ML-DSA signature; repeat for several. "
+        "It only resolves the signature; the ledger's own trust settings still apply",
+    )
     app.add_argument(
         "--ledger",
         help="the ledger store directory (default: as seal() resolves it); the records the Result cites must be in it",

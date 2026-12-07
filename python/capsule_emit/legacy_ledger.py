@@ -65,7 +65,8 @@ Artifact store
 --------------
 
 A capsule line carries the Producer Envelope inline: ``signature`` (hex
-COSE_Sign1) and ``key_id`` (the signer's raw Ed25519 public key, hex). ``get``
+COSE_Sign1) and ``key_id`` (hex: the signer's raw Ed25519 public key, or an ML-DSA key's
+thumbprint, the envelope's ``kid``). ``get``
 returns the line minus those two members as compact JSON, and the envelope
 bytes. Lines with neither member (``log()`` entries, capsules sealed before
 producer envelopes) come back with an empty ``producer_envelope``. A padding

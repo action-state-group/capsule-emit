@@ -80,7 +80,7 @@ from .artifact.record import (
     prepare,
     verify,
 )
-from .keys import checked_keys, cose_keys, producer_key_id, verify_producer
+from .keys import checked_keys, cose_keys, failure_detail, producer_key_id, verify_producer
 
 __all__ = [
     "STATEMENT",
@@ -621,6 +621,13 @@ class Ledger:
             )
         envelope = bytes(record.producer_envelope)
         verified = verify_producer(capsule_id, envelope, self._keys)
+        if envelope and verified.public_key is None:
+            raise EnvelopeError(
+                f"ledger line {line_no}: the Producer Envelope does not resolve: {failure_detail(verified)} "
+                "(an ML-DSA record needs its public key in keys)",
+                line=line_no,
+                capsule_id=capsule_id,
+            )
         parsed["signature"] = envelope.hex()
         parsed["key_id"] = producer_key_id(verified) if verified.public_key is not None else ""
         statements = [a for a in record.artifacts if a.name == STATEMENT and not a.binding]
@@ -957,6 +964,7 @@ def import_flat(
 
     if not os.path.exists(source):
         raise FileNotFoundError(f"no flat ledger at {os.fspath(source)}")
+    keys = checked_keys(keys)  # read more than once below; may be an iterator
     legacy = LegacyLedger(source, keys=keys)
     copy, skipped, refused = [], {}, []
     seen: dict[str, dict] = {}

@@ -141,7 +141,11 @@ def append_result(
     if not isinstance(capsule, dict):
         raise ResultRefused("the capsule is not a JSON object")
 
+    from .store_backed_ledger import Ledger
+
     keys = checked_keys(keys)
+    if isinstance(ledger, Ledger):
+        keys += tuple(ledger._keys)
     envelope = verify_producer(record.capsule_id, bytes(record.producer_envelope), keys)
     if not envelope.ok or envelope.public_key is None:
         raise ResultRefused("the Producer Envelope does not verify over the capsule id")
@@ -160,7 +164,6 @@ def append_result(
         AlreadyInLogError,
         AppendChainMismatchError,
         EnvelopeError,
-        Ledger,
         MissingCapsuleIdError,
         PaddingMisroutedError,
         StatementInvalidError,

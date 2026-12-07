@@ -296,6 +296,7 @@ def verify(
     admit = _admitted(admit)
     if not isinstance(any_signer, bool) or (any_signer and trusted):
         raise InvalidError("any_signer takes no trusted keys")
+    keys = tuple(_resolution_keys(keys))
     check_class(record.record_class, admit)
     if not valid_id(record.capsule_id):
         raise InvalidError("capsule id")

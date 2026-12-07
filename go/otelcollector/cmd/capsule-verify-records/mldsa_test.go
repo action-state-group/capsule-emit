@@ -30,6 +30,13 @@ func TestCommandVerifiesMLDSARecords(t *testing.T) {
 	code, out = check(filepath.Join("testdata", "mldsa65-other.pub.pem"), records)
 	assert.Equal(t, 1, code, out)
 
+	// ML-DSA-87 under CNSA 2.0 names its key by a SHA-384 thumbprint.
+	cnsa := filepath.Join("testdata", "mldsa87.ndjson")
+	code, out = check(filepath.Join("testdata", "mldsa87.pub.pem"), cnsa)
+	assert.Equal(t, 0, code, out)
+	code, out = check(filepath.Join("testdata", "mldsa65.pub.pem"), cnsa)
+	assert.Equal(t, 1, code, out)
+
 	// A key_id that is not the envelope's kid.
 	data, err := os.ReadFile(records)
 	require.NoError(t, err)

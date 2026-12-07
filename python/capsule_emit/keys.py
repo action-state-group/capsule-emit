@@ -67,12 +67,18 @@ def failure_detail(result: Any) -> str:
 
 def load_public_key(path: str | os.PathLike) -> bytes:
     """The raw public key in a PEM SubjectPublicKeyInfo file."""
+    from cryptography.exceptions import UnsupportedAlgorithm
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, load_pem_public_key
 
+    refused = f"{os.fspath(path)}: not an Ed25519 or ML-DSA public key"
     with open(path, "rb") as fh:
-        key = load_pem_public_key(fh.read())
+        data = fh.read()
     try:
-        raw = key.public_bytes(Encoding.Raw, PublicFormat.Raw)
-    except (ValueError, TypeError) as exc:
-        raise ValueError(f"{os.fspath(path)}: not an Ed25519 or ML-DSA public key") from exc
+        key = load_pem_public_key(data)
+    except UnsupportedAlgorithm as exc:
+        raise ValueError(f"{refused} this cryptography build can read") from exc
+    # By type, not length: an X25519 key is 32 bytes too.
+    if not type(key).__name__.startswith(("Ed25519", "MLDSA", "_Ed25519", "_MLDSA")):
+        raise ValueError(refused)
+    raw = key.public_bytes(Encoding.Raw, PublicFormat.Raw)
     return checked_keys([raw])[0]

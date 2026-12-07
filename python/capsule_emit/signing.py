@@ -591,7 +591,8 @@ def verify_capsule_signature_tristate(
     capsule: dict, *, keys: Iterable[bytes] = ()
 ) -> tuple[AuthorshipVerdict, list[str]]:
     """Grade a capsule's self-attested producer-authorship claim as one of
-    THREE states -- never raises. See :class:`AuthorshipVerdict` for the
+    THREE states. It raises only for a ``keys`` entry that is not a public
+    key (``ValueError``); no capsule makes it raise. See :class:`AuthorshipVerdict` for the
     discipline this enforces: absence of a claim (``signature``/``key_id``
     both missing, e.g. a :func:`capsule_emit.surface.log` entry) is
     :attr:`AuthorshipVerdict.UNCLAIMED`, never :attr:`AuthorshipVerdict.INVALID`

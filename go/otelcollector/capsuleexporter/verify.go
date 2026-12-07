@@ -39,9 +39,11 @@ func VerifyRecord(line []byte, trusted ed25519.PublicKey) (string, error) {
 // VerifyRecordTrusted is VerifyRecord with several trusted keys: the signing
 // key must be one of them. With no key it accepts no record.
 func VerifyRecordTrusted(line []byte, trusted []ed25519.PublicKey) (string, error) {
-	keys := make([][]byte, len(trusted))
-	for i, key := range trusted {
-		keys[i] = key
+	keys := make([][]byte, 0, len(trusted))
+	for _, key := range trusted {
+		if len(key) == ed25519.PublicKeySize {
+			keys = append(keys, key)
+		}
 	}
 	return VerifyRecordTrustedKeys(line, keys)
 }

@@ -1196,7 +1196,7 @@ def _cite_foreign(
 
 def _refuse_unwitnessable_signer(signer: Signer) -> None:
     """Refuse, before anything is appended, a required witness that cannot
-    happen: an ML-DSA key signs no checkpoint statement (capsule-emit#630)."""
+    happen: an ML-DSA key signs no checkpoint statement (capsule-anchor#163)."""
     algorithm = getattr(signer, "algorithm", None)
     if algorithm in ("ML-DSA-65", "ML-DSA-87"):
         raise ValueError(
