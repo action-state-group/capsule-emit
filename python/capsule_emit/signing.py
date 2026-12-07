@@ -235,10 +235,15 @@ class LocalKeypairSigner:
     is the key's thumbprint, and a verifier also needs ``public_key``:
     :func:`verify_capsule_signature` and the store-backed ledger pass no such
     key and do not accept ML-DSA records. Verify them with
-    agent-action-capsule's ``verify_record_signature``. Checkpoint statements
-    (:meth:`sign_cose_statement`) are Ed25519 only, so a ledger sealed by an
-    ML-DSA signer is not witnessed, and ``require_witness=True`` raises after
-    the record has been appended.
+    agent-action-capsule's ``verify_record_signature``. Keep each
+    ``public_key`` for as long as its records must verify: nothing else holds
+    it after :meth:`rotate`. Checkpoint statements
+    (:meth:`sign_cose_statement`) are Ed25519 only, so a checkpoint that would
+    be signed by an ML-DSA signer is not witnessed, and
+    ``require_witness=True`` then raises after the record has been appended.
+
+    One signer object owns a key path: a second one rotating the same file is
+    not detected.
     """
 
     def __init__(
@@ -401,10 +406,12 @@ class LocalKeypairSigner:
         """Generate a new keypair of the same algorithm, persist it (replacing
         the key at ``key_path``, or this signer's own path when omitted), and
         return the old-to-new :class:`RotationRecord`. After this call the
-        signer signs with the NEW key."""
+        signer signs with the NEW key. An ML-DSA record names its key only by
+        thumbprint: read ``public_key`` before rotating and keep it for the
+        verifiers of earlier records."""
         # One lock for the whole rotation: the binding is signed by the key
-        # actually replaced, and the signer moves to the new key only once it
-        # is on disk.
+        # this signer replaces, and it moves to the new key only once that
+        # key is on disk.
         with self._lock:
             old_key_id = self.key_id
             new_private_key = _private_key_class(self.algorithm).generate()

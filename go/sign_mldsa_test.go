@@ -131,6 +131,10 @@ func TestSigningIdentityRefusals(t *testing.T) {
 
 	_, err = NewMLDSA65SigningIdentity(nil)
 	assert.ErrorContains(t, err, "ML-DSA-65 private key")
+	_, err = NewMLDSA65SigningIdentity(new(mldsa.PrivateKey))
+	assert.ErrorContains(t, err, "ML-DSA-65 private key")
+	_, err = NewMLDSA87SigningIdentity(new(mldsa.PrivateKey))
+	assert.ErrorContains(t, err, "ML-DSA-87 private key")
 	_, err = NewMLDSA65SigningIdentity(key87)
 	assert.ErrorContains(t, err, "ML-DSA-65 private key")
 	_, err = NewMLDSA87SigningIdentity(key65)

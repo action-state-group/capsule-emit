@@ -126,9 +126,13 @@ Envelope order and signer count do not change the Capsule or its ID.
 
 Ed25519 is what the examples use. `NewMLDSA65SigningIdentity` and
 `NewMLDSA87SigningIdentity` take a `*mldsa.PrivateKey` and sign with ML-DSA-65
-(-49) or ML-DSA-87 (-50) instead; `identity.WithCNSA2()` selects the CNSA 2.0
-profile for ML-DSA-87. `NewSigningIdentity` takes an external signer of any of
-the three algorithms.
+(-49) or ML-DSA-87 (-50) instead. `NewSigningIdentity` takes an external signer
+of any of the three algorithms. For the CNSA 2.0 profile, sign with the identity
+`WithCNSA2` returns (it leaves the original unchanged):
+
+```go
+identity, err = identity.WithCNSA2() // ML-DSA-87 only
+```
 
 An ML-DSA envelope names its key by thumbprint, so the verifier needs the
 public key from you. `emit.VerifyEnvelope` takes none and refuses these

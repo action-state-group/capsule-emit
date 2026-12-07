@@ -44,7 +44,8 @@ func (i SigningIdentity) WithCNSA2() (SigningIdentity, error) {
 }
 
 func newMLDSASigningIdentity(algorithm cose.Algorithm, privateKey *mldsa.PrivateKey) (SigningIdentity, error) {
-	if privateKey == nil || privateKey.PublicKey().Parameters() != mldsaParameters(algorithm) {
+	// A zero PrivateKey has no parameter set, and asking it for one panics.
+	if privateKey == nil || *privateKey == (mldsa.PrivateKey{}) || privateKey.PublicKey().Parameters() != mldsaParameters(algorithm) {
 		return SigningIdentity{}, fmt.Errorf("COSE algorithm %d needs a %s private key", algorithm, mldsaParameters(algorithm))
 	}
 	return NewSigningIdentity(mldsaSigner{algorithm: algorithm, key: privateKey}, privateKey.PublicKey().Bytes())

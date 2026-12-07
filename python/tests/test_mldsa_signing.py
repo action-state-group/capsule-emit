@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import cbor2
 import pytest
@@ -20,7 +22,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, mldsa
 
 from capsule_emit import seal as ledger_seal
+from capsule_emit.ledger import read_ledger
 from capsule_emit.produce import (
+    BuiltPayload,
     EnvelopeVerificationError,
     Input,
     SealInput,
@@ -38,7 +42,10 @@ from capsule_emit.signing import (
     _key_id,
     verify_capsule_signature_tristate,
 )
+from capsule_emit.witness import WitnessRequiredError
 
+# ``capsule_emit.produce.sign`` names the function; this is the module.
+produce_sign = sys.modules["capsule_emit.produce.sign"]
 FIXTURE = Path(__file__).resolve().parents[2] / "go" / "testdata" / "producer-mldsa" / "envelopes.json"
 CASES = json.loads(FIXTURE.read_text(encoding="utf-8"))["cases"]
 NAMES = {-49: "ML-DSA-65", -50: "ML-DSA-87"}
@@ -253,10 +260,31 @@ def test_mldsa_records_need_the_key_to_verify(tmp_path, monkeypatch):
     assert aac.verify_record_signature(capsule, [_cose_key(-49, signer.public_key)]) == (aac.AUTHORED, [])
 
 
-def test_mldsa_cannot_sign_checkpoint_statements(tmp_path):
+def test_mldsa_checkpoint_is_not_witnessed(tmp_path, monkeypatch):
+    """capsule-emit#630: a checkpoint statement is Ed25519 only, so requiring a
+    witness raises, after the record is already in the ledger."""
+    monkeypatch.chdir(tmp_path)
     signer = LocalKeypairSigner(tmp_path / "key.pem", algorithm="ML-DSA-65")
-    with pytest.raises(Exception, match="Ed25519"):
-        signer.sign_cose_statement(b"x", content_type="application/example", issuer="i", subject="s")
+    with pytest.warns(RuntimeWarning) as warned, pytest.raises(WitnessRequiredError):
+        ledger_seal(
+            {"amount": 1},
+            signer=signer,
+            ledger="ledger/",
+            anchor=False,
+            witness=True,
+            witness_url="http://127.0.0.1:1",
+            require_witness=True,
+        )
+    assert any("COSE-wire checkpoint serialization" in str(w.message) for w in warned)
+    assert len(list(read_ledger("ledger/"))) == 1
+
+
+def _produce_envelope(identity: SigningIdentity, capsule_id: str) -> bytes:
+    """``produce.sign`` over a fixed Capsule ID: it signs only a built Capsule,
+    so the fixture's ID stands in for one past the Capsule checks."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(produce_sign, "verify_capsule", lambda data: SimpleNamespace(capsule_id=capsule_id))
+        return sign(BuiltPayload(capsule_id=capsule_id, value={}, json=b"{}"), identity)
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
@@ -271,7 +299,8 @@ def test_cross_runtime_bytes_and_verification(case, tmp_path):
     ours = bytes.fromhex(
         LocalKeypairSigner(path, cnsa2=case["cnsa2"]).sign_envelope(bytes.fromhex(case["capsule_id"]))[0]
     )
-    for envelope in (ours, bytes.fromhex(case["go_envelope_hex"])):
+    produced = _produce_envelope(identity, case["capsule_id"])
+    for envelope in (ours, produced, bytes.fromhex(case["go_envelope_hex"])):
         protected, unprotected, payload, _signature = cbor2.loads(envelope).value
         assert protected.hex() == case["protected_hex"]
         assert dict(unprotected) == {}
