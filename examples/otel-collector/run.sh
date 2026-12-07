@@ -24,8 +24,9 @@
 # Collector that needs it are checked together before the producer is released.
 # Dependabot moves the require in go/otelcollector/go.mod to each release.
 #
-# Needs go, curl, openssl, and PYTHON (default python3) with capsule-emit
-# installed from this checkout.
+# Needs go, curl, OpenSSL 1.1.1 or later (macOS's own openssl is LibreSSL, which
+# cannot make Ed25519 keys; Homebrew's is found, or set OPENSSL), and PYTHON
+# (default python3) with capsule-emit installed from this checkout.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -40,6 +41,19 @@ cleanup() {
   rm -rf "$tmp"
 }
 trap cleanup EXIT
+
+# Making the key is the test of an OpenSSL, done first so a machine without one
+# fails before the Go checks. Homebrew's is asked for only if the first fails.
+new_key() { "$1" genpkey -algorithm ed25519 -out "$tmp/key.pem" 2> /dev/null; }
+openssl_bin=${OPENSSL:-openssl}
+if ! new_key "$openssl_bin"; then
+  if prefix=$(brew --prefix openssl 2> /dev/null) && [[ -n "$prefix" ]] && new_key "$prefix/bin/openssl"; then
+    openssl_bin=$prefix/bin/openssl
+  else
+    echo "$openssl_bin cannot make an Ed25519 key: OpenSSL 1.1.1 or later is needed (macOS's own openssl is LibreSSL). Run 'brew install openssl', or set OPENSSL to such an openssl." >&2
+    exit 1
+  fi
+fi
 
 echo "==> go/otelcollector: format, tidy, vet, test -race"
 cd "$repo/go/otelcollector"
@@ -71,8 +85,7 @@ go test -count=1 -run 'TestPythonTable|TestSharedVectors|TestGoCollectorFixture'
 echo "==> build"
 go build -o "$tmp/otelcol-capsule" ./cmd/otelcol-capsule
 go build -o "$tmp/capsule-verify-records" ./cmd/capsule-verify-records
-openssl genpkey -algorithm ed25519 -out "$tmp/key.pem" 2> /dev/null
-openssl pkey -in "$tmp/key.pem" -pubout -out "$tmp/pub.pem"
+"$openssl_bin" pkey -in "$tmp/key.pem" -pubout -out "$tmp/pub.pem"
 
 # Both sockets stay open until both ports are known, so the two differ.
 ports=$("$python" -c 'import socket; s = [socket.socket(), socket.socket()]; [x.bind(("127.0.0.1", 0)) for x in s]; print(*(x.getsockname()[1] for x in s))')
