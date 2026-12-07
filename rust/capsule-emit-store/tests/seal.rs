@@ -26,7 +26,8 @@ fn entry(kind: &str) -> Entry {
 
 /// The first record of the Personal-Agent History corpus run
 /// (agent-action-capsule `vectors/personal-history-basic-v0/responder-run.json`
-/// at 9d653f41, `records[0]`), which Go's book sealed.
+/// as regenerated for evidencebook#1336, `records[0]`), which Go's book sealed,
+/// with the time marker rule `{"rule":1}` every sealed record states.
 #[test]
 fn seals_the_first_history_record_as_go_did() {
     let key = seeded(HOLDER_LABEL);
@@ -47,7 +48,7 @@ fn seals_the_first_history_record_as_go_did() {
     let sealed = seal::seal_record(&header, &producer).unwrap();
     assert_eq!(
         sealed.record_id,
-        "053075efd0faa67bb2e4a26eb0178622b5bb71c442e5a92d7ad5e926bbae7f1a"
+        "052470707a4b0679c1b99e9c053f277cfd5122a47003262580cdaa7d11234ea6"
     );
     assert_eq!(hex::encode(Sha256::digest(&sealed.body)), sealed.record_id);
     assert_eq!(
@@ -58,6 +59,7 @@ fn seals_the_first_history_record_as_go_did() {
     assert_eq!(capsule["capsule_id"], json!(sealed.record_id));
     assert_eq!(capsule["action_id"], json!("holder#1"));
     assert_eq!(capsule["timestamp"], json!("2026-10-15T00:00:01Z"));
+    assert_eq!(capsule["evidence_time_marker"], json!({"rule": 1}));
     assert!(
         capsule.get("references").is_none(),
         "a record with no links carries no references"

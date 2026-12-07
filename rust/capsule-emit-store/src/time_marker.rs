@@ -31,8 +31,8 @@ pub struct TimeMarker {
 }
 
 /// The member's value for `header`: every marker the header carries. A
-/// header with none gets `{"rule":1}` only when `rule` is set (a book that
-/// can mark records), and no member otherwise.
+/// header with none gets `{"rule":1}` only when `rule` is set, and no member
+/// otherwise. A book's sealer always sets it (evidencebook#1336).
 pub fn time_marker_for(header: &Header, rule: bool) -> Option<Value> {
     let placed_records = header.placed_records.unwrap_or(0);
     if header.placement.is_none() && placed_records == 0 && header.reproduction.is_none() && !rule {

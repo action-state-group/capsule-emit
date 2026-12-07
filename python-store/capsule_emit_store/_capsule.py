@@ -34,11 +34,10 @@ def seal_record(header: Header, header_bytes: bytes, *, operator: str, developer
     """The record capsule for ``header`` (whose JCS is ``header_bytes``), its
     id, and its Producer Envelope: ``(capsule_id, capsule, envelope)``.
     ``members`` are further top-level members of the Capsule (Go
-    ``Entry.Members``), which its id and signature cover. A header that
-    carries a time marker (placement, placed_records, reproduction) is sealed
-    with the member that states it (evidencebook#1330); ``{"rule": 1}`` for an
-    unmarked header is written by a Go book that can mark records, and this
-    plain write path adds none."""
+    ``Entry.Members``), which its id and signature cover. Every record is
+    sealed with the member that states its time markers (evidencebook#1330):
+    ``{"rule": 1}`` alone for an unmarked header, so a record without the
+    member was sealed before the rule (evidencebook#1336)."""
     capsule: dict = {
         "spec_version": DEFAULT_SPEC_VERSION,
         "format_version": DEFAULT_FORMAT_VERSION,
@@ -56,7 +55,7 @@ def seal_record(header: Header, header_bytes: bytes, *, operator: str, developer
             {"type": "agent-action-capsule", "digest_alg": "SHA-256", "digest": link.target} for link in header.links
         ]
     members = dict(members or {})
-    marker = time_marker_for(header)
+    marker = time_marker_for(header, True)
     if marker is not None:
         members[TIME_MARKER_MEMBER] = marker
     _add_extensions(capsule, members)

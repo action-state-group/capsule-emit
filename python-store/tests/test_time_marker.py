@@ -42,7 +42,7 @@ def _seal(header: Header):
 
 def test_reads_the_withheld_bundles_go_wrote():
     index = json.loads((DIR / "index.json").read_text())
-    assert len(index) == 5
+    assert len(index) == 6
     for name, want in index.items():
         verified = read_bundle((DIR / f"{name}.json").read_bytes())
         peer = next(r for r in verified.records if r.record_id == want["record_id"])
@@ -66,10 +66,11 @@ def test_a_marked_header_is_sealed_with_its_member():
     assert capsule["evidence_time_marker"] == {"rule": 1, "placed_records": 2}
     assert _header_commitment(record_id, capsule, header_bytes) == ""
 
-    # The plain write path adds nothing to an unmarked header.
+    # The sealer states the rule on an unmarked header too (evidencebook#1336):
+    # provably unmarked, not unknown.
     record_id, capsule, header_bytes = _seal(_header())
-    assert "evidence_time_marker" not in capsule
-    assert read_time_marker(capsule) == TimeMarker()
+    assert capsule["evidence_time_marker"] == {"rule": 1}
+    assert read_time_marker(capsule) == TimeMarker(known=True)
     assert _header_commitment(record_id, capsule, header_bytes) == ""
 
 
@@ -167,6 +168,13 @@ def test_a_caller_sealed_capsule_carries_the_sealers_member_exactly():
             members = {"evidence_record_header": json.loads(header_bytes), **extra}
             _, capsule, _ = seal_record(header, header_bytes, operator="case-operator", developer="eb", at=AT,
                                         signer=signer, members=members)
+            # A caller-sealed capsule's member is the caller's to state, and
+            # the book's rule for it is unchanged: none for an unmarked header
+            # of a plain book. Take the sealer's member off and put back what
+            # this test's caller says.
+            capsule.pop("evidence_time_marker", None)
+            if "evidence_time_marker" in extra:
+                capsule["evidence_time_marker"] = extra["evidence_time_marker"]
             # The capsule carries its header inline, not as a digest: finish it
             # (id and envelope) after that, so it verifies as itself.
             capsule.pop("model_attestation")
@@ -189,3 +197,13 @@ def test_a_caller_sealed_capsule_carries_the_sealers_member_exactly():
         with pytest.raises(InvalidError, match="evidence_time_marker (disagrees|is not)"):
             book.append_capsule(entry, [], sealer(extra))
         assert book.size() == 1, "a refused capsule writes nothing"
+
+
+def test_a_plain_live_book_states_the_rule_on_every_record():
+    # evidencebook#1336: the book's own sealer writes {"rule": 1} on a record
+    # with no marker, so absence means only "sealed before the rule".
+    book = _open_book()
+    record = book.append(eb.Entry(record_type="observation", epistemic_type="observed_event", subject_ref="s"))
+    capsule = book._stored[record.record_id].capsule
+    assert capsule["evidence_time_marker"] == {"rule": 1}
+    assert read_time_marker(capsule) == TimeMarker(known=True)

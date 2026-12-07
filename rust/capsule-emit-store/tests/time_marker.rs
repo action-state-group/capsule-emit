@@ -68,7 +68,7 @@ fn reads_the_withheld_bundles_go_wrote() {
     let index: Value =
         serde_json::from_slice(&std::fs::read(format!("{dir}/index.json")).unwrap()).unwrap();
     let cases = index.as_object().unwrap();
-    assert_eq!(cases.len(), 5);
+    assert_eq!(cases.len(), 6);
     for (name, want) in cases {
         let data = std::fs::read(format!("{dir}/{name}.json")).unwrap();
         let verified = verify_bundle(&data).unwrap_or_else(|e| panic!("{name}: {e:?}"));
@@ -128,9 +128,10 @@ fn a_marked_header_is_sealed_with_its_member_and_verifies() {
     );
     sealed.verify(&public).unwrap();
 
-    // The plain write path adds nothing to an unmarked header.
+    // The sealer states the rule on an unmarked header too
+    // (evidencebook#1336): provably unmarked, not unknown.
     let plain = seal_with(&header(), &key);
-    assert_eq!(member(&plain), None);
+    assert_eq!(member(&plain), Some(json!({"rule": 1})));
     plain.verify(&public).unwrap();
 }
 

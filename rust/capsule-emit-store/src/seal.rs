@@ -410,11 +410,11 @@ pub fn seal_record(
 ) -> Result<SealedRecord, SealRecordError> {
     let header_bytes = canonical_header(header)?;
     public_key_of(producer.signer)?;
-    // A marked header (placement, placed_records, reproduction) is sealed with
-    // the Capsule member that states it (evidencebook#1330). `{"rule":1}` for
-    // an unmarked header is written by a Go book that can mark records; this
-    // plain write path adds none.
-    let marker = time_marker_for(header, false);
+    // Every record is sealed with the Capsule member that states its time
+    // markers (evidencebook#1330): `{"rule":1}` alone for an unmarked header,
+    // so a record without the member is one sealed before the rule
+    // (evidencebook#1336).
+    let marker = time_marker_for(header, true);
     let (body, record_id, capsule) = record_capsule(
         header,
         &header_bytes,
@@ -510,8 +510,8 @@ impl SealedRecord {
         let named = |member: &str| capsule.get(member).and_then(Value::as_str).unwrap_or("");
         // The member, when the capsule has one, must be well formed and say
         // what the header says; the capsule is then rebuilt with exactly it.
-        // A capsule without it is one sealed before the rule (or by a book
-        // that adds none), and is rebuilt without.
+        // A capsule without it is one sealed before the rule, or caller-sealed
+        // (evidencebook#1336), and is rebuilt without.
         let stated = read_time_marker(&capsule).map_err(|why| mismatch(&why))?;
         let marker = if stated.known {
             check_time_marker_header(&stated, &header).map_err(|why| mismatch(&why))?;

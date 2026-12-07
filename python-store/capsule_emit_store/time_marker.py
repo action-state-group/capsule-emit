@@ -41,8 +41,8 @@ class TimeMarker:
 
 def time_marker_for(header: Any, rule: bool = False) -> dict | None:
     """The member's value for ``header``: every marker it carries. A header
-    with none gets ``{"rule": 1}`` only when ``rule`` is set (a book that can
-    mark records), and no member otherwise."""
+    with none gets ``{"rule": 1}`` only when ``rule`` is set, and no member
+    otherwise. A book's sealer always sets it (evidencebook#1336)."""
     if header.placement is None and not header.placed_records and not header.reproduction and not rule:
         return None
     member: dict = {"rule": 1}
