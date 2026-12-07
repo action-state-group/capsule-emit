@@ -36,6 +36,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -250,6 +251,16 @@ def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
+def dump_leaves(leaves: str) -> str:
+    """A tick's leaves text as the dump shows it: a tree tick's statement copies are left out
+    (evidencebook#1356: the Go build prunes them), a stamp tick's statements stay.
+    Temporary (evidencebook#1359): this also hides a Python writer that regrows the copies;
+    it goes when Python prunes too."""
+    if '"stamp":' in leaves:
+        return leaves
+    return re.sub(r',"statement":"[^"]*"', "", leaves)
+
+
 def dump(directory: str) -> bytes:
     """Everything the contract fixes in the scripted shelf's file, as Go's
     shelfscript.Dump writes it. It reads a copy, so it never changes the shelf."""
@@ -281,7 +292,7 @@ def dump(directory: str) -> bytes:
                                          "ORDER BY log_id, checkpoint_sha256")]
         state["cadence_ticks"] = [
             {"tick": n, "at": a, "due_next": d, "entry_seq": e, "checkpoint_size": s, "checkpoint": b64url(bytes(c)),
-             "leaves": l, "witnessed": w, "receipt": r}
+             "leaves": dump_leaves(l), "witnessed": w, "receipt": r}
             for n, a, d, e, s, c, l, w, r in db.execute(
                 "SELECT tick, at, due_next, entry_seq, checkpoint_size, checkpoint, leaves, witnessed, receipt "
                 "FROM cadence_ticks ORDER BY tick")]
@@ -473,6 +484,7 @@ def derive(path: str) -> dict:
         if last is None:
             raise RuntimeError("the scripted cadence has no tick")
         anchors, roots, chains = [], [], {}
+        carried, newest = [], {}
         for n in range(1, last.n + 1):
             tick = env.cadence.get(n)
             if tick.leaves.stamp is not None:
@@ -484,14 +496,21 @@ def derive(path: str) -> dict:
             anchors.append({"tick": anchor.tick.n, "anchor": anchor.anchor, "anchor_time": anchor.anchor_time,
                             "first_checkpoint_time": anchor.first_checkpoint_time, "extents": anchor.extents})
             for log_id in sorted(tick.leaves.deals):
-                statement = tick.leaves.deals[log_id].statement
-                if not statement:
+                leaf = tick.leaves.deals[log_id]
+                if not leaf.statement:
                     continue  # a fact whose checkpoint did not grow carries no new one
-                statement = base64.urlsafe_b64decode(statement + "=" * (-len(statement) % 4))
-                try:
-                    chains[f"{n} {log_id}"] = env.cadence.chain(statement)
-                except NotFoundError:
-                    chains[f"{n} {log_id}"] = {"error": "not_found"}
+                carried.append((n, log_id, leaf.statement))
+                newest[(log_id, leaf.checkpoint_sha256)] = n
+        # A checkpoint's chain is dumped once, at the newest tick that carries it with its statement:
+        # older copies are what the pruning of evidencebook#1356 removes (temporary, evidencebook#1359).
+        for n, log_id, statement in carried:
+            if newest[(log_id, env.cadence.get(n).leaves.deals[log_id].checkpoint_sha256)] != n:
+                continue
+            statement = base64.urlsafe_b64decode(statement + "=" * (-len(statement) % 4))
+            try:
+                chains[f"{n} {log_id}"] = env.cadence.chain(statement)
+            except NotFoundError:
+                chains[f"{n} {log_id}"] = {"error": "not_found"}
         return {"records": records, "tick_roots": roots, "standard_history_anchors": anchors, "chains": chains}
     finally:
         env.release()

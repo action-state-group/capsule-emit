@@ -725,7 +725,7 @@ pub fn dump(dir: &Path) -> Result<String, Error> {
             ("entry_seq", json!(r.get::<_, i64>(3)?)),
             ("checkpoint_size", json!(r.get::<_, i64>(4)?)),
             ("checkpoint", json!(URL_SAFE_NO_PAD.encode(r.get::<_, Vec<u8>>(5)?))),
-            ("leaves", json!(r.get::<_, String>(6)?)),
+            ("leaves", json!(dump_leaves(r.get::<_, String>(6)?))),
             ("witnessed", json!(r.get::<_, i64>(7)?)),
             ("receipt", r.get::<_, Option<String>>(8)?.map_or(Value::Null, Value::String)),
         ]))
@@ -910,6 +910,9 @@ fn derive(e: &Env) -> Result<(Value, Value, Value, Value), Error> {
         .last()?
         .ok_or("the scripted cadence has no tick")?;
     let (mut roots, mut anchors, mut chains) = (Vec::new(), Vec::new(), Map::new());
+    let mut carried: Vec<(u64, String, String, String)> = Vec::new();
+    let mut newest: std::collections::HashMap<(String, String), u64> =
+        std::collections::HashMap::new();
     for n in 1..=last.n {
         let tick = e.cadence.get(n)?;
         match &tick.leaves.stamp {
@@ -945,15 +948,30 @@ fn derive(e: &Env) -> Result<(Value, Value, Value, Value), Error> {
             if leaf.statement.is_empty() {
                 continue; // a fact whose checkpoint did not grow carries no new one
             }
-            let statement = URL_SAFE_NO_PAD.decode(&leaf.statement)?;
-            let key = format!("{n} {id}");
-            let chain = match e.cadence.chain(&statement) {
-                Err(ShelfError::NotFound(_)) => json!({"error": "not_found"}),
-                Err(err) => return Err(format!("chain of {key}: {err}").into()),
-                Ok(chain) => chain,
-            };
-            chains.insert(key, chain);
+            carried.push((
+                n,
+                id.clone(),
+                leaf.checkpoint_sha256.clone(),
+                leaf.statement.clone(),
+            ));
+            newest.insert((id.clone(), leaf.checkpoint_sha256.clone()), n);
         }
+    }
+    // A checkpoint's chain is dumped once, at the newest tick that carries it with its
+    // statement: older copies are what the pruning of evidencebook#1356 removes (temporary,
+    // evidencebook#1359).
+    for (n, id, sha, statement) in &carried {
+        if newest[&(id.clone(), sha.clone())] != *n {
+            continue;
+        }
+        let statement = URL_SAFE_NO_PAD.decode(statement)?;
+        let key = format!("{n} {id}");
+        let chain = match e.cadence.chain(&statement) {
+            Err(ShelfError::NotFound(_)) => json!({"error": "not_found"}),
+            Err(err) => return Err(format!("chain of {key}: {err}").into()),
+            Ok(chain) => chain,
+        };
+        chains.insert(key, chain);
     }
     let mut chains: Vec<(String, Value)> = chains.into_iter().collect();
     chains.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1069,4 +1087,30 @@ pub fn subject(dir: &Path) -> Result<(), Error> {
         return Err("the phase left the shelf open".into());
     }
     Ok(())
+}
+
+/// A tick's leaves text as the dump shows it: a tree tick's statement copies are left out
+/// (evidencebook#1356: the Go build prunes them), a stamp tick's statements stay.
+/// Temporary (evidencebook#1359): this also hides a Rust writer that regrows the copies; it
+/// goes when Rust prunes too.
+fn dump_leaves(leaves: String) -> String {
+    if leaves.contains("\"stamp\":") {
+        return leaves;
+    }
+    const MEMBER: &str = ",\"statement\":\"";
+    let mut out = String::with_capacity(leaves.len());
+    let mut rest = leaves.as_str();
+    while let Some(at) = rest.find(MEMBER) {
+        out.push_str(&rest[..at]);
+        let value = &rest[at + MEMBER.len()..];
+        match value.find('"') {
+            Some(end) => rest = &value[end + 1..],
+            None => {
+                out.push_str(&rest[at..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
