@@ -452,6 +452,9 @@ type CoverageOptions struct {
 	// stand in for the holder.
 	CheckpointKey string
 	Witnesses     []WitnessRow
+	// ProducerKeys resolve window records an ML-DSA key signed, as
+	// VerifyChainOptions.ProducerKeys does.
+	ProducerKeys [][]byte
 }
 
 // VerifyReportCoverage checks a report bundle over windows (ReportFromWindows)
@@ -532,7 +535,7 @@ func VerifyReportCoverage(bundle []byte, opts CoverageOptions) (ReportCoverage, 
 	} else {
 		out.Derivation = answers[0].derivation
 	}
-	windows, deals, findings, err := coverageWithDeals(*chainHeader, chainPayload, answers, VerifyChainOptions{CheckpointKey: opts.CheckpointKey, Witnesses: opts.Witnesses})
+	windows, deals, findings, err := coverageWithDeals(*chainHeader, chainPayload, answers, VerifyChainOptions{CheckpointKey: opts.CheckpointKey, Witnesses: opts.Witnesses, ProducerKeys: opts.ProducerKeys})
 	if err != nil {
 		return ReportCoverage{}, err
 	}

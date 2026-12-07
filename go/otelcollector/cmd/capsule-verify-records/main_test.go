@@ -57,7 +57,13 @@ func TestRunVerifiesRecordsLargerThanAScannerLine(t *testing.T) {
 	require.Equal(t, "0 records, 0 failed\n", out.String())
 }
 
-func keys(public ...ed25519.PublicKey) []ed25519.PublicKey { return public }
+func keys(public ...ed25519.PublicKey) [][]byte {
+	out := make([][]byte, len(public))
+	for i, key := range public {
+		out[i] = key
+	}
+	return out
+}
 
 // sealRecord seals a record in the exporter's ledger form (the Capsule's
 // members plus hex `signature` and `key_id`) with the given provenance;

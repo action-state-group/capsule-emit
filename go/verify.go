@@ -103,13 +103,5 @@ func VerifyCapsule(data []byte) (verify.VerificationResult, error) {
 // VerifyEnvelope authenticates one Producer Envelope against a Capsule ID.
 // The public key in result is evidence, not an authorization decision.
 func VerifyEnvelope(capsuleID string, data []byte) (upstreamenvelope.VerificationResult, error) {
-	result := upstreamenvelope.Verify(capsuleID, data)
-	if !result.OK {
-		parts := make([]string, 0, len(result.Findings))
-		for _, finding := range result.Findings {
-			parts = append(parts, finding.Code+": "+finding.Detail)
-		}
-		return result, fmt.Errorf("Producer Envelope verification failed: %s", strings.Join(parts, "; "))
-	}
-	return result, nil
+	return VerifyEnvelopeWithKeys(capsuleID, data)
 }

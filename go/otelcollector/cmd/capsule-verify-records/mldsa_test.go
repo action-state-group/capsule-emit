@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// testdata holds a record an ML-DSA-65 key signed (the module's pinned root
+// release does not sign ML-DSA), that key's public half and another key's.
+func TestCommandVerifiesMLDSARecords(t *testing.T) {
+	check := func(key, records string) (int, string) {
+		var out, errOut bytes.Buffer
+		code := command([]string{"-public-key-file", key, records}, &out, &errOut)
+		return code, out.String() + errOut.String()
+	}
+	records := filepath.Join("testdata", "mldsa65.ndjson")
+	code, out := check(filepath.Join("testdata", "mldsa65.pub.pem"), records)
+	assert.Equal(t, 0, code, out)
+	assert.Contains(t, out, "1 record, 0 failed")
+
+	code, out = check(filepath.Join("testdata", "mldsa65-other.pub.pem"), records)
+	assert.Equal(t, 1, code, out)
+
+	// A key_id that is not the envelope's kid.
+	data, err := os.ReadFile(records)
+	require.NoError(t, err)
+	var record map[string]any
+	require.NoError(t, json.Unmarshal(data, &record))
+	record["key_id"] = hex.EncodeToString(make([]byte, 32))
+	tampered, err := json.Marshal(record)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "tampered.ndjson")
+	require.NoError(t, os.WriteFile(path, tampered, 0o644))
+	code, out = check(filepath.Join("testdata", "mldsa65.pub.pem"), path)
+	assert.Equal(t, 1, code, out)
+	assert.Contains(t, out, "key_id")
+}

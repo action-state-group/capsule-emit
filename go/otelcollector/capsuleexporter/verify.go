@@ -5,6 +5,7 @@ package capsuleexporter
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -13,16 +14,19 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
+	"github.com/action-state-group/agent-action-capsule/go/envelope"
 	emit "github.com/action-state-group/capsule-emit/go"
+	"github.com/veraison/go-cose"
 )
 
 // VerifyRecord checks one record the exporter wrote: AAC Class 1 over the
 // Capsule (emit.VerifyCapsule), the Producer Envelope in `signature` over the
-// recomputed capsule_id (emit.VerifyEnvelope), and that the envelope's
-// signing key is the record's `key_id` and, when trusted is not nil, that
+// recomputed capsule_id (agent-action-capsule), and that the envelope's `kid`
+// is the record's `key_id` and, when trusted is not nil, that
 // key. It returns the capsule_id.
 func VerifyRecord(line []byte, trusted ed25519.PublicKey) (string, error) {
-	id, signer, err := verifySigned(line)
+	id, signer, err := verifySigned(line, nil)
 	if err != nil {
 		return "", err
 	}
@@ -35,7 +39,18 @@ func VerifyRecord(line []byte, trusted ed25519.PublicKey) (string, error) {
 // VerifyRecordTrusted is VerifyRecord with several trusted keys: the signing
 // key must be one of them. With no key it accepts no record.
 func VerifyRecordTrusted(line []byte, trusted []ed25519.PublicKey) (string, error) {
-	id, signer, err := verifySigned(line)
+	keys := make([][]byte, len(trusted))
+	for i, key := range trusted {
+		keys[i] = key
+	}
+	return VerifyRecordTrustedKeys(line, keys)
+}
+
+// VerifyRecordTrustedKeys is VerifyRecordTrusted with raw public keys of any
+// Producer Envelope algorithm: Ed25519, ML-DSA-65 or ML-DSA-87. An ML-DSA key
+// is what resolves its signature as well as what is trusted.
+func VerifyRecordTrustedKeys(line []byte, trusted [][]byte) (string, error) {
+	id, signer, err := verifySigned(line, trusted)
 	if err != nil {
 		return "", err
 	}
@@ -52,7 +67,7 @@ func VerifyRecordTrusted(line []byte, trusted []ed25519.PublicKey) (string, erro
 
 // verifySigned is every check but trust: it returns the capsule_id and the key
 // that signed the envelope.
-func verifySigned(line []byte) (string, ed25519.PublicKey, error) {
+func verifySigned(line []byte, keys [][]byte) (string, []byte, error) {
 	class1, err := emit.VerifyCapsule(line)
 	if err != nil {
 		return "", nil, err
@@ -75,15 +90,45 @@ func verifySigned(line []byte) (string, ed25519.PublicKey, error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("signature is not hex: %w", err)
 	}
-	result, err := emit.VerifyEnvelope(*class1.CapsuleID, envelope)
+	result, err := verifyEnvelope(*class1.CapsuleID, envelope, keys)
 	if err != nil {
 		return "", nil, err
 	}
+	// key_id is the envelope's kid: the raw key for Ed25519, the thumbprint
+	// for ML-DSA.
+	var message cose.Sign1Message
+	if err := message.UnmarshalCBOR(envelope); err != nil {
+		return "", nil, fmt.Errorf("decode the envelope: %w", err)
+	}
+	kid, _ := message.Headers.Protected[cose.HeaderLabelKeyID].([]byte)
 	keyID, err := hex.DecodeString(local.KeyID)
-	if err != nil || !bytes.Equal(keyID, result.PublicKey) {
+	if err != nil || len(kid) == 0 || !bytes.Equal(keyID, kid) {
 		return "", nil, fmt.Errorf("key_id is not the key that signed the envelope")
 	}
 	return *class1.CapsuleID, result.PublicKey, nil
+}
+
+// verifyEnvelope is agent-action-capsule's verification, with the ML-DSA keys
+// among keys as its candidates.
+func verifyEnvelope(capsuleID string, data []byte, keys [][]byte) (envelope.VerificationResult, error) {
+	var candidates []cosekey.Key
+	for _, key := range keys {
+		switch len(key) {
+		case mldsa.MLDSA65PublicKeySize:
+			candidates = append(candidates, cosekey.Key{Kty: cosekey.KtyAKP, Alg: cosekey.AlgMLDSA65, Pub: key})
+		case mldsa.MLDSA87PublicKeySize:
+			candidates = append(candidates, cosekey.Key{Kty: cosekey.KtyAKP, Alg: cosekey.AlgMLDSA87, Pub: key})
+		}
+	}
+	result := envelope.VerifyWithKeys(capsuleID, data, candidates)
+	if !result.OK {
+		parts := make([]string, 0, len(result.Findings))
+		for _, finding := range result.Findings {
+			parts = append(parts, finding.Code+": "+finding.Detail)
+		}
+		return result, fmt.Errorf("Producer Envelope verification failed: %s", strings.Join(parts, "; "))
+	}
+	return result, nil
 }
 
 // blockFields are the members a producer can put in the block (BuildBlock,

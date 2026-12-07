@@ -24,7 +24,7 @@ func NewConfig(namespace string, trusted []ed25519.PublicKey, opts ...Option) (C
 	if err != nil {
 		return Config{}, err
 	}
-	if !o.anySigner && len(trusted) == 0 {
+	if !o.anySigner && len(trusted)+len(o.trustMLDSA) == 0 {
 		return Config{}, fmt.Errorf("%w: no trusted keys", ErrInvalid)
 	}
 	c := Config{namespace: namespace, options: o}

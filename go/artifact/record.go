@@ -122,7 +122,7 @@ func verify(record Record, trusted []ed25519.PublicKey, o options) (map[string]A
 		return nil, err
 	}
 	if record.Class.IsZero() {
-		if err := verifySigner(record, trusted, o.anySigner); err != nil {
+		if err := verifySigner(record, trusted, o); err != nil {
 			return nil, err
 		}
 	}
@@ -177,13 +177,18 @@ func verify(record Record, trusted []ed25519.PublicKey, o options) (map[string]A
 	return results, nil
 }
 
-func verifySigner(record Record, trusted []ed25519.PublicKey, anySigner bool) error {
-	e, err := emit.VerifyEnvelope(record.CapsuleID, record.ProducerEnvelope)
+func verifySigner(record Record, trusted []ed25519.PublicKey, o options) error {
+	e, err := emit.VerifyEnvelopeWithKeys(record.CapsuleID, record.ProducerEnvelope, append(append([][]byte{}, o.trustMLDSA...), o.resolveKeys...)...)
 	if err != nil {
 		return fmt.Errorf("%w: envelope: %v", ErrInvalid, err)
 	}
-	if anySigner {
+	if o.anySigner {
 		return nil
+	}
+	for _, key := range o.trustMLDSA {
+		if bytes.Equal(key, e.PublicKey) {
+			return nil
+		}
 	}
 	for _, key := range trusted {
 		if len(key) == ed25519.PublicKeySize && bytes.Equal(key, e.PublicKey) {
