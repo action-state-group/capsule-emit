@@ -92,22 +92,30 @@ raw 32-byte Ed25519 public key. Nothing else of the bytes changes.
   existing readable `-wal` and `-shm`. On read-only media SQLite cannot open a
   WAL database that has neither. Open it with `immutable=1` then, which takes
   no locks, so **only on a read-only filesystem** (permission bits do not show
-  that nothing writes the file) and **only when no `ledger.db-wal` file
+  that nothing writes the file, and on Linux a read-only bind mount is not
+  such a filesystem: check the superblock options) and **only when no `ledger.db-wal` file
   exists** (with one, committed records would be skipped).
 - The entries, in order, are the leaves of `log_id` `ledger` in `seq` order.
 
-Each of these is **corruption**, reported as such and never skipped:
+Each of these is **corruption**. A reader reports it, for the leaf or for the
+whole ledger, and never accepts or skips the leaf:
 
 - the `seq` values are not 1, 2, 3 and so on, or a value is not 32 bytes;
 - a leaf with no body: no `emit_leaves` row, or `line` is `NULL` and the store
   has no record under its `capsule_id`;
 - an `emit_leaves` row whose `seq` is no leaf;
-- a `line` that is not one JSON object on one line, or whose `capsule_id` is not
-  the leaf's value;
+- a body (a `line`, or an artifact record's capsule) that is not one line
+  holding one UTF-8 JSON object, repeats a member name in any object, holds
+  `NaN`, `Infinity` or `-Infinity`, or whose `capsule_id` is not the leaf's
+  value. A writer never writes such a line;
 - an artifact record that fails its
   [storage checksum](artifact-store.md#storage-checksum), or whose envelope does
-  not verify over its `capsule_id`, or whose capsule is not one line of JSON
-  carrying that `capsule_id`.
+  not verify over its `capsule_id`;
+- an artifact record holding an artifact whose `retention_state` does not match
+  its bytes: `present` needs `content_bytes` whose SHA-256 is `content_sha256`;
+  `purged` needs no bytes and a 64-hex-digit `content_sha256`;
+  `never_retained` needs no bytes and an empty `content_sha256`. The storage
+  checksum does not show this.
 
 ## Checkpoints and witnesses
 

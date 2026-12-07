@@ -426,16 +426,13 @@ def test_changed_content_the_store_checksum_accepts_is_graded_not_corrupt(capsys
     assert "INVALID" in capsys.readouterr().out
 
 
-def test_bundle_refuses_a_line_with_a_repeated_key(db):
-    """As the legacy backend does: the line's bytes are decoded strictly."""
-    from capsule_emit.artifact.record import InvalidError
-
+@pytest.mark.parametrize("extra", [b',"capsule_id":"REPEAT"', b',"n":NaN', b',"n":-Infinity', b',"o":{"a":1,"a":1}'])
+def test_a_line_with_a_repeated_member_or_a_non_json_number_is_corrupt(db, extra):
     ((seq, line),) = _sql(db, "SELECT seq,line FROM emit_leaves WHERE line IS NOT NULL ORDER BY seq LIMIT 1")
-    capsule_id = json.loads(line)["capsule_id"]
-    repeated = line[:-1] + b',"capsule_id":"' + capsule_id.encode() + b'"}'
-    _sql(db, "UPDATE emit_leaves SET line=? WHERE seq=?", repeated, seq)
-    with pytest.raises(InvalidError):
-        LegacyLedger(db).get(capsule_id)
+    extra = extra.replace(b"REPEAT", json.loads(line)["capsule_id"].encode())
+    _sql(db, "UPDATE emit_leaves SET line=? WHERE seq=?", line[:-1] + extra + b"}", seq)
+    with pytest.raises(ledger_db.LedgerDbCorruptError, match="is not JSON"):
+        ledger.read_ledger_entries(db)
 
 
 def test_a_checkpoint_refused_after_the_slot_is_claimed_releases_it(monkeypatch, tmp_path):
@@ -520,3 +517,44 @@ def test_legacy_ledger_returns_to_the_store_when_the_database_goes(source, db):
     assert [e.value.hex() for e in opened.scan_entries(0, 10)] == ids[:1]
     (source / "ledger.db").unlink()
     assert [e.value.hex() for e in opened.scan_entries(0, 10)] == ids
+
+
+@pytest.mark.parametrize(
+    ("superblock", "read_only"),
+    [("ro,errors=continue", True), ("rw,errors=remount-ro", False), (None, False)],
+)
+def test_a_read_only_bind_mount_is_not_read_only_media(monkeypatch, tmp_path, superblock, read_only):
+    device = os.makedev(8, 1)
+    mountinfo = tmp_path / "mountinfo"
+    mountinfo.write_text("" if superblock is None else f"36 35 8:1 / /mnt ro,noatime - ext4 /dev/sda1 {superblock}\n")
+    monkeypatch.setattr(ledger_db, "_MOUNTINFO", str(mountinfo))
+    assert ledger_db._superblock_read_only(device) is read_only
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "content_bytes=x'00'",
+        "retention_state='purged'",
+        "retention_state='never_retained', content_bytes=NULL",
+    ],
+)
+def test_an_artifact_that_does_not_match_its_state_is_corrupt(db, change):
+    from capsule_emit.artifact.record import PRESENT, Artifact
+    from capsule_emit.artifact.sqlite import SqliteArtifactStore
+
+    capsule_id = _signed_id(db)
+    key = bytes.fromhex(next(e["key_id"] for e in ledger.read_ledger_entries(db) if e["capsule_id"] == capsule_id))
+    conn = sqlite3.connect(db / "ledger.db", isolation_level=None)
+    try:
+        store = SqliteArtifactStore(conn, "ledger", [key])
+        record = store.get(capsule_id)
+        conn.execute("DELETE FROM capsule_store_capsules WHERE capsule_id=?", (capsule_id,))
+        record.artifacts = [Artifact(name="note", state=PRESENT, content=b"original bytes")]
+        store.put(record)
+        conn.execute("PRAGMA ignore_check_constraints=ON")
+        conn.execute(f"UPDATE capsule_store_artifacts SET {change}")
+    finally:
+        conn.close()
+    with pytest.raises(ledger_db.LedgerDbCorruptError, match="the artifact 'note' does not match"):
+        ledger.read_ledger_entries(db)

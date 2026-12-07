@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import hashlib
 import json
 import os
 import sqlite3
+import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -103,10 +105,31 @@ def _connect(db: Path, *, immutable: bool) -> sqlite3.Connection:
     return conn
 
 
+_MOUNTINFO = "/proc/self/mountinfo"
+
+
 def _on_read_only_media(db: Path) -> bool:
     """Whether ``db`` is on a read-only filesystem, the one case where nothing
     can write it: permission bits do not say, because of ACLs and owners."""
-    return hasattr(os, "statvfs") and bool(os.statvfs(db.parent).f_flag & os.ST_RDONLY)
+    if not hasattr(os, "statvfs") or not os.statvfs(db.parent).f_flag & os.ST_RDONLY:
+        return False
+    return not sys.platform.startswith("linux") or _superblock_read_only(db.parent.stat().st_dev)
+
+
+def _superblock_read_only(device: int) -> bool:
+    """Linux sets ``ST_RDONLY`` on a read-only bind mount too, whose files are
+    still written through the other mount: the filesystem's own options say
+    whether it is read-only. ``False`` when that cannot be told."""
+    key = f"{os.major(device)}:{os.minor(device)}"
+    try:
+        with open(_MOUNTINFO, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                fields = line.split()
+                if len(fields) > 3 and fields[2] == key:
+                    return "ro" in fields[-1].split(",")  # the superblock options come last
+    except OSError:
+        pass
+    return False
 
 
 @contextlib.contextmanager
@@ -178,16 +201,39 @@ def _leaves(conn: sqlite3.Connection, root: Path) -> list[Leaf]:
     return leaves
 
 
+def _json_line(line: bytes) -> object:
+    """``line`` as UTF-8 JSON with no repeated member name and no NaN or
+    Infinity; raises ``ValueError`` otherwise."""
+    from .artifact.record import _reject_constant, _reject_duplicates
+
+    try:
+        return json.loads(line.decode("utf-8"), object_pairs_hook=_reject_duplicates, parse_constant=_reject_constant)
+    except RecursionError as exc:
+        raise ValueError("nested too deeply") from exc
+
+
 def _stored_line(db: Path, seq: int, capsule_id: str, line: object) -> bytes:
     if not isinstance(line, bytes) or b"\n" in line:
         raise LedgerDbCorruptError(f"{db}: leaf seq={seq}: emit_leaves.line is not one line of bytes")
     try:
-        obj = json.loads(line.decode("utf-8"))
+        obj = _json_line(line)
     except ValueError as exc:
         raise LedgerDbCorruptError(f"{db}: leaf seq={seq}: emit_leaves.line is not JSON: {exc}") from exc
     if not isinstance(obj, dict) or obj.get("capsule_id") != capsule_id:
         raise LedgerDbCorruptError(f"{db}: leaf seq={seq}: emit_leaves.line is not the line of capsule_id {capsule_id}")
     return line
+
+
+def _artifact_matches(content: object, sha: str, state: str) -> bool:
+    """The storage checksum commits no content and counts purged as present,
+    so each artifact's state and bytes are checked on their own."""
+    from .artifact.record import NEVER_RETAINED, PRESENT, PURGED, valid_id
+
+    if state == PRESENT:
+        return isinstance(content, bytes) and hashlib.sha256(content).hexdigest() == sha
+    if state == PURGED:
+        return content is None and valid_id(sha)
+    return state == NEVER_RETAINED and content is None and sha == ""
 
 
 def _record_line(conn: sqlite3.Connection, db: Path, seq: int, capsule_id: str) -> bytes:
@@ -205,19 +251,20 @@ def _record_line(conn: sqlite3.Connection, db: Path, seq: int, capsule_id: str) 
     if row is None:
         raise LedgerDbCorruptError(f"{db}: leaf seq={seq} ({capsule_id}) has no body: no artifact record")
     capsule, envelope, checksum = row
-    artifacts = [
-        # No content_bytes: a ledger line holds no original, and the checksum
-        # commits each one by its stored digest.
-        Artifact(name=name, binding=binding, content_sha256=sha, state=state)
-        for name, binding, sha, state in conn.execute(
-            "SELECT name,digest_field,content_sha256,retention_state FROM capsule_store_artifacts "
-            "WHERE namespace=? AND capsule_id=? ORDER BY name",
-            (NAMESPACE, capsule_id),
-        )
-    ]
+    rows = conn.execute(
+        "SELECT name,digest_field,content_bytes,content_sha256,retention_state FROM capsule_store_artifacts "
+        "WHERE namespace=? AND capsule_id=? ORDER BY name",
+        (NAMESPACE, capsule_id),
+    ).fetchall()
     damaged = f"{db}: leaf seq={seq}: the artifact record {capsule_id} is damaged"
     if not isinstance(capsule, bytes) or not isinstance(envelope, bytes):
         raise LedgerDbCorruptError(damaged)
+    artifacts = []
+    for name, binding, content, sha, state in rows:
+        if not all(isinstance(v, str) for v in (name, binding, sha, state)) or not _artifact_matches(content, sha, state):
+            raise LedgerDbCorruptError(damaged + f": the artifact {name!r} does not match its state and content_sha256")
+        # No content: a ledger line holds no original.
+        artifacts.append(Artifact(name=name, binding=binding, content_sha256=sha, state=state))
     if storage_checksum(Record(capsule_id, capsule, envelope, artifacts)) != checksum:
         raise LedgerDbCorruptError(damaged + ": its checksum does not match")
     signer = verify_producer_envelope(capsule_id, envelope)
@@ -226,7 +273,7 @@ def _record_line(conn: sqlite3.Connection, db: Path, seq: int, capsule_id: str) 
     if not capsule.startswith(b"{") or not capsule.endswith(b"}") or b"\n" in capsule:
         raise LedgerDbCorruptError(damaged + ": its capsule is not one JSON object on one line")
     try:
-        obj = json.loads(capsule.decode("utf-8"))
+        obj = _json_line(capsule)
     except ValueError as exc:
         raise LedgerDbCorruptError(damaged + f": its capsule is not JSON: {exc}") from exc
     if obj.get("capsule_id") != capsule_id:
