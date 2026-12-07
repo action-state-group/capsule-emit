@@ -271,8 +271,8 @@ them.
 `failed` rises only while effect spans arrive: after a failed write on a quiet
 pipeline it stays at 1, and `CapsuleExporterFailed` clears after the window
 although nothing more can be written until the restart.
-`CapsuleExporterFailedSinceStart` stays on until that restart (or after any
-other failure to seal).
+`CapsuleExporterFailedSinceStart` stays on until that restart. It also stays on
+after a failure to seal, which does not stop writing.
 
 ### Recovering from a failed write
 
