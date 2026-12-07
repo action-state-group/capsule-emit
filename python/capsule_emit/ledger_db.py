@@ -111,9 +111,10 @@ _MOUNTINFO = "/proc/self/mountinfo"
 def _on_read_only_media(db: Path) -> bool:
     """Whether ``db`` is on a read-only filesystem, the one case where nothing
     can write it: permission bits do not say, because of ACLs and owners."""
-    if not hasattr(os, "statvfs") or not os.statvfs(db.parent).f_flag & os.ST_RDONLY:
+    # The file itself: it can be mounted on its own, apart from its directory.
+    if not hasattr(os, "statvfs") or not os.statvfs(db).f_flag & os.ST_RDONLY:
         return False
-    return not sys.platform.startswith("linux") or _superblock_read_only(db.parent.stat().st_dev)
+    return not sys.platform.startswith("linux") or _superblock_read_only(db.stat().st_dev)
 
 
 def _superblock_read_only(device: int) -> bool:
@@ -278,6 +279,8 @@ def _record_line(conn: sqlite3.Connection, db: Path, seq: int, capsule_id: str) 
         raise LedgerDbCorruptError(damaged + f": its capsule is not JSON: {exc}") from exc
     if obj.get("capsule_id") != capsule_id:
         raise LedgerDbCorruptError(damaged + ": its capsule is of another capsule_id")
+    if "signature" in obj or "key_id" in obj:  # the line would repeat them
+        raise LedgerDbCorruptError(damaged + ": its capsule has its own signature or key_id member")
     members = f'"signature":"{envelope.hex()}","key_id":"{signer.public_key.hex()}"'.encode("ascii")
     return capsule[:-1] + b"," + members + b"}"
 

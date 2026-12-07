@@ -110,7 +110,8 @@ whole ledger, and never accepts or skips the leaf:
   value. A writer never writes such a line;
 - an artifact record that fails its
   [storage checksum](artifact-store.md#storage-checksum), or whose envelope does
-  not verify over its `capsule_id`;
+  not verify over its `capsule_id`, or whose capsule has its own top-level
+  `signature` or `key_id` member (the rebuilt line would repeat it);
 - an artifact record holding an artifact whose `retention_state` does not match
   its bytes: `present` needs `content_bytes` whose SHA-256 is `content_sha256`;
   `purged` needs no bytes and a 64-hex-digit `content_sha256`;

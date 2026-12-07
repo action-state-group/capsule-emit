@@ -558,3 +558,29 @@ def test_an_artifact_that_does_not_match_its_state_is_corrupt(db, change):
         conn.close()
     with pytest.raises(ledger_db.LedgerDbCorruptError, match="the artifact 'note' does not match"):
         ledger.read_ledger_entries(db)
+
+
+@pytest.mark.parametrize("member", [b"signature", b"key_id"])
+def test_a_record_capsule_with_its_own_envelope_member_is_corrupt(db, member):
+    from capsule_emit.artifact.record import Record, storage_checksum
+
+    capsule_id = _signed_id(db)
+    ((capsule, envelope),) = _sql(db, "SELECT capsule_bytes,producer_envelope FROM capsule_store_capsules")
+    changed = capsule[:-1] + b',"' + member + b'":"00"}'
+    checksum = storage_checksum(Record(capsule_id, changed, envelope, []))
+    _sql(db, "UPDATE capsule_store_capsules SET capsule_bytes=?, record_sha256=?", changed, checksum)
+    with pytest.raises(ledger_db.LedgerDbCorruptError, match="its own signature or key_id"):
+        ledger.read_ledger_entries(db)
+
+
+@pytest.mark.skipif(not hasattr(os, "statvfs"), reason="no statvfs")
+def test_read_only_media_is_judged_by_the_file_itself(monkeypatch, db):
+    asked = []
+
+    class ReadOnly:
+        f_flag = os.ST_RDONLY
+
+    monkeypatch.setattr(ledger_db.os, "statvfs", lambda path: asked.append(path) or ReadOnly())
+    monkeypatch.setattr(ledger_db, "_superblock_read_only", lambda device: True)
+    assert ledger_db._on_read_only_media(db / "ledger.db")
+    assert asked == [db / "ledger.db"]
