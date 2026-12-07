@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS capsule_store_capsules (
  producer_envelope BLOB NOT NULL,
  record_sha256 TEXT NOT NULL,
  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ record_class TEXT NOT NULL DEFAULT 'capsule',
  PRIMARY KEY (namespace, capsule_id)
 );
 CREATE TABLE IF NOT EXISTS capsule_store_artifacts (

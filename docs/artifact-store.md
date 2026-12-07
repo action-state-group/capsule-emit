@@ -8,7 +8,8 @@ suite.
 
 An artifact store keeps the exact bytes of a sealed Capsule, one Producer
 Envelope over its Capsule ID, and the business originals the Capsule commits to
-(normally the payload and the agent output). It never seals, signs, appends to a
+(normally the payload and the agent output). A store constructed to do so also
+keeps records of two other [classes](#record-classes). It never seals, signs, appends to a
 CLL log or publishes checkpoints. The CLL log records that a Capsule ID exists;
 the artifact store keeps what it was. One Capsule can appear in several logs, so a
 namespace is a storage scope, never a CLL log ID.
@@ -21,6 +22,10 @@ namespace is a storage scope, never a CLL log ID.
 | `capsule` | bytes | The exact sealed Capsule (AAC format 4, `canonicalization_id: "jcs"`), or a padding record (see below) |
 | `producer_envelope` | bytes | One COSE_Sign1 Producer Envelope over `capsule_id` |
 | `artifacts` | list of artifacts | The declared originals, at most one per name |
+| `class` | `capsule` (default), `unsigned_capsule` or `entry` | The record's [class](#record-classes), omitted from encodings when `capsule`. Python names it `record_class` |
+
+The three fields above `class` read as written for a `capsule` record; the other
+classes narrow them as [Record classes](#record-classes) says.
 
 Each artifact has:
 
@@ -53,8 +58,8 @@ log that keeps its records here keeps its padding here too. Its `capsule` bytes
 decode to a JSON object with `record_type: "padding"` and exactly the members
 `capsule_id`, `record_type`, `epistemic_type` and `store_nonce`, the record
 agent-action-capsule's padding vectors (`vectors/evidence-layer/padding/`)
-define; the local-only `signature` and `key_id` are not stored, as for a
-Capsule. Admission checks the decoded members and the recomputed
+define, so `signature` and `key_id` members are not part of its form and make it
+`invalid`. Admission checks the decoded members and the recomputed
 `capsule_id` (Verification, step 2), not a byte form: like a Capsule, any
 strict-JSON serialization of the record is accepted. It carries a Producer Envelope like
 a Capsule and may declare only unbound artifacts, because it commits to no
@@ -63,6 +68,86 @@ digest.
 `get` returns a padding record like any other record. A caller that needs a
 Capsule checks `record_type` and treats a padding record as not a Capsule.
 
+### Record classes
+
+| `class` | Content check on `put` and `get` | Producer Envelope | Artifacts |
+|---|---|---|---|
+| `capsule` (default) | AAC format 4, Class 1 and the computed Capsule ID, or the padding form | required | as above |
+| `unsigned_capsule` | AAC format 4, Class 1 and the computed Capsule ID (not the padding form) | empty | as above |
+| `entry` | none: `capsule` holds opaque bytes, kept under the `capsule_id` the caller names | empty | none |
+
+An `entry` record makes no claim at all: nothing authenticates it and nothing
+binds its ID to its bytes. It can therefore hold any log entry byte for byte,
+including text no strict JSON parser accepts. Whoever reads it parses and
+verifies it. An `unsigned_capsule` is well formed and content addressed, but
+names no signer.
+
+A store admits `unsigned_capsule` and `entry` only when it is constructed with
+`admit`, a set of those two names that is empty by default, so a store that sets
+nothing keeps only producer-signed records. A store that does not admit a
+record's class reports `unsupported` on `put` and on `get` of it. A class name
+the store does not know is `invalid`.
+
+`signature` and `key_id` members inside the `capsule` bytes are outside the
+Capsule ID and are never verified, in any class. A record's signer is named only
+by its `producer_envelope`.
+
+One `capsule_id` holds one record in a namespace, whatever its class, and the
+first write wins. An `entry` is stored under an ID that nothing checks, so one
+written at a Capsule's ID makes every later `put` of that Capsule fail. A store
+that admits `entry` must therefore take `entry` writes only from writers it
+trusts with every ID in the namespace.
+
+The writer picks the class before writing, from what it holds. A store never
+infers a class from content and never changes one: a damaged signed Capsule
+stays an invalid `capsule`; it does not become an `entry`.
+
+#### How a sealing ledger picks the class
+
+A ledger that records what `seal()` and its companions write picks the class in
+this order. (The record class is part of this contract today; the ledger that
+applies this order is not yet released.) This is the writer choosing a class
+before it writes: the store still never re-classes a record. "With a warning"
+means the write succeeds and its caller is told through the language's ordinary
+warning channel (in Python, a `RuntimeWarning`).
+
+1. A disclosure, checkpoint stamp or witness backfill writer: `entry`.
+2. Signature members (`signature`, `key_id`) that do not hold a COSE_Sign1, as a
+   custom `Signer` may produce: `entry`, with a warning. A COSE_Sign1 here is a
+   hex `signature` that decodes as one CBOR item, tag 18 around a four-element
+   array.
+3. A COSE_Sign1 that fails verification, as a Producer Envelope over the
+   record's ID or because `key_id` is not its signer: the record is refused.
+4. A verified envelope: `capsule` when the content check of `capsule` passes,
+   else `entry`, with a warning.
+5. No signature members: `unsigned_capsule` when the content check of
+   `unsigned_capsule` passes, else `entry`, with a warning.
+
+The conformance vectors' `class_choice` section pins each branch.
+
+#### Checkpoint stamps and witness backfills
+
+Stamps and backfills are `entry` records, so the store checks nothing in them.
+Whoever reads them as bookkeeping checks their shape and binding:
+
+- A stamp holds a checkpoint whose entry digest is the record's ID and whose
+  signature verifies. Its COSE statement, when present, passes signature
+  verification and agrees with the checkpoint on every signed field: size, root,
+  `log_id`, key, timestamp and predecessor.
+- A backfill's ID is the SHA-256, in lowercase hex, of its body: the object of
+  the members `checkpoint_entry_digest` and `witness`, serialized with every
+  object's keys sorted by Unicode code point (not by UTF-16 code unit, as JCS
+  sorts), `,` and `:` as separators with no whitespace, and every
+  character outside U+0020 to U+007E escaped (`\b`, `\f`, `\n`, `\r`, `\t`,
+  else `\uxxxx` in lowercase hex, as a surrogate pair above U+FFFF), as are `"`
+  and `\` (`\"`, `\\`). This is Python's `json.dumps(body, sort_keys=True,
+  separators=(",", ":"))`. A body holds only objects, strings, booleans and
+  integers, written in decimal with no fraction or exponent; one with any other
+  value is malformed.
+
+A malformed stamp or backfill is reported at its position and skipped. It never
+stops the read.
+
 ## Operations
 
 Names follow each language's conventions (`Put`/`put`); the argument order and
@@ -70,48 +155,67 @@ semantics are the same everywhere.
 
 | Operation | Contract |
 |---|---|
-| construct `(storage, namespace, trusted_keys)` | Validates configuration and writes nothing: no schema changes, no files created. `namespace` must match the artifact-name pattern above; `trusted_keys` must be non-empty and each key a raw 32-byte Ed25519 public key, else `invalid`. A file backend (`jsonl`) may read existing storage to build its index, and reports a read failure as a backend error |
+| construct `(storage, namespace, trusted_keys, options)` | Validates configuration and writes nothing: no schema changes, no files created. `namespace` must match the artifact-name pattern above; `trusted_keys` must be non-empty (empty with `any_signer`) and each key a raw 32-byte Ed25519 public key, else `invalid`. See [Construction options](#construction-options). A file backend (`jsonl`) may read existing storage to build its index, and reports a read failure as a backend error |
 | `namespace` | Returns the namespace the store was constructed with |
 | `init()` | Provisions storage (tables, file). Idempotent; never alters existing schema or data. Run during provisioning, not inside an application transaction |
+| `migrate()` | SQL backends only: adds what a database provisioned by an earlier version lacks (the `record_class` column). Idempotent. Run during provisioning |
 | `put(record)` | Admits an immutable record (see Admission) |
 | `get(id)` | Returns the stored record after verifying it (see Reads) |
 | `purge(id)` | Erases the originals of a stored record (see Retention and purge) |
 
 Constructors stay per backend, because each takes its own storage handle.
 
+### Construction options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `admit` | empty | The [record classes](#record-classes) the store admits besides `capsule`: any of `unsigned_capsule` and `entry`. Any other value is `invalid` |
+| `any_signer` | off | Accept a Producer Envelope from any signer. The envelope is still verified and still names its signer; whether to trust that signer is the consumer's decision. `trusted_keys` is then empty: giving keys with it is `invalid`, so pinned keys are never silently ignored |
+| `max_record_bytes` | 8 MiB | The largest record `put` admits, counting Capsule, envelope and original bytes. 1 to 256 MiB, else `invalid`. It limits admission only: `get` returns a stored record whatever the reading store's limit |
+
 ### Admission (`put`)
 
 `put` runs these steps in order and stops at the first failure:
 
-1. **Prepare.** Copy the caller's buffers. Reject more than 64 artifacts or a
+1. **Check the class.** An unknown `class` is `invalid`; one the store does
+   not admit is `unsupported`.
+2. **Prepare.** Copy the caller's buffers. Reject more than 64 artifacts or a
    Producer Envelope over 65,535 bytes (`invalid`). Then check each artifact
    in record order: a `purged` state is rejected (`purged`); for a `present`
    artifact, compute `content_sha256` over its content (none counts as
    zero-length) and reject a different caller-supplied value (`corrupt`). The
    first failing artifact decides the code. Finally reject a record whose
-   Capsule, envelope and contents together exceed 8 MiB (`invalid`).
-2. **Verify** the prepared record with the store's trusted keys (see
+   Capsule, envelope and contents together exceed `max_record_bytes`
+   (`invalid`).
+3. **Verify** the prepared record with the store's configuration (see
    Verification).
-3. **Insert or reconcile.** If no record with this `capsule_id` exists in the
+4. **Insert or reconcile.** If no record with this `capsule_id` exists in the
    namespace, store it atomically. If one exists, read it with the same
    fail-closed checks as `get` (an error there is returned), then compare
    storage checksums:
    a different checksum is `conflict`; an equal checksum whose stored record has
    any `purged` artifact is `purged`; otherwise the call is an idempotent retry
    and succeeds without writing.
+   So when the ID holds a record of a class this store does not admit, written
+   by a store that does, the result is `unsupported`, not `conflict`.
 
 Artifact order is not part of a record: a retry that lists the same artifacts
 in another order is the same record.
 
 ### Verification
 
-Verification authenticates a record; it is run on every `put` and every `get`,
-in this order:
+Verification checks a record as its class requires; it is run on every `put` and
+every `get`, in this order:
 
-1. `capsule_id` matches `^[0-9a-f]{64}$`, else `invalid`.
+0. The class is known (else `invalid`) and admitted (else `unsupported`). `put`
+   has already checked this, as its first step.
+1. `capsule_id` matches `^[0-9a-f]{64}$`, else `invalid`. For the classes other
+   than `capsule`, `producer_envelope` is empty, else `invalid`. An `entry` has
+   no artifacts, else `invalid`, and its verification ends here.
 2. `capsule` decodes as strict JSON (UTF-8, no duplicate keys, no trailing
    data), else `invalid`. Then:
-   - When it is an object whose `record_type` is `padding`, it is a padding
+   - When the class is `capsule` and it is an object whose `record_type` is
+     `padding`, it is a padding
      record: it has no member besides `capsule_id`, `record_type`,
      `epistemic_type` and `store_nonce`; `epistemic_type` is
      `producer_claim`; `store_nonce` is 64 lowercase hex characters; and
@@ -122,9 +226,10 @@ in this order:
    - Otherwise it is AAC format 4 with `canonicalization_id: "jcs"`, passes
      AAC Class 1 verification, and its computed Capsule ID equals
      `capsule_id`. Else `invalid`.
-3. `producer_envelope` verifies as an AAC Producer Envelope over `capsule_id`,
-   else `invalid`.
-4. The envelope's signer is one of the trusted keys, else `untrusted_signer`.
+3. For a `capsule`, `producer_envelope` verifies as an AAC Producer Envelope
+   over `capsule_id`, else `invalid`.
+4. For a `capsule`, the envelope's signer is one of the trusted keys, else
+   `untrusted_signer`. With `any_signer`, every signer passes.
 5. For each artifact, in record order:
    - `name` matches the name pattern and is not repeated, else `invalid`.
    - A non-empty `binding` is a supported digest field whose value in the Capsule
@@ -151,7 +256,9 @@ correctness.
 before any I/O, returns `not_found` when the namespace has no such record, and
 otherwise returns the record only if it verifies. Reads fail closed: a backend
 with a stored inventory checksum (the SQL backends) returns `corrupt` when the
-recomputed storage checksum differs, before verification. `get` never invents a
+recomputed storage checksum differs, before verification. So a changed class
+column is `corrupt`, and an intact record of a class the reading store does not
+admit is `unsupported`. `get` never invents a
 retention state for an artifact it did not store.
 
 Returned artifacts may come back in any order; compare them by name.
@@ -188,10 +295,12 @@ SHA-256 (lowercase hex) over the UTF-8 bytes of this JSON text, with no
 whitespace and keys in exactly this order:
 
 ```text
-{"capsule_id":ID,"capsule":B64,"producer_envelope":B64,"artifacts":[A,...]}
+{"capsule_id":ID[,"class":CLASS],"capsule":B64,"producer_envelope":B64,"artifacts":[A,...]}
 A = {"name":NAME[,"binding":BINDING],"state":STATE[,"content_sha256":HEX]}
 ```
 
+- `class` is present only for `unsigned_capsule` and `entry`, so a `capsule`
+  record's checksum is the same as before classes existed.
 - `capsule` and `producer_envelope` are standard base64 with padding.
 - `artifacts` is sorted by `name` (byte order) and written as `[]` when empty.
 - `content` is never included. A `purged` state is written as `present`.
@@ -213,7 +322,7 @@ record with no artifacts), pinned in the conformance vectors.
 | `digest_mismatch` | A bound original does not match the Capsule's digest |
 | `untrusted_signer` | The Producer Envelope's signer is not trusted |
 | `corrupt` | A stored or supplied checksum does not match the bytes |
-| `unsupported` | The store declares it does not offer this operation (see Capability limits) |
+| `unsupported` | The store does not offer this operation: a record class it does not admit, or a declared [capability limit](#capability-limits) |
 
 Each language exposes these codes: Go as sentinel errors (`artifact.ErrInvalid`,
 ...), TypeScript as `ArtifactError.code`, Python as `ArtifactError.code` on one
@@ -230,7 +339,13 @@ A limited store validates its arguments first, then refuses with
 `unsupported`: `put` of a record that declares an original it cannot keep, and
 `purge` of a well-formed ID. It runs the conformance cases that need neither
 (see the vectors' README). No built-in backend other than the legacy ledgers
-has a limit.
+has a limit. The legacy ledgers admit no record class but `capsule`.
+
+The flat ledger's `consequential` flag, which chose when it synced to disk, is
+not part of a record in this contract. A ledger over a store reports it as
+`true` for every record, and importing an old ledger does not carry it.
+Correlation fields that a ledger looks records up by are declared paths of the
+[index extension](#optional-index-extension).
 
 ## Optional transactional extension
 
@@ -289,6 +404,9 @@ implements it.
   truncated to microseconds. A record without such a timestamp has no time.
 - A record is indexed once, when first admitted. A retry, a purge and a
   failed `put` change nothing in the index.
+- An `entry` is never parsed, whether it is indexed when written, when paths are
+  first declared or when the index is rebuilt. It has no values and no time, so
+  only a query with neither `where` nor `since` returns it.
 
 ### Find
 
@@ -339,7 +457,8 @@ also require `durable_index` (the SQL backends).
 ## Consumers
 
 A consumer that reads Capsules from a store checks `record_type`, because `get`
-can return a padding record. Python's
+can return a padding record, and `class` when its store admits other classes,
+because an `entry` is not authenticated at all. Python's
 `capsule_emit.disclose.disclose(..., store=...)` reads the originals it
 discloses from any `Store`, only for the Capsule IDs of the Capsules it
 discloses, so it never asks for a padding record's ID. It reports a `purged`,
@@ -361,7 +480,8 @@ it (see
 Data written by any language opens in the others:
 
 - **`jsonl`**: each line is the JSON text of the record, terminated by `\n`, keys
-  in the order `capsule_id`, `capsule`, `producer_envelope`, `artifacts`, and
+  in the order `capsule_id`, `class` (omitted for `capsule`), `capsule`,
+  `producer_envelope`, `artifacts`, and
   per artifact `name`, `binding`, `content`, `state`, `content_sha256`. Bytes
   are standard base64 with padding; `binding` and `content_sha256` are omitted
   when empty; `content` is omitted when absent and written as `""` when
@@ -374,7 +494,7 @@ Data written by any language opens in the others:
   lines.
 - **`mysql`, `postgres` and `sqlite`**: the same two tables, `capsule_store_capsules`
   (`namespace`, `capsule_id`, `capsule_bytes`, `producer_envelope`,
-  `record_sha256`, `created_at`) and `capsule_store_artifacts` (`namespace`,
+  `record_sha256`, `created_at`, `record_class`, which defaults to `capsule`) and `capsule_store_artifacts` (`namespace`,
   `capsule_id`, `name`, `digest_field`, `content_bytes`, `content_sha256`,
   `retention_state`, `created_at`, `purged_at`), with the DDL in
   [`go/artifact/mysql/schema.sql`](../go/artifact/mysql/schema.sql),
@@ -383,14 +503,35 @@ Data written by any language opens in the others:
   unbound artifact stores `digest_field` as `''`; `never_retained` stores
   `content_sha256` as `''`. Writers set `created_at` and `purged_at` in UTC
   (MySQL `UTC_TIMESTAMP(6)`, PostgreSQL `timestamptz` `now()`, SQLite `strftime('%Y-%m-%dT%H:%M:%fZ','now')`).
+  `init()` creates `record_class` with a new table; `migrate()` adds it to an
+  existing one. A store over a database without it reads and writes `capsule`
+  records as before, and refuses to write another class with a backend error.
 - **`memory`** has no persisted format.
+
+### Which languages implement record classes
+
+Python implements record classes, the construction options and `migrate()`. Go,
+TypeScript and Rust do not yet
+([#644](https://github.com/action-state-group/capsule-emit/issues/644)): their
+stores write and read `capsule` records only, with the 8 MiB limit. They create
+the `record_class` column in a new database and ignore it. They read a SQL row
+of another class as `corrupt`, because their checksum has no `class`, and a
+`jsonl` line of another class as `invalid`, because it has no producer
+envelope. Neither code means the record was altered: the library is too old for
+its class.
+
+Their `init_index` and `reindex` do not know classes either: over a namespace
+that holds other classes, they parse an `entry` and add its values to the shared
+index. Do not run them there until those libraries implement record classes. If
+one has run, `reindex` with a library that implements them.
 
 ## Limits and deployment
 
-The v1 limits are 64 artifacts, 65,535 bytes per Producer Envelope and 8 MiB of
-Capsule, envelope and original bytes per record; configure MySQL
-`max_allowed_packet` above 8 MiB. `init()` creates only v1 schema; upgrades need
-explicit migrations. Retention scheduling, backups, encryption at rest,
+The limits are 64 artifacts, 65,535 bytes per Producer Envelope and, per record,
+`max_record_bytes` of Capsule, envelope and original bytes (8 MiB by default,
+256 MiB at most). Set MySQL `max_allowed_packet` to at least twice
+`max_record_bytes`. `init()` creates the current schema in an empty database and
+alters nothing; upgrades need an explicit `migrate()`. Retention scheduling, backups, encryption at rest,
 connection security, credentials and namespace authorization belong to the
 deployment; a namespace filter does not replace database access control. To
 rotate producer keys, trust both the retained historical keys and the current
@@ -424,4 +565,5 @@ push; CI first runs it on `main`.
 The vectors' README describes the file format, the padding cases, and the
 optional capabilities a case may require (`durable`: the backend can be reopened over the same storage;
 `shared_backing`: several namespaces can share one storage; `index` and
-`durable_index`: see the [index extension](#optional-index-extension)).
+`durable_index`: see the [index extension](#optional-index-extension);
+`record_classes`: see [record classes](#record-classes)).

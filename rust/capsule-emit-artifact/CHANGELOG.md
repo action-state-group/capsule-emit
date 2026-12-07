@@ -6,6 +6,11 @@ this crate uses [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## Unreleased
 
+### Changed
+
+- A new SQLite or MySQL database gets a `record_class` column (default `capsule`) on `capsule_store_capsules`. The crate does not read it yet.
+- The conformance runner skips the record class vectors of the artifact store contract by name until the crate implements them ([#644](https://github.com/action-state-group/capsule-emit/issues/644)); `conformance::pending_record_classes` names them.
+
 ## 0.0.4
 
 ### Changed

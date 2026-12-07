@@ -13,27 +13,34 @@ from collections.abc import Iterable, Mapping
 
 from .index import DEFAULT_FIND_LIMIT, MemoryIndex, Page, normalize_paths
 from .record import (
+    MAX_TOTAL,
     ConflictError,
     InvalidError,
     NotFoundError,
     PurgedError,
     Record,
-    check_store_config,
     copy_record,
     has_purged,
-    prepare,
     purged_copy,
     storage_checksum,
+    store_config,
     valid_id,
-    verify,
 )
 
 
 class MemoryArtifactStore:
     """Holds prepared records by Capsule ID. Safe for concurrent use."""
 
-    def __init__(self, namespace: str, trusted: Iterable[bytes]) -> None:
-        self._trusted = check_store_config(namespace, trusted)
+    def __init__(
+        self,
+        namespace: str,
+        trusted: Iterable[bytes] | None = None,
+        *,
+        admit: Iterable[str] = (),
+        any_signer: bool = False,
+        max_record_bytes: int = MAX_TOTAL,
+    ) -> None:
+        self._config = store_config(namespace, trusted, admit, any_signer, max_record_bytes)
         self._namespace = namespace
         self._records: dict = {}
         self._order: list = []  # Capsule IDs in admission order
@@ -48,17 +55,16 @@ class MemoryArtifactStore:
         """Has nothing to provision."""
 
     def put(self, record: Record) -> None:
-        prepared = prepare(record)
-        verify(prepared, self._trusted)
+        prepared = self._config.prepare(record)
         checksum = storage_checksum(prepared)
         with self._lock:
             existing = self._records.get(prepared.capsule_id)
             if existing is None:
                 self._records[prepared.capsule_id] = prepared
                 self._order.append(prepared.capsule_id)
-                self._lookup.add(prepared.capsule_id, prepared.capsule)
+                self._lookup.add(prepared.capsule_id, prepared.capsule, prepared.record_class)
                 return
-        # existing was verified with these same keys when it was admitted, and
+        # existing was verified with this same configuration when it was admitted, and
         # memory cannot be altered behind the store, so it needs no re-verification.
         if storage_checksum(existing) != checksum:
             raise ConflictError("immutable record conflict")
@@ -73,7 +79,7 @@ class MemoryArtifactStore:
         if stored is None:
             raise NotFoundError("capsule not found")
         record = copy_record(stored)
-        verify(record, self._trusted)
+        self._config.verify(record)
         return record
 
     def purge(self, capsule_id: str) -> None:
@@ -102,7 +108,8 @@ class MemoryArtifactStore:
 
     def _index_all(self) -> None:
         for capsule_id in self._order:
-            self._lookup.add(capsule_id, self._records[capsule_id].capsule)
+            record = self._records[capsule_id]
+            self._lookup.add(capsule_id, record.capsule, record.record_class)
 
     def find(
         self,

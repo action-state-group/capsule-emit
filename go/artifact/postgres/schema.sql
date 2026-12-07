@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS capsule_store_capsules (
  producer_envelope BYTEA NOT NULL,
  record_sha256 VARCHAR(64) COLLATE "C" NOT NULL,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ record_class VARCHAR(32) COLLATE "C" NOT NULL DEFAULT 'capsule',
  PRIMARY KEY (namespace, capsule_id)
 );
 

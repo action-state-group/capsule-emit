@@ -45,19 +45,24 @@ class Harness:
     paths declared earlier (the SQL backends). The ``index`` capability is
     detected: the store implements :class:`~capsule_emit.artifact.index.IndexStore`.
     ``close(backing)``, if given, releases a backing after its case.
+    ``record_classes``: the store implements record classes, and ``open`` takes
+    the keyword arguments ``admit``, ``any_signer`` and ``max_record_bytes``,
+    passed only when a vector sets them. Without it, the constructor vectors
+    and cases that need them are skipped.
     ``originals`` and ``purge`` are ``False`` for a store that declares it
     keeps no originals or refuses purge (the legacy ledger); the cases that
     need them are skipped (see :func:`needs`).
     """
 
     new_backing: Callable[[], Any]
-    open: Callable[[Any, str, list], Any]
+    open: Callable[..., Any]
     durable: bool = False
     shared_backing: bool = False
     durable_index: bool = False
     close: Callable[[Any], None] | None = None
     originals: bool = True
     purge: bool = True
+    record_classes: bool = False
 
 
 @dataclass
@@ -106,6 +111,8 @@ def diff(want: Record, got: Record) -> str:
     """Compares records as the contract defines equality: artifact order is
     ignored, and absent content differs from zero-length content. Returns ""
     when they are equal."""
+    if want.record_class != got.record_class:
+        return f"class {got.record_class!r} != {want.record_class!r}"
     if want.capsule_id != got.capsule_id:
         return f"capsule_id {got.capsule_id!r} != {want.capsule_id!r}"
     if bytes(want.capsule) != bytes(got.capsule):
@@ -129,12 +136,20 @@ def diff(want: Record, got: Record) -> str:
     return ""
 
 
+_OPTIONS = ("admit", "any_signer", "max_record_bytes")
+
+
+def _options(spec: dict) -> dict:
+    """The construction options a vector or store spec sets."""
+    return {name: spec[name] for name in _OPTIONS if name in spec}
+
+
 def _open_test(harness: Harness, vector: dict) -> Callable[[], None]:
     def run() -> None:
         keys = [bytes.fromhex(k) for k in vector["trusted"]]
         backing = harness.new_backing()
         try:
-            got, store = _outcome(lambda: harness.open(backing, vector["namespace"], keys))
+            got, store = _outcome(lambda: harness.open(backing, vector["namespace"], keys, **_options(vector)))
             _expect("open", vector["expect"], got, store)
             if got == "ok" and store.namespace != vector["namespace"]:
                 raise ConformanceFailure(f"namespace {store.namespace!r}, want {vector['namespace']!r}")
@@ -155,9 +170,10 @@ def _case_test(harness: Harness, vectors: dict, case: dict) -> Callable[[], None
         stores: dict = {}
         next_cursor = ""
 
-        def open_store(name: str, trusted: list) -> None:
+        def open_store(name: str, trusted: list, override: dict | None = None) -> None:
             spec = case["stores"][name]
-            store = harness.open(backing, spec["namespace"], _keys(vectors, trusted))
+            options = {**_options(spec), **(override or {})}
+            store = harness.open(backing, spec["namespace"], _keys(vectors, trusted), **options)
             for _ in range(2):  # init is idempotent
                 store.init()
             if store.namespace != spec["namespace"]:
@@ -173,8 +189,7 @@ def _case_test(harness: Harness, vectors: dict, case: dict) -> Callable[[], None
                 op = step["op"]
                 label = f"step {i} ({op} {step.get('record', '')}{step.get('id', '')})"
                 if op == "put":
-                    record = _record(vectors, step["record"])
-                    got, detail = _outcome(lambda s=store, r=record: s.put(r))
+                    got, detail = _outcome(lambda s=store, n=step["record"]: s.put(_record(vectors, n)))
                     _expect(label, step["expect"], got, detail)
                 elif op == "get":
                     got, result = _outcome(lambda s=store, i=step["id"]: s.get(i))
@@ -202,7 +217,8 @@ def _case_test(harness: Harness, vectors: dict, case: dict) -> Callable[[], None
                         _check_found(label, vectors, step, page)
                         next_cursor = page.next
                 elif op == "reopen":
-                    open_store(name, step.get("trusted") or case["stores"][name]["trusted"])
+                    trusted = step.get("trusted") or case["stores"][name]["trusted"]
+                    open_store(name, trusted, _options(step))
                 else:
                     raise ConformanceFailure(f"{label}: unknown op")
         finally:
@@ -256,13 +272,21 @@ def tests(harness: Harness, vectors: dict | None = None) -> list:
     per case. A test whose required capability the harness lacks has ``skip``
     set; ``run()`` raises ``AssertionError`` on failure."""
     vectors = vectors if vectors is not None else load_vectors()
-    result = [ConformanceTest("open/" + v["name"], None, _open_test(harness, v)) for v in vectors["open"]]
+    result = [
+        ConformanceTest(
+            "open/" + v["name"],
+            "backend lacks capability record_classes" if _options(v) and not harness.record_classes else None,
+            _open_test(harness, v),
+        )
+        for v in vectors["open"]
+    ]
     capabilities = {
         "durable": harness.durable,
         "shared_backing": harness.shared_backing,
         "durable_index": harness.durable_index,
         "originals": harness.originals,
         "purge": harness.purge,
+        "record_classes": harness.record_classes,
     }
     if any("index" in case.get("requires", []) for case in vectors["cases"]):
         capabilities["index"] = _indexes(harness, vectors)

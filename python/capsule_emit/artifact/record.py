@@ -30,9 +30,18 @@ PRESENT = "present"
 PURGED = "purged"
 NEVER_RETAINED = "never_retained"
 
+#: Record classes (the contract's ``class``). A store admits the two
+#: non-default ones only when constructed with ``admit``.
+CAPSULE = "capsule"
+UNSIGNED_CAPSULE = "unsigned_capsule"
+ENTRY = "entry"
+OPT_IN_CLASSES = frozenset({UNSIGNED_CAPSULE, ENTRY})
+
 MAX_ARTIFACTS = 64
 MAX_ENVELOPE = 65_535
+#: The default ``max_record_bytes`` and the largest a store accepts.
 MAX_TOTAL = 8 * 1024 * 1024
+MAX_RECORD_BYTES_CEILING = 256 * 1024 * 1024
 _MAX_JSON_DEPTH = 1000
 
 #: The ``record_type`` of a padding record (Evidence Layer -00, "What a
@@ -95,8 +104,9 @@ class CorruptError(ArtifactError):
 
 
 class UnsupportedError(ArtifactError):
-    """The store does not offer this operation: a declared capability limit
-    (the legacy ledger backend refuses originals and purge)."""
+    """The store does not offer this operation: a record class it does not
+    admit, or a declared capability limit (the legacy ledger backend refuses
+    originals and purge)."""
 
     code = "unsupported"
 
@@ -116,12 +126,18 @@ class Artifact:
 
 @dataclass
 class Record:
-    """A Capsule with one Producer Envelope and its declared originals."""
+    """A Capsule with one Producer Envelope and its declared originals.
+
+    ``record_class`` is the contract's ``class``. An ``unsigned_capsule`` has
+    an empty ``producer_envelope``. An ``entry`` has one too, and no
+    artifacts: its ``capsule`` is opaque bytes that nothing authenticates, kept
+    under the ``capsule_id`` the caller names."""
 
     capsule_id: str
     capsule: bytes
     producer_envelope: bytes
     artifacts: list = field(default_factory=list)
+    record_class: str = CAPSULE
 
 
 @dataclass(frozen=True)
@@ -140,6 +156,7 @@ def copy_record(record: Record) -> Record:
         capsule=bytes(record.capsule),
         producer_envelope=bytes(record.producer_envelope),
         artifacts=[dataclasses.replace(a) for a in record.artifacts],
+        record_class=record.record_class,
     )
 
 
@@ -239,21 +256,64 @@ def _verify_padding(capsule_id: str, padding: dict) -> None:
         raise InvalidError("padding record capsule id")
 
 
-def verify(record: Record, trusted: Sequence[bytes]) -> dict:
-    """Authenticates the Capsule, authorizes its signer against caller-owned
-    trusted keys, and verifies every available bound original. Returns
-    ``{name: ArtifactVerification}``. It does not verify CLL inclusion,
-    external references or business correctness."""
-    from agent_action_capsule.producer_envelope import verify_producer_envelope
-    from agent_action_capsule.verify import verify as verify_class1
+def check_class(record_class: object, admit: Iterable[str]) -> None:
+    """A class this library does not know is ``invalid``; one it knows but the
+    caller does not admit is ``unsupported``. ``capsule`` is always admitted."""
+    if record_class == CAPSULE:
+        return
+    if not isinstance(record_class, str) or record_class not in OPT_IN_CLASSES:
+        raise InvalidError("record class")
+    if record_class not in admit:
+        raise UnsupportedError(f"the store does not admit {record_class} records")
 
+
+def verify(
+    record: Record, trusted: Sequence[bytes], *, admit: Iterable[str] = (), any_signer: bool = False
+) -> dict:
+    """Checks a record as its class requires and verifies every available bound
+    original. Returns ``{name: ArtifactVerification}``.
+
+    A ``capsule`` is authenticated and its signer authorized against
+    ``trusted`` (any signer with ``any_signer``). The other classes are refused
+    unless named in ``admit``, because they carry no signature: an
+    ``unsigned_capsule`` only has its content checked, and an ``entry`` is
+    opaque bytes that are not checked at all. It does not verify CLL inclusion,
+    external references or business correctness.
+
+    The options are validated as a store's constructor validates them:
+    ``admit`` lists class names, and ``any_signer`` takes no ``trusted``
+    keys."""
+    admit = _admitted(admit)
+    if not isinstance(any_signer, bool) or (any_signer and trusted):
+        raise InvalidError("any_signer takes no trusted keys")
+    check_class(record.record_class, admit)
     if not valid_id(record.capsule_id):
         raise InvalidError("capsule id")
+    if record.record_class != CAPSULE and record.producer_envelope:
+        raise InvalidError(f"an {record.record_class} record has no producer envelope")
+    if record.record_class == ENTRY:
+        if record.artifacts:
+            raise InvalidError("an entry record has no artifacts")
+        return {}
+    capsule = _verify_content(record)
+    if record.record_class == CAPSULE:
+        _verify_signer(record, trusted, any_signer)
+    return _verify_artifacts(record, capsule)
+
+
+def _verify_content(record: Record) -> dict:
+    """The record's decoded Capsule, or its padding form (``capsule`` only)."""
+    from agent_action_capsule.verify import verify as verify_class1
+
     try:
         decoded = decode_strict_json(record.capsule)
     except _StrictJSONError as exc:
         raise InvalidError(f"capsule verification: {exc}") from exc
-    if isinstance(decoded, dict) and decoded.get("record_type") == PADDING_RECORD_TYPE:
+    if (
+        record.record_class == CAPSULE
+        and isinstance(decoded, dict)
+        and decoded.get("record_type") == PADDING_RECORD_TYPE
+    ):
         _verify_padding(record.capsule_id, decoded)
         capsule = decoded
     else:
@@ -265,12 +325,20 @@ def verify(record: Record, trusted: Sequence[bytes]) -> dict:
         if not result.ok or result.capsule_id != record.capsule_id:
             codes = ",".join(f.code for f in result.errors)
             raise InvalidError(f"capsule verification: {codes or 'capsule id mismatch'}")
+    return capsule
+
+
+def _verify_signer(record: Record, trusted: Sequence[bytes], any_signer: bool) -> None:
+    from agent_action_capsule.producer_envelope import verify_producer_envelope
+
     envelope = verify_producer_envelope(record.capsule_id, bytes(record.producer_envelope))
     if not envelope.ok or envelope.public_key is None:
         raise InvalidError("envelope: " + ",".join(f.code for f in envelope.findings))
-    if not any(len(key) == 32 and bytes(key) == envelope.public_key for key in trusted):
+    if not any_signer and not any(len(key) == 32 and bytes(key) == envelope.public_key for key in trusted):
         raise UntrustedSignerError("producer signer is not trusted")
 
+
+def _verify_artifacts(record: Record, capsule: Mapping[str, Any]) -> dict:
     results: dict = {}
     for a in record.artifacts:
         if not valid_name(a.name):
@@ -328,18 +396,23 @@ def storage_checksum(record: Record) -> str:
         if a.content_sha256:
             item["content_sha256"] = a.content_sha256
         artifacts.append(item)
-    encoded = {
-        "capsule_id": record.capsule_id,
-        "capsule": _b64(record.capsule),
-        "producer_envelope": _b64(record.producer_envelope),
-        "artifacts": artifacts,
-    }
-    return _sha256(_dumps(encoded).encode("utf-8"))
+    return _sha256(_dumps(_wire(record, artifacts)).encode("utf-8"))
 
 
-def prepare(record: Record) -> Record:
+def _wire(record: Record, artifacts: list) -> dict:
+    """The checksum and JSONL member order; ``class`` only when not default."""
+    encoded: dict = {"capsule_id": record.capsule_id}
+    if record.record_class != CAPSULE:
+        encoded["class"] = record.record_class
+    encoded["capsule"] = _b64(record.capsule)
+    encoded["producer_envelope"] = _b64(record.producer_envelope)
+    encoded["artifacts"] = artifacts
+    return encoded
+
+
+def prepare(record: Record, max_record_bytes: int = MAX_TOTAL) -> Record:
     """Copies the caller's buffers, fills exact-byte checksums and enforces the
-    v1 admission limits. It does not authenticate a producer; stores also call
+    admission limits. It does not authenticate a producer; stores also call
     :func:`verify` with their trusted keys before persisting."""
     prepared = copy_record(record)
     size = len(prepared.capsule) + len(prepared.producer_envelope)
@@ -356,8 +429,8 @@ def prepare(record: Record) -> Record:
             if a.content_sha256 and a.content_sha256 != digest:
                 raise CorruptError("content checksum")
             a.content_sha256 = digest
-    if size > MAX_TOTAL:
-        raise InvalidError("record exceeds 8 MiB")
+    if size > max_record_bytes:
+        raise InvalidError(f"record exceeds {max_record_bytes} bytes")
     return prepared
 
 
@@ -393,6 +466,68 @@ def check_store_config(namespace: str, trusted: Iterable[bytes]) -> list:
     return trusted_keys(trusted)
 
 
+def _admitted(admit: object) -> frozenset:
+    """The ``admit`` option as a set of known class names, else ``invalid``."""
+    if isinstance(admit, str) or not isinstance(admit, Iterable):
+        raise InvalidError("admit must list record classes")
+    names = list(admit)
+    if any(not isinstance(c, str) or c not in OPT_IN_CLASSES for c in names):
+        raise InvalidError("admit lists an unknown record class")
+    return frozenset(names)
+
+
+@dataclass(frozen=True)
+class StoreConfig:
+    """A store's validated construction options, and the admission and read
+    checks that apply them."""
+
+    namespace: str
+    trusted: tuple
+    admit: frozenset
+    any_signer: bool
+    max_record_bytes: int
+
+    def prepare(self, record: Record) -> Record:
+        """The admission steps up to verification (``put``)."""
+        check_class(record.record_class, self.admit)
+        prepared = prepare(record, self.max_record_bytes)
+        self.verify(prepared)
+        return prepared
+
+    def verify(self, record: Record) -> None:
+        """The fail-closed checks of a read."""
+        verify(record, self.trusted, admit=self.admit, any_signer=self.any_signer)
+
+
+def store_config(
+    namespace: str,
+    trusted: Iterable[bytes] | None,
+    admit: Iterable[str] = (),
+    any_signer: bool = False,
+    max_record_bytes: int = MAX_TOTAL,
+) -> StoreConfig:
+    """Validates a constructor's options. ``trusted`` is required unless
+    ``any_signer``, and refused with it, so pinned keys are never ignored."""
+    if not valid_name(namespace) or not isinstance(any_signer, bool):
+        raise InvalidError("store configuration")
+    if any_signer:
+        if trusted is not None and list(trusted):
+            raise InvalidError("any_signer takes no trusted keys")
+        keys: list = []
+    else:
+        if trusted is None:
+            raise InvalidError("store configuration")
+        keys = trusted_keys(trusted)
+    admitted = _admitted(admit)
+    if (
+        isinstance(max_record_bytes, bool)
+        or not isinstance(max_record_bytes, int)
+        or not 1 <= max_record_bytes <= MAX_RECORD_BYTES_CEILING
+    ):
+        raise InvalidError(f"max_record_bytes must be 1 to {MAX_RECORD_BYTES_CEILING}")
+    return StoreConfig(namespace, tuple(keys), admitted, any_signer, max_record_bytes)
+
+
 # ---- JSONL wire codec ------------------------------------------------------
 
 
@@ -412,14 +547,7 @@ def encode_record(record: Record) -> str:
         if a.content_sha256:
             item["content_sha256"] = a.content_sha256
         artifacts.append(item)
-    return _dumps(
-        {
-            "capsule_id": record.capsule_id,
-            "capsule": _b64(record.capsule),
-            "producer_envelope": _b64(record.producer_envelope),
-            "artifacts": artifacts,
-        }
-    )
+    return _dumps(_wire(record, artifacts))
 
 
 def _unb64(value: Any) -> bytes:
@@ -438,6 +566,8 @@ def decode_record(line: str) -> Record:
     except ValueError as exc:
         raise CorruptError("invalid JSON in JSONL store") from exc
     if not isinstance(stored, dict) or not isinstance(stored.get("capsule_id"), str):
+        raise CorruptError("malformed record in JSONL store")
+    if not isinstance(stored.get("class", CAPSULE), str):
         raise CorruptError("malformed record in JSONL store")
     raw_artifacts = stored.get("artifacts")
     if not isinstance(raw_artifacts, list):
@@ -466,4 +596,5 @@ def decode_record(line: str) -> Record:
         capsule=_unb64(stored.get("capsule")),
         producer_envelope=_unb64(stored.get("producer_envelope")),
         artifacts=artifacts,
+        record_class=stored.get("class", CAPSULE),
     )

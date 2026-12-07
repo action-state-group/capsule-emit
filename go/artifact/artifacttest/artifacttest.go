@@ -106,12 +106,22 @@ type OpenVector struct {
 	Namespace string   `json:"namespace"`
 	Trusted   []string `json:"trusted"`
 	Expect    string   `json:"expect"`
+	Options
+}
+
+// Options are the construction options of the record class contract. This
+// package does not implement them yet (see pendingRecordClasses).
+type Options struct {
+	Admit          []string `json:"admit,omitzero"`
+	AnySigner      bool     `json:"any_signer,omitzero"`
+	MaxRecordBytes *int64   `json:"max_record_bytes,omitzero"`
 }
 
 // StoreSpec names one store a case opens over the case's backing.
 type StoreSpec struct {
 	Namespace string   `json:"namespace"`
 	Trusted   []string `json:"trusted"`
+	Options
 }
 
 // Case is one operation sequence over fresh backing.
@@ -130,8 +140,11 @@ type Step struct {
 	Record  string   `json:"record,omitempty"`
 	ID      *string  `json:"id,omitzero"`
 	Trusted []string `json:"trusted,omitempty"`
-	Expect  string   `json:"expect"`
-	Result  string   `json:"result,omitempty"`
+	// Admit and MaxRecordBytes, on a reopen step, replace the store's options.
+	Admit          []string `json:"admit,omitzero"`
+	MaxRecordBytes *int64   `json:"max_record_bytes,omitzero"`
+	Expect         string   `json:"expect"`
+	Result         string   `json:"result,omitempty"`
 	// Index extension steps: init_index and reindex take Paths; find takes
 	// Where, Since, After (a literal cursor), Limit and Continue (use the
 	// previous find's Next), and expects Found (record names, in order unless
@@ -176,6 +189,9 @@ func Run[B any](t *testing.T, h Harness[B]) {
 	}
 	for _, o := range v.Open {
 		t.Run("open/"+o.Name, func(t *testing.T) {
+			if PendingRecordClasses(o.Name) {
+				t.Skip("record classes: capsule-emit#644")
+			}
 			keys := make([]ed25519.PublicKey, 0, len(o.Trusted))
 			for _, k := range o.Trusted {
 				raw, err := hex.DecodeString(k)
@@ -193,6 +209,9 @@ func Run[B any](t *testing.T, h Harness[B]) {
 	}
 	for _, c := range v.Cases {
 		t.Run(c.Name, func(t *testing.T) {
+			if PendingRecordClasses(c.Name) {
+				t.Skip("record classes: capsule-emit#644")
+			}
 			for _, r := range c.Requires {
 				if (r == "durable" && !h.Durable) || (r == "shared_backing" && !h.SharedBacking) ||
 					(r == "durable_index" && !h.DurableIndex) || (r == "index" && !indexes(t, h)) {

@@ -135,6 +135,7 @@ from .artifact.record import (
     UntrustedSignerError,
     _StrictJSONError,
     _verify_padding,
+    check_class,
     check_store_config,
     decode_strict_json,
     prepare,
@@ -651,6 +652,7 @@ class LegacyLedger:
         """``put``, returning the capsule's log entry and whether this call
         wrote it (``inserted``) or found it already stored (``idempotent``)."""
         self._require_open()
+        check_class(record.record_class, ())  # this ledger admits no other class
         prepared = prepare(record)
         if not valid_id(prepared.capsule_id):
             raise InvalidError("capsule id")

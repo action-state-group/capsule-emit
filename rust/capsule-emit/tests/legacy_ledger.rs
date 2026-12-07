@@ -247,6 +247,16 @@ fn artifact_conformance_subset() {
         assert!(passed.contains(&name), "{name} did not run: {outcomes:#?}");
     }
     assert!(!passed.contains(&"purge_lifecycle"));
+    // Record classes are not implemented here yet (capsule-emit#644).
+    for name in [
+        "class_entry_roundtrip",
+        "any_signer",
+        "size_limit_over",
+        "open/any_signer_without_keys",
+    ] {
+        let outcome = outcomes.iter().find(|o| o.name == name).unwrap();
+        assert_eq!(outcome.status, Status::Skip, "{outcome:?}");
+    }
 }
 
 // -- historical ledger ---------------------------------------------------------

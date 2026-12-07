@@ -84,6 +84,49 @@ export interface ConformanceVectors {
 /** The bundled conformance vectors. */
 export const conformanceVectors = vectorsJson as ConformanceVectors;
 
+// The constructor vectors, cases and golden records of the record class
+// contract (docs/artifact-store.md), which these stores do not implement yet
+// (capsule-emit#644).
+const recordClassVectors = new Set([
+  "any_signer_without_keys",
+  "any_signer_with_keys",
+  "admit_both_classes",
+  "admit_unknown_class",
+  "admit_default_class",
+  "max_record_bytes_ceiling",
+  "max_record_bytes_above_ceiling",
+  "max_record_bytes_zero",
+  "class_entry_roundtrip",
+  "class_unsigned_roundtrip",
+  "class_rejections",
+  "class_not_admitted",
+  "class_not_admitted_on_read",
+  "class_admit_is_per_class",
+  "class_conflict_across_classes",
+  "any_signer",
+  "size_limit_at",
+  "size_limit_over",
+  "size_limit_on_read",
+  "size_limit_originals",
+  "size_limit_originals_over",
+  "size_limit_entry",
+  "size_limit_entry_over",
+  "class_index",
+  "class_index_backfill",
+  "class.entry",
+  "class.entry.json",
+  "class.unsigned.stored",
+  "class.unsigned.purged",
+]);
+
+/**
+ * Whether the named vector needs record classes, which this package does not
+ * implement yet, so runners skip it.
+ */
+export function pendingRecordClasses(name: string): boolean {
+  return recordClassVectors.has(name);
+}
+
 /** A named record, decoded with the JSONL wire codec. */
 export function vectorRecord(name: string): Record {
   const value = conformanceVectors.records[name];
@@ -295,10 +338,15 @@ function checkFound(label: string, s: Step, page: Page): void {
 export function artifactConformanceTests<B>(
   h: ConformanceHarness<B>,
 ): ConformanceTest[] {
-  const tests: ConformanceTest[] = conformanceVectors.open.map((v) => ({
-    name: `open/${v.name}`,
-    run: openTest(h, v),
-  }));
+  const pending = "record classes: capsule-emit#644";
+  const tests: ConformanceTest[] = conformanceVectors.open.map((v) => {
+    const test: ConformanceTest = {
+      name: `open/${v.name}`,
+      run: openTest(h, v),
+    };
+    if (pendingRecordClasses(v.name)) test.skip = pending;
+    return test;
+  });
   const capabilities: { [name: string]: boolean } = {
     durable: h.durable ?? false,
     shared_backing: h.sharedBacking ?? false,
@@ -308,7 +356,8 @@ export function artifactConformanceTests<B>(
   for (const c of conformanceVectors.cases) {
     const missing = (c.requires ?? []).find((r) => !capabilities[r]);
     const test: ConformanceTest = { name: c.name, run: caseTest(h, c) };
-    if (missing !== undefined)
+    if (pendingRecordClasses(c.name)) test.skip = pending;
+    else if (missing !== undefined)
       test.skip = `backend lacks capability ${missing}`;
     tests.push(test);
   }

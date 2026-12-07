@@ -25,6 +25,7 @@ and its tests fail if the copy drifts from this file.
 | `index_rows` | `{record, paths, stored, ts, entries}`: what the [index extension](../../docs/artifact-store.md#optional-index-extension) stores for a named record under the declared `paths`: the stored declaration, the record's time in UTC microseconds as a decimal string (empty without one), and one `{path, value_sha256}` per entry, in any order. SQL index rows written by one language must match these in every other |
 | `open` | `{name, namespace, trusted, expect}`: constructor validation, with `trusted` as raw hex keys (some deliberately not 32 bytes) |
 | `cases` | Operation sequences, described below |
+| `class_choice` | `{name, writer, capsule_id, body, signature?, key_id?, envelope, content, expect, warn?}`: which [class](../../docs/artifact-store.md#record-classes) a sealing ledger picks. `writer` is `capsule`, `disclosure`, `stamp` or `backfill`; `body` is base64. `envelope` (`absent`, `undecodable`, `failed`, `verified`) and `content` (`capsule`, `padding`, `invalid`) state the signature members' and the body's validity separately; `expect` is the class or `refused`, and `warn` whether the writer warns |
 
 The `index.*` records differ in `operator`, `developer`, `timestamp` and a
 neutral `fixture` extension whose `tags` array exercises list matching; the
@@ -34,6 +35,13 @@ The `padding*` records are padding records
 ([contract](../../docs/artifact-store.md#padding-records)) with fixed store
 nonces. Each rejected variant recomputes its own `capsule_id` and carries an
 envelope over it, so only the rule its name gives fails.
+
+Records of a class other than `capsule` are named `class.*` and carry `class`.
+Constructor vectors and store specs may set `admit`, `any_signer` and
+`max_record_bytes` ([construction options](../../docs/artifact-store.md#construction-options));
+a `reopen` step may set `admit` and `max_record_bytes`. A runner whose backend does not implement record
+classes skips them: the Go, Rust and TypeScript runners do so by name until
+[#644](https://github.com/action-state-group/capsule-emit/issues/644).
 
 Record names follow a convention: `basic` is an input, `basic.stored` is what
 `get` returns after `put basic` (with `content_sha256` filled in), and
@@ -78,6 +86,9 @@ capabilities the backend does not declare:
   runners take it from the harness.
 - `durable_index`: a reopened store keeps the declared index paths (the SQL
   backends).
+- `record_classes`: the store implements
+  [record classes](../../docs/artifact-store.md#record-classes) and its harness
+  passes the construction options.
 
 Two further capabilities are derived from a case's steps rather than listed,
 so that a store with [capability limits](../../docs/artifact-store.md#capability-limits)
