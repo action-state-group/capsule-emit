@@ -6,7 +6,7 @@ Please report suspected vulnerabilities **privately**. Do not put any detail of
 a suspected vulnerability in a public issue, pull request or discussion.
 
 - **GitHub:** use *Security → Report a vulnerability* on this repository
-  ([the private reporting form](https://github.com/action-state-group/capsule-emit/security/advisories/new)).
+  ([the private reporting form](https://github.com/action-state-group/capsule-evidence/security/advisories/new)).
 - **Email:** security@actionstate.ai with `[capsule-emit security]` in the subject.
 
 A maintainer acknowledges each report as soon as they can.

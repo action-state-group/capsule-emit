@@ -1,8 +1,8 @@
 # Producer language-root consolidation
 
-The execution scope is [#286](https://github.com/action-state-group/capsule-emit/issues/286).
+The execution scope is [#286](https://github.com/action-state-group/capsule-evidence/issues/286).
 Code moving to AAC, EvidenceBook or capsule-viewer is tracked separately in
-[#290](https://github.com/action-state-group/capsule-emit/issues/290).
+[#290](https://github.com/action-state-group/capsule-evidence/issues/290).
 
 ## Import inputs
 

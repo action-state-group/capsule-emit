@@ -38,7 +38,7 @@ its records prove and what they do not; this page follows them.
 | Span and capsule | A capsule carries SHA-256 digests of the trace id, span id and parent span id (the `org.agentactioncapsule.otel` block, [otel-correlation.md](../extensions/otel-correlation.md)). A span may carry a reference to its capsule. Neither copies the other's content. | Telemetry is sampled, redacted and controlled by its operator; a capsule must not depend on it. A copy in either direction would let one system contradict the other. A reference lets each be found from the other. |
 | Where sealing runs | As close to the action as possible. Each step away from it (the SDK exporter, the Collector, an export file) narrows what the record can show, as each option below says. | Only the code at the action sees the real inputs and the outcome before anything samples, redacts or reorders them. |
 | Content | An allow-list decides which span attributes enter a record. Prompts, completions, tool arguments and results, baggage and end-user ids never enter the correlation block. Payloads are committed by digest. One opt-in sits beside the block: option 1's exporter can add `ext.otel.outcome_context`, with the baggage keys you list, by name, and the SHA-256 digest of each value (no keys are listed by default). | OpenTelemetry keeps content capture off by default. A record that copied content would be a second, signed copy of personal data. A digest lets a holder show the content later without publishing it. |
-| Telemetry and evidence | On `main`, a record sealed from telemetry says how it was made (`provenance: "collector"`, the lowest dedup rank, from options 1, 2 and 4; `runtime: "otel"` from options 1 and 2, `"otel-collector"` from option 4; a `backfilled` provenance mode as well from option 2). None of them writes an `effect` member: a span end and status are not an observed response ([#545](https://github.com/action-state-group/capsule-emit/issues/545)). | A reader must be able to tell an observation of a span from a record made where the action ran. |
+| Telemetry and evidence | On `main`, a record sealed from telemetry says how it was made (`provenance: "collector"`, the lowest dedup rank, from options 1, 2 and 4; `runtime: "otel"` from options 1 and 2, `"otel-collector"` from option 4; a `backfilled` provenance mode as well from option 2). None of them writes an `effect` member: a span end and status are not an observed response ([#545](https://github.com/action-state-group/capsule-evidence/issues/545)). | A reader must be able to tell an observation of a span from a record made where the action ran. |
 | What and how | Capsules record what was done. An Outcome Pack judges it, and its verdicts are separate records that cite the capsules. | The record of an action must not change when the rules that judge it change. A new rule version judges the same records again. |
 
 ## 2. What the OpenTelemetry GenAI semantic conventions standardise
@@ -185,13 +185,13 @@ From [`otel/N-native/README.md`, line 10](https://github.com/action-state-group/
 
 On capsule-emit `main`, `seal(..., trace_context="current")` adds the same
 block from the active span in one argument
-([#518](https://github.com/action-state-group/capsule-emit/issues/518)), and
+([#518](https://github.com/action-state-group/capsule-evidence/issues/518)), and
 `stamp_capsule_reference` sets the span reference in the names the AAC
 [telemetry-binding profile](https://github.com/action-state-group/agent-action-capsule/blob/main/docs/telemetry-binding-profile.md)
 uses (`receipt.digest`, `action.verb`, `decision`)
-([#517](https://github.com/action-state-group/capsule-emit/issues/517)); `main`
+([#517](https://github.com/action-state-group/capsule-evidence/issues/517)); `main`
 no longer writes the earlier placeholder span attribute
-([#579](https://github.com/action-state-group/capsule-emit/issues/579)). Both
+([#579](https://github.com/action-state-group/capsule-evidence/issues/579)). Both
 are in no release yet, so the quickstart, which installs the release, builds
 the block by hand.
 
@@ -239,7 +239,7 @@ record per effect span. In the quickstart, `policy.lookup` is a read and is
 not sealed, and `payments.pay` is a write and is sealed. `claims.decide` is a
 model call: capsule-emit 0.19.0 and later classify a model call that names no
 tool as an observation and seal nothing for it
-([#516](https://github.com/action-state-group/capsule-emit/issues/516)).
+([#516](https://github.com/action-state-group/capsule-evidence/issues/516)).
 
 - **What the record shows:** the exporter's report of one ended span of this
   trace, by digest: its allow-listed attributes and whether it ended in error.
@@ -642,11 +642,11 @@ technical brief with a claims quickstart
 
 1. **The Collector exporter's design review is open.** The exporter (option 4)
    is released as `go/otelcollector` v0.1.0; its design review
-   ([#549](https://github.com/action-state-group/capsule-emit/issues/549)) is
+   ([#549](https://github.com/action-state-group/capsule-evidence/issues/549)) is
    advisory and did not hold the release.
 2. **Released behavior lags `main`.** The telemetry record shape of options 1
    and 2 (no `effect` member, `provenance: "collector"`,
-   [#545](https://github.com/action-state-group/capsule-emit/issues/545)) is on
+   [#545](https://github.com/action-state-group/capsule-evidence/issues/545)) is on
    `main` and in no release; the latest release still writes
    `effect.status: confirmed` (`failed` for an error span) and no `provenance`.
 3. **Epistemic type is undefined.**

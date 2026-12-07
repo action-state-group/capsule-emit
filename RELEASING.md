@@ -18,7 +18,7 @@ The prefix is only on the Git tag. The registry version stays plain (`0.9.1`).
 
 ## Cutting a release
 
-1. **Prepare.** Run [Release · Prepare](https://github.com/action-state-group/capsule-emit/actions/workflows/prepare-release.yml)
+1. **Prepare.** Run [Release · Prepare](https://github.com/action-state-group/capsule-evidence/actions/workflows/prepare-release.yml)
    on `main`, choosing the package and `patch`, `minor` or `major`. It raises
    the version from the current one, commits the bump with a sign-off, and
    pushes `release/<package>-v<version>` (slashes in the package name become
@@ -36,7 +36,7 @@ The prefix is only on the Git tag. The registry version stays plain (`0.9.1`).
    Rust CI (`rust.yml`, for macOS). Merge only when all pass on the branch's
    current head; run them again after any push to the branch, including an
    update from `main`.
-3. **Merge.** [Release · Tag](https://github.com/action-state-group/capsule-emit/actions/workflows/tag-release.yml)
+3. **Merge.** [Release · Tag](https://github.com/action-state-group/capsule-evidence/actions/workflows/tag-release.yml)
    runs on the merge. For each package whose version changed it creates the
    tag and GitHub Release on the merge commit and dispatches the package's
    publisher on that tag.
@@ -121,3 +121,16 @@ matches only that exact version).
 Renaming a publisher workflow breaks publishing until the registry is updated
 first. No registry token is stored in this repository. Historical tags and
 published versions keep their original layouts.
+
+Renaming the repository breaks publishing too. The repository is
+`action-state-group/capsule-evidence` (formerly `capsule-emit`); the package
+names are unchanged. A registry owner sets the repository name in the trusted
+publisher of each row of the table above to `capsule-evidence`, keeping the
+workflow and environment (on npm, "Allowed actions" must include
+`npm publish`). For this rename, merge no version bump until every owner has
+confirmed and `ts/package.json` on `main` names `capsule-evidence` in
+`repository.url` (npm checks it): Release · Tag would tag the bump and start a
+publish that fails. No repository in the organization may take the name
+`capsule-emit` again: that would break the Go module path
+`github.com/action-state-group/capsule-emit/go` and every old link, which
+resolve only through GitHub's rename redirect.

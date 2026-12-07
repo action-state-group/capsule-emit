@@ -1,20 +1,20 @@
 # Design note: how capsules ride OpenTelemetry spans and logs
 
 **Status:** design note. Option B (section 4) is built by
-[#520](https://github.com/action-state-group/capsule-emit/issues/520): the
+[#520](https://github.com/action-state-group/capsule-evidence/issues/520): the
 agentgateway adapter seals trace context and
 `python -m capsule_emit.adapters.agentgateway_join` joins records to a trace
 export ([docs/adapters/agentgateway.md](../adapters/agentgateway.md#trace-context-and-the-trace-join)).
 The block ships in a release only after the aac-otel -01 draft defines it
-([#533](https://github.com/action-state-group/capsule-emit/issues/533)).
+([#533](https://github.com/action-state-group/capsule-evidence/issues/533)).
 Tracking issue for this note:
-[#482](https://github.com/action-state-group/capsule-emit/issues/482).
+[#482](https://github.com/action-state-group/capsule-evidence/issues/482).
 
 **Scope.** A pilot adopter running agentgateway as its only egress asked
 whether the model's tool-call decisions should be recorded as well as the MCP
 calls that go out. The product answer for now is no: phase 1 is MCP effect
 records plus the completeness controls in
-[#471](https://github.com/action-state-group/capsule-emit/issues/471), and
+[#471](https://github.com/action-state-group/capsule-evidence/issues/471), and
 decision records are deferred and designed later with the adopter. The adopter
 is expected to run OpenTelemetry, so two trace-based options lead:
 
@@ -243,10 +243,10 @@ digest.
   before the call's start is known, so nothing is counted) or *malformed
   trace context* (the record's block is not one a producer could have
   sealed, so it is not joined,
-  [#582](https://github.com/action-state-group/capsule-emit/issues/582)).
+  [#582](https://github.com/action-state-group/capsule-evidence/issues/582)).
   None of the last four is shown as unmatched. An LLM call is a span the exporters classify
-  as model inference, embeddings included ([#580](https://github.com/action-state-group/capsule-emit/issues/580)), and each record is judged on its own block,
-  whatever produced it ([#581](https://github.com/action-state-group/capsule-emit/issues/581)). This follows the
+  as model inference, embeddings included ([#580](https://github.com/action-state-group/capsule-evidence/issues/580)), and each record is judged on its own block,
+  whatever produced it ([#581](https://github.com/action-state-group/capsule-evidence/issues/581)). This follows the
   recommendation of best effort and #520's acceptance (best effort, trace
   level, never proof that a decision caused an effect); how the product
   presents it beyond this tool is decision 2.
