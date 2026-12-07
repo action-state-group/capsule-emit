@@ -343,9 +343,12 @@ def test_bump_leaves_a_bound_that_already_admits_the_version(repo: Path) -> None
     assert (repo / "store/pyproject.toml").read_text() == STORE.replace(",<0.8", ",<0.9")
 
 
-def test_bump_patch_leaves_the_ceiling(repo: Path) -> None:
-    release.bump(repo, with_store(repo), "patch")  # 0.7.1 is below <0.8
-    assert (repo / "store/pyproject.toml").read_text() == STORE
+def test_bump_patch_leaves_the_ceiling_and_does_not_rewrite_the_file(repo: Path) -> None:
+    entry = with_store(repo)
+    store = repo / "store/pyproject.toml"
+    store.chmod(0o444)  # a write would fail
+    release.bump(repo, entry, "patch")  # 0.7.1 is below <0.8
+    assert store.read_text() == STORE
 
 
 def test_zero_padding_does_not_widen_needlessly() -> None:
@@ -362,6 +365,9 @@ def test_zero_padding_does_not_widen_needlessly() -> None:
     '[project]\ndependencies = ["demo[x]>=0.6.0,<0.8"]\n',
     '[project]\ndependencies = ["demo>=0.6.0,<0.8", "Demo>=0.6.0,<0.8"]\n',
     '[project]\nname = "store"\n',
+    '[project]\ndependencies = ["demo<0.8"]\n',
+    '[project]\ndependencies = ["demo>=0.5,>=0.6.0,<0.8"]\n',
+    "[project]\n# \"demo>=0.6.0,<0.8\"\ndependencies = ['demo>=0.6.0,<0.8']\n",
 ])
 def test_bump_fails_loudly_on_a_missing_or_malformed_dependency(repo: Path, store: str) -> None:
     with pytest.raises(ValueError, match="store/pyproject.toml"):

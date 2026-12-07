@@ -150,8 +150,8 @@ def widen_dependent(text: str, name: str, new: str, where: str) -> str:
     if not all(re.fullmatch(r"(>=|<)[0-9]+(\.[0-9]+)*", c) for c in clauses):
         raise ValueError(f"{where}: cannot widen {requirement!r}; expected {name}>=floor,<ceiling")
     ceilings = [c for c in clauses if c.startswith("<")]
-    if len(ceilings) != 1:
-        raise ValueError(f"{where}: cannot widen {requirement!r}; expected exactly one < bound")
+    if len(ceilings) != 1 or sum(c.startswith(">=") for c in clauses) != 1:
+        raise ValueError(f"{where}: cannot widen {requirement!r}; expected one >= floor and one < ceiling")
     if _release_tuple(new) < _release_tuple(ceilings[0][1:]):
         return text
     major, minor, _ = _release_tuple(new)
@@ -165,8 +165,14 @@ def widen_dependent(text: str, name: str, new: str, where: str) -> str:
     body = text[header.end():stop]
     if body.count(f'"{requirement}"') != 1:
         raise ValueError(f"{where}: {requirement!r} must appear exactly once in [project]")
-    body = body.replace(f'"{requirement}"', '"' + requirement.replace(ceilings[0], f"<{widened}") + '"')
-    return text[: header.end()] + body + text[stop:]
+    widened_requirement = requirement.replace(ceilings[0], f"<{widened}")
+    body = body.replace(f'"{requirement}"', f'"{widened_requirement}"')
+    result = text[: header.end()] + body + text[stop:]
+    # A requirement quoted another way (single quotes) beside a comment that
+    # repeats it would rewrite the comment only; prove the parsed list moved.
+    if widened_requirement not in tomllib.loads(result)["project"]["dependencies"]:
+        raise ValueError(f"{where}: could not rewrite {requirement!r} in project.dependencies")
+    return result
 
 
 def write_json(path: Path, data: dict) -> None:
@@ -198,7 +204,10 @@ def bump(repo: Path, entry: dict, kind_bump: str, config: dict | None = None) ->
         name = tomllib.loads(writes[manifest])["project"]["name"]
         for dependent in entry.get("dependents", []):
             path = repo / dependent
-            writes[path] = widen_dependent(path.read_text(), name, new, dependent)
+            before = path.read_text()
+            after = widen_dependent(before, name, new, dependent)
+            if after != before:
+                writes[path] = after
     for path, text in writes.items():
         path.write_text(text)
     if kind == "cargo":
