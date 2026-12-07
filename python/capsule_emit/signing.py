@@ -239,8 +239,9 @@ class LocalKeypairSigner:
     ``public_key`` for as long as its records must verify: nothing else holds
     it after :meth:`rotate`. Checkpoint statements
     (:meth:`sign_cose_statement`) are Ed25519 only, so a checkpoint that would
-    be signed by an ML-DSA signer is not witnessed, and
-    ``require_witness=True`` then raises after the record has been appended.
+    be signed by an ML-DSA signer is not registered with a real witness, and
+    ``require_witness=True`` then raises after the record has been appended
+    (the offline ``CAPSULE_WITNESS=stub`` mode does not show this).
 
     One signer object owns a key path: a second one rotating the same file is
     not detected.
