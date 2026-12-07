@@ -1044,12 +1044,12 @@ def _emit_capsule_at(
     signer_obj = _signing.resolve_signer(
         os.fspath(ledger), signer=signer, key_path=signing_key_path
     )
+    if require_witness:
+        _refuse_unwitnessable_signer(signer_obj)
     capsule["signature"], capsule["key_id"] = _signing.sign_producer_envelope(
         signer_obj, capsule["capsule_id"]
     )
 
-    if require_witness:
-        _refuse_unwitnessable_signer(signer_obj)
     seq = _append_capsule(capsule, ledger, _resolution)
 
     # the witness kill switch (``witness=False`` / ``CAPSULE_WITNESS=off``)
@@ -1323,6 +1323,12 @@ def _emit_log_entry_at(
     seq = _append_capsule(entry, ledger, _resolution)
     if sql and not checkpoints:
         return LogEntry(capsule_id=entry["capsule_id"], capsule=entry, seq=seq, witness_outcome="local_sealed")
+
+    if require_witness:
+        _refuse_unwitnessable_signer(
+            _signing.resolve_signer(os.fspath(ledger), signer=signer, key_path=signing_key_path)
+        )
+    seq = _append_capsule(entry, ledger, _resolution)
 
     # The checkpoint/witness layer needs a real Signer regardless -- it
     # signs the COVERING CHECKPOINT, never this entry's own content (see

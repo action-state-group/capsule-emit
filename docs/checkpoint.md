@@ -454,6 +454,12 @@ before this check runs (there is no rollback of an already-signed record),
 but the caller never gets back a normal, ok-looking `EmitResult` for a
 capsule that quietly stayed local-only.
 
+One case is refused earlier. An ML-DSA signer's checkpoints cannot be witnessed
+([#630](https://github.com/action-state-group/capsule-emit/issues/630)), so
+`seal()`, `received()` and `log()` with such a signer and
+`require_witness=True` raise `ValueError`, not `WitnessRequiredError`, before
+anything is appended: there is no record.
+
 `EmitResult.witness_outcome` names which of four states applied — distinct
 from the legacy, non-default `anchored`/`anchor_status` fields (unchanged,
 kept as a compat alias — see [`docs/why-anchoring.md`](why-anchoring.md)),

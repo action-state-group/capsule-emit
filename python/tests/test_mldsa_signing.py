@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, mldsa
 
 from capsule_emit import log as ledger_log
 from capsule_emit import seal as ledger_seal
+from capsule_emit import witness as witness_module
 from capsule_emit.ledger import read_ledger
 from capsule_emit.produce import (
     BuiltPayload,
@@ -284,19 +285,39 @@ def test_required_witness_refuses_mldsa_before_appending(verb, mode, tmp_path, m
 
 
 def test_mldsa_checkpoint_is_not_witnessed(tmp_path, monkeypatch):
-    """Without require_witness the record is kept; a due checkpoint cannot be
-    serialized for a witness."""
+    """Without require_witness the record is kept; its due checkpoint has no
+    COSE form (the key is not Ed25519), so nothing is sent to the witness."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("CAPSULE_WITNESS_CADENCE_ENTRIES", "1")
+    sent = []
+    monkeypatch.setattr(witness_module, "_register_with", lambda *args, **kwargs: sent.append(args))
     signer = LocalKeypairSigner(tmp_path / "key.pem", algorithm="ML-DSA-65")
-    with pytest.warns(RuntimeWarning, match="COSE-wire checkpoint serialization"):
+    before = set(threading.enumerate())
+    with pytest.warns(RuntimeWarning, match="COSE-wire checkpoint serialization.*Ed25519"):
         ledger_seal(
             {"amount": 1}, signer=signer, ledger="ledger/", anchor=False, witness=True, witness_url="http://127.0.0.1:1"
         )
-        for thread in threading.enumerate():
-            if thread.name == "capsule-emit-witness":
-                thread.join(timeout=30)
+        for thread in set(threading.enumerate()) - before:
+            thread.join(timeout=30)
+    assert sent == []
     assert len(list(read_ledger("ledger/"))) == 1
+
+
+def test_required_witness_refusal_comes_before_signing(tmp_path, monkeypatch):
+    signer = LocalKeypairSigner(tmp_path / "key.pem", algorithm="ML-DSA-65")
+    monkeypatch.setattr(signer, "sign_envelope", lambda payload: pytest.fail("signed a refused record"))
+    with pytest.raises(ValueError, match="Nothing was appended"):
+        ledger_seal({"amount": 1}, signer=signer, ledger=str(tmp_path / "ledger") + "/", require_witness=True)
+
+
+def test_best_effort_log_keeps_its_entry_when_the_key_is_unreadable(tmp_path):
+    """log() appends an unsigned entry; a broken key file must not lose it."""
+    key = tmp_path / "key.pem"
+    key.write_text("not a key")
+    ledger = str(tmp_path / "ledger") + "/"
+    with pytest.raises(ValueError):
+        ledger_log(b"line", ledger=ledger, signing_key_path=key, witness=False)
+    assert len(list(read_ledger(ledger))) == 1
 
 
 def _produce_envelope(identity: SigningIdentity, capsule_id: str) -> bytes:
