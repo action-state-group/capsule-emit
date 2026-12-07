@@ -22,9 +22,20 @@ exporters:
     admit_conditional: []
 
 service:
+  # The Collector's own metrics, the exporter's counts among them, served for
+  # Prometheus at http://127.0.0.1:8888/metrics. The three `without_*` settings
+  # keep the names the documentation uses (no `_total` or unit suffix).
   telemetry:
     metrics:
-      level: none
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 127.0.0.1
+                port: ${env:CAPSULE_METRICS_PORT:-8888}
+                without_type_suffix: true
+                without_units: true
+                without_scope_info: true
   pipelines:
     traces:
       receivers: [otlp]

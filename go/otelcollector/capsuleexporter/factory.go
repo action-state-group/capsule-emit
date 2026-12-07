@@ -33,7 +33,15 @@ func NewFactory() exporter.Factory {
 }
 
 func createTraces(ctx context.Context, settings exporter.Settings, cfg component.Config) (exporter.Traces, error) {
-	exp := newExporter(cfg.(*Config), settings.Logger)
+	return newTraces(ctx, settings, cfg, newExporter(cfg.(*Config), settings.Logger))
+}
+
+// newTraces wires exp into the Collector: its lifecycle, and its totals as
+// internal telemetry.
+func newTraces(ctx context.Context, settings exporter.Settings, cfg component.Config, exp *capsuleExporter) (exporter.Traces, error) {
+	if err := registerMetrics(settings.MeterProvider, settings.ID, &exp.counts); err != nil {
+		return nil, err
+	}
 	return exporterhelper.NewTraces(ctx, settings, cfg, exp.consumeTraces,
 		exporterhelper.WithStart(exp.start),
 		exporterhelper.WithShutdown(exp.shutdown),
