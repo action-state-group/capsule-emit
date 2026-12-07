@@ -49,12 +49,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# opentelemetry-api<1.46: the anchor tests start the capsule-anchor server, whose
-# fastapi 0.165.1 calls opentelemetry._logs.get_logger with positional arguments
-# that 1.46.0 rejects, so every request returns 500 (capsule-emit#559). pip does
-# not keep capsule-anchor's own bound when the `otel` extra is installed after it.
-# Lift it when capsule-anchor lifts its bound (capsule-anchor#151).
-dev = ["pytest>=7.0", "pydantic>=2", "ruff>=0.4,<0.16", "grpcio>=1.60", "protobuf>=5.0", "PyMySQL>=1.1", "numpy>=1.24", "opentelemetry-api<1.46"]
+# opentelemetry-api!=1.46.0: the anchor tests start the capsule-anchor server. Its
+# fastapi 0.165.1 called opentelemetry._logs.get_logger with positional arguments
+# that 1.46.0 rejects, so every request returned 500 (capsule-emit#559); 1.46.1
+# accepts them again. capsule-anchor lifted its own bound to the same exclusion
+# (capsule-anchor#158, PR 159), so only 1.46.0 stays out here too.
+dev = ["pytest>=7.0", "pydantic>=2", "ruff>=0.4,<0.16", "grpcio>=1.60", "protobuf>=5.0", "PyMySQL>=1.1", "numpy>=1.24", "opentelemetry-api!=1.46.0"]
 # The MySQL artifact store (capsule_emit.artifact.mysql). The JSONL, memory and
 # SQLite stores need no extra.
 mysql = ["PyMySQL>=1.1"]
