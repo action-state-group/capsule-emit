@@ -27,7 +27,8 @@ const (
 	queueBytes   = 64 << 20
 )
 
-// Counts are the exporter's running totals, logged at shutdown.
+// Counts are the exporter's running totals, exported as internal telemetry
+// (metrics.go) and logged at shutdown.
 type Counts struct {
 	Sealed, Observed, Invalid, Failed, Dropped int64
 }
@@ -184,7 +185,7 @@ func (e *capsuleExporter) consumeTraces(_ context.Context, traces ptrace.Traces)
 }
 
 // handle runs on the request path: it only computes, counts and admits, and
-// never logs or waits. Problems surface in the totals shutdown logs.
+// never logs or waits. Problems surface in the totals.
 func (e *capsuleExporter) handle(facts SpanFacts) {
 	if Classify(facts.Attributes) != Effect {
 		e.counts.observed.Add(1)

@@ -136,6 +136,13 @@ public key with `openssl pkey -in key.pem -pubout -out pub.pem`.
 
 ## Building it into a Collector
 
+The metrics under [Metrics](#metrics) are not in v0.1.0: they are on `main`
+and in the next `go/otelcollector` release. To have them before that release,
+run the Collector from a checkout as the example's
+[README](../../examples/otel-collector/README.md) shows. The `config.yaml`
+beside it sets the metrics endpoint's port from `CAPSULE_METRICS_PORT`
+(default 8888).
+
 `go/otelcollector/cmd/otelcol-capsule` is a minimal Collector (OTLP receiver
 and this exporter) for trying it out. Install it, and the verifier for its
 records, with Go 1.27 or later; the binaries land in `GOBIN`, or `$(go env GOPATH)/bin`:
@@ -164,20 +171,160 @@ and then `go mod tidy` (the module requires
 `github.com/action-state-group/capsule-emit/go` v0.6.0), add `capsuleexporter.NewFactory()` to its exporters and put `capsule`
 in a traces pipeline beside your other exporters.
 
+## Metrics
+
+The exporter reports its counts as the Collector's internal telemetry, while it
+runs. All five are monotonic counters of unit `{spans}` with one attribute,
+`exporter`, the component's id (`capsule`, or `capsule/<name>`).
+
+| Metric | Counts |
+|---|---|
+| `otelcol_exporter_capsule_sealed_spans` | effect spans sealed and written to `output_path` |
+| `otelcol_exporter_capsule_observed_spans` | spans classified as observations, which are not sealed by design (model inference and reads) |
+| `otelcol_exporter_capsule_invalid_spans` | effect spans not sealed for a malformed or all-zero id |
+| `otelcol_exporter_capsule_failed_spans` | effect spans that failed to seal, or whose record was not written |
+| `otelcol_exporter_capsule_dropped_spans` | effect spans whose record the writer's queue could not take |
+
+Each starts at 0 when the Collector starts. The Collector's own
+`otelcol_exporter_sent_spans` counts every span as sent to this exporter,
+because it never returns an error to the pipeline: do not use it to tell
+whether records were written.
+
+`service.telemetry.metrics` decides where they go; `level: none` turns them off.
+
+- **Prometheus scrape.** With nothing configured, the Collector serves
+  `http://localhost:8888/metrics` with the names above. A `prometheus` reader
+  of your own, such as the one in the example's
+  [`config.yaml`](../../examples/otel-collector/config.yaml), keeps them unless
+  it sets `without_type_suffix: false` or `without_units: false`, which add
+  suffixes (`_total`, and `_seconds` on the uptime the alerts below use).
+  Check the names in a scrape before you rely on a rule.
+- **OTLP push.** A periodic reader sends them to an OTLP endpoint:
+
+  ```yaml
+  service:
+    telemetry:
+      metrics:
+        readers:
+          - periodic:
+              interval: 60000   # milliseconds
+              exporter:
+                otlp:
+                  protocol: http/protobuf
+                  endpoint: https://metrics.example.com:4318
+  ```
+
 ## Operating notes
 
 - Signed records wait for the writer in a queue of at most 4096 records and
   64 MiB; a record that does not fit is dropped and counted, never waited for.
   There is no retry. At shutdown the exporter writes what is queued, until the
   Collector's shutdown deadline, and logs its totals: `sealed`, `observed`,
-  `invalid` (spans with malformed or all-zero ids), `failed` and `dropped`.
+  `invalid`, `failed` and `dropped`.
   Its logs never include a span name, id or attribute.
 - After a failed write the file may end in a partial line, so the exporter
-  stops writing and counts later effect spans as failed. At the next start it
-  refuses a file that ends in a partial line: move the file aside (its
-  complete lines still verify) and start with a new one.
+  stops writing and counts every later effect span as failed until it is restarted.
+  At the next start it refuses a file that ends in a partial line; follow
+  [Recovering from a failed write](#recovering-from-a-failed-write).
 - A span delivered twice (a client or Collector retry) is sealed twice, as two
   records with different `capsule_id`s.
+
+### Alerts
+
+Alert on `dropped` and `failed`: each is an effect span with no record.
+`invalid` spans have no record either; they point at the ids the producer sends
+rather than at this exporter, so watch that count too. These Prometheus rules
+use the names above:
+
+```yaml
+groups:
+  - name: capsule-exporter
+    rules:
+      - alert: CapsuleExporterDropped
+        expr: >-
+          increase(otelcol_exporter_capsule_dropped_spans[5m]) > 0
+          or (otelcol_exporter_capsule_dropped_spans > 0
+              and on (job, instance) otelcol_process_uptime < 300)
+        annotations:
+          summary: The capsule exporter dropped effect spans (queue full or not running); they have no record.
+      - alert: CapsuleExporterFailed
+        expr: >-
+          increase(otelcol_exporter_capsule_failed_spans[5m]) > 0
+          or (otelcol_exporter_capsule_failed_spans > 0
+              and on (job, instance) otelcol_process_uptime < 300)
+        annotations:
+          summary: The capsule exporter failed to seal or write; check its output file.
+      - alert: CapsuleExporterFailedSinceStart
+        expr: otelcol_exporter_capsule_failed_spans > 0
+        annotations:
+          summary: The capsule exporter has failed spans since it started; after a failed write it writes nothing until restarted.
+```
+
+`increase` sees a counter that rises between two scrapes in the window. The
+`or` part covers a restart: it fires for a count above 0 in the Collector's
+first 5 minutes (`otelcol_process_uptime`, in seconds), which `increase` misses
+when the first scrape is already above 0. Neither sees what is counted after
+the last scrape of a process, or a rise that falls wholly in a scrape outage
+longer than the window; the shutdown totals line, if it was logged, still has
+them.
+
+`failed` rises only while effect spans arrive: after a failed write on a quiet
+pipeline it stays at 1, and `CapsuleExporterFailed` clears after the window
+although nothing more can be written until the restart.
+`CapsuleExporterFailedSinceStart` stays on until that restart. It also stays on
+after a failure to seal, which does not stop writing.
+
+### Recovering from a failed write
+
+1. Stop the Collector. Its `capsule exporter totals` log line gives the final
+   `failed` and `dropped` counts of this run; note them, because they start
+   again at 0 on the next start. If the Collector's shutdown deadline passed
+   before the writer finished, there is no totals line: note the last scraped
+   values, which may undercount.
+2. Move the output file aside, under a name no file has, and keep it
+   unchanged. A rename needs no free space on a full disk:
+
+   ```bash
+   faulty=records.jsonl.faulty-$(date -u +%Y%m%dT%H%M%SZ)
+   mv -n records.jsonl "$faulty" && test ! -e records.jsonl && echo "$faulty"
+   ```
+
+   Go on only when it prints the new name. `mv -n` replaces no file: if it
+   prints nothing and reports no error, the name was taken, so run both lines
+   again. If the disk is too full even to rename, free some space on it first,
+   leaving `records.jsonl` as it is.
+
+3. Count its complete lines with `wc -l < "$faulty"`. If that is 0, it holds
+   no complete record: go to step 5. Otherwise copy those lines, leaving out a
+   partial last line, to a disk with room for them (not a full output disk):
+
+   ```bash
+   copy=$(mktemp /path/with/room/records.jsonl.complete.XXXXXX) &&   # choose the directory
+   head -n "$(wc -l < "$faulty")" "$faulty" > "$copy" &&
+   wc -l < "$faulty" && wc -l < "$copy"
+   ```
+
+   Go on only when it prints two equal counts: a copy cut short at the end of a
+   record would also verify.
+4. Verify the copy, not the original: the verifier also checks a partial last
+   line and reports it as a failure. (From a checkout, run it as under
+   [Record](#record), with absolute paths.)
+
+   ```bash
+   capsule-verify-records -public-key-file pub.pem "$copy"
+   ```
+
+5. Fix what made the write fail (a full disk, for example), then start the
+   Collector. With the file moved, it creates a new one at `output_path`.
+6. Account for the gap with the counts from step 1: each is an effect span of
+   that run that has no record. `failed` holds the one whose write failed,
+   every one after it and any that failed to seal; `dropped` holds those the
+   queue refused. `invalid` spans, in the same totals line, have no record
+   either. All count from the Collector's start, so they can include
+   losses from before this fault; your scraped history shows when each rose.
+   The exporter keeps nothing else about these spans: find them, if you need
+   them, in the other backends the same pipeline exports to. Spans sent while
+   the Collector was stopped are in neither count.
 
 ## Tests
 

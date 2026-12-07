@@ -28,8 +28,25 @@ export CAPSULE_OUTPUT_PATH=$PWD/records.jsonl
 (cd go/otelcollector && go run ./cmd/otelcol-capsule --config ../../examples/otel-collector/config.yaml)
 ```
 
+In a second terminal, from the repository root, send the test spans and read
+the metrics:
+
+```bash
+curl -sSf -X POST http://127.0.0.1:4318/v1/traces -H 'Content-Type: application/json' --data-binary @test-vectors/otel/fixture.json
+curl -sS http://127.0.0.1:8888/metrics | grep '^otelcol_exporter_capsule'
+```
+
+Then stop the Collector with Ctrl-C, which writes what is still queued, and
+verify the records:
+
+```bash
+openssl pkey -in key.pem -pubout -out pub.pem
+(cd go/otelcollector && go run ./cmd/capsule-verify-records -public-key-file ../../pub.pem ../../records.jsonl)
+```
+
 Records are appended to `records.jsonl`, one per effect span. Each says it
-came from the telemetry pipeline (`provenance: "collector"`). The exporter
-logs its sealed, observed, invalid, failed and dropped totals when the
-Collector stops.
+came from the telemetry pipeline (`provenance: "collector"`). While it runs,
+the exporter's sealed, observed, invalid, failed and dropped counts are at
+`http://127.0.0.1:8888/metrics` ([Metrics](../../docs/extensions/otel-collector.md#metrics));
+it also logs the totals when the Collector stops.
 A span the pipeline delivers twice is sealed twice.

@@ -11,7 +11,7 @@
 #      and the shared vectors;
 #   2. builds otelcol-capsule, starts it with config.yaml on a loopback port,
 #      posts test-vectors/otel/fixture.json over OTLP/HTTP (with a baggage
-#      header), and stops it;
+#      header), scrapes the exporter's five metrics, and stops it;
 #   3. verifies every record with the Go verifier (capsule-verify-records);
 #   4. runs test-vectors/otel/check_python.py: the Python seal_otlp_file over
 #      the same fixture, both producers' blocks at the same path against the
@@ -74,7 +74,10 @@ go build -o "$tmp/capsule-verify-records" ./cmd/capsule-verify-records
 openssl genpkey -algorithm ed25519 -out "$tmp/key.pem" 2> /dev/null
 openssl pkey -in "$tmp/key.pem" -pubout -out "$tmp/pub.pem"
 
-port=$("$python" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+# Both sockets stay open until both ports are known, so the two differ.
+ports=$("$python" -c 'import socket; s = [socket.socket(), socket.socket()]; [x.bind(("127.0.0.1", 0)) for x in s]; print(*(x.getsockname()[1] for x in s))')
+read -r port metrics_port <<< "$ports"
+export CAPSULE_METRICS_PORT=$metrics_port
 export OTLP_HTTP_ENDPOINT="127.0.0.1:$port"
 export CAPSULE_SIGNING_KEY_FILE="$tmp/key.pem"
 export CAPSULE_OUTPUT_PATH="$tmp/records.jsonl"
@@ -99,12 +102,28 @@ curl -sS -f --max-time 30 -X POST "http://$OTLP_HTTP_ENDPOINT/v1/traces" \
   -H "baggage: customer_id=SENTINEL-baggage" \
   --data-binary "@$repo/test-vectors/otel/fixture.json" > /dev/null
 
-# The exporter has no queue, so the records are written before the request
-# returns; stopping the Collector flushes and closes the file.
+# The exporter writes from its own queue, so the sealed count can trail the
+# request: scrape until it reaches the fixture's effects, then compare every
+# metric with the totals the exporter logs when it stops.
+echo "==> scrape the exporter's metrics"
+effects=$("$python" -c 'import json, sys; print(sum(s["classification"] == "EFFECT" for s in json.load(open(sys.argv[1]))["configs"][0]["spans"]))' "$repo/test-vectors/otel/expected.json")
+for _ in $(seq 1 50); do
+  curl -sS -f --max-time 5 "http://127.0.0.1:$CAPSULE_METRICS_PORT/metrics" > "$tmp/metrics.txt"
+  grep -Eq "^otelcol_exporter_capsule_sealed_spans\{.*\} ${effects}\$" "$tmp/metrics.txt" && break
+  sleep 0.2
+done
+grep '^otelcol_exporter_capsule_' "$tmp/metrics.txt"
+
+# Stopping the Collector writes what is queued and closes the file.
 kill "$collector_pid"
 wait "$collector_pid" || { cat "$tmp/collector.log" >&2; echo "collector exited non-zero" >&2; exit 1; }
 collector_pid=
 grep "capsule exporter totals" "$tmp/collector.log" || { cat "$tmp/collector.log" >&2; exit 1; }
+for name in sealed observed invalid failed dropped; do
+  total=$(sed -n "s/.*capsule exporter totals.*\"$name\": \([0-9]*\).*/\1/p" "$tmp/collector.log")
+  grep -Eq "^otelcol_exporter_capsule_${name}_spans\{exporter=\"capsule\"[^}]*\} ${total:?}\$" "$tmp/metrics.txt" ||
+    { echo "metric otelcol_exporter_capsule_${name}_spans does not match the logged total $total" >&2; exit 1; }
+done
 
 echo "==> verify records (Go verifier)"
 "$tmp/capsule-verify-records" -public-key-file "$tmp/pub.pem" "$tmp/records.jsonl"
