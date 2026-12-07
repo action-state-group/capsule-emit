@@ -231,8 +231,10 @@ whether records were written.
 
 ### Alerts
 
-Alert on `dropped` and `failed`: each is an effect span with no record. These
-Prometheus rules use the names above:
+Alert on `dropped` and `failed`: each is an effect span with no record.
+`invalid` spans have no record either; they point at the ids the producer sends
+rather than at this exporter, so watch that count too. These Prometheus rules
+use the names above:
 
 ```yaml
 groups:
@@ -244,7 +246,7 @@ groups:
           or (otelcol_exporter_capsule_dropped_spans > 0
               and on (job, instance) otelcol_process_uptime < 300)
         annotations:
-          summary: The capsule exporter's queue is full; effect spans have no record.
+          summary: The capsule exporter dropped effect spans (queue full or not running); they have no record.
       - alert: CapsuleExporterFailed
         expr: >-
           increase(otelcol_exporter_capsule_failed_spans[5m]) > 0
@@ -259,7 +261,8 @@ groups:
 first 5 minutes (`otelcol_process_uptime`, in seconds), which `increase` misses
 when the first scrape is already above 0. Neither sees what is counted after
 the last scrape of a process, or a rise that falls wholly in a scrape outage
-longer than the window; the shutdown totals line still has them.
+longer than the window; the shutdown totals line, if it was logged, still has
+them.
 
 `failed` rises only while effect spans arrive: after a failed write on a quiet
 pipeline it stays at 1, and the alert clears after the window although nothing
@@ -308,7 +311,8 @@ more can be written until the restart.
 6. Account for the gap with the counts from step 1: each is an effect span of
    that run that has no record. `failed` holds the one whose write failed,
    every one after it and any that failed to seal; `dropped` holds those the
-   queue refused. Both count from the Collector's start, so they can include
+   queue refused. `invalid` spans, in the same totals line, have no record
+   either. All count from the Collector's start, so they can include
    losses from before this fault; your scraped history shows when each rose.
    The exporter keeps nothing else about these spans: find them, if you need
    them, in the other backends the same pipeline exports to. Spans sent while
