@@ -121,11 +121,12 @@ func TestMetricsCountAFailedSeal(t *testing.T) {
 	inner := newExporter(cfg, zap.NewNop())
 	exp, err := newTraces(context.Background(), telemetrySettings(tel, "a"), cfg, inner)
 	require.NoError(t, err)
-	require.NoError(t, exp.Start(context.Background(), componenttest.NewNopHost()))
-	inner.sealer.identity = emit.SigningIdentity{}
-	require.NoError(t, exp.ConsumeTraces(context.Background(), fixtureTraces(t)))
+	traces := fixtureTraces(t)
 	observed, sealable, invalid := fixtureCounts(t)
 	require.Positive(t, sealable)
+	require.NoError(t, exp.Start(context.Background(), componenttest.NewNopHost()))
+	inner.sealer.identity = emit.SigningIdentity{}
+	require.NoError(t, exp.ConsumeTraces(context.Background(), traces))
 	require.NoError(t, exp.Shutdown(context.Background()))
 	want := Counts{Observed: observed, Invalid: invalid, Failed: sealable}
 	assert.Equal(t, want, exported(t, tel, "capsule/a"))
