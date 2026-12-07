@@ -24,9 +24,10 @@
 # Collector that needs it are checked together before the producer is released.
 # Dependabot moves the require in go/otelcollector/go.mod to each release.
 #
-# Needs go, curl, OpenSSL 1.1.1 or later (macOS's own openssl is LibreSSL, which
-# cannot make Ed25519 keys; Homebrew's is found, or set OPENSSL), and PYTHON
-# (default python3) with capsule-emit installed from this checkout.
+# Needs go, curl, an openssl with Ed25519 (OpenSSL 1.1.1 or later; the LibreSSL
+# that ships with macOS cannot make Ed25519 keys, and Homebrew's OpenSSL is
+# found, or set OPENSSL), and PYTHON (default python3) with capsule-emit
+# installed from this checkout.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -50,7 +51,7 @@ if ! new_key "$openssl_bin"; then
   if prefix=$(brew --prefix openssl 2> /dev/null) && [[ -n "$prefix" ]] && new_key "$prefix/bin/openssl"; then
     openssl_bin=$prefix/bin/openssl
   else
-    echo "$openssl_bin cannot make an Ed25519 key: OpenSSL 1.1.1 or later is needed (macOS's own openssl is LibreSSL). Run 'brew install openssl', or set OPENSSL to such an openssl." >&2
+    echo "$openssl_bin cannot make an Ed25519 key: an openssl with Ed25519 is needed (OpenSSL 1.1.1 or later; the LibreSSL that ships with macOS cannot make Ed25519 keys). Run 'brew install openssl', or set OPENSSL to such an openssl." >&2
     exit 1
   fi
 fi

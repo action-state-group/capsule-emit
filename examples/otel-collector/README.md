@@ -15,12 +15,12 @@ It builds `otelcol-capsule` from `go/otelcollector`, starts it with
 [`config.yaml`](config.yaml) on a free loopback port, posts
 `test-vectors/otel/fixture.json`, verifies every record with
 `capsule-verify-records`, and compares the blocks with both Python ports'
-(`seal_otlp_file` and `CapsuleOTelSpanExporter`) over the same fixture. It needs Go, curl, OpenSSL 1.1.1 or
-later and a Python with capsule-emit installed (`PYTHON` picks it; default `python3`). The `openssl` that ships
-with macOS is LibreSSL, which cannot make Ed25519 keys: there, `brew install openssl`, and `run.sh` finds it
-(or set `OPENSSL` to another one).
+(`seal_otlp_file` and `CapsuleOTelSpanExporter`) over the same fixture. It needs Go, curl, an openssl with
+Ed25519 (OpenSSL 1.1.1 or later) and a Python with capsule-emit installed (`PYTHON` picks it; default
+`python3`). The LibreSSL that ships with macOS cannot make Ed25519 keys: there, `brew install openssl`, and
+`run.sh` finds it (or set `OPENSSL` to another one).
 
-To run the Collector by hand, first choose the OpenSSL:
+To run the Collector by hand, first choose which openssl to use:
 
 ```bash
 OPENSSL=openssl

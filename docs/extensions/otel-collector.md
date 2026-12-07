@@ -133,8 +133,9 @@ line (see Operating notes).
 
 Create a key with `openssl genpkey -algorithm ed25519 -out key.pem` and its
 public key with `openssl pkey -in key.pem -pubout -out pub.pem`. Both need
-OpenSSL 1.1.1 or later; the `openssl` that ships with macOS is LibreSSL, so there
-run `brew install openssl` and use `$(brew --prefix openssl)/bin/openssl`.
+an openssl with Ed25519 (OpenSSL 1.1.1 or later). The LibreSSL that ships with
+macOS cannot make Ed25519 keys, so there run `brew install openssl` and use
+`$(brew --prefix openssl)/bin/openssl`.
 
 ## Building it into a Collector
 
