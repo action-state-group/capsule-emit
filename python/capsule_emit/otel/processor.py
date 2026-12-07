@@ -178,7 +178,7 @@ def process_span_facts(
     host application's OTel export path, the same contract every other
     capsule-emit adapter makes.
 
-    **The span name never reaches ``action_id``/``effect.type`` in clear
+    **The span name never reaches ``action_id`` in clear
     unless *clear_trace_context* says so.** A review caught this:
     an earlier version of this function passed the raw span name straight
     through as the emitter's ``action`` (and therefore into the sealed
@@ -199,6 +199,16 @@ def process_span_facts(
     (:func:`capsule_emit.otel.backfill.seal_otlp_file`); the live exporter
     never sets either. *extra_compute* members are added beside the
     ``org.agentactioncapsule.otel`` block and never replace it.
+
+    **The record carries no ``effect`` member.** A span says that an
+    operation ended and with what status, never the effect's response, so
+    this tap cannot meet the confirmed-effect invariant (-05 section 5.3: no
+    ``confirmed`` without a ``response_digest`` over the observed response,
+    and ``failed`` is a runtime-reported failure with state known). The span
+    status is committed only in ``agent_output_digest``. The record says it
+    came from telemetry with top-level ``provenance: "collector"`` and
+    ``runtime: "otel"``; the Go Collector exporter, the reference, writes
+    ``runtime: "otel-collector"`` because that names the Collector component.
     """
     name = facts.name or "unknown"
     classification = classify_span_signal_1(name, facts.attributes or {})
@@ -233,14 +243,13 @@ def process_span_facts(
         compute_members[OUTCOME_CONTEXT_KEY] = outcome_context
 
     emitter = CapsuleEmitterBase(operator=operator, developer=developer, ledger=ledger, anchor=anchor)
-    status = "failed" if facts.status_is_error else "confirmed"
     try:
         return emitter.emit_capsule(
             action_label,
             {"span_name": name},
             {"status": "ERROR" if facts.status_is_error else "OK"},
-            effect={"type": action_label, "status": status},
             runtime="otel",
+            provenance="collector",
             action_type="fyi",
             extra_compute=compute_members,
             provenance_mode=provenance_mode,

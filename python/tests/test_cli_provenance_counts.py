@@ -25,7 +25,8 @@ def _append(ledger_path, entry: dict) -> None:
 def mixed_ledger(tmp_path, monkeypatch):
     """Two contemporaneous records sealed at the action, one backfilled from
     an exported trace, one record declaring ``provenance: "collector"``
-    (unsigned: the Python ports do not write it yet, #545) and a padding leaf."""
+    (unsigned) and a padding leaf. The backfilled record declares ``collector`` too: seal_otlp_file
+    seals from telemetry after the span ended (#545)."""
     monkeypatch.setenv("CAPSULE_WITNESS_CADENCE_ENTRIES", "100")
     ledger_path = tmp_path / "ledger.jsonl"
     for i in range(2):
@@ -49,8 +50,8 @@ def test_status_json_splits_by_mode_and_provenance(mixed_ledger, capsys):
     assert result["records_awaiting_checkpoint"] == 4
     assert result["capsule_count_by_mode"] == {"contemporaneous": 3, "backfilled": 1, "unrecognized": 0}
     assert result["capsule_count_by_provenance"] == [
-        {"provenance": "collector", "declared": True, "is_string": True, "count": 1},
-        {"provenance": None, "declared": False, "is_string": False, "count": 3},
+        {"provenance": "collector", "declared": True, "is_string": True, "count": 2},
+        {"provenance": None, "declared": False, "is_string": False, "count": 2},
     ]
     _sums_match(result)
 
@@ -64,8 +65,8 @@ def test_status_text_shows_the_split(mixed_ledger, capsys):
         "      contemporaneous           3\n"
         "      backfilled                1\n"
         "    by declared provenance\n"
-        '      "collector"               1\n'
-        "      not declared              3\n"
+        '      "collector"               2\n'
+        "      not declared              2\n"
     ) in out
     assert "unrecognized" not in out
 
@@ -78,7 +79,7 @@ def test_verify_store_labels_each_line_and_splits_totals(mixed_ledger, capsys):
     assert record_lines == [
         "  VALID  [contemporaneous; provenance not declared]",
         "  VALID  [contemporaneous; provenance not declared]",
-        "  VALID  [backfilled; provenance not declared]",
+        '  VALID  [backfilled; provenance "collector"]',
         '  VALID  [contemporaneous; provenance "collector"]',
     ]
     total = lines.index("4/4 VALID")
@@ -87,8 +88,8 @@ def test_verify_store_labels_each_line_and_splits_totals(mixed_ledger, capsys):
         "  contemporaneous: 3/3 VALID",
         "  backfilled: 1/1 VALID",
         "by declared provenance:",
-        '  "collector": 1/1 VALID',
-        "  not declared: 3/3 VALID",
+        '  "collector": 2/2 VALID',
+        "  not declared: 2/2 VALID",
     ]
 
 
@@ -102,11 +103,12 @@ def test_verify_store_counts_a_failed_record_in_its_groups(mixed_ledger, capsys)
 
     assert cli.main(["verify", "--store", str(mixed_ledger)]) == 1
     out = capsys.readouterr().out
-    assert "  INVALID  [backfilled; provenance not declared]  " in out
+    assert '  INVALID  [backfilled; provenance "collector"]  ' in out
     assert "\n3/4 VALID  — 1 INVALID\n" in out
     assert "  contemporaneous: 3/3 VALID\n" in out
     assert "  backfilled: 0/1 VALID  — 1 INVALID\n" in out
-    assert "  not declared: 2/3 VALID  — 1 INVALID\n" in out
+    assert '  "collector": 1/2 VALID  — 1 INVALID\n' in out
+    assert "  not declared: 2/2 VALID\n" in out
 
 
 @pytest.mark.parametrize(

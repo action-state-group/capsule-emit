@@ -42,11 +42,14 @@ Every span it sees is classified `observation`/`effect` via the two-signal taxon
 inference call (`chat`, `generate_content`, `text_completion` or `embeddings`) is an
 `observation` and seals nothing, even when it also carries `http.request.method: POST`. A
 model call is not an action done. A tool span (`execute_tool`, or any span with a non-empty
-`gen_ai.tool.name`) is classified as before, and a span with no deciding attribute still
-seals as an `effect` by the fail-safe default. `seal_otlp_file` applies the same rule.
-A record sealed from a span still claims `effect.status: confirmed` (`failed` for an error
-span), which the span's status alone does not establish
-([#545](https://github.com/action-state-group/capsule-emit/issues/545)).
+`gen_ai.tool.name`) is classified as before, and a span with no deciding attribute is still
+classified as an effect span, and sealed, by the fail-safe default. `seal_otlp_file` applies the same rule.
+A record sealed from a span carries no `effect` member, because a span's end and status are
+not an observed response (the -05 confirmed-effect invariant); it carries `provenance:
+"collector"` and `runtime: "otel"`, and commits the span status only in
+`agent_output_digest`. Records sealed before this change
+([#545](https://github.com/action-state-group/capsule-emit/issues/545)) keep their
+`effect` member.
 
 **The Go Collector component is the reference.** Span classification, the allow-list
 and this block are owned by capsule-emit's Go OpenTelemetry Collector component

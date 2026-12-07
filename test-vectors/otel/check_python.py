@@ -28,6 +28,19 @@ that it differs from the reference's digest of the raw value (so the case is
 really exercised); ``seal_otlp_file`` and the Collector must equal the raw
 digest.
 
+Each record's own members are checked too, beside the block (#545): a
+telemetry tap sees that a span ended and its status, never the effect's
+response, so the record must carry no ``effect`` member (-05 section 5.3, the
+confirmed-effect invariant), top-level ``provenance`` ``"collector"``, the
+span status committed as ``agent_output_digest`` (SHA-256 of
+``{"status":"OK"}`` or ``{"status":"ERROR"}``; OTLP UNSET and OK both commit
+OK), and ``compute_attestation.runtime`` naming the producer. That is the
+Collector's ``otel-collector`` for the reference and ``otel`` for both Python
+paths: a stated difference, since ``otel-collector`` names the Collector
+component and neither the SDK exporter nor ``seal_otlp_file`` is it
+(``RUNTIME`` below). This applies to ``seal_otlp_file``, to the live exporter
+(records read back from its ledger) and to the Collector's records.
+
 With ``--records FILE`` it also checks a JSON Lines file the Collector wrote
 for the "default" config the same way, matching records by the block's
 ``span_id``. Exit status 0 means every check passed.
@@ -83,6 +96,40 @@ def sentinels(fixture: Path) -> list[str]:
             for span in ss.get("spans", []):
                 walk(span.get("attributes"))
     return found
+
+
+#: compute_attestation.runtime each producer states. The Python paths keep
+#: "otel" on purpose (see the module docstring); the Collector names itself.
+RUNTIME = {"python": "otel", "collector": "otel-collector"}
+
+
+def statuses(fixture: Path) -> dict[tuple[str, str], bool]:
+    """(trace_id, span_id) -> whether the fixture span's OTLP status is ERROR."""
+    doc = json.loads(fixture.read_text(encoding="utf-8"))
+    out: dict[tuple[str, str], bool] = {}
+    for rs in doc["resourceSpans"]:
+        for ss in rs.get("scopeSpans", []):
+            for span in ss.get("spans", []):
+                code = (span.get("status") or {}).get("code")
+                out[(span["traceId"].lower(), span["spanId"].lower())] = code in (2, "STATUS_CODE_ERROR")
+    return out
+
+
+def member_problems(label: str, record: dict, error: bool, producer: str) -> list[str]:
+    """The record members beside the block, against the reference's (#545)."""
+    problems = []
+    if "effect" in record:
+        problems.append(f"{label}: record has an effect member {canonical(record['effect'])}, reference has none")
+    if record.get("provenance") != "collector":
+        problems.append(f"{label}: provenance {record.get('provenance')!r}, reference 'collector'")
+    compute = (record.get("model_attestation") or {}).get("compute_attestation") or {}
+    if compute.get("runtime") != RUNTIME[producer]:
+        problems.append(f"{label}: runtime {compute.get('runtime')!r}, expected {RUNTIME[producer]!r}")
+    status = "ERROR" if error else "OK"
+    digest = hashlib.sha256(canonical({"status": status}).encode("utf-8")).hexdigest()
+    if compute.get("agent_output_digest") != digest:
+        problems.append(f"{label}: agent_output_digest {compute.get('agent_output_digest')!r}, reference {digest} (status {status})")
+    return problems
 
 
 def leaks(label: str, blob: str, marks: list[str]) -> list[str]:
@@ -141,6 +188,13 @@ def self_test() -> None:
     assert not diff_block("t", {"a": [1, "x"], "b": {"c": False}}, {"b": {"c": False}, "a": [1, "x"]})
     assert leaks("t", "x " + hashlib.sha256(b"SENTINEL-a").hexdigest(), ["SENTINEL-a"]), "digest leak"
     assert leaks("t", "SENTINEL-a", ["SENTINEL-a"]), "clear leak"
+    ok = hashlib.sha256(b'{"status":"OK"}').hexdigest()
+    record = {"provenance": "collector", "model_attestation": {"compute_attestation": {"runtime": "otel", "agent_output_digest": ok}}}
+    assert not member_problems("t", record, False, "python")
+    assert member_problems("t", record, True, "python"), "status digest"
+    assert member_problems("t", record, False, "collector"), "runtime"
+    assert member_problems("t", {**record, "effect": {"status": "confirmed"}}, False, "python"), "effect"
+    assert member_problems("t", {k: v for k, v in record.items() if k != "provenance"}, False, "python"), "provenance"
 
 
 def check_python(vectors: dict) -> list[str]:
@@ -150,6 +204,7 @@ def check_python(vectors: dict) -> list[str]:
     problems: list[str] = []
     fixture = HERE / vectors["fixture"]
     marks = sentinels(fixture)
+    error_of = statuses(fixture)
     for config in vectors["configs"]:
         options = dict(config["options"])
         if "admit_conditional" in options:
@@ -179,6 +234,9 @@ def check_python(vectors: dict) -> list[str]:
                 problems.append(f"{label}: sealed a span the reference does not (source_ref {ref})")
                 continue
             problems += diff_block(f"{label} {span['name']!r}", block_of(record), span["block"])
+            problems += member_problems(
+                f"{label} {span['name']!r}", record, error_of[(span["trace_id"], span["span_id"])], "python"
+            )
         for ref, span in want.items():
             if seen.get(ref, 0) != 1:
                 problems.append(f"{label}: {span['name']!r} sealed {seen.get(ref, 0)} times, reference 1")
@@ -322,11 +380,15 @@ def check_live(vectors: dict) -> list[str]:
             records = list(read_ledger(ledger)) if os.path.exists(ledger) else []
         expected, mismatch = sdk_expected(config, reserialized)
         problems += mismatch
-        problems += match_records(f"python-live[{config['name']}]", expected, records, sentinels(fixture))
+        problems += match_records(
+            f"python-live[{config['name']}]", expected, records, sentinels(fixture), fixture, "python"
+        )
     return problems
 
 
-def match_records(label: str, config: dict, records: list, marks: list[str]) -> list[str]:
+def match_records(
+    label: str, config: dict, records: list, marks: list[str], fixture: Path, producer: str
+) -> list[str]:
     """Records matched to the reference EFFECT spans by the block's trace_id
     and span_id (digested or clear, as the config writes them)."""
     want = {
@@ -335,6 +397,7 @@ def match_records(label: str, config: dict, records: list, marks: list[str]) -> 
         if span["classification"] == "EFFECT"
     }
     problems = leaks(label, json.dumps(records), marks)
+    error_of = statuses(fixture)
     seen: dict[object, int] = {}
     for record in records:
         block = block_of(record)
@@ -345,6 +408,9 @@ def match_records(label: str, config: dict, records: list, marks: list[str]) -> 
             problems.append(f"{label}: sealed a span the reference does not (block ids {key})")
             continue
         problems += diff_block(f"{label} {span['name']!r}", block, span["block"])
+        problems += member_problems(
+            f"{label} {span['name']!r}", record, error_of[(span["trace_id"], span["span_id"])], producer
+        )
     for key, span in want.items():
         if seen.get(key, 0) != 1:
             problems.append(f"{label}: {span['name']!r} sealed {seen.get(key, 0)} times, reference 1")
@@ -361,7 +427,8 @@ def check_records(vectors: dict, path: Path) -> list[str]:
         for r in records
         if r.get("provenance") != "collector"
     ]
-    return problems + match_records("collector", config, records, sentinels(HERE / vectors["fixture"]))
+    fixture = HERE / vectors["fixture"]
+    return problems + match_records("collector", config, records, sentinels(fixture), fixture, "collector")
 
 
 def main() -> int:
