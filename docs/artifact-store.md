@@ -358,8 +358,8 @@ commit atomically:
 | `put_tx(tx, record)` | The `put` steps, inside `tx`. Never commits, never retries, never opens a nested transaction. On any error the caller rolls back the whole transaction |
 | `get_tx(tx, id, lock)` | The `get` steps, inside `tx`. With `lock`, the read serializes with concurrent `put_tx` and `purge` on the same record (MySQL and PostgreSQL `FOR UPDATE`; SQLite serializes writers, so `lock` changes nothing there) |
 
-A `put_tx` that finds the identical record already stored holds a shared lock on
-it until the transaction ends (MySQL `FOR SHARE`), so `purge` waits. Locking
+On MySQL, a `put_tx` that finds the identical record already stored holds a
+shared lock on it until the transaction ends (`FOR SHARE`), so `purge` waits. Locking
 that record exclusively later in the same transaction (`get_tx` with `lock`) can
 deadlock with another such transaction; be ready to retry the whole
 transaction.

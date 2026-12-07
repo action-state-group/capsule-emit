@@ -892,13 +892,29 @@ fn mysql_duplicate_put_tx_reads_current_and_blocks_purge() {
             .unwrap();
     }
     let basic = v.record("basic").unwrap();
-    let mut tx = conn.start_transaction(mysql::TxOpts::default()).unwrap();
+    let mut tx = conn
+        .start_transaction(
+            mysql::TxOpts::default()
+                .set_isolation_level(Some(mysql::IsolationLevel::RepeatableRead)),
+        )
+        .unwrap();
     let before: Option<u64> = tx
         .query_first("SELECT COUNT(*) FROM capsule_store_capsules WHERE namespace='rust-dup'")
         .unwrap();
     assert_eq!(before, Some(0));
     store.put(&basic).unwrap();
     store.put_tx(&mut tx, &basic).unwrap();
+    // Another duplicate does not wait for this transaction.
+    let (done, finished) = std::sync::mpsc::channel();
+    let duplicate = {
+        let (store, record) = (Arc::clone(&store), basic.clone());
+        std::thread::spawn(move || done.send(store.put(&record)).unwrap())
+    };
+    finished
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("a duplicate put waited for another's lock")
+        .unwrap();
+    duplicate.join().unwrap();
     let purger = {
         let (store, id) = (Arc::clone(&store), basic.capsule_id.clone());
         std::thread::spawn(move || store.purge(&id))

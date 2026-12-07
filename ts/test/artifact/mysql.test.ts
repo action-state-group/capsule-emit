@@ -1,7 +1,7 @@
 // Every MySQL test, over one server: conformance, record classes and
 // migrate(). Opt-in with ARTIFACT_MYSQL_TEST=1, which needs Docker, unless
 // ARTIFACT_MYSQL_URL names a server to use (as a user that may create
-// databases, such as mysql://root@127.0.0.1:3306).
+// databases and has PROCESS, such as mysql://root@127.0.0.1:3306).
 import { MySqlContainer } from "@testcontainers/mysql";
 import mysql from "mysql2/promise";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -215,6 +215,7 @@ describe.skipIf(!enabled)("mysql", () => {
         await connection.commit();
         await Promise.all(puts);
       } finally {
+        await connection.rollback(); // releases the writers if the round failed
         connection.release();
       }
     }
@@ -226,15 +227,19 @@ describe.skipIf(!enabled)("mysql", () => {
     const record = sizedEntry(1);
     const connection = await pool.getConnection();
     try {
+      await connection.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
       await connection.beginTransaction();
       await connection.query("SELECT COUNT(*) FROM capsule_store_capsules");
       await store.put(record);
       await store.putTx(connection, record);
+      // Another duplicate does not wait for this transaction.
+      await store.put(record);
       const purged = store.purge(record.capsuleId);
       await lockWaits(store.namespace, 1);
       await connection.commit();
       await purged;
     } finally {
+      await connection.rollback();
       connection.release();
     }
   }, 60_000);

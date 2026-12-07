@@ -181,6 +181,7 @@ func TestMySQLQueuedIdenticalPutsAllSucceed(t *testing.T) {
 		require.NoError(t, err)
 		tx, err := db.BeginTx(t.Context(), nil)
 		require.NoError(t, err)
+		defer func() { _ = tx.Rollback() }() // releases the writers if the round fails
 		require.NoError(t, store.PutTx(t.Context(), tx, record))
 		results := make(chan error, writers)
 		for range writers {
@@ -206,7 +207,12 @@ func TestMySQLDuplicatePutTxReadsCurrentAndBlocksPurge(t *testing.T) {
 	require.NoError(t, tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM capsule_store_capsules WHERE namespace=?`, store.Namespace()).Scan(&before))
 	require.Zero(t, before)
 	require.NoError(t, store.Put(t.Context(), record))
+	defer func() { _ = tx.Rollback() }()
 	require.NoError(t, store.PutTx(t.Context(), tx, record))
+	// Another duplicate does not wait for this transaction.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	require.NoError(t, store.Put(ctx, record))
 	purged := make(chan error, 1)
 	go func() { purged <- store.Purge(t.Context(), record.CapsuleID) }()
 	waitForLockWaits(t, db, store.Namespace(), 1)

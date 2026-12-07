@@ -931,8 +931,11 @@ def test_mysql_queued_identical_puts_all_succeed():
             results = [
                 pool.submit(MysqlArtifactStore(other, "py-queued", [TRUSTED]).put, record("effect")) for other in others
             ]
-            mysql_wait_for_lock_waits("py-queued", writers)
-            connection.commit()
+            try:
+                mysql_wait_for_lock_waits("py-queued", writers)
+                connection.commit()
+            finally:
+                connection.rollback()  # releases the writers if the wait failed
             for result in results:
                 result.result(timeout=60)
         assert store.get(record("effect").capsule_id).capsule_id
@@ -945,6 +948,8 @@ def test_mysql_duplicate_put_tx_reads_current_and_blocks_purge():
     connection, store = mysql_store("py-dup")
     other = mysql_connection()
     other_store = MysqlArtifactStore(other, "py-dup", [TRUSTED])
+    with connection.cursor() as cursor:
+        cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
     connection.begin()
     with connection.cursor() as cursor:
         cursor.execute("SELECT COUNT(*) FROM capsule_store_capsules WHERE namespace='py-dup'")
@@ -952,10 +957,15 @@ def test_mysql_duplicate_put_tx_reads_current_and_blocks_purge():
     other_store.put(record("basic"))
     store.put_tx(connection, record("basic"))
     with ThreadPoolExecutor(1) as pool:
-        purged = pool.submit(other_store.purge, record("basic").capsule_id)
-        mysql_wait_for_lock_waits("py-dup", 1)
-        assert not purged.done()
-        connection.commit()
+        try:
+            # Another duplicate does not wait for this transaction.
+            pool.submit(other_store.put, record("basic")).result(timeout=10)
+            purged = pool.submit(other_store.purge, record("basic").capsule_id)
+            mysql_wait_for_lock_waits("py-dup", 1)
+            assert not purged.done()
+            connection.commit()
+        finally:
+            connection.rollback()
         purged.result(timeout=60)
     with pytest.raises(PurgedError):
         store.put(record("basic"))
