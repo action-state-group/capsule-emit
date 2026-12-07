@@ -233,7 +233,7 @@ Each of these is a module you can import; none is needed for `seal()`.
 | Handing records over | `record_proof.py`, `disclose.py`, `disclosure.py`, `chain_segment.py`, `permalink.py`, `viewer.py` | one record's standalone proof anyone can verify; the recorded act of disclosing content to an audience, and its Disclosure Envelope; a run of the chain as history; the demo permalink for a finished bundle; and the terminal table `ledger view` draws |
 | Witnessing | `witness.py`, `witness_bindings.py`, `witness_directory.py`, `checkpoint/` | the checkpoint and witness wiring behind `seal()` (checkpoints are built by default; none is sent until you name a witness); how one checkpoint reaches more than one kind of transparency service, and the plurality policy applied to the receipts; [`witnesses.json`](witnesses.json), the public witness directory, with its validator; and `checkpoint/`, a compatibility re-export of the checkpointed-local-log library |
 | Artifact store | `artifact/` | optional storage for exact sealed Capsules, their Producer Envelopes and originals, with retention and purge, on `jsonl`, `memory`, `sqlite` (standard library), `mysql` (the `mysql` extra, PyMySQL) or `postgres` (the `postgres` extra, psycopg 3). The files and rows open in the Go, TypeScript and Rust stores, under the shared [artifact store contract](docs/artifact-store.md); `artifact.conformance.run` checks any store, including your own. Every built-in backend also implements the optional index extension (`artifact.index.IndexStore`: `init_index`, `reindex`, `find`), which returns the Capsule IDs whose declared JSON paths hold given values, in admission order. `legacy_ledger.py` puts the flat `ledger.jsonl` behind the same interface and the CLL entry log, with no originals and no purge ([docs/legacy-ledger.md](docs/legacy-ledger.md)); `store_backed_ledger.py` is the ledger over a CLL entry log and an artifact store, byte for byte as Rust's `Ledger::open_stores` with its two switches on, and imports a flat ledger's records into one ([docs/store-backed-ledger.md](docs/store-backed-ledger.md)); `sql_ledger.py` writes a CLL log and an artifact store on one SQLite, MySQL or PostgreSQL database in one transaction ([docs/ledger.md](docs/ledger.md)) |
-| Storage-free producing | `produce/` | `capsule_emit.produce`, the producing calls the Go and TypeScript packages have, in snake_case: `digest_json`, `build`, `received`, `carry`, `who`/`can`/`did`/`audit`, `build_composition`, `sign`, `seal`, `verify_capsule`, `verify_envelope`, `decode_payload`, an Ed25519 signing identity from a key or seed, opt-in ML-DSA-65 and ML-DSA-87 identities (`new_mldsa65_signing_identity`, `new_mldsa87_signing_identity`; their envelopes are verified by `verify_envelope(capsule_id, envelope, keys=[identity.public_key])`; see [ML-DSA public keys](python/README.md#ml-dsa-public-keys)) (no external-signer constructor yet, unlike Go `NewSigningIdentity` and TypeScript `createSigningIdentity`) and the spec constants. For the same inputs they return the same Capsule bytes as Go and TypeScript, and with Ed25519 the same Producer Envelope bytes (ML-DSA signatures are randomized) (TypeScript: Ed25519 only). They write nothing: its `seal` returns the Capsule ID, Capsule bytes and envelope bytes; storing and witnessing them is up to the caller |
+| Storage-free producing | `produce/` | `capsule_emit.produce`, the producing calls the Go and TypeScript packages have, in snake_case: `digest_json`, `build`, `received`, `carry`, `who`/`can`/`did`/`audit`, `build_composition`, `sign`, `seal`, `verify_capsule`, `verify_envelope`, `decode_payload`, an Ed25519 signing identity from a key or seed, opt-in ML-DSA-65 and ML-DSA-87 identities (`new_mldsa65_signing_identity`, `new_mldsa87_signing_identity`; their envelopes are verified by `verify_envelope(capsule_id, envelope, keys=[identity.public_key])`; see [ML-DSA public keys](#ml-dsa-public-keys)) (no external-signer constructor yet, unlike Go `NewSigningIdentity` and TypeScript `createSigningIdentity`) and the spec constants. For the same inputs they return the same Capsule bytes as Go and TypeScript, and with Ed25519 the same Producer Envelope bytes (ML-DSA signatures are randomized) (TypeScript: Ed25519 only). They write nothing: its `seal` returns the Capsule ID, Capsule bytes and envelope bytes; storing and witnessing them is up to the caller |
 | OpenTelemetry | `otel/` | a digest-only span exporter for the `org.agentactioncapsule.otel` correlation block (`draft-palanisamy-scitt-aac-otel-00`), plus span classification, and `seal_otlp_file`, which backfills from an exported OTLP/JSON file; span times are kept as the source's unattested claim, and the record's own time is its seal time. Only the exporter needs the `otel` extra. [Options for OpenTelemetry users](docs/otel/README.md) |
 | Accounts and holds | `account/`, `holds/` | a neutral fold core (a derivation as data, replayable and re-checkable); and reservation-as-capsule holds for a budget scope (a separate code path that still writes format `2`; see Status) |
 | Producer plumbing | `core.py`, `surface.py`, `signing.py`, `gate.py`, `manifest.py`, `constraints/`, `connector.py`, `ledger.py`, `ledger_io.py`, `canonicalization.py`, `numbers.py`, `verify.py`, `verify_canonicalization.py`, `verification.py`, `relations.py`, `spec_version.py`, `status.py` | capsule construction, the developer surface, the `Signer` seam, a stateless check-then-seal gate, the declare-only manifest parser and illustrative constraints, the adapter contract, ledger I/O, canonicalization and number rules, the digest and `canonicalization_id` checks (`verify.py`, `verify_canonicalization.py`), agent-action-capsule's verifier, re-exported under this package's names (`verification.py`), and the version and relation tokens it writes |
@@ -309,6 +309,34 @@ When the spec revises, the version bumps and older format-4 capsules keep verify
 ## Provenance, neutrality & governance
 
 Developed by **Action State Group, Inc.** and published as **open-source software (Apache-2.0)**, with a clean transfer path to a **neutral home** (foundation donation or community project) as the ecosystem matures. The content is product-free — the emission layer, adapters, ledger utilities, and a manifest parser; nothing tenant- or product-specific. No primacy is claimed; the value is an interoperable, independently-verifiable record format. Discussion venue: the IETF **SCITT** Working Group (`scitt@ietf.org`).
+
+## ML-DSA public keys
+
+An ML-DSA record names its key by thumbprint, so whoever reads it supplies the
+public key, as raw bytes (`capsule_emit.keys.load_public_key(path)` reads a PEM
+file). Keep the public key of every key you have signed with, including rotated
+ones.
+
+- `capsule-emit verify --store <ledger> --public-key-file key.pem` (repeatable;
+  not with `--bundle`).
+- `keys=[...]` on `verify_envelope`, `verify_capsule_signature*`,
+  `verify_store_signed`, `verify_record_proof`, `verify_disclosure`,
+  `append_result`, `Ledger.open_stores`, `import_flat` and the artifact stores.
+  A key in `keys` only resolves a signature and never marks the producer as
+  trusted.
+- `trusted=[...]` on the artifact stores and `LegacyLedger` takes ML-DSA keys
+  and authorizes them.
+
+Not covered: a record proof or disclosure that rests on an ML-DSA-signed
+checkpoint does not verify, whatever `keys` holds
+([checkpointed-local-log#221](https://github.com/action-state-group/checkpointed-local-log/issues/221)).
+Also not covered: Evidence Bundles
+([agent-action-capsule#821](https://github.com/action-state-group/agent-action-capsule/issues/821)),
+the store `Book`, which signs with Ed25519 only, and `ledger.db` signature
+classification
+([checkpointed-local-log#221](https://github.com/action-state-group/checkpointed-local-log/issues/221)).
+`seal(require_witness=True)` refuses an ML-DSA signer
+([capsule-anchor#163](https://github.com/action-state-group/capsule-anchor/issues/163)).
 
 ## Contributing
 
