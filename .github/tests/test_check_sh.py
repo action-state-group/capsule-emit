@@ -641,7 +641,7 @@ kill -9 $$
     def _cleanup_harness(self, body: str) -> str:
         """check.sh's real cleanup and database functions, after its endpoint and lock."""
         script = CHECK_SH.read_text()
-        funcs = "".join(_function(script, f) for f in ("cleanup", "db", "start_db", "db_port", "wait_db", "reset_dbs"))
+        funcs = "".join(_function(script, f) for f in ("cleanup", "db", "start_db", "db_port", "wait_db", "reset_mysql", "reset_dbs", "reset_go_dbs"))
         return f"""set -euo pipefail
 . "{REAP_SH}"
 tmp="{self.dir}/tmp"; mkdir -p "$tmp"
@@ -660,10 +660,12 @@ run_lock_take
         p = self._bash(self._cleanup_harness(f"""lanes_running=0
 echo '{switched}' > "{self.state}"
 start_db mysql mysql:8.4
+start_db go-mysql mysql:8.4
 start_db go-postgres postgres:17
 port=$(db_port mysql 3306)
 wait_db mysql "$port" true
-reset_dbs postgres
+reset_dbs
+reset_go_dbs
 cleanup"""), FAKE_DOCKER_PORT=str(server.getsockname()[1]))
         self.assertEqual(p.returncode, 0, p.stderr)
         calls = [c for c in self._calls() if c["cmd"] != "context"]
@@ -703,6 +705,73 @@ cleanup"""), FAKE_DOCKER_PORT=str(server.getsockname()[1]))
         self.assertEqual(labels["capsule-emit-check.endpoint"], self.local)
         self.assertTrue(labels["capsule-emit-check.run"])
         self.assertEqual(list(self.locks.iterdir()), [])
+
+
+class GoLaneDatabaseTests(unittest.TestCase):
+    """The Go lane's own database servers (#627): its steps never wait for the
+    lock the Python and Rust lanes share their MySQL under."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.log = self.dir / "calls"
+        coverage = self.dir / "repo/go/scripts/check-coverage.sh"
+        coverage.parent.mkdir(parents=True)
+        coverage.write_text('#!/bin/sh\necho "coverage $CAPSULE_STORAGE_TEST_DSN" >> "$CALLS"\n')
+        coverage.chmod(0o755)
+
+    def _run(self, body: str, dk_status: int = 0):
+        script = CHECK_SH.read_text()
+        funcs = "".join(_function(script, f) for f in (
+            "db", "exclusive", "db_exclusive", "reset_mysql", "reset_dbs", "reset_go_dbs",
+            "go_env", "go_test", "go_race", "step"))
+        harness = f"""set -euo pipefail
+export CALLS="{self.log}"
+tmp="{self.dir}" repo="{self.dir}/repo" lane=go
+mkdir -p "$tmp/results"
+mysql_port=1111 go_mysql_port=2222 pg_port=3333 aac_main=unused
+dk() {{ echo "dk $2" >> "$CALLS"; return {dk_status}; }}
+go() {{ echo "go $* $CAPSULE_STORAGE_TEST_DSN $CAPSULE_STORAGE_TEST_POSTGRES_DSN" >> "$CALLS"; }}
+{funcs}
+{body}
+"""
+        return subprocess.run([BASH, "-c", harness], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+
+    def _calls(self) -> list:
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_go_steps_run_on_their_own_servers_while_the_shared_lock_is_held(self):
+        with open(self.dir / "db.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            p = self._run('step "go test (coverage)" go_test\nstep "go race" go_race')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        calls = self._calls()
+        resets = [c.split()[1] for c in calls if c.startswith("dk ")]
+        self.assertEqual([r.rsplit("-", 2)[-2:] for r in resets], [["go", "mysql"], ["go", "postgres"]] * 2)
+        runs = [c for c in calls if not c.startswith("dk ")]
+        self.assertEqual([c.split()[:3] for c in runs][1:], [["go", "test", "-count=1"], ["go", "test", "-race"]])
+        for c in runs:
+            self.assertIn("127.0.0.1:2222)", c)
+        self.assertIn("127.0.0.1:3333/", runs[-1])
+        results = (self.dir / "results/go").read_text()
+        self.assertEqual(re.findall(r"(?m)^(\w+) ", results), ["ok", "ok"], results)
+
+    def test_a_failed_reset_fails_the_go_step_before_its_tests(self):
+        p = self._run('step "go test (coverage)" go_test\nstep "go race" go_race', dk_status=1)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual([c for c in self._calls() if not c.startswith("dk ")], [])
+        results = (self.dir / "results/go").read_text()
+        self.assertEqual(re.findall(r"(?m)^(\w+) ", results), ["FAIL", "FAIL"], results)
+
+    def test_the_shared_server_is_still_reset_under_the_lock(self):
+        script = CHECK_SH.read_text()
+        self.assertIn('db_exclusive python_pytest "$py"', script)
+        self.assertIn("db_exclusive rust_artifact_tests", script)
+        with open(self.dir / "db.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                subprocess.run([BASH, "-c", _function(script, "exclusive") + _function(script, "db_exclusive")
+                                + f'tmp="{self.dir}"; db_exclusive true'], stdin=subprocess.DEVNULL, timeout=2)
 
 
 if __name__ == "__main__":

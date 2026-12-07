@@ -34,10 +34,10 @@
 # It cannot run the leak lint and the neutrality term scan (their vocabulary
 # is a repository secret) or the Rust tests on Linux; CI runs those.
 #
-# Needs: a running Docker daemon (a MySQL 8.4 and a Postgres 17 container, an
-# interlock MySQL started with its lane, and the TypeScript MySQL tests' own
-# container, one at a time), Go, rustup, uv (Python 3.9 and 3.12),
-# git, curl and network access. It fetches Node 22 and 24, the
+# Needs: a running Docker daemon (a MySQL 8.4 container, the Go lane's own MySQL
+# and Postgres 17 containers, an interlock MySQL started with its lane, and the
+# TypeScript MySQL tests' own container, one at a time), Go, rustup, uv (Python
+# 3.9 and 3.12), git, curl and network access. It fetches Node 22 and 24, the
 # agent-action-capsule commits the other workflows pin, the default branch
 # heads of agent-action-capsule and checkpointed-local-log that
 # producer-interop.yml takes, and the main of scitt-cose and capsule-anchor
@@ -53,7 +53,7 @@
 # result and time and the full output of any lane that failed, and exits
 # non-zero if any step failed. It leaves the working tree as it found it, except
 # for git-ignored build output (rust/target, python/build). The database
-# containers are small (the shared servers run with a few MB of buffers) and the
+# containers are small (each server runs with a few MB of buffers) and the
 # steps that share one take turns, so the default 2 GiB Colima VM is enough.
 set -euo pipefail
 
@@ -249,16 +249,19 @@ wait_db() {
   dk logs "$name" >&2 || true
   return 1
 }
-# The lanes that use a database share one MySQL and one Postgres, each tuned to a
-# few MB of buffers and capped in memory: the tests hard-code the database name
-# capsule_storage_test, so lanes cannot each get a database on one server, and
-# a server per lane (six at once) is OOM-killed on a 2 GiB Docker VM. Steps that
-# use these databases run their reset and test command under db_exclusive, so
-# two lanes never use capsule_storage_test at once.
+# The database servers are tuned to a few MB of buffers and capped in memory.
+# The tests hard-code the database name capsule_storage_test, so lanes cannot
+# each get a database on one server, and a server per lane (six at once) is
+# OOM-killed on a 2 GiB Docker VM. The Go lane has a MySQL and a Postgres of its
+# own: it holds the database for most of the run (the coverage and race suites),
+# and its steps run one after the other. The Python and Rust lanes share one
+# MySQL and run their reset and test command under db_exclusive, so two lanes
+# never use its capsule_storage_test at once.
 MYSQL_SMALL=(--performance-schema=OFF --innodb-buffer-pool-size=32M
   --innodb-log-buffer-size=4M --max-connections=50)
+# start_mysql NAME: "mysql" (shared) or "go-mysql".
 start_mysql() {
-  start_db mysql mysql:8.4 -p 127.0.0.1::3306 --memory=400m \
+  start_db "$1" mysql:8.4 -p 127.0.0.1::3306 --memory=400m \
     -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=capsule_storage_test \
     -- "${MYSQL_SMALL[@]}"
 }
@@ -273,13 +276,17 @@ start_postgres() {
     -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=capsule_storage_test \
     -- -c shared_buffers=16MB -c max_connections=50
 }
-reset_dbs() {
-  dk exec "$(db mysql)" mysql -h127.0.0.1 -uroot \
+# reset_mysql NAME, reset_dbs (the shared server) and reset_go_dbs (the Go
+# lane's pair): an empty capsule_storage_test.
+reset_mysql() {
+  dk exec "$(db "$1")" mysql -h127.0.0.1 -uroot \
     -e "DROP DATABASE IF EXISTS capsule_storage_test; CREATE DATABASE capsule_storage_test"
-  if [[ "${1:-}" == postgres ]]; then
-    dk exec "$(db go-postgres)" psql -q -U postgres \
-      -c "DROP DATABASE IF EXISTS capsule_storage_test" -c "CREATE DATABASE capsule_storage_test"
-  fi
+}
+reset_dbs() { reset_mysql mysql; }
+reset_go_dbs() {
+  reset_mysql go-mysql
+  dk exec "$(db go-postgres)" psql -q -U postgres \
+    -c "DROP DATABASE IF EXISTS capsule_storage_test" -c "CREATE DATABASE capsule_storage_test"
 }
 # exclusive FILE COMMAND...: runs the command while holding an exclusive lock
 # on FILE; perl takes the lock on a descriptor of the subshell, so it is
@@ -316,7 +323,8 @@ lane_tree() {
 }
 
 echo "==> setup: databases, pinned and main checkouts, Node 22 and 24"
-start_mysql
+start_mysql mysql
+start_mysql go-mysql
 start_postgres
 aac_ts=$(checkout agent-action-capsule https://github.com/action-state-group/agent-action-capsule.git "$aac_ts_pin")
 aac_main=$(checkout_head agent-action-capsule https://github.com/action-state-group/agent-action-capsule.git)
@@ -325,6 +333,8 @@ node_home 22 > /dev/null
 node_home 24 > /dev/null
 mysql_port=$(db_port mysql 3306)
 wait_db mysql "$mysql_port" mysql -h127.0.0.1 -uroot -e "SELECT 1"
+go_mysql_port=$(db_port go-mysql 3306)
+wait_db go-mysql "$go_mysql_port" mysql -h127.0.0.1 -uroot -e "SELECT 1"
 pg_port=$(db_port go-postgres 5432)
 wait_db go-postgres "$pg_port" pg_isready -h 127.0.0.1 -U postgres
 
@@ -337,7 +347,7 @@ rustup toolchain install --profile minimal -c clippy,rustfmt "$rust_toolchain" >
 
 go_env() {
   cd "$repo/go"
-  export CAPSULE_STORAGE_TEST_DSN="root@tcp(127.0.0.1:$mysql_port)/capsule_storage_test?parseTime=true"
+  export CAPSULE_STORAGE_TEST_DSN="root@tcp(127.0.0.1:$go_mysql_port)/capsule_storage_test?parseTime=true"
   export CAPSULE_STORAGE_TEST_POSTGRES_DSN="postgres://postgres@127.0.0.1:$pg_port/capsule_storage_test?sslmode=disable"
   export AAC_REPO=$aac_main
 }
@@ -357,15 +367,18 @@ go_quality() {
   go vet ./...
   (cd ../test-vectors/artifact-store && shasum -a 256 -c SHA256SUMS)
 }
-go_test() { go_env; db_exclusive go_test_run; }
-go_test_run() {
-  reset_dbs postgres
+go_test() {
+  go_env
+  reset_go_dbs
   scripts/check-coverage.sh 90.0
   # go.yml: these read files outside the module, which the test cache does not recheck.
   go test -count=1 -run 'TestPortParity|TestRustCrateVendorsTheSameEpistemicTypes|TestRustFoldTableIsGos' ./store
 }
-go_race() { go_env; db_exclusive go_race_run; }
-go_race_run() { reset_dbs postgres; go test -race ./...; }
+go_race() {
+  go_env
+  reset_go_dbs
+  go test -race ./...
+}
 
 # python.yml test, for one Python version.
 python_test() {
