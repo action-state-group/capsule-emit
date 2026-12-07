@@ -377,7 +377,7 @@ call:
 Anything else, such as an outcome whose block names the response-side span or
 an exporter record whose span the export does not hold, is **can't place in
 time**: a later time would count model calls made while the tool ran. A
-record with no `effect` member (the Go Collector exporter's) is labelled with
+record with no `effect` member (every OpenTelemetry exporter's: the Go Collector, the Python exporter and `seal_otlp_file`) is labelled with
 its `action_id` without the trailing `/<uuid>`, which is the span name or its
 digest as sealed, and shows `no status in this record`.
 

@@ -422,6 +422,19 @@ def test_observation_span_is_not_sealed(tmp_path):
     assert not ledger.exists() or list(read_ledger(ledger)) == []
 
 
+def _output_digest(capsule):
+    return capsule["model_attestation"]["compute_attestation"]["agent_output_digest"]
+
+
+def _assert_telemetry_record(capsule):
+    """#545: a span end and status are not an observed response, so the record
+    claims no effect (-05 5.3, the confirmed-effect invariant) and says it came
+    from telemetry."""
+    assert "effect" not in capsule
+    assert capsule["provenance"] == "collector"
+    assert capsule["model_attestation"]["compute_attestation"]["runtime"] == "otel"
+
+
 def test_effect_span_is_sealed_with_the_otel_block(tmp_path):
     ledger = tmp_path / "l.jsonl"
     facts = _facts()
@@ -429,7 +442,7 @@ def test_effect_span_is_sealed_with_the_otel_block(tmp_path):
     assert result is not None
     otel_block = result.capsule["model_attestation"]["compute_attestation"][OTEL_BLOCK_KEY]
     assert otel_block["trace_id"] == hashlib.sha256(TRACE_ID.encode()).hexdigest()
-    assert result.capsule["effect"]["status"] == "confirmed"
+    _assert_telemetry_record(result.capsule)
     assert verify_capsule(result.capsule).ok
 
 
@@ -447,11 +460,10 @@ def test_REGRESSION_span_name_never_reaches_action_id_or_effect_type_in_clear(tm
     facts = _facts(name=sensitive_name)
     result = process_span_facts(facts, operator="acme", developer="agent@v1", ledger=str(ledger))
     assert "jane.doe" not in result.capsule["action_id"]
-    assert "jane.doe" not in result.capsule["effect"]["type"]
     assert "jane.doe" not in ledger.read_bytes().decode()
 
     digested = hashlib.sha256(sensitive_name.encode()).hexdigest()
-    assert result.capsule["effect"]["type"] == digested
+    assert result.capsule["action_id"].startswith(digested + "/")
 
     # Opt-in: clear_trace_context=True is the explicit escape hatch, and the
     # name legitimately appears there -- proves this isn't just "the name
@@ -461,15 +473,19 @@ def test_REGRESSION_span_name_never_reaches_action_id_or_effect_type_in_clear(tm
     result2 = process_span_facts(
         facts2, operator="acme", developer="agent@v1", ledger=str(ledger2), clear_trace_context=True
     )
-    assert result2.capsule["effect"]["type"] == sensitive_name
     assert sensitive_name in result2.capsule["action_id"]
 
 
-def test_error_status_span_seals_failed_effect(tmp_path):
+def test_error_status_span_seals_no_effect_and_commits_the_status(tmp_path):
     ledger = tmp_path / "l.jsonl"
-    facts = _facts(status_is_error=True)
-    result = process_span_facts(facts, operator="acme", developer="agent@v1", ledger=str(ledger))
-    assert result.capsule["effect"]["status"] == "failed"
+    ok = process_span_facts(_facts(), operator="acme", developer="agent@v1", ledger=str(ledger)).capsule
+    err = process_span_facts(
+        _facts(status_is_error=True), operator="acme", developer="agent@v1", ledger=str(ledger)
+    ).capsule
+    _assert_telemetry_record(err)
+    # The span status is committed only in agent_output_digest.
+    assert _output_digest(err) == hashlib.sha256(b'{"status":"ERROR"}').hexdigest()
+    assert _output_digest(ok) == hashlib.sha256(b'{"status":"OK"}').hexdigest()
 
 
 def test_malformed_span_ids_warn_and_return_none_never_raise(tmp_path):
@@ -595,7 +611,7 @@ def test_exporter_seals_a_real_readable_span(tmp_path):
     otel_block = entries[0]["model_attestation"]["compute_attestation"][OTEL_BLOCK_KEY]
     assert otel_block["semconv"]["gen_ai.provider.name"] == "local"
     assert b"must never appear in the ledger" not in ledger.read_bytes()
-    assert entries[0]["effect"]["status"] == "confirmed"
+    _assert_telemetry_record(entries[0])
 
 
 def test_exporter_does_not_seal_a_read_only_real_span(tmp_path):

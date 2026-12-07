@@ -138,7 +138,8 @@ CAUSE_MALFORMED = "otel_block_malformed"
 
 #: Runtimes whose block names the effect's own span (the Python SDK exporter
 #: and ``seal_otlp_file`` seal ``otel``; the Go Collector exporter seals
-#: ``otel-collector``), so that span's start is the start of the call.
+#: ``otel-collector``; none of them writes an ``effect`` member), so that
+#: span's start is the start of the call.
 SELF_SPAN_RUNTIMES = frozenset({"otel", "otel-collector"})
 AGENTGATEWAY = "agentgateway"
 
@@ -371,8 +372,9 @@ class JoinRow:
     basis: str | None = None
     earlier_model_calls: int | None = None
     trace_source: str | None = None
-    #: Whether the record has an ``effect`` member; the Go Collector
-    #: exporter's records have none, so their outcome is not recorded.
+    #: Whether the record has an ``effect`` member; the records of the Python
+    #: exporter, ``seal_otlp_file`` and the Go Collector exporter have none (a
+    #: span end is not an observed response), so their outcome is not recorded.
     effect_member: bool = True
     #: For a ``malformed trace context`` row, the problem codes
     #: (:data:`capsule_emit.otel.block.BLOCK_PROBLEM_CODES`); else ``None``.
@@ -529,7 +531,7 @@ def _effect(record: dict[str, Any]) -> dict[str, Any] | None:
 
 def _label(record: dict[str, Any]) -> str:
     """The row label: ``effect.type``, or for a record with no ``effect``
-    member (the Go Collector exporter's) its ``action_id`` without the
+    member (every OTel exporter's) its ``action_id`` without the
     trailing ``/<uuid>``: the span name, or its digest, as sealed."""
     effect = _effect(record)
     if effect is not None:

@@ -121,6 +121,7 @@ class CapsuleEmitterBase:
         runtime: str | None = None,
         extra_compute: dict[str, Any] | None = None,
         provenance_mode: ProvenanceMode | None = None,
+        provenance: str | None = None,
         action_id: str | None = None,
     ) -> EmitResult:
         """Emit one capsule for a completed tool call.
@@ -138,6 +139,11 @@ class CapsuleEmitterBase:
 
         ``provenance_mode`` is passed to the capsule unchanged; only a
         backfill importer sets it, never a live adapter.
+
+        ``provenance`` is the capsule's top-level dedup-rank member
+        (``"gate"``, ``"runtime"`` or ``"collector"``); an adapter that seals
+        from telemetry after the action ended passes ``"collector"``. ``None``
+        omits it.
 
         ``action_id`` is for a capsule that records a disposition of an
         earlier action, such as a ``supersedes`` closure; never reuse an id
@@ -170,6 +176,7 @@ class CapsuleEmitterBase:
             runtime=runtime,
             extra_compute=extra_compute,
             provenance_mode=provenance_mode,
+            provenance=provenance,
             action_id=action_id,
         )
         self._last = result

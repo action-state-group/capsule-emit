@@ -596,7 +596,10 @@ def test_python_exporter_record_is_joined(tmp_path):
     (record,) = read_ledger(ledger)
     (row,) = join([record], effect_span_export(tmp_path, "a.json", True))
     assert (row.state, row.earlier_model_calls, row.basis) == ("matched", 1, "span")
-    assert (row.tool, row.outcome) == (record["effect"]["type"], "confirmed")
+    # No effect member (#545): the label is the sealed action_id's span name digest
+    # and no outcome is recorded.
+    assert "effect" not in record
+    assert (row.tool, row.outcome, row.effect_member) == (record["action_id"].rsplit("/", 1)[0], None, False)
     (row,) = join([record], effect_span_export(tmp_path, "b.json", False))
     assert (row.state, row.cause) == ("can't place in time", CAUSE_NO_BOUNDARY)
     # Its trace absent from the export: not "no trace".

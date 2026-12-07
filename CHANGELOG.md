@@ -6,6 +6,11 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Fixed (python): telemetry-sealed OTel records no longer claim a confirmed effect
+
+The Python OTel span exporter and `seal_otlp_file` wrote an `effect` member with status `confirmed` (`failed` for an error span) from a span that had already ended. A span records that an operation ended and its status, not the effect's response, so under the -05 confirmed-effect invariant (section 5.3: no `confirmed` without a `response_digest` over the observed response) the record could not claim it. Both now write no `effect` member and commit the span status only in `agent_output_digest` (`OK` or `ERROR`), as the Go Collector exporter does, and say the record came from telemetry with top-level `provenance: "collector"` (they ranked as `runtime` on dedup before) and `compute_attestation.runtime: "otel"`; the Collector keeps `otel-collector`, which names the Collector component. `seal_otlp_file` keeps its `provenance_mode: backfilled`. Records sealed before this change keep their `effect` member. `CapsuleEmitterBase.emit_capsule` and `emit_capsule` take a new optional `provenance` argument. `test-vectors/otel/check_python.py` now checks each record's `effect`, `provenance`, `runtime` and `agent_output_digest` against fixed expected values with one function (`runtime` per producer), for `seal_otlp_file`, the live exporter and the Collector's own records (`--records`).
+([#545](https://github.com/action-state-group/capsule-emit/issues/545))
+
 ### Changed (ci, examples, python-store): internal CI installs agent-action-capsule from main
 
 The `disclose --policy` vectors are vendored under `python/tests/data/disclosure-policy`. (`capsulectl disclose` is unchanged: it builds an Evidence Bundle, not an envelope.)

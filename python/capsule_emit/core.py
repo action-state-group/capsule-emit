@@ -684,6 +684,7 @@ def _emit_capsule_at(
     references: tuple[ReferenceEntry, ...] | None = None,
     payload_members: dict[str, Any] | None = None,
     provenance_mode: ProvenanceMode | None = None,
+    provenance: str | None = None,
     action_id: str | None = None,
 ) -> EmitResult:
     """Emit a sealed, optionally anchored Agent Action Capsule.
@@ -995,6 +996,7 @@ def _emit_capsule_at(
         disposition=disposition,
         references=references,
         provenance_mode=provenance_mode,
+        provenance=provenance,
         tool_name=action,
     )
 

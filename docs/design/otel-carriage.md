@@ -77,10 +77,11 @@ For each ended span it:
    read-only view `:97`); and the GenAI attributes in `SEMCONV_ATTRS`
    (`allowlist.py:91`, read-only view `:104`), with provider response ids
    digested.
-3. **Seals** one record with `action_type="fyi"` and an effect status of
-   `confirmed` or `failed` from the span status (`processor.py:236`). The
-   span name reaches `action_id` and `effect.type` only as a digest unless
-   the opt-in is set (`processor.py:207`).
+3. **Seals** one record with `action_type="fyi"`, no `effect` member (a span
+   end and status are not an observed response, #545), `provenance: "collector"`
+   and `runtime: "otel"`; the span status is committed in
+   `agent_output_digest`. The span name reaches `action_id` only as a digest
+   unless the opt-in is set (`processor.py`).
 
 It never stamps a capsule reference on the exported span, because an ended
 span cannot be changed (`processor.py:20-37`); the application does that with

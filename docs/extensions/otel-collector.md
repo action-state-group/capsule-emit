@@ -11,11 +11,11 @@ pipeline can seal without changing applications.
 It is the reference implementation of the span classification, the
 default-deny allow-list and the block. The Python `CapsuleOTelSpanExporter`
 and `seal_otlp_file` are ports of those three: both pass the shared vectors in
-[`test-vectors/otel`](../../test-vectors/otel), which compare the block. The
-rest of their records still differs: they carry an `effect` member with status
-`confirmed` (or `failed`) and `runtime: "otel"`, and do not say the record came
-from telemetry; [#545](https://github.com/action-state-group/capsule-emit/issues/545)
-tracks bringing them in line.
+[`test-vectors/otel`](../../test-vectors/otel), which compare the block and the
+record's `effect` (absent), `provenance` (`collector`) and `agent_output_digest`
+members. Their `runtime` is `"otel"`, not `"otel-collector"`, which names this
+component ([#545](https://github.com/action-state-group/capsule-emit/issues/545)).
+Records they sealed before that change keep their `effect` member.
 
 Released as the Go module `github.com/action-state-group/capsule-emit/go/otelcollector` v0.1.0, which requires the root module `github.com/action-state-group/capsule-emit/go` v0.6.0.
 
