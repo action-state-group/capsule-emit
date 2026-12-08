@@ -94,7 +94,8 @@ func TrustMLDSA(keys ...[]byte) Option {
 }
 
 // ResolveKeys supplies ML-DSA public keys that only resolve a signature, which
-// names its key by thumbprint. They authorize nothing: use it with AnySigner.
+// names its key by thumbprint. They authorize nothing: without AnySigner the
+// signer must still be trusted (the constructor's list or TrustMLDSA).
 func ResolveKeys(keys ...[]byte) Option {
 	copied := cloneKeys(keys)
 	return func(o *options) { o.resolveKeys = append(o.resolveKeys, copied...) }

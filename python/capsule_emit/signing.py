@@ -635,6 +635,13 @@ def verify_capsule_signature_tristate(
     )
     if verdict == "unchecked":  # no ML-DSA backend: not verified, so never a pass
         return AuthorshipVerdict.INVALID, messages
+    messages = [
+        f"{m}. The record's public key was not supplied: pass it in keys= "
+        "(capsule-emit verify --public-key-file)"
+        if "envelope_key_unresolved" in m
+        else m
+        for m in messages
+    ]
     return AuthorshipVerdict(verdict), messages
 
 

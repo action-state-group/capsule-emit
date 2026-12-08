@@ -48,7 +48,7 @@ func command(args []string, out, errOut io.Writer) int {
 	flags := flag.NewFlagSet("capsule-verify-records", flag.ContinueOnError)
 	flags.SetOutput(errOut)
 	var keyFiles []string
-	flags.Func("public-key-file", "PEM PKIX Ed25519, ML-DSA-65 or ML-DSA-87 public key a record may be signed with (required; repeat for several)", func(path string) error {
+	flags.Func("public-key-file", "PEM PKIX Ed25519, ML-DSA-65 or ML-DSA-87 public key of a trusted producer: a record signed by any other key is refused (required; repeat for several)", func(path string) error {
 		keyFiles = append(keyFiles, path)
 		return nil
 	})

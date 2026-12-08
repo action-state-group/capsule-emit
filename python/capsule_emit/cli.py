@@ -341,7 +341,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="KEY.pem",
         help="with --store: a producer public key (PEM), needed to check an ML-DSA signature; repeat for "
-        "several. It only resolves a signature and does not mark the producer as trusted",
+        "several. verify checks signatures, not whether a key is trusted",
     )
 
     # status

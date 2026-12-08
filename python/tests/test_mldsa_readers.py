@@ -273,6 +273,7 @@ def test_cli_verify_takes_public_key_files(tmp_path, capsys):
         return main(["verify", "--store", "ledger", "--require-signature", *argv])
 
     assert run() == 1
+    assert "--public-key-file" in capsys.readouterr().out
     assert run("--public-key-file", "pub.pem") == 0
     assert run("--public-key-file", "missing.pem") == 1
 
