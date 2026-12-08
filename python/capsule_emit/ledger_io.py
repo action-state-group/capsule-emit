@@ -155,7 +155,7 @@ def open_ledger(path: str | os.PathLike) -> Iterator[LedgerStore]:
                 for position, entry in enumerate(read_entries(path), start=1):
                     try:
                         _admit([entry], {}, store)
-                    except Exception as exc:  # written under no rule of this index
+                    except (ValueError, TypeError, KeyError, AttributeError) as exc:  # this record; I/O errors raise
                         logging.getLogger(__name__).warning(
                             "ledger scan: position %d is not indexed: %s", position, type(exc).__name__
                         )

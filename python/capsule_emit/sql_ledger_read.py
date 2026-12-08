@@ -174,7 +174,7 @@ def _loaded(ledger: SqlLedger, seq: int, capsule_id: str) -> dict:
     try:
         record = ledger.get(capsule_id)
         row = Row(seq, capsule_id, record, line_of(record.record_class, record.capsule, record.producer_envelope))
-    except (ArtifactError, ValueError, KeyError, TypeError) as exc:  # this record only
+    except (ArtifactError, CorruptLedgerError, ValueError, KeyError, TypeError) as exc:  # this position only
         found["refusal"] = f"the stored record does not read: {type(exc).__name__}"
         return found
     if decode_row(row) is None:
@@ -192,12 +192,10 @@ def refuse_write(locator: str | os.PathLike) -> None:
     """This release writes no SQL ledger from ``seal()`` and the other ledger
     writers; refuse before a path or file is made from the locator."""
     text = os.fspath(locator)
-    looks_like_url = text.lstrip().lower().startswith(("mysql:", "postgres:", "postgresql:"))
-    if looks_like_url or is_sql_ledger(text):
+    if is_sql_ledger(text):
         from .ledger_store import LedgerLayoutError
 
-        shown = "a database URL" if looks_like_url else text
-        raise LedgerLayoutError(f"{shown}: writing a SQL ledger is not supported yet")
+        raise LedgerLayoutError(f"{display(text)}: writing a SQL ledger is not supported yet")
 
 
 class ProofLog:

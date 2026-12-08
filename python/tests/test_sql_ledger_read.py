@@ -15,7 +15,7 @@ import pytest
 from agent_action_capsule.canonical import jcs
 from test_disclose import _start_stub_ts
 
-from capsule_emit import ledger, ledger_io, log, push, seal, server, sql_ledger_read, witness
+from capsule_emit import ledger, ledger_io, log, push, seal, sql_ledger, sql_ledger_read, witness
 from capsule_emit.artifact.record import ENTRY, UNSIGNED_CAPSULE, Record
 from capsule_emit.checkpoint import CheckpointRecord
 from capsule_emit.cli import main
@@ -162,13 +162,12 @@ def test_export_refuses_what_is_not_one_json_line(tmp_path, capsysbinary):
     with SqlLedger.open(path) as sql:
         sql.append(Record("11" * 32, b'{"a":1}', b"", record_class=ENTRY))
         sql.append(Record("22" * 32, b"\xff\n", b"", record_class=ENTRY))
-        sql.append(Record("33" * 32, b"[NaN]", b"", record_class=ENTRY))
     out = tmp_path / "out.jsonl"
     assert main(["ledger", "export", "--jsonl", str(path), "-o", str(out)]) == 1
     assert b"position 2" in capsysbinary.readouterr().err
     assert not out.exists() and sorted(p.name for p in tmp_path.iterdir()) == ["sql"]
     assert main(["ledger", "export", "--raw", str(path), "-o", str(out)]) == 0
-    assert out.read_bytes() == b'{"a":1}\n\xff\n\n[NaN]\n'
+    assert out.read_bytes() == b'{"a":1}\n\xff\n\n'
 
 
 def test_the_aac_loader_refuses_by_position_and_goes_on(pair, tmp_path):
@@ -191,6 +190,44 @@ def test_the_aac_loader_refuses_by_position_and_goes_on(pair, tmp_path):
         list(ledger_loader(str(tmp_path / "nowhere")))
     (entry_point,) = [e for e in distribution("capsule-emit").entry_points if e.group == "agent_action_capsule.ledger_loaders"]
     assert entry_point.load() is ledger_loader
+
+
+def test_export_refuses_nan(tmp_path, capsys):
+    path = tmp_path / "sql"
+    with SqlLedger.open(path) as sql:
+        sql.append(Record("33" * 32, b"[NaN]", b"", record_class=ENTRY))
+    assert main(["ledger", "export", "--jsonl", str(path), "-o", str(tmp_path / "o")]) == 1
+    assert "position 1" in capsys.readouterr().err
+
+
+def test_a_stamp_with_retyped_members_is_not_bookkeeping(pair):
+    _, sql, *_ = pair
+    stamp = next(e for e in ledger.read_ledger_entries(sql) if e.get("kind") == ledger.CHECKPOINT_STAMP_KIND)
+    retyped = {**stamp, "checkpoint": {**stamp["checkpoint"], "mmr_size": str(stamp["checkpoint"]["mmr_size"])}}
+    assert sql_ledger._is_bookkeeping(_record(stamp))
+    assert not sql_ledger._is_bookkeeping(_record(retyped))
+
+
+def test_the_loader_goes_on_past_a_missing_record(pair):
+    _, sql, first, *_ = pair
+    count = len(ledger.read_ledger_entries(sql))
+    with sqlite3.connect(sql / "ledger.db") as db:
+        db.execute("DELETE FROM capsule_store_capsules WHERE capsule_id = ?", (first,))
+    found = list(ledger_loader(str(sql)))
+    assert len(found) == count and [f["position"] for f in found if "refusal" in f] == [1]
+
+
+def test_holds_read_the_default_sql_ledger(pair, tmp_path, monkeypatch):
+    _, sql, first, *_ = pair
+    sql.rename(tmp_path / "capsule-ledger")
+    monkeypatch.chdir(tmp_path)
+    assert HoldEngine().hold_status(first)[0] is HoldStatus.ACTIVE
+
+
+@pytest.mark.parametrize("url", ["MYSQL://u:hunter2@h/db#o", "  mysql://u:hunter2@h/db#o"])
+def test_a_mistyped_url_is_not_echoed(url, capsys):
+    assert main(["verify", "--store", url]) == 1
+    assert "hunter2" not in "".join(capsys.readouterr())
 
 
 @pytest.mark.parametrize("how", ["argument", "environment", "url", "append", "push", "disclose"])
@@ -312,5 +349,16 @@ def test_no_output_shows_a_database_url(pair, monkeypatch, capsys, tmp_path):
             except (SystemExit, OSError) as exc:
                 assert "hunter2" not in str(exc), argv
             assert "hunter2" not in "".join(capsys.readouterr()), argv
-        for text in (server.capsule_ledger(ledger=target), server.capsule_verify("00" * 32, ledger=target)):
-            assert "hunter2" not in str(text)
+
+
+def test_no_mcp_tool_shows_a_database_url(monkeypatch, tmp_path):
+    pytest.importorskip("mcp")
+    from capsule_emit import server
+
+    with SqlLedger.open(tmp_path / "empty"):
+        pass
+    real = sql_ledger_read.SqlLedger.open
+    monkeypatch.setattr(sql_ledger_read.SqlLedger, "open", lambda _, name=None, **kw: real(tmp_path / "empty", **kw))
+    url = "mysql://user:hunter2@host/db#empty"
+    for text in (server.capsule_ledger(ledger=url), server.capsule_verify("00" * 32, ledger=url)):
+        assert "hunter2" not in str(text)

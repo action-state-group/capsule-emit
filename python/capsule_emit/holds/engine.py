@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from ..ledger import append_to_ledger, read_ledger
-from ..ledger_layout import LEDGER_ENV, check_new_flat_record, resolve_ledger
+from ..ledger_layout import DEFAULT_STORE, LEDGER_ENV, check_new_flat_record, resolve_ledger
 from ..sql_ledger_read import is_sql_ledger
 from ..verification import verify_capsule
 from .action import Action
@@ -105,6 +105,8 @@ class HoldEngine:
         # are new records, so on a flat ledger each write is checked against
         # the deprecation window (by the ledger's own write path).
         named = ledger_path if ledger_path is not None else os.environ.get(LEDGER_ENV)
+        if not named and is_sql_ledger(DEFAULT_STORE):
+            named = DEFAULT_STORE
         if named and is_sql_ledger(named):
             # hold_status reads it; every append is refused.
             self._resolution, self._ledger_path = None, os.fspath(named)

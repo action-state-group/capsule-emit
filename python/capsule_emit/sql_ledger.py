@@ -332,6 +332,12 @@ def _is_bookkeeping(record: Record) -> bool:
             return False
         checkpoint = CheckpointRecord.from_dict(line["checkpoint"])
         statement = bytes.fromhex(line["checkpoint_cose"]) if "checkpoint_cose" in line else None
+        # from_dict coerces types: the stored members must be what it writes.
+        written = checkpoint.to_dict()
+        stored = line["checkpoint"]
+        if any(json.dumps(stored[name], sort_keys=True) != json.dumps(written.get(name), sort_keys=True)
+               for name in stored if name != "witnesses"):
+            return False
         return checkpoint.entry_digest() == record.capsule_id and _stamp_agrees(checkpoint, statement)
     except Exception:  # an entry is opaque bytes: whatever does not parse is not bookkeeping
         return False
