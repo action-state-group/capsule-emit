@@ -193,6 +193,7 @@ def register_rekor(
     entry_hash: str,
     sign: Any,
     timeout: float = 30.0,
+    deadline: float | None = None,
 ) -> Any:
     """Log ``checkpoint_cose`` in the Rekor instance at ``url`` as a ``dsse``
     entry signed by the checkpoint's own key, and return a ``WitnessRecord``.
@@ -228,6 +229,10 @@ def register_rekor(
     if status == 409 and location:
         # Already logged (an earlier answer was lost): read that entry back.
         existing = endpoint_of(url) + _REKOR_ENTRIES_PATH + "/" + location.rstrip("/").rsplit("/", 1)[-1]
+        if deadline is not None:
+            timeout = min(timeout, deadline - time.monotonic())
+            if timeout <= 0:
+                raise WitnessBindingError("Rekor already holds the entry; no time left to read it back")
         status, _headers, raw = _http(
             urllib.request.Request(existing, headers={"Accept": "application/json"}), timeout
         )

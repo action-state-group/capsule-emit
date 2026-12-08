@@ -756,7 +756,7 @@ class SqlLedger:
         covering: int | None = None  # the entry that made it due, fixed on the first round
         with self._lock:
             for attempt in range(MAX_RETRIES + 1):
-                if attempt and deadline is not None and time.monotonic() >= deadline:
+                if deadline is not None and time.monotonic() >= deadline:
                     break
                 state = self._read_log(self._log.load_cll)
                 covered = _covered(state)

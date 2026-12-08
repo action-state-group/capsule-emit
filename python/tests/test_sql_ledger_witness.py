@@ -30,9 +30,11 @@ from test_witness_bindings import (
 
 from capsule_emit import log, seal, sql_ledger_witness, witness
 from capsule_emit import witness_bindings as wb
+from capsule_emit.checkpoint import WitnessRecord
 from capsule_emit.cli import main
 from capsule_emit.ledger import WITNESS_BACKFILL_KIND, read_ledger_entries
 from capsule_emit.sql_ledger import SqlLedger
+from capsule_emit.sql_ledger_write import record_for
 from capsule_emit.witness import WitnessRequiredError, WitnessUnsupportedError
 
 BINDINGS = ("cll", "rekor", "scrapi")
@@ -204,9 +206,6 @@ def test_a_fabricated_backfill_neither_satisfies_nor_blocks(at, start, tmp_path,
     _seal(at, 0, witness=False)
     with at.open() as ledger:
         checkpoint = ledger.publish_checkpoint(at.signer, force=True)
-        from capsule_emit.checkpoint import WitnessRecord
-        from capsule_emit.sql_ledger_write import record_for
-
         fake = WitnessRecord(ts_url=url, entry_hash="0" * 64, receipt_b64="AAAA", leaf_index=0, tree_size=1)
         ledger.append(record_for(witness._backfill_entry(checkpoint, fake)))
     assert witness.push(at.writer) is None  # nothing new, the backlog drains
@@ -234,20 +233,55 @@ def test_the_public_retry_follows_the_same_rules(at, start, binding):
     assert witness.retry_pending_witness_stamps(at.writer, sign=at.signer.sign) == {url: 0}
 
 
+def test_a_stub_retry_sends_nothing(at, start, monkeypatch):
+    url = start(handler=_Silent)
+    _seal(at, witness=False)
+    with at.open() as ledger:
+        ledger.publish_checkpoint(at.signer, force=True)
+    monkeypatch.setattr(witness, "_register_with", lambda *a, **k: pytest.fail(f"sent to {url}"))
+    monkeypatch.setenv("CAPSULE_WITNESS", "stub")
+    assert witness.retry_pending_witness_stamps(at.writer) == {}
+
+
+def test_a_lone_fake_receipt_does_not_count_as_delivered(at, start):
+    url = start()
+    _seal(at, witness=False)
+    with at.open() as ledger:
+        checkpoint = ledger.publish_checkpoint(at.signer, force=True)
+        fake = WitnessRecord(ts_url=url, entry_hash="0" * 64, receipt_b64="AAAA", leaf_index=0, tree_size=1)
+        ledger.append(record_for(witness._backfill_entry(checkpoint, fake)))
+    assert witness.checkpoint_witness_backlog(at.writer, [url])[url]
+
+
+def test_a_failed_backfill_write_is_not_quoted(at, start, monkeypatch):
+    start()
+    _seal(at, witness=False)
+    with at.open() as ledger:
+        ledger.publish_checkpoint(at.signer, force=True)
+
+    def refuse(*_a):
+        raise OSError("mysql://u:hunter2@h/db")
+
+    monkeypatch.setattr(SqlLedger, "append", refuse)
+    with pytest.warns(RuntimeWarning, match="was not stored: OSError") as warned:
+        witness.retry_pending_witness_stamps(at.writer)
+    assert "hunter2" not in "".join(str(w.message) for w in warned)
+
+
 def test_an_append_during_delivery_is_checked_again(at, start, monkeypatch):
     start()
     release, calls = threading.Event(), []
 
-    def publish(*_a, **_k):
-        calls.append(1)
+    def publish(_locator, _signer, urls, **_k):
+        calls.append(urls)
         release.wait(5)
 
     monkeypatch.setattr(sql_ledger_witness, "publish", publish)
     _seal(at, 0)
-    _seal(at, 1)
+    _seal(at, 1, witness_url="http://127.0.0.1:1")
     release.set()
     _settle()
-    assert len(calls) == 2
+    assert len(calls) == 2 and calls[1] == ["http://127.0.0.1:1"]
 
 
 def test_a_witness_without_a_trusted_key_is_sent_nothing(at, start):

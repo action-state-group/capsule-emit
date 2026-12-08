@@ -110,6 +110,7 @@ def _deliver(
     sign: Any,
     deadline: float | None = None,
     stopped: set | None = None,
+    inserted: dict | None = None,
 ) -> bool:
     """Sends each witness the checkpoints it has no verified receipt for, in
     checkpoint order, and appends what it returns as backfills. A witness that
@@ -142,9 +143,6 @@ def _deliver(
                     timeout=timeout,
                     deadline=deadline,
                 )
-                verified = _verified(state, record, directory)
-                if verified:
-                    ledger.append(record_for(_witness._backfill_entry(state.checkpoint, record)))
             except Exception as exc:  # noqa: BLE001 -- this witness waits for the next drain
                 last = getattr(exc, "last_accepted_mmr_size", None)
                 if (
@@ -157,14 +155,20 @@ def _deliver(
                 ):
                     ahead = True
                     continue
-                # Only a request's own error is quoted: a database's can
-                # name the ledger's URL.
-                from .checkpoint import CheckpointError
-
-                quoted = isinstance(exc, (CheckpointError, _bindings.WitnessBindingError, OSError))
-                _warn(url, state, str(exc) if quoted else type(exc).__name__)
+                _warn(url, state, str(exc))
                 stopped.add(url)
                 break
+            verified = _verified(state, record, directory)
+            if verified:
+                try:
+                    added = ledger.append(record_for(_witness._backfill_entry(state.checkpoint, record))).inserted
+                except Exception as exc:  # noqa: BLE001
+                    # A database's message can name the ledger's URL.
+                    _warn(url, state, f"its receipt was not stored: {type(exc).__name__}")
+                    stopped.add(url)
+                    break
+                if inserted is not None:
+                    inserted[url] = inserted.get(url, 0) + added
             if not verified:
                 _warn(url, state, "its receipt does not verify under the directory's key")
                 stopped.add(url)
@@ -230,14 +234,10 @@ def retry(locator: str, urls: list[str], sign: Any) -> dict[str, int]:
     if sign is None:
         trusted = [u for u in trusted if _bindings.binding_of(u) != _bindings.BINDING_REKOR]
 
-    def held() -> dict[str, int]:
-        states = _witness.checkpoint_witness_states(locator)
-        return {url: sum(r.ts_url == url for s in states for r in s.receipts) for url in urls}
-
+    appended = dict.fromkeys(urls, 0)
     with open_for_read(locator) as ledger:
-        before = held()
-        _deliver(ledger, locator, trusted, directory, sign)
-        return {url: count - before[url] for url, count in held().items()}
+        _deliver(ledger, locator, trusted, directory, sign, inserted=appended)
+    return appended
 
 
 def require_receipt(locator: str, signer: Any, ts_url: str | list[str] | None, seq: int | None) -> Any:
