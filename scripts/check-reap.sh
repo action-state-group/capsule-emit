@@ -109,7 +109,7 @@ reap_one() {
       exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 5);
     ' "$2" "$3" || exit $?
     local_endpoint || exit 6
-    dk rm -f "$1" > /dev/null || exit 1
+    dk rm -f -v "$1" > /dev/null || exit 1 # -v: its anonymous volume too
   )
 }
 
