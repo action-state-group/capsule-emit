@@ -200,7 +200,18 @@ step "rust conformance" rust_conformance
             self.assertIn(f"{n}.git refs/heads/main resolved to {first[n]}", err)
         self.assertIn("installed capsule-anchor first\n", calls)
         self.assertIn("served capsule-anchor first\n", calls)
-        self._assert_untouched(cache / f"capsule-anchor-{first['capsule-anchor']}")
+        # this repository's package is installed beside capsule-anchor's
+        self.assertRegex(calls, r"(?m)^pip install -q \. \S+/tmp/anchor$")
+        cached = cache / f"capsule-anchor-{first['capsule-anchor']}"
+        self._assert_untouched(cached)
+
+        # build output an earlier check.sh left there stays out of the export
+        # (the pip stub fails if its build/ is already in the source)
+        (cached / "build").mkdir()
+        (cached / "build/f").write_text("left over")
+        results, err, calls = self._check_run(cache)
+        self.assertRegex(results, r"(?m)^ok    rust conformance ")
+        self.assertEqual((cached / "build/f").read_text(), "left over")
 
         # main moves on: the next run records and installs the new commit
         new = self._commit("capsule-anchor", "second")
