@@ -276,30 +276,6 @@ impl PostgresStore {
         })
     }
 
-    /// Creates any table `search_path` does not resolve, beside an existing
-    /// records table: `init` creates in the first schema, where an empty
-    /// records table would hide one found in a later schema.
-    fn provision(&self) -> Result<()> {
-        let tables: i64 = self
-            .lock()
-            .query_one(
-                "SELECT COUNT(to_regclass(name::text)) FROM unnest(ARRAY['capsule_store_capsules','capsule_store_artifacts','capsule_store_index_paths','capsule_store_index_records','capsule_store_index']) AS name",
-                &[],
-            )
-            .map_err(storage)?
-            .get(0);
-        if tables == 5 {
-            return Ok(());
-        }
-        self.with_tx(READ_COMMITTED, |client| {
-            // No row, and no change, without a records table.
-            client
-                .batch_execute("SELECT set_config('search_path', quote_ident(n.nspname), true) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=to_regclass('capsule_store_capsules')")
-                .map_err(storage)?;
-            client.batch_execute(SCHEMA).map_err(storage)
-        })
-    }
-
     fn lock(&self) -> MutexGuard<'_, Client> {
         // A panic inside a transaction rolled it back as it unwound.
         self.client.lock().unwrap_or_else(PoisonError::into_inner)
@@ -440,11 +416,11 @@ impl Store for PostgresStore {
 /// The declaration persists in `capsule_store_index_paths`, so every store
 /// opened on the namespace indexes its writes.
 impl IndexStore for PostgresStore {
-    /// Provisions any missing table, then declares paths for the
+    /// Provisions the tables as `init` does, then declares paths for the
     /// namespace and indexes its stored records, retrying as `put` does.
     fn init_index(&self, paths: &[&str]) -> Result<()> {
         normalize_paths(paths)?;
-        self.provision()?;
+        self.init()?;
         retry(|| {
             self.with_tx(READ_COMMITTED, |client| {
                 self.lock_index(client, false)?;
@@ -455,7 +431,7 @@ impl IndexStore for PostgresStore {
 
     fn reindex(&self, paths: &[&str]) -> Result<()> {
         normalize_paths(paths)?;
-        self.provision()?;
+        self.init()?;
         retry(|| {
             self.with_tx(READ_COMMITTED, |client| {
                 self.lock_index(client, false)?;

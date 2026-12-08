@@ -113,42 +113,16 @@ func (s *Store) Namespace() string { return s.namespace }
 // Init creates v1 tables. Run explicitly during provisioning, not within an
 // application transaction. No existing table or
 // application data is altered. Future schema upgrades require versioned migrations.
-func (s *Store) Init(ctx context.Context) error { return create(ctx, s.db) }
-
-func create(ctx context.Context, db interface {
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}) error {
+func (s *Store) Init(ctx context.Context) error {
 	for _, statement := range strings.Split(schema, ";") {
 		if strings.TrimSpace(statement) == "" {
 			continue
 		}
-		if _, err := db.ExecContext(ctx, statement); err != nil {
+		if _, err := s.db.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("initialize artifact store: %w", err)
 		}
 	}
 	return nil
-}
-
-// provision creates any table search_path does not resolve. It creates them
-// beside an existing records table: Init creates in the first schema, where an
-// empty records table would hide one found in a later schema.
-func (s *Store) provision(ctx context.Context) error {
-	var tables int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(to_regclass(name::text))`+
-		` FROM unnest(ARRAY['capsule_store_capsules','capsule_store_artifacts','capsule_store_index_paths','capsule_store_index_records','capsule_store_index']) AS name`).Scan(&tables); err != nil {
-		return fmt.Errorf("initialize artifact store: %w", err)
-	}
-	if tables == 5 {
-		return nil
-	}
-	return s.inTx(ctx, func(tx *sql.Tx) error {
-		// No row, and no change, without a records table.
-		if _, err := tx.ExecContext(ctx, "SELECT set_config('search_path', quote_ident(n.nspname), true) FROM pg_class c"+
-			" JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=to_regclass('capsule_store_capsules')"); err != nil {
-			return fmt.Errorf("initialize artifact store: %w", err)
-		}
-		return create(ctx, tx)
-	})
 }
 
 // Put persists an immutable record atomically, accepting byte-identical retries.
@@ -396,7 +370,7 @@ func (s *Store) InitIndex(ctx context.Context, paths []string) error {
 	if _, err := index.NormalizePaths(paths); err != nil {
 		return err
 	}
-	if err := s.provision(ctx); err != nil {
+	if err := s.Init(ctx); err != nil {
 		return err
 	}
 	return retryConflict(ctx, func() error {
@@ -414,7 +388,7 @@ func (s *Store) Reindex(ctx context.Context, paths []string) error {
 	if _, err := index.NormalizePaths(paths); err != nil {
 		return err
 	}
-	if err := s.provision(ctx); err != nil {
+	if err := s.Init(ctx); err != nil {
 		return err
 	}
 	return retryConflict(ctx, func() error {

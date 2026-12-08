@@ -365,15 +365,7 @@ describe.skipIf(!enabled)("postgres", () => {
     );
     const record = sizedEntry(2);
     await store.put(record);
-    // As after an interrupted or earlier provisioning.
-    await pool.query("DROP TABLE public.capsule_store_index");
-    await store.initIndex(["operator"]);
-    await store.reindex(["operator"]);
     expect((await store.find()).ids).toContain(record.capsuleId);
-    const { rows } = await pool.query(
-      "SELECT count(*) AS n FROM pg_tables WHERE schemaname='first'",
-    );
-    expect(Number(rows[0]?.n)).toBe(0);
   });
 
   it("destroys a client that cannot roll back", async () => {

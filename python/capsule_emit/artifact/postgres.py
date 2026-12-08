@@ -210,33 +210,12 @@ class PostgresArtifactStore(SqlArtifactStore):
     def init(self) -> None:
         """Creates the tables if absent. Run during provisioning."""
 
-        self._transaction(lambda: self._with_cursor(self._create))
+        def create(cursor: Any) -> None:
+            for statement in SCHEMA.split(";"):
+                if statement.strip():
+                    cursor.execute(statement)
 
-    def _create(self, cursor: Any) -> None:
-        for statement in SCHEMA.split(";"):
-            if statement.strip():
-                cursor.execute(statement)
-
-    def _provision(self) -> None:
-        """Creates any table ``search_path`` does not resolve, beside an
-        existing records table: :meth:`init` creates in the first schema, where
-        an empty records table would hide one found in a later schema."""
-
-        def provision(cursor: Any) -> None:
-            cursor.execute(
-                "SELECT COUNT(to_regclass(name::text)) FROM unnest("
-                "ARRAY['capsule_store_capsules','capsule_store_artifacts','capsule_store_index_paths','capsule_store_index_records','capsule_store_index']) AS name"
-            )
-            if cursor.fetchone()[0] == 5:
-                return
-            # No row, and no change, without a records table.
-            cursor.execute(
-                "SELECT set_config('search_path', quote_ident(n.nspname), true) FROM pg_class c"
-                " JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=to_regclass('capsule_store_capsules')"
-            )
-            self._create(cursor)
-
-        self._transaction(lambda: self._with_cursor(provision))
+        self._transaction(lambda: self._with_cursor(create))
 
     def migrate(self) -> None:
         """Adds the ``record_class`` column to a database provisioned before it
@@ -261,17 +240,17 @@ class PostgresArtifactStore(SqlArtifactStore):
         self._transaction(lambda: self._purge_tx(self._conn, capsule_id))
 
     def init_index(self, paths: Iterable[str]) -> None:
-        """Provisions any missing table, then declares paths for
+        """Provisions the tables as :meth:`init` does, then declares paths for
         the namespace and indexes its stored records. The same set again does
         nothing; a different set raises ``ConflictError``."""
         paths = normalize_paths(paths)
-        self._provision()
+        self.init()
         self._declare(lambda: self._declare_tx(self._conn, paths))
 
     def reindex(self, paths: Iterable[str]) -> None:
         """Replaces the namespace's declared paths and rebuilds its index."""
         paths = normalize_paths(paths)
-        self._provision()
+        self.init()
         self._declare(lambda: self._reindex_tx(self._conn, paths))
 
     def _declare(self, run: Callable[[], None]) -> None:

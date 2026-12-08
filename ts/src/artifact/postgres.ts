@@ -197,25 +197,6 @@ export class PostgresArtifactStore implements TxStore<PoolClient>, IndexStore {
     });
   }
 
-  // Creates any table search_path does not resolve, beside an existing records
-  // table: init creates in the first schema, where an empty records table would
-  // hide one found in a later schema.
-  private async provision(): Promise<void> {
-    const { rows } = await this.pool.query<{ n: string }>(
-      "SELECT COUNT(to_regclass(name::text)) AS n FROM unnest(" +
-        "ARRAY['capsule_store_capsules','capsule_store_artifacts','capsule_store_index_paths','capsule_store_index_records','capsule_store_index']) AS name",
-    );
-    if (Number(rows[0]?.n) === 5) return;
-    await this.transaction(READ_COMMITTED, async (client) => {
-      // No row, and no change, without a records table.
-      await client.query(
-        "SELECT set_config('search_path', quote_ident(n.nspname), true) FROM pg_class c" +
-          " JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=to_regclass('capsule_store_capsules')",
-      );
-      await client.query(POSTGRES_SCHEMA);
-    });
-  }
-
   /**
    * Adds the `record_class` column to a database provisioned before it existed;
    * does nothing once it is there. Run during provisioning.
@@ -457,7 +438,7 @@ export class PostgresArtifactStore implements TxStore<PoolClient>, IndexStore {
    */
   public async initIndex(paths: readonly string[]): Promise<void> {
     normalizePaths(paths);
-    await this.provision();
+    await this.init();
     await this.retrying(async (client) => {
       await this.lockIndex(client, false);
       await this.lookup.declare(sqlTx(client), paths);
@@ -467,7 +448,7 @@ export class PostgresArtifactStore implements TxStore<PoolClient>, IndexStore {
   /** Replaces the namespace's declared index paths and rebuilds its index. */
   public async reindex(paths: readonly string[]): Promise<void> {
     normalizePaths(paths);
-    await this.provision();
+    await this.init();
     await this.retrying(async (client) => {
       await this.lockIndex(client, false);
       await this.lookup.reindex(sqlTx(client), paths);
