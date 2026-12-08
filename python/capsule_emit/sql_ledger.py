@@ -557,19 +557,11 @@ class SqlLedger:
         be on two servers or resolve two sets of tables."""
         log = None
         try:
-            from cll.log import CorruptError
             from cll.log import postgres as log_postgres
 
             from .artifact.postgres import PostgresArtifactStore
 
-            # init() replays the whole log, so only a missing one is initialized.
-            try:
-                log = log_postgres.open(url, name, validate=False)
-            except CorruptError:
-                if not create:
-                    raise
-                log_postgres.init(url, name)
-                log = log_postgres.open(url, name, validate=False)
+            log = _open_log(log_postgres, url, name, create)
             # Check and provision the connection the ledger will use: a URL
             # naming several hosts can reach another server each time.
             connection = log._connection
