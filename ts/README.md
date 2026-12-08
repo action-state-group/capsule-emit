@@ -297,7 +297,7 @@ Envelopes, and business originals. The root entry point stays storage-free:
 `better-sqlite3`, `mysql2` and `pg` are optional peer dependencies, and an application
 installs only the backend it imports. TypeScript users of the SQLite backend
 also install `@types/better-sqlite3` (an optional peer dependency), because
-`better-sqlite3` ships no bundled type declarations; `mysql2` bundles its own. TypeScript users of the PostgreSQL backend also install `@types/pg`. Reads verify Capsule identity, the
+`better-sqlite3` ships no bundled type declarations; `mysql2` bundles its own. TypeScript users of the PostgreSQL backend also install `@types/pg` (an optional peer dependency). Reads verify Capsule identity, the
 Producer Envelope against caller-owned trusted keys, and every retained bound
 original before returning. The SQL backends additionally verify a stored
 inventory checksum; the JSONL backend has none, so it verifies the retained
@@ -432,7 +432,7 @@ published by `publish-ts.yml`; see [RELEASING.md](../RELEASING.md). Versions up
 to 0.3.0 came from the former capsule-emit-ts repository and are not
 republished.
 
-A release must preserve the six export paths, optional storage peers, and the
+A release must preserve the nine export paths, optional storage peers, and the
 paired AAC runtime/corpus pins. Verify the packed external consumer and real
 MySQL tests before publication; set `ARTIFACT_MYSQL_TEST=1` to run the Docker
 MySQL 8.4 suite locally and `ARTIFACT_POSTGRES_TEST=1` the PostgreSQL 17 one.

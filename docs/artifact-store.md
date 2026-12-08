@@ -488,7 +488,7 @@ it (see
 | `jsonl` | One file per namespace, one record per line | No |
 | `memory` | Process memory, for tests and short-lived tools | No |
 | `mysql` | MySQL 8.4 / InnoDB | Yes |
-| `postgres` | PostgreSQL: Go `database/sql` with the pgx stdlib driver, Python psycopg 3, TypeScript `pg`, Rust `postgres` | Yes |
+| `postgres` | PostgreSQL (tested with 17): Go `database/sql` with the pgx stdlib driver, Python psycopg 3, TypeScript `pg`, Rust `postgres` | Yes |
 | `sqlite` | One SQLite file, which may also hold a CLL SQLite log in its own tables | Yes |
 | legacy ledger | The flat ledger `seal()` writes, with [capability limits](#capability-limits); exempt from interop ([legacy-ledger.md](legacy-ledger.md)) | No |
 
