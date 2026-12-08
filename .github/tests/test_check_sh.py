@@ -984,7 +984,7 @@ export CALLS="{self.log}"
 tmp="{self.dir}" repo="{self.dir}/repo" lane=shared mysql_port=1111 shared_pg_port=4444 aac_main=unused
 export CAPSULE_STORAGE_TEST_MYSQL=outside:1 CAPSULE_STORAGE_TEST_POSTGRES=outside:2
 mkdir -p "$tmp/results" "$repo/python" "$repo/rust"
-dk() {{ echo reset >> "$CALLS"; }}
+dk() {{ echo reset >> "$CALLS"; echo "dk $*" >> "$CALLS"; }}
 git() {{ echo unused; }}
 cargo() {{ echo "cargo $*" >> "$CALLS"; }}
 venv() {{ echo "{self.dir}/venv"; }}
@@ -994,7 +994,8 @@ aac_export() {{ echo unused; }}
         bin_dir.mkdir(parents=True)
         for tool in ("python", "pip"):
             (bin_dir / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> "$CALLS"\n'
-                                        'case "$*" in *--ignore*) [ -z "${CAPSULE_STORAGE_TEST_MYSQL:-}${CAPSULE_STORAGE_TEST_POSTGRES:-}" ] || echo leaked >> "$CALLS" ;; esac\n')
+                                        'case "$*" in *--ignore*) [ -z "${CAPSULE_STORAGE_TEST_MYSQL:-}${CAPSULE_STORAGE_TEST_POSTGRES:-}" ] || echo leaked >> "$CALLS" ;; esac\n'
+                                        'case "$*" in *"-q tests/"*) echo "addresses $CAPSULE_STORAGE_TEST_MYSQL $CAPSULE_STORAGE_TEST_POSTGRES" >> "$CALLS" ;; esac\n')
             (bin_dir / tool).chmod(0o755)
         names = ("db", "exclusive", "db_exclusive", "reset_mysql", "reset_postgres", "reset_dbs", *funcs)
         harness = stubs + "".join(_function(script, f) for f in names) + body
@@ -1020,6 +1021,10 @@ aac_export() {{ echo unused; }}
         self.assertEqual(p.returncode, 0, err)
         calls = self._calls()
         self.assertLess(calls.index("reset"), calls.index(test_command))
+        for server in ("-mysql mysql ", "-shared-postgres psql "):
+            reset = next(i for i, c in enumerate(calls) if c.startswith("dk exec ") and server in c)
+            self.assertLess(reset, calls.index(test_command))
+            self.assertFalse([c for c in held if server in c], "reset without the lock")
 
     def test_python_resets_and_tests_the_shared_server_under_the_lock(self):
         tests = self.dir / "repo/python/tests"
@@ -1030,6 +1035,16 @@ aac_export() {{ echo unused; }}
         self._assert_waits_for_the_shared_lock(("python_test", "python_mysql_pytest"), "python_test 3.9",
                                                "python -m pytest -q tests/test_db.py tests/test_pg.py",
                                                ("python -m pytest -q --ignore=tests/test_db.py --ignore=tests/test_pg.py",))
+        self.assertIn("addresses 127.0.0.1:1111 127.0.0.1:4444", self._calls())
+
+    def test_only_lanes_with_go_or_python_tests_make_a_ram_disk(self):
+        script = CHECK_SH.read_text()
+        line = next(x for x in script.splitlines() if x.endswith("then ramdisk_start; fi"))
+        for lanes, made in (("lints", False), ("lints rust interlock ts:22", False),
+                            ("go_light", True), ("python:3.12", True), ("store:3.10", True)):
+            harness = f"lanes=({lanes})\n{_function(script, 'has')}ramdisk_start() {{ echo made; }}\n{line}\n"
+            p = subprocess.run([BASH, "-c", harness], capture_output=True, text=True, timeout=60)
+            self.assertEqual((p.returncode, p.stdout.strip() == "made"), (0, made), (lanes, p.stderr))
 
     def test_a_failure_outside_the_database_tests_still_runs_them_and_fails(self):
         tests = self.dir / "repo/python/tests"

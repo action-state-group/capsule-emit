@@ -555,7 +555,8 @@ if ((shared_pg)); then
 fi
 
 export GOTOOLCHAIN=${GOTOOLCHAIN:-auto}
-ramdisk_start
+# Only the lanes whose tests use it.
+if has 'go*' || has 'python:*' || has 'store:*'; then ramdisk_start; fi
 export RUSTUP_TOOLCHAIN=$rust_toolchain
 if has 'rust*' || has interlock || has store_interlock; then
   rustup toolchain install --profile minimal -c clippy,rustfmt "$rust_toolchain" > /dev/null 2>&1 ||
