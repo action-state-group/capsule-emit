@@ -19,6 +19,7 @@ import {
   sizedEntry,
   TRUSTED,
 } from "./classes-fixture.js";
+import { tearDown } from "./diagnose.js";
 import { RecordedMySqlContainer } from "./mysql-container.js";
 
 const enabled = process.env.ARTIFACT_MYSQL_TEST === "1";
@@ -55,14 +56,21 @@ describe.skipIf(!enabled)("mysql", () => {
   afterEach(({ task }) => {
     if (task.result?.state === "fail") failed = true;
   });
-  afterAll(async () => {
-    // Before the cleanup, which fails itself once the server is gone.
-    if (failed) await source?.recordFailure("a test failed");
-    for (const pool of pools) await pool.end();
-    for (const name of databases) await admin.query(`DROP DATABASE ${name}`);
-    await admin?.end();
-    await container?.stop();
-  }, 60_000);
+  afterAll(
+    () =>
+      tearDown(
+        failed,
+        async (why) => source?.recordFailure(why),
+        async () => {
+          for (const pool of pools) await pool.end();
+          for (const name of databases)
+            await admin.query(`DROP DATABASE ${name}`);
+          await admin?.end();
+        },
+        async () => container?.stop(),
+      ),
+    60_000,
+  );
 
   // A new, empty database of this run's own.
   async function database(): Promise<mysql.Pool> {

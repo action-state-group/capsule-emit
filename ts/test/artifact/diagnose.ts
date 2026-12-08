@@ -5,15 +5,16 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 
-import type { WaitStrategy } from "testcontainers/build/wait-strategies/wait-strategy.js";
+import type { WaitStrategy } from "testcontainers";
 
 const TAIL = 200;
 
 /** The part of a Docker container handle the record reads. */
 export interface Recorded {
   id: string;
-  inspect(): Promise<{ State: unknown }>;
+  inspect(options: { abortSignal: AbortSignal }): Promise<{ State: unknown }>;
   logs(options: {
+    abortSignal: AbortSignal;
     stdout: true;
     stderr: true;
     tail: number;
@@ -39,19 +40,19 @@ function text(log: Buffer): string {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+// One read of the record, whose Docker request is cancelled at the deadline.
 async function attempt(
-  read: () => Promise<string>,
+  read: (abortSignal: AbortSignal) => Promise<string>,
   timeoutMs: number,
 ): Promise<string> {
-  let timer: NodeJS.Timeout | undefined;
+  const deadline = new AbortController();
+  const late = new Error(`no answer in ${timeoutMs} ms`);
+  const timer = setTimeout(() => deadline.abort(late), timeoutMs);
   try {
     return await Promise.race([
-      read(),
+      read(deadline.signal),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`no answer in ${timeoutMs} ms`)),
-          timeoutMs,
-        );
+        deadline.signal.addEventListener("abort", () => reject(late));
       }),
     ]);
   } catch (error) {
@@ -73,13 +74,15 @@ export async function record(
 ): Promise<void> {
   const [state, log] = await Promise.all([
     attempt(
-      async () => JSON.stringify((await container.inspect()).State),
+      async (abortSignal) =>
+        JSON.stringify((await container.inspect({ abortSignal })).State),
       timeoutMs,
     ),
     attempt(
-      async () =>
+      async (abortSignal) =>
         text(
           await container.logs({
+            abortSignal,
             stdout: true,
             stderr: true,
             tail: TAIL,
@@ -111,10 +114,16 @@ export function recordingWait(
       try {
         await inner.waitUntilReady(container, boundPorts, startTime);
       } catch (error) {
-        await failed(
-          container as unknown as Recorded,
-          `not ready: ${String(error)}`,
-        );
+        try {
+          await failed(
+            container as unknown as Recorded,
+            `not ready: ${String(error)}`,
+          );
+        } catch (recording) {
+          process.stderr.write(
+            `container not recorded: ${String(recording)}\n`,
+          );
+        }
         throw error;
       }
     },
@@ -126,4 +135,26 @@ export function recordingWait(
     getStartupTimeout: () => inner.getStartupTimeout(),
   };
   return wait;
+}
+
+/**
+ * A suite's teardown. The container is recorded before `clean` if the suite
+ * `failed`, or when `clean` is what fails; it is stopped either way.
+ */
+export async function tearDown(
+  failed: boolean,
+  recordFailure: (why: string) => Promise<void>,
+  clean: () => Promise<void>,
+  stop: () => Promise<unknown>,
+): Promise<void> {
+  if (failed) await recordFailure("a test failed");
+  try {
+    await clean();
+  } catch (error) {
+    await recordFailure(`teardown failed: ${String(error)}`);
+    // The teardown's own error is the one to report.
+    await stop().catch(() => {});
+    throw error;
+  }
+  await stop();
 }

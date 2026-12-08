@@ -956,6 +956,7 @@ class FailureRecordTests(unittest.TestCase):
             self.assertEqual(self._names(cache), f"failed container record: {cache}/failures/1-2-3/mysql-node22.log\n")
 
 
+@unittest.skipUnless(BASH and GIT, "needs bash and git")
 class LightSelectionTests(unittest.TestCase):
     """The light run's choice of lanes from the paths a branch changes."""
 

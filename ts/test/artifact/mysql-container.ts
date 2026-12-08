@@ -1,6 +1,10 @@
 // A MySqlContainer that records itself when it fails (diagnose.ts).
 import { MySqlContainer } from "@testcontainers/mysql";
-import { getContainerRuntimeClient, Wait } from "testcontainers";
+import {
+  getContainerRuntimeClient,
+  Wait,
+  type WaitStrategy,
+} from "testcontainers";
 
 import { record, recordingWait, type Recorded } from "./diagnose.js";
 
@@ -11,12 +15,11 @@ export class RecordedMySqlContainer extends MySqlContainer {
   constructor(
     image: string,
     private readonly path: string | undefined,
+    ready: WaitStrategy = Wait.forListeningPorts(),
   ) {
     super(image);
     this.withWaitStrategy(
-      recordingWait(Wait.forListeningPorts(), (container, why) =>
-        this.keep(container, why),
-      ),
+      recordingWait(ready, (container, why) => this.keep(container, why)),
     );
   }
 
