@@ -4,7 +4,7 @@ version = "0.0.4"
 edition = "2021"
 rust-version = "1.88"
 license = "Apache-2.0"
-description = "Artifact store for Agent Action Capsules: exact sealed Capsules, Producer Envelopes and originals with retention and purge, on JSONL, memory, SQLite or MySQL."
+description = "Artifact store for Agent Action Capsules: exact sealed Capsules, Producer Envelopes and originals with retention and purge, on JSONL, memory, SQLite, MySQL or PostgreSQL."
 repository = "https://github.com/action-state-group/capsule-emit"
 readme = "README.md"
 keywords = ["scitt", "agent-action-capsule", "evidence", "storage"]
@@ -22,6 +22,9 @@ sqlite = ["dep:rusqlite"]
 # The MySQL 8.4 backend (the pure-Rust `mysql` client, no TLS by default:
 # enable one of the `mysql` crate's TLS features in your own manifest).
 mysql = ["dep:mysql"]
+# The PostgreSQL backend (the `postgres` client, which the caller connects, so
+# TLS is the caller's choice).
+postgres = ["dep:postgres"]
 
 [dependencies]
 agent-action-capsule = "0.11.0"
@@ -33,12 +36,15 @@ hex = "0.4"
 thiserror = "1"
 rusqlite = { version = "0.40", optional = true, features = ["bundled"] }
 mysql = { version = "28", optional = true, default-features = false, features = ["minimal-rust"] }
+postgres = { version = "0.19", optional = true }
 
 [dev-dependencies]
 tempfile = "3"
+# tests/postgres.rs puts a record inside a CLL PostgreSQL transaction.
+cll = { package = "checkpointed-local-log", version = "0.6.3", features = ["postgres"] }
 ed25519-dalek = "2"
 
 # The cross-language interlock adapter (.github/scripts/artifact-store-interlock.sh).
 [[example]]
 name = "interlock"
-required-features = ["sqlite", "mysql"]
+required-features = ["sqlite", "mysql", "postgres"]

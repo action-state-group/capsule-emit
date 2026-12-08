@@ -1,4 +1,4 @@
-//! The index extension's SQL logic, shared by the SQLite and MySQL backends
+//! The index extension's SQL logic, shared by the SQL backends
 //! (the same SQL as `go/artifact/internal/index/sql.go`). Each backend adapts
 //! its driver's transaction to [`SqlTx`] and supplies a [`Dialect`].
 
@@ -47,7 +47,7 @@ pub(crate) trait SqlTx {
     fn query_seq_ids(&mut self, sql: &str, params: Vec<Param>) -> Result<Vec<(i64, String)>>;
 }
 
-/// The SQL that differs between the SQLite and MySQL backends.
+/// The SQL that differs between the SQL backends.
 #[derive(Debug)]
 pub(crate) struct Dialect {
     /// Counts the index tables; it must return 3 once they exist.
@@ -59,6 +59,9 @@ pub(crate) struct Dialect {
     pub lock_update: &'static str,
     /// Starts an insert that skips rows already present.
     pub insert_ignore: &'static str,
+    /// The index record insert returns its own `seq`, and no row for a record
+    /// already indexed (PostgreSQL, which has no last insert id).
+    pub insert_returning_seq: bool,
     /// Counts the `record_class` column; returns 1 once it exists.
     pub class_column_exists: &'static str,
     /// Whether a column once seen stays: false where the caller's transaction
@@ -171,10 +174,21 @@ impl SqlIndex {
             "{} capsule_store_index_records (namespace,capsule_id,ts) VALUES(?,?,?)",
             self.dialect.insert_ignore
         );
-        if tx.exec(&sql, vec![self.ns(), id.into(), ts])? == 0 {
-            return Ok(()); // already indexed
-        }
-        let seq = tx.last_insert_id()?;
+        let params = vec![self.ns(), id.into(), ts];
+        let seq = if self.dialect.insert_returning_seq {
+            match tx.query_int(
+                &format!("{sql} ON CONFLICT DO NOTHING RETURNING seq"),
+                params,
+            )? {
+                Some(seq) => seq,
+                None => return Ok(()), // already indexed
+            }
+        } else {
+            if tx.exec(&sql, params)? == 0 {
+                return Ok(()); // already indexed
+            }
+            tx.last_insert_id()?
+        };
         for (path, value) in extracted.entries {
             tx.exec(
                 "INSERT INTO capsule_store_index (namespace,path,value_sha256,seq) VALUES(?,?,?,?)",

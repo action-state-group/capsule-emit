@@ -110,7 +110,10 @@ fn valid_path(path: &str) -> bool {
 
 /// The stored form of a normalized path list: a compact JSON array. Path
 /// characters need no escaping, so every language writes the same text.
-#[cfg_attr(not(any(feature = "sqlite", feature = "mysql")), allow(dead_code))]
+#[cfg_attr(
+    not(any(feature = "sqlite", feature = "mysql", feature = "postgres")),
+    allow(dead_code)
+)]
 pub(crate) fn encode_paths(paths: &[String]) -> String {
     let quoted: Vec<String> = paths.iter().map(|p| format!("\"{p}\"")).collect();
     format!("[{}]", quoted.join(","))
@@ -118,7 +121,10 @@ pub(crate) fn encode_paths(paths: &[String]) -> String {
 
 /// Reads [`encode_paths`] output back. Anything else, including a JSON list
 /// that is not a valid declaration, is stored damage and so corrupt.
-#[cfg_attr(not(any(feature = "sqlite", feature = "mysql")), allow(dead_code))]
+#[cfg_attr(
+    not(any(feature = "sqlite", feature = "mysql", feature = "postgres")),
+    allow(dead_code)
+)]
 pub(crate) fn decode_paths(stored: &str) -> Result<Vec<String>> {
     let corrupt =
         |e: &dyn std::fmt::Display| ArtifactError::Corrupt(format!("stored index paths: {e}"));

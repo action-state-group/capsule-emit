@@ -24,6 +24,7 @@ static DIALECT: Dialect = Dialect {
     lock_shared: "",
     lock_update: "",
     insert_ignore: "INSERT OR IGNORE INTO",
+    insert_returning_seq: false,
     class_column_exists: "SELECT COUNT(*) FROM pragma_table_info('capsule_store_capsules') WHERE name='record_class'",
     cache_class_column: false, // SQLite DDL can be rolled back
 };
