@@ -224,6 +224,9 @@ func (b *Book) Bundle(ctx context.Context, req BundleRequest) (Bundle, error) {
 }
 
 func (b *Book) bundleLocked(ctx context.Context, req BundleRequest) (Bundle, error) {
+	if err := b.refuseBundleExport(); err != nil {
+		return Bundle{}, err
+	}
 	if req.DisclosureRecordedElsewhere && req.At == nil {
 		return Bundle{}, fmt.Errorf("%w: a bundle whose disclosure is recorded elsewhere needs At, a checkpoint the book has: it writes nothing", ErrInvalid)
 	}
@@ -1011,4 +1014,14 @@ func (b *Book) boundMembersLocked(ctx context.Context, recordID string) (map[str
 		}
 	}
 	return members, nil
+}
+
+// refuseBundleExport refuses a bundle of an ML-DSA book: the bundle producer
+// and verifier at the pinned agent-action-capsule version take no candidate
+// keys.
+func (b *Book) refuseBundleExport() error {
+	if b.recordIdentity != nil {
+		return fmt.Errorf("%w: a book with an ML-DSA record identity cannot export an Evidence Bundle yet", ErrUnsupported)
+	}
+	return nil
 }

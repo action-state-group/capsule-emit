@@ -146,6 +146,9 @@ func (c *Cadence) StandardHistoryBundles(ctx context.Context, anchor StandardHis
 		if i < 0 {
 			return nil, fmt.Errorf("%w: %s has no checkpoint at %d entries", ErrNotFound, id, extent)
 		}
+		if err := book.refuseBundleExport(); err != nil {
+			return nil, err
+		}
 		book.mu.Lock()
 		_, _, err = book.handoverLocked(ctx, checkpoints[i], req)
 		book.mu.Unlock()

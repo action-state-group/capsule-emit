@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package store
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/mldsa"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/action-state-group/agent-action-capsule/go/evidencerequest"
+	aacwitness "github.com/action-state-group/agent-action-capsule/go/witness"
+	emit "github.com/action-state-group/capsule-emit/go"
+	"github.com/action-state-group/capsule-emit/go/artifact"
+	artifactjsonl "github.com/action-state-group/capsule-emit/go/artifact/jsonl"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// legacySigner is a custodian written against the Signer interface alone.
+type legacySigner struct{ Signer }
+
+var _ Signer = legacySigner{}
+
+func mldsa87Identity(t *testing.T, seed byte, cnsa bool) emit.SigningIdentity {
+	t.Helper()
+	key, err := mldsa.NewPrivateKey(mldsa.MLDSA87(), append(make([]byte, 31), seed))
+	require.NoError(t, err)
+	identity, err := emit.NewMLDSA87SigningIdentity(key)
+	require.NoError(t, err)
+	if cnsa {
+		identity, err = identity.WithCNSA2()
+		require.NoError(t, err)
+	}
+	return identity
+}
+
+func trustingOriginals(t *testing.T, path, namespace string, signer Signer, opts ...artifact.Option) ArtifactStore {
+	t.Helper()
+	store, err := artifactjsonl.New(path, namespace, []ed25519.PublicKey{signer.PublicKey()}, opts...)
+	require.NoError(t, err)
+	require.NoError(t, store.Init(context.Background()))
+	return SyncedFile(store, path)
+}
+
+// mldsaConfig is the fixture's book sealing its records with identity, its
+// originals trusting both keys.
+func mldsaConfig(t *testing.T, f *bookFixture, identity emit.SigningIdentity) Config {
+	t.Helper()
+	cfg := f.config(t)
+	cfg.Signer = legacySigner{cfg.Signer}
+	cfg.RecordIdentity = &identity
+	cfg.Originals = trustingOriginals(t, filepath.Join(f.dir, "originals.jsonl"), "book", cfg.Signer, artifact.TrustMLDSA(identity.PublicKey()))
+	return cfg
+}
+
+func openConfig(t *testing.T, cfg Config) *Book {
+	t.Helper()
+	book, err := Open(context.Background(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = book.Release() })
+	return book
+}
+
+// assertSealedBy checks the stored envelope verifies under identity's key and
+// no other.
+func assertSealedBy(t *testing.T, book *Book, recordID string, identity emit.SigningIdentity) {
+	t.Helper()
+	stored, err := book.store.GetRecord(context.Background(), recordID)
+	require.NoError(t, err)
+	verified, err := emit.VerifyEnvelopeWithKeys(recordID, stored.Envelope, identity.PublicKey())
+	require.NoError(t, err)
+	assert.Equal(t, identity.PublicKey(), []byte(verified.PublicKey))
+	_, err = emit.VerifyEnvelopeWithKeys(recordID, stored.Envelope, mldsaIdentity(t, 99).PublicKey())
+	assert.Error(t, err)
+}
+
+func callerSealer(t *testing.T, payload string, identity emit.SigningIdentity) CapsuleSealer {
+	t.Helper()
+	return func(header Header, headerJSON []byte) (emit.Result, error) {
+		sealed, err := ownSealer(t, 1, payload, nil)(header, headerJSON)
+		if err != nil {
+			return emit.Result{}, err
+		}
+		sealed.Envelope, err = emit.Sign(emit.BuiltPayload{CapsuleID: sealed.CapsuleID, JSON: sealed.Payload}, identity)
+		return sealed, err
+	}
+}
+
+func TestABookSealsItsRecordsWithMLDSA(t *testing.T) {
+	for name, identity := range map[string]emit.SigningIdentity{
+		"ML-DSA-65":          mldsaIdentity(t, 1),
+		"ML-DSA-87":          mldsa87Identity(t, 1, false),
+		"ML-DSA-87 CNSA 2.0": mldsa87Identity(t, 1, true),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newFixture(t, "book-a", 1)
+			book := openConfig(t, mldsaConfig(t, f, identity))
+
+			own := mustAppend(t, book, observation("s", `{"n":1}`))
+			assertSealedBy(t, book, own.RecordID, identity)
+			payload := `{"order":17}`
+			sealed, err := book.AppendCapsule(ctx, publishedEntry(), boundPayload(payload), callerSealer(t, payload, identity))
+			require.NoError(t, err)
+			assertSealedBy(t, book, sealed.RecordID, identity)
+			held, err := book.originals.Get(ctx, sealed.RecordID)
+			require.NoError(t, err)
+			stored, err := book.store.GetRecord(ctx, sealed.RecordID)
+			require.NoError(t, err)
+			assert.Equal(t, stored.Envelope, held.ProducerEnvelope)
+
+			size := book.Size()
+			for who, other := range map[string]CapsuleSealer{
+				"another ML-DSA key":        callerSealer(t, payload, mldsaIdentity(t, 2)),
+				"the book's Ed25519 Signer": ownSealer(t, 1, payload, nil),
+			} {
+				_, err = book.AppendCapsule(ctx, publishedEntry(), boundPayload(payload), other)
+				assert.ErrorIs(t, err, ErrInvalid, who)
+			}
+			assert.Equal(t, size, book.Size())
+		})
+	}
+}
+
+func TestOriginalsThatOnlyResolveTheMLDSAKeyRefuseTheRecord(t *testing.T) {
+	f := newFixture(t, "book-a", 1)
+	identity := mldsaIdentity(t, 1)
+	cfg := mldsaConfig(t, f, identity)
+	cfg.Originals = trustingOriginals(t, filepath.Join(f.dir, "resolve.jsonl"), "book", cfg.Signer, artifact.ResolveKeys(identity.PublicKey()))
+	book := openConfig(t, cfg)
+	payload := `{"order":17}`
+	_, err := book.AppendCapsule(context.Background(), publishedEntry(), boundPayload(payload), callerSealer(t, payload, identity))
+	assert.ErrorIs(t, err, artifact.ErrUntrustedSigner)
+	assert.Zero(t, book.Size())
+}
+
+func TestAnMLDSARetryKeepsTheEnvelopeTheOriginalsHold(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, "book-a", 1)
+	identity := mldsaIdentity(t, 1)
+	cfg := mldsaConfig(t, f, identity)
+	cfg.Store = &failingStore{Store: cfg.Store, fail: true}
+	book := openConfig(t, cfg)
+	_, err := book.Append(ctx, observation("s", `{"n":1}`))
+	require.Error(t, err)
+	record := mustAppend(t, book, observation("s", `{"n":1}`))
+	assert.EqualValues(t, 1, book.Size())
+	held, err := book.originals.Get(ctx, record.RecordID)
+	require.NoError(t, err)
+	stored, err := book.store.GetRecord(ctx, record.RecordID)
+	require.NoError(t, err)
+	assert.Equal(t, held.ProducerEnvelope, stored.Envelope)
+}
+
+func TestEd25519RecordsStillVerifyAfterABookTurnsOnMLDSA(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, "book-a", 1)
+	before, err := Open(ctx, f.config(t))
+	require.NoError(t, err)
+	old := mustAppend(t, before, observation("s", `{"n":1}`))
+	require.NoError(t, before.Release())
+
+	identity := mldsaIdentity(t, 1)
+	book := openConfig(t, mldsaConfig(t, f, identity))
+	added := mustAppend(t, book, observation("s", `{"n":2}`))
+	assertSealedBy(t, book, added.RecordID, identity)
+	held, err := book.originals.Get(ctx, old.RecordID)
+	require.NoError(t, err)
+	verified, err := emit.VerifyEnvelope(old.RecordID, held.ProducerEnvelope)
+	require.NoError(t, err)
+	assert.Equal(t, []byte(book.signer.PublicKey()), []byte(verified.PublicKey))
+}
+
+func TestARecordIdentityIsMLDSAOnly(t *testing.T) {
+	ed, err := emit.NewEd25519SigningIdentity(seededKey(1))
+	require.NoError(t, err)
+	for name, identity := range map[string]emit.SigningIdentity{"Ed25519": ed, "zero": {}} {
+		cfg := newFixture(t, "book-a", 1).config(t)
+		cfg.RecordIdentity = &identity
+		_, err = Open(context.Background(), cfg)
+		assert.ErrorIs(t, err, ErrInvalid, name)
+
+		sf := newShelfFixture(t)
+		sf.cfg.RecordIdentity = &identity
+		_, err = OpenSQLiteShelf(context.Background(), sf.cfg)
+		assert.ErrorIs(t, err, ErrInvalid, name)
+	}
+}
+
+// Replies, refusals, card statements and unavailability statements stay under
+// the Ed25519 Signer, and the pins a requester holds do not move.
+func TestAnMLDSABookStillSignsEverythingElseWithItsSigner(t *testing.T) {
+	ctx := context.Background()
+	identity := mldsaIdentity(t, 1)
+	responder := standardHistoryBook(t, &StandardHistorySource{HolderKind: "person", Inputs: dealsOf(nil)}, func(c *Config) {
+		c.RecordIdentity = &identity
+		c.Originals = trustingOriginals(t, filepath.Join(t.TempDir(), "originals.jsonl"), "book", c.Signer, artifact.TrustMLDSA(identity.PublicKey()))
+	})
+	keys := responderKeys(responder, 9)
+	requester := newFixture(t, "requester", 31).open(t)
+	sent, err := requester.Request(ctx, EvidenceRequest{Subject: Subject{Kind: SubjectFullHistory}, Derivation: DerivationStandardHistory, Coverage: Coverage{ExpectedPin: anchorPin(t, responder)}}, "book-sh")
+	require.NoError(t, err)
+	reply := respondAs(t, responder, sent.Message(), "requester")
+	env := mustEnvelope(t, reply)
+	assert.Equal(t, keys.Signer, env.Responder)
+	_, err = requester.RecordResponse(ctx, sent.RecordID, reply.Message, keys)
+	require.NoError(t, err)
+
+	service := newTestReceiptService(5)
+	statement, err := RegisterCard(ctx, responder.signer, bytes.Clone(env.Artifact), env, service.registrar(t), service.policy())
+	require.NoError(t, err)
+	assert.Equal(t, aacwitness.AnchorPass, CheckCardRegistered(env.Artifact, env, [][]byte{statement}, service.policy()).Status)
+
+	refused, _, err := responder.Respond(ctx, jsonRequest(t, EvidenceRequest{Subject: Subject{Kind: SubjectRecord, Digest: sent.RecordID}, Coverage: fresh()}), RespondOptions{Policy: policyWith("peers")})
+	require.NoError(t, err)
+	require.NotNil(t, refused.Refusal)
+	assert.Equal(t, keys.Signer, refused.Refusal.KeyID)
+	assert.NoError(t, refused.Refusal.Verify())
+
+	at := time.Date(2026, 9, 26, 11, 0, 0, 0, time.UTC)
+	record, err := responder.SealUnavailableWindow(ctx, at, at, "outage")
+	require.NoError(t, err)
+	assertSealedBy(t, responder, record.RecordID, identity)
+	decoded, err := evidencerequest.DecodeJSON(record.Header.Statement)
+	require.NoError(t, err)
+	reading := evidencerequest.RecognizeUnavailableWindow(decoded.(map[string]any), []evidencerequest.RegistrationReceipt{{Time: evidencerequest.ProfileTime(at), Accepted: true}}, keys.Signer)
+	assert.True(t, reading.Recognized, reading.Why)
+}
+
+func TestAnMLDSABookExportsNoBundleAndRecordsNoDisclosure(t *testing.T) {
+	ctx := context.Background()
+	book := openConfig(t, mldsaConfig(t, newFixture(t, "book-a", 1), mldsaIdentity(t, 1)))
+	record := mustAppend(t, book, observation("s", `{"n":1}`))
+	_, err := book.Bundle(ctx, BundleRequest{Root: record.RecordID})
+	assert.ErrorIs(t, err, ErrUnsupported)
+	assert.EqualValues(t, 1, book.Size())
+}
+
+func mldsaShelf(t *testing.T, f *shelfFixture, identity emit.SigningIdentity) *Shelf {
+	t.Helper()
+	f.cfg.RecordIdentity = &identity
+	f.cfg.Originals = trustingOriginals(t, filepath.Join(filepath.Dir(f.path), "originals.jsonl"), "profile", f.cfg.Signer, artifact.TrustMLDSA(identity.PublicKey()))
+	return f.open(t)
+}
+
+func TestAnMLDSAShelfSealsBothSentEnvelopesAndKeepsEd25519Checkpoints(t *testing.T) {
+	ctx := context.Background()
+	f := newShelfFixture(t)
+	identity := mldsaIdentity(t, 1)
+	given := identity
+	f.cfg.RecordIdentity = &given
+	f.cfg.Originals = trustingOriginals(t, filepath.Join(filepath.Dir(f.path), "originals.jsonl"), "profile", f.cfg.Signer, artifact.TrustMLDSA(identity.PublicKey()))
+	shelf := f.open(t)
+	// The shelf copied the identity: the caller's later change has no effect.
+	given = mldsaIdentity(t, 2)
+	c, _ := newStampCadence(t, shelf)
+	mustAppend(t, mustOpenBook(t, shelf, "deal/a"), observation("a", "1"))
+	mustTick(t, c, tickTime)
+	require.NoError(t, c.Migrate(ctx, tickTime.Add(time.Minute)))
+
+	record, sent, err := shelf.SealSent(ctx, sentEntry(sentRecord), "deal-0123456789abcdef/sent")
+	require.NoError(t, err)
+	journal, err := shelf.Journal(ctx)
+	require.NoError(t, err)
+	assertSealedBy(t, journal, record.RecordID, identity)
+	_, err = emit.VerifyEnvelopeWithKeys(sent.CapsuleID, sent.Envelope, identity.PublicKey())
+	require.NoError(t, err)
+
+	cp, err := journal.Checkpoint(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, shelfCheckpointKey(f), cp.KeyID)
+
+	bad := f.cfg
+	require.NoError(t, shelf.Release())
+	bad.CheckpointKey = bad.CheckpointKey[:31]
+	reopened, err := OpenSQLiteShelf(ctx, bad)
+	if err == nil {
+		t.Cleanup(func() { _ = reopened.Release() })
+		_, err = reopened.Open(ctx, "deal-a")
+	}
+	assert.Error(t, err)
+}
+
+func TestAWindowChainKeepsOneRecordKey(t *testing.T) {
+	ctx := context.Background()
+	identity := mldsaIdentity(t, 1)
+	policy := &WindowPolicy{Period: WindowMonth, Base: "acme", Since: utc(2026, 10, 1)}
+
+	t.Run("an ML-DSA chain rolls and verifies", func(t *testing.T) {
+		f := newShelfFixture(t)
+		f.cfg.Window = policy
+		shelf := mldsaShelf(t, f, identity)
+		_, _, err := shelf.Current(ctx)
+		require.NoError(t, err)
+		f.clock.t = utc(2026, 11, 2)
+		_, _, err = shelf.Current(ctx)
+		require.NoError(t, err)
+		f.clock.t = utc(2026, 12, 2)
+		_, _, err = shelf.Current(ctx)
+		require.NoError(t, err)
+		chain, err := shelf.WindowChain(ctx, "2026-10", "2026-11", WindowChainOptions{})
+		require.NoError(t, err)
+		_, findings := VerifyWindowChain(chain, VerifyChainOptions{CheckpointKey: shelfCheckpointKey(f), ProducerKeys: [][]byte{identity.PublicKey()}})
+		assert.Empty(t, findings)
+	})
+
+	for name, change := range map[string]struct{ from, to *emit.SigningIdentity }{
+		"turned on":  {nil, &identity},
+		"turned off": {&identity, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newShelfFixture(t)
+			f.cfg.Window = policy
+			f.cfg.Originals = trustingOriginals(t, filepath.Join(filepath.Dir(f.path), "originals.jsonl"), "profile", f.cfg.Signer, artifact.TrustMLDSA(identity.PublicKey()))
+			f.cfg.RecordIdentity = change.from
+			shelf := f.open(t)
+			book, _, err := shelf.Current(ctx)
+			require.NoError(t, err)
+			size := book.Size()
+			require.NoError(t, shelf.Release())
+
+			f.cfg.RecordIdentity = change.to
+			shelf = f.open(t)
+			f.clock.t = utc(2026, 11, 2)
+			_, _, err = shelf.Current(ctx)
+			assert.ErrorIs(t, err, ErrInvalid)
+			old, _, err := shelf.WindowBook(ctx, "2026-10")
+			require.NoError(t, err)
+			assert.Equal(t, size, old.Size(), "no window_close was written")
+			_, err = old.Append(ctx, observation("s", `{"n":1}`))
+			assert.ErrorIs(t, err, ErrInvalid)
+		})
+	}
+}
+
+func TestAnMLDSAShelfHandsNoBundleSet(t *testing.T) {
+	ctx := context.Background()
+	shelf := mldsaShelf(t, newShelfFixture(t), mldsaIdentity(t, 1))
+	c, _ := newCadence(t, shelf)
+	a := mustOpenBook(t, shelf, "deal/a")
+	mustAppend(t, a, observation("a", "1"))
+	first := mustTick(t, c, tickTime)
+	mustAppend(t, a, observation("a", "2"))
+	mustTick(t, c, first.DueNext)
+	anchor, err := c.StandardHistoryAnchor(ctx, 0)
+	require.NoError(t, err)
+	before := a.Size()
+	_, err = c.StandardHistoryBundles(ctx, anchor, StandardHistoryBundleRequest{})
+	assert.ErrorIs(t, err, ErrUnsupported)
+	assert.Equal(t, before, a.Size())
+}

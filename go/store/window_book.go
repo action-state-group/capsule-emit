@@ -592,6 +592,26 @@ func (s *Shelf) rollLocked(ctx context.Context) (windowRow, error) {
 	if err != nil {
 		return windowRow{}, err
 	}
+	// Before the roll writes anything, the newest window that has records
+	// must have been sealed under this shelf's record key.
+	for i := len(rows) - 1; i >= 0; i-- {
+		book, err := s.openLocked(ctx, rows[i].logID)
+		if err != nil {
+			return windowRow{}, err
+		}
+		book.mu.Lock()
+		log := book.logLocked()
+		if len(log) > 0 {
+			err = book.recordKeyContinues(ctx, log[0])
+		}
+		book.mu.Unlock()
+		if err != nil {
+			return windowRow{}, err
+		}
+		if len(log) > 0 {
+			break
+		}
+	}
 	var latest windowRow
 	if len(rows) == 0 {
 		if now := s.now(); now.Before(policy.Since) {

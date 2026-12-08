@@ -169,9 +169,17 @@ you have signed with, including rotated ones. Elsewhere:
 - the Collector record verifier: pass the key to `-public-key-file`, which also
   trusts it.
 
-The store core's `Book` still signs, and admits caller-sealed records, with
-Ed25519 only. Evidence Bundles do not take ML-DSA keys yet
-([agent-action-capsule#821](https://github.com/action-state-group/agent-action-capsule/issues/821)).
+A store `Book` or `Shelf` seals its records with ML-DSA when its config sets
+`RecordIdentity` (ML-DSA-65 or ML-DSA-87); its originals store must trust the
+public key with `artifact.TrustMLDSA`. Caller-sealed records must then be signed
+by that identity. `Signer` still signs everything else (replies, refusals, card
+and unavailability statements), and checkpoints stay Ed25519.
+
+- A book with a `RecordIdentity` cannot export Evidence Bundles yet: `Bundle`
+  returns `ErrUnsupported`
+  ([agent-action-capsule#821](https://github.com/action-state-group/agent-action-capsule/issues/821)).
+- A window chain keeps one record key: turning ML-DSA on or off for an existing
+  chain, or continuing a window `Predecessor` with it, is refused.
 
 ## Optional artifact storage
 
