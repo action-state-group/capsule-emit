@@ -575,6 +575,8 @@ def test_an_aborted_transaction_gives_up_at_the_bound(place, monkeypatch):
 
 
 def test_a_log_that_moved_database_is_refused(place, monkeypatch):
+    if place.backend == "postgres":
+        pytest.skip("the log and the store use one connection")
     ledger = place.open()
     monkeypatch.setattr(ledger, "_identity_of", lambda connection: ("elsewhere",))
     with pytest.raises(sql_ledger.RefusedError):
@@ -797,8 +799,8 @@ def test_a_closed_ledger_does_not_reconnect(place):
 
 
 def test_reads_check_the_database_a_server_log_is_on(place, monkeypatch):
-    if place.backend == "sqlite":
-        pytest.skip("a SQLite connection does not reconnect")
+    if place.backend != "mysql":
+        pytest.skip("only MySQL reads the two components on two connections")
     ledger = place.open()
     ledger.append(entry("a"))
     log_connection = ledger._log_connection()
@@ -849,8 +851,8 @@ def test_a_mistyped_url_is_not_a_directory(tmp_path, monkeypatch, url):
 
 
 def test_each_page_of_the_checkpoint_scan_is_checked(place, monkeypatch):
-    if place.backend == "sqlite":
-        pytest.skip("a SQLite connection does not reconnect")
+    if place.backend != "mysql":
+        pytest.skip("only MySQL reads the two components on two connections")
     ledger = place.open()
     for label in ("a", "b"):
         ledger.append(entry(label))
@@ -1038,18 +1040,6 @@ def test_opening_without_create_needs_both_components(database):
         assert connection.execute("SELECT to_regclass('capsule_store_capsules')").fetchone()[0] is None
 
 
-@pytest.mark.parametrize("table", ["capsule_store_capsules", "cll_entries"])
-def test_a_connection_that_reaches_another_table_differs(database, table):
-    import psycopg
-
-    with SqlLedger.open(database, "a"):
-        pass
-    sql(database, "CREATE SCHEMA other", f"CREATE TABLE other.{table} (LIKE public.{table} INCLUDING ALL)")
-    with psycopg.connect(database, autocommit=True) as here:
-        with psycopg.connect(database, autocommit=True, options="-c search_path=other,public") as there:
-            assert sql_ledger._postgres_identity(here) != sql_ledger._postgres_identity(there)
-
-
 def test_a_table_made_unlogged_after_opening_is_not_written(database):
     with SqlLedger.open(database, "a") as ledger:
         sql(database, "ALTER TABLE capsule_store_artifacts SET UNLOGGED")
@@ -1065,6 +1055,22 @@ def test_an_unlogged_table_is_refused(database):
         SqlLedger.open(database, "a")
 
 
+def test_a_write_holds_the_tables_it_checked(database, monkeypatch):
+    import psycopg
+
+    with SqlLedger.open(database, "a") as ledger:
+        put_tx = ledger._records.put_tx
+
+        def alter_meanwhile(tx, record):
+            put_tx(tx, record)
+            with psycopg.connect(database, autocommit=True, options="-c lock_timeout=200ms") as other:
+                with pytest.raises(psycopg.errors.LockNotAvailable):
+                    other.execute("ALTER TABLE capsule_store_artifacts SET UNLOGGED")
+
+        monkeypatch.setattr(ledger._records, "put_tx", alter_meanwhile)
+        assert ledger.append(entry("a")).inserted
+
+
 def test_a_dropped_connection_is_replaced(database):
     with SqlLedger.open(database, "a") as ledger:
         ledger.append(entry("a"))
@@ -1075,3 +1081,4 @@ def test_a_dropped_connection_is_replaced(database):
         )
         assert ledger.append(entry("b")).inserted
         assert [p.record.capsule for p in ledger.entries(0, 10)] == [b"a", b"b"]
+        assert ledger._records._conn is ledger._log._connection

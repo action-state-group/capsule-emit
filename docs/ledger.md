@@ -44,10 +44,10 @@ record. A directory that holds an older ledger (`ledger.jsonl` or
 The two components must be able to share one transaction. A log without a
 transaction capability, a store without `put_tx`, a store under another
 namespace, a store on another database and a MySQL `capsule_store_*` table that
-is not InnoDB are refused. On PostgreSQL, a standby server, a store whose
-`search_path` reaches other tables and a `capsule_store_*` table that is
-`UNLOGGED` are refused. Every write checks again that the log's connection is
-on the database the store reads.
+is not InnoDB are refused. Every MySQL write checks again that the log's
+connection is on the database the store reads. On PostgreSQL the log and the
+store use one connection, a standby server is refused, and so is a
+`capsule_store_*` table that is `UNLOGGED`, checked again by every write.
 
 The artifact store admits every record class (`capsule`, `unsigned_capsule`,
 `entry`) with a 256 MiB record ceiling. `SqlLedger.open(..., trusted=[...])`

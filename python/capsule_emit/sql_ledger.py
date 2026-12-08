@@ -90,8 +90,8 @@ _MYSQL_ABORTED = frozenset({1205, 1213})
 #: PostgreSQL serialization failure, deadlock and lock timeout.
 _POSTGRES_ABORTED = frozenset({"40001", "40P01", "55P03"})
 _POSTGRES_URLS = ("postgres://", "postgresql://")
-#: Orders the processes that create the artifact store's tables.
-_POSTGRES_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_schema', 0))"
+#: Two processes creating the same table or column: the loser's DDL fails.
+_POSTGRES_DDL_RACE = frozenset({"23505", "42701", "42710", "42P07"})
 _SQLITE_BUSY_SECONDS = 5.0
 #: Files of an older ledger; a directory holding one is not written to.
 _OLD_LEDGER_FILES = ("ledger.jsonl", "manifest.json")
@@ -224,21 +224,11 @@ def _postgres_store_tables() -> list:
 
 
 def _postgres_identity(connection: Any) -> tuple:
-    """The server, database and tables a connection writes. A promoted copy
-    keeps the system identifier and table ids but starts a new timeline, two
-    search paths on one database can reach different tables, and a table may
-    be made unlogged after the ledger opened."""
-    tables = ["cll_meta", "cll_entries", "cll_nodes", "cll_witnesses", *_postgres_store_tables()]
     return (
         "postgres",
         *connection.execute(
             "SELECT (SELECT system_identifier FROM pg_control_system()),"
-            " (SELECT oid::bigint FROM pg_database WHERE datname=current_database()),"
-            " CASE WHEN pg_is_in_recovery() THEN NULL"
-            " ELSE left(pg_walfile_name(pg_current_wal_lsn()), 8) END,"
-            " ARRAY(SELECT concat(c.oid, c.relpersistence) FROM unnest(%s::text[]) WITH ORDINALITY AS t(name, n)"
-            " LEFT JOIN pg_class c ON c.oid=to_regclass(t.name) ORDER BY t.n)::text",
-            (tables,),
+            " (SELECT oid::bigint FROM pg_database WHERE datname=current_database())"
         ).fetchone(),
     )
 
@@ -264,6 +254,20 @@ def _require_logged_tables(connection: Any) -> None:
     ).fetchone()
     if row is not None:
         raise RefusedError(f"table {row[0]} is not an ordinary logged table")
+
+
+def _provision_postgres_store(records: Any) -> None:
+    """Each step is idempotent, so the loser of a race with another process
+    runs it again."""
+    for attempt in range(MAX_RETRIES + 1):
+        try:
+            records.init()
+            records.migrate()
+            return
+        except Exception as exc:
+            if _postgres_sqlstate(exc) not in _POSTGRES_DDL_RACE or attempt == MAX_RETRIES:
+                raise
+        time.sleep((1 << attempt) * 0.01)
 
 
 def _require_innodb(connection: Any) -> None:
@@ -382,7 +386,7 @@ class SqlLedger:
         identity: Callable[[Any], tuple],
         records_connection: Any,
         reconnect: Callable[[], Any] | None = None,
-        alive: Callable[[Any], Any] | None = None,
+        one_session: bool = False,
     ) -> SqlLedger:
         """Composes a CLL backend with an artifact store, refusing a pair that
         cannot share a transaction. Internal: CLL's interface does not tell a
@@ -402,7 +406,7 @@ class SqlLedger:
         self._identity_of = identity
         self._records_connection = records_connection
         self._reconnect = reconnect
-        self._alive = alive
+        self._one_session = one_session
         self._closed = False
         self._lock = threading.RLock()
         try:
@@ -534,7 +538,6 @@ class SqlLedger:
                 identity=_mysql_identity,
                 records_connection=connection,
                 reconnect=connect,
-                alive=lambda c: c.ping(reconnect=False),
             )
         except BaseException as exc:
             if log is not None:
@@ -550,7 +553,9 @@ class SqlLedger:
 
     @classmethod
     def _open_postgres(cls, url: str, name: str, options: dict, create: bool) -> SqlLedger:
-        log = connection = None
+        """The log and the store use the log's one connection, so they cannot
+        be on two servers or resolve two sets of tables."""
+        log = None
         try:
             import psycopg
             from cll.log import CorruptError
@@ -558,45 +563,34 @@ class SqlLedger:
 
             from .artifact.postgres import PostgresArtifactStore
 
-            def connect() -> Any:
-                return psycopg.connect(url, autocommit=True)
-
-            connection = connect()
-            if connection.execute("SELECT pg_is_in_recovery()").fetchone()[0]:
-                raise RefusedError("a standby server cannot hold a ledger")
-            # init() replays the whole log, so only a missing one is initialized.
-            try:
-                log = log_postgres.open(url, name, validate=False)
-            except CorruptError:
-                if not create:
-                    raise
-                log_postgres.init(url, name)
-                log = log_postgres.open(url, name, validate=False)
-            records = PostgresArtifactStore(connection, name, **options)
-            if not _postgres_store_ready(connection):
-                if not create:
-                    raise OpenError(f"the PostgreSQL ledger {name!r} has no artifact store")
-                # A lock held by a transaction also holds behind a transaction pooler.
-                with connect() as lock, lock.transaction():
-                    lock.execute(_POSTGRES_SCHEMA_LOCK)
-                    records.init()
-                    records.migrate()
-            _require_logged_tables(connection)
+            with psycopg.connect(url, autocommit=True) as connection:
+                if connection.execute("SELECT pg_is_in_recovery()").fetchone()[0]:
+                    raise RefusedError("a standby server cannot hold a ledger")
+                # init() replays the whole log, so only a missing one is initialized.
+                try:
+                    log = log_postgres.open(url, name, validate=False)
+                except CorruptError:
+                    if not create:
+                        raise
+                    log_postgres.init(url, name)
+                    log = log_postgres.open(url, name, validate=False)
+                if not _postgres_store_ready(connection):
+                    if not create:
+                        raise OpenError(f"the PostgreSQL ledger {name!r} has no artifact store")
+                    _provision_postgres_store(PostgresArtifactStore(connection, name, **options))
+                _require_logged_tables(connection)
             return cls._compose(
                 name,
                 log,
-                records,
+                PostgresArtifactStore(log._connection, name, **options),
                 checkpoint_log_id=name,
                 identity=_postgres_identity,
-                records_connection=connection,
-                reconnect=connect,
-                alive=lambda c: c.execute("SELECT 1"),
+                records_connection=log._connection,
+                one_session=True,
             )
         except BaseException as exc:
             if log is not None:
                 log.close()
-            if connection is not None:
-                connection.close()
             if isinstance(exc, SqlLedgerError) or not isinstance(exc, Exception):
                 raise
             # Driver errors can quote the URL and its password.
@@ -628,7 +622,7 @@ class SqlLedger:
         """The log may have reconnected, so every transaction checks that it
         still writes the database the store reads."""
         if self._identity_of(log_connection) != self._identity:
-            raise RefusedError("the log and the artifact store are on different databases or tables")
+            raise RefusedError("the log and the artifact store are on different databases")
 
     def _store(self) -> Any:
         """The artifact store, on a live connection to the same database."""
@@ -636,7 +630,7 @@ class SqlLedger:
             raise SqlLedgerError("the ledger is closed")
         if self._reconnect is not None:
             try:
-                self._alive(self._records_connection)
+                self._records_connection.ping(reconnect=False)
             except Exception:
                 connection = self._reconnect()
                 try:
@@ -660,12 +654,22 @@ class SqlLedger:
         return result
 
     def _check_read_source(self) -> None:
-        if self._reconnect is not None:
+        if self._one_session:
+            self._records._conn = self._log_connection()  # the log may have reconnected
+        elif self._reconnect is not None:
             self._check_pair(self._log_connection())
 
     def _transaction(self, work: Callable[[Any], T]) -> T:
         with self._log.transaction() as transaction:
-            self._check_pair(transaction.connection)
+            if self._one_session:
+                connection = self._records._conn = transaction.connection
+                # Held to commit, so neither table can be made unlogged meanwhile.
+                connection.execute(
+                    "LOCK TABLE capsule_store_capsules, capsule_store_artifacts IN ROW EXCLUSIVE MODE"
+                )
+                _require_logged_tables(connection)
+            else:
+                self._check_pair(transaction.connection)
             return work(transaction)
 
     # -- append and read -----------------------------------------------------------
