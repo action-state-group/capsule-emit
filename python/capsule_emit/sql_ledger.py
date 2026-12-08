@@ -59,6 +59,7 @@ from .artifact.record import (
     InvalidError,
     NotFoundError,
     Record,
+    decode_strict_json,
     valid_id,
 )
 from .ledger import CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND
@@ -319,7 +320,7 @@ def _is_bookkeeping(record: Record) -> bool:
     if record.record_class != ENTRY:
         return False
     try:
-        line = json.loads(record.capsule)
+        line = decode_strict_json(record.capsule)  # a repeated member would fold away
         if line["kind"] == WITNESS_BACKFILL_KIND:
             body = {name: line[name] for name in ("checkpoint_entry_digest", "witness")}
             if not (valid_id(body["checkpoint_entry_digest"]) and _is_witness_record(body["witness"])):
@@ -555,7 +556,8 @@ class SqlLedger:
             # Driver and URL-parsing errors can quote the URL and its password.
             code = _mysql_errno(exc)
             detail = type(exc).__name__ + (f" {code}" if isinstance(code, int) else "")
-            raise OpenError(f"cannot open the MySQL ledger {name!r}: {detail}") from None
+            # No ledger name: from a mistyped URL it can be part of the password.
+            raise OpenError(f"cannot open the MySQL ledger: {detail}") from None
 
     @classmethod
     def _open_postgres(cls, url: str, name: str, options: dict, create: bool) -> SqlLedger:

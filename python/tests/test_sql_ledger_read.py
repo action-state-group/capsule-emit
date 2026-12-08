@@ -209,6 +209,10 @@ def test_a_stamp_with_retyped_members_is_not_bookkeeping(pair):
     extra = [{**stamp["checkpoint"]["witnesses"][0], "more": "x"}]
     padded = {**stamp, "checkpoint": {**stamp["checkpoint"], "witnesses": extra}}
     assert not sql_ledger._is_bookkeeping(_record(padded))
+    text = _record(stamp).capsule
+    repeated = text.replace(b'"ts_url":', b'"ts_url":"x","ts_url":', 1)
+    assert repeated != text
+    assert not sql_ledger._is_bookkeeping(Record(stamp["capsule_id"], repeated, b"", record_class=ENTRY))
 
 
 def test_the_loader_goes_on_past_a_missing_record(pair):
@@ -372,3 +376,8 @@ def test_a_refused_write_shows_no_part_of_a_url(tmp_path, monkeypatch):
     with pytest.raises(LedgerLayoutError) as refused:
         _seal("mysql://u:pa#hunter2@h/db#o", 1)
     assert "hunter2" not in str(refused.value)
+
+
+def test_an_open_error_names_no_part_of_a_url(capsys):
+    assert main(["verify", "--store", "mysql://u:pa#hunter2"]) == 1
+    assert "hunter2" not in "".join(capsys.readouterr())
