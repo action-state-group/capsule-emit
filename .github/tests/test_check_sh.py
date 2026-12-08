@@ -104,8 +104,10 @@ class ResolveMainTests(unittest.TestCase):
             repo.mkdir(parents=True)
             _git("init", "-q", "-b", "main", cwd=repo)
             _git("config", "uploadpack.allowAnySHA1InWant", "true", cwd=repo)
-        (repo / "f").write_text(f"{name} {msg}")
-        _git("add", "f", cwd=repo)
+        (repo / "packages").mkdir(exist_ok=True)
+        for f in ("f", "packages/f"):
+            (repo / f).write_text(f"{name} {msg}")
+        _git("add", "f", "packages", cwd=repo)
         _git("commit", "-q", "-m", msg, cwd=repo)
         return _git("rev-parse", "HEAD", cwd=repo)
 
@@ -120,18 +122,37 @@ class ResolveMainTests(unittest.TestCase):
     def _harness(self, stub_dir: Path) -> Path:
         """A script with check.sh's real resolve, checkout, step and
         rust_conformance functions; the build and install commands it reaches
-        after the checkouts are stubs that log their calls."""
+        after the checkouts are stubs that log their calls. The pip and cargo
+        stubs write into capsule-anchor's source, as the install and the
+        conformance server do, and log the committed file they read there."""
         script = CHECK_SH.read_text()
         git_base = re.search(r"(?m)^git_base=.*$", script).group(0)
         funcs = "".join(_function(script, f) for f in (
-            "resolve_ref", "resolve_main", "exclusive", "checkout", "checkout_locked", "checkout_main", "step",
+            "resolve_ref", "resolve_main", "exclusive", "checkout", "checkout_locked", "checkout_main",
+            "export_checkout", "step",
             "rust_conformance"))
         calls = self.dir / "calls"
         stub_dir.mkdir(exist_ok=True)
-        for tool in ("cargo",):
-            stub = stub_dir / tool
-            stub.write_text(f'#!/bin/sh\necho "{tool} $*" >> "{calls}"\n')
-            stub.chmod(0o755)
+        cargo = stub_dir / "cargo"
+        cargo.write_text(f"""#!/bin/sh
+echo "cargo $*" >> "{calls}"
+[ -n "${{CAPSULE_ANCHOR_DIR:-}}" ] || exit 0
+read -r got < "$CAPSULE_ANCHOR_DIR/f"
+[ -n "$got" ] || exit 1
+echo "served $got" >> "{calls}"
+mkdir "$CAPSULE_ANCHOR_DIR/__pycache__" && : > "$CAPSULE_ANCHOR_DIR/__pycache__/m.pyc"
+""")
+        cargo.chmod(0o755)
+        pip = stub_dir / "pip-stub"
+        pip.write_text(f"""#!/bin/sh
+echo "pip $*" >> "{calls}"
+for src; do :; done
+read -r got < "$src/f"
+[ -n "$got" ] || exit 1
+echo "installed $got" >> "{calls}"
+for d in build packages/capsule_anchor.egg-info; do mkdir "$src/$d" && : > "$src/$d/f" || exit 1; done
+""")
+        pip.chmod(0o755)
         h = self.dir / "harness.sh"
         h.write_text(f"""set -uo pipefail
 repo="$FAKE_REPO" cache="$FAKE_CACHE" tmp="$FAKE_TMP" lane=rust
@@ -139,7 +160,7 @@ mkdir -p "$repo/python" "$repo/rust" "$cache" "$tmp/results"
 {git_base}
 venv() {{
   mkdir -p "$tmp/venv/bin"
-  printf '#!/bin/sh\\necho "pip $*" >> "{calls}"\\n' > "$tmp/venv/bin/pip"
+  cp "{stub_dir}/pip-stub" "$tmp/venv/bin/pip"
   printf '#!/bin/sh\\necho "python $*" >> "{calls}"\\n' > "$tmp/venv/bin/python"
   chmod +x "$tmp/venv/bin/pip" "$tmp/venv/bin/python"
   echo "$tmp/venv"
@@ -162,6 +183,11 @@ step "rust conformance" rust_conformance
         self.assertEqual(p.returncode, 0, p.stderr)
         return (run / "tmp/results/rust").read_text(), p.stderr, calls.read_text()
 
+    def _assert_untouched(self, cached: Path):
+        """Nothing in a cached checkout but its commit and the .done marker."""
+        self.assertEqual(_git("status", "--porcelain", "--ignored", "--untracked-files=all", cwd=cached),
+                         "?? .done")
+
     def test_check_sh_follows_an_advanced_main_and_records_the_commits_used(self):
         cache = self.dir / "cache"
         results, err, calls = self._check_run(cache)
@@ -172,15 +198,29 @@ step "rust conformance" rust_conformance
         self.assertIn(used, results)
         for n in DEPS:
             self.assertIn(f"{n}.git refs/heads/main resolved to {first[n]}", err)
-        self.assertIn("pip install -q .", calls)
-        self.assertIn(f"{cache}/capsule-anchor-{first['capsule-anchor']}", calls)
+        self.assertIn("installed capsule-anchor first\n", calls)
+        self.assertIn("served capsule-anchor first\n", calls)
+        # this repository's package is installed beside capsule-anchor's
+        self.assertRegex(calls, r"(?m)^pip install -q \. .+/tmp/anchor$")
+        cached = cache / f"capsule-anchor-{first['capsule-anchor']}"
+        self._assert_untouched(cached)
+
+        # build output an earlier check.sh left there stays out of the export
+        # (the pip stub fails if its build/ is already in the source)
+        (cached / "build").mkdir()
+        (cached / "build/f").write_text("left over")
+        results, err, calls = self._check_run(cache)
+        self.assertRegex(results, r"(?m)^ok    rust conformance ")
+        self.assertEqual((cached / "build/f").read_text(), "left over")
 
         # main moves on: the next run records and installs the new commit
         new = self._commit("capsule-anchor", "second")
         self.assertNotEqual(new, first["capsule-anchor"])
         results, err, calls = self._check_run(cache)
         self.assertIn(f"action-state-group/capsule-anchor main {new}\n", results)
-        self.assertIn(f"{cache}/capsule-anchor-{new}", calls)
+        self.assertIn("installed capsule-anchor second\n", calls)
+        self.assertIn("served capsule-anchor second\n", calls)
+        self._assert_untouched(cache / f"capsule-anchor-{new}")
         self.assertIn(f"action-state-group/scitt-cose main {first['scitt-cose']},", results)
 
     def test_check_sh_resolve_failure_fails_the_named_step_before_any_install(self):
