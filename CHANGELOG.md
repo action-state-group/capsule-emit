@@ -14,6 +14,7 @@ The artifact store has a PostgreSQL backend in Python (`capsule_emit.artifact.po
 ### Fixed (go): PostgreSQL index tables in a later `search_path` schema
 
 `artifact/postgres` looked for the index tables only in the first schema, so it admitted records without indexing them. It now looks for the tables `search_path` resolves, as the other three languages do.
+Records admitted that way stay unindexed. To index them, run `Reindex` on a connection whose `search_path` lists the tables' schema first: with another schema ahead of it, `Reindex` creates empty tables there that hide the existing ones ([#694](https://github.com/action-state-group/capsule-evidence/issues/694)).
 ([#667](https://github.com/action-state-group/capsule-evidence/issues/667))
 
 ### Fixed (go, python, ts): concurrent identical MySQL puts no longer deadlock
