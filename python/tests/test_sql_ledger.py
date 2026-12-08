@@ -1024,41 +1024,37 @@ def test_a_role_that_only_reads_and_writes(database):
         sql(database, f"DROP OWNED BY {role}")
 
 
-def test_opening_without_create_needs_the_tables(database):
-    with pytest.raises(sql_ledger.OpenError):
-        SqlLedger.open(database, "a", create=False)
-
-
-def test_a_store_in_another_schema_is_refused(database):
+def test_opening_without_create_needs_both_components(database):
     from cll.log import postgres as log_postgres
 
-    from capsule_emit.artifact.postgres import PostgresArtifactStore
+    with pytest.raises(sql_ledger.OpenError):
+        SqlLedger.open(database, "a", create=False)
+    log_postgres.init(database, "a")
+    with pytest.raises(sql_ledger.OpenError, match="no artifact store"):
+        SqlLedger.open(database, "a", create=False)
+    import psycopg
 
+    with psycopg.connect(database) as connection:
+        assert connection.execute("SELECT to_regclass('capsule_store_capsules')").fetchone()[0] is None
+
+
+@pytest.mark.parametrize("table", ["capsule_store_capsules", "cll_entries"])
+def test_a_connection_that_reaches_another_table_differs(database, table):
     import psycopg
 
     with SqlLedger.open(database, "a"):
         pass
-    sql(database, "CREATE SCHEMA other")
-    connection = psycopg.connect(database, autocommit=True, options="-c search_path=other,public")
-    log = log_postgres.open(database, "a", validate=False)
-    try:
-        sql(
-            database,
-            "CREATE TABLE other.capsule_store_capsules (LIKE public.capsule_store_capsules INCLUDING ALL)",
-        )
-        records = PostgresArtifactStore(connection, "a", any_signer=True)
-        with pytest.raises(sql_ledger.RefusedError, match="different databases"):
-            SqlLedger._compose(
-                "a",
-                log,
-                records,
-                checkpoint_log_id="a",
-                identity=sql_ledger._postgres_identity,
-                records_connection=connection,
-            )
-    finally:
-        log.close()
-        connection.close()
+    sql(database, "CREATE SCHEMA other", f"CREATE TABLE other.{table} (LIKE public.{table} INCLUDING ALL)")
+    with psycopg.connect(database, autocommit=True) as here:
+        with psycopg.connect(database, autocommit=True, options="-c search_path=other,public") as there:
+            assert sql_ledger._postgres_identity(here) != sql_ledger._postgres_identity(there)
+
+
+def test_a_table_made_unlogged_after_opening_is_not_written(database):
+    with SqlLedger.open(database, "a") as ledger:
+        sql(database, "ALTER TABLE capsule_store_artifacts SET UNLOGGED")
+        with pytest.raises(sql_ledger.RefusedError):
+            ledger.append(entry("a"))
 
 
 def test_an_unlogged_table_is_refused(database):

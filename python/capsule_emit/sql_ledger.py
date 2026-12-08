@@ -91,7 +91,7 @@ _MYSQL_ABORTED = frozenset({1205, 1213})
 _POSTGRES_ABORTED = frozenset({"40001", "40P01", "55P03"})
 _POSTGRES_URLS = ("postgres://", "postgresql://")
 #: Orders the processes that create the artifact store's tables.
-_POSTGRES_SCHEMA_LOCK = "SELECT {}(hashtextextended('capsule_store_schema', 0))"
+_POSTGRES_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_schema', 0))"
 _SQLITE_BUSY_SECONDS = 5.0
 #: Files of an older ledger; a directory holding one is not written to.
 _OLD_LEDGER_FILES = ("ledger.jsonl", "manifest.json")
@@ -224,17 +224,20 @@ def _postgres_store_tables() -> list:
 
 
 def _postgres_identity(connection: Any) -> tuple:
-    """The server, database and tables a connection writes: two search paths
-    on one database can reach different tables, and a standby is not the
-    primary it copies."""
-    tables = ["cll_meta", *_postgres_store_tables()]
+    """The server, database and tables a connection writes. A promoted copy
+    keeps the system identifier and table ids but starts a new timeline, two
+    search paths on one database can reach different tables, and a table may
+    be made unlogged after the ledger opened."""
+    tables = ["cll_meta", "cll_entries", "cll_nodes", "cll_witnesses", *_postgres_store_tables()]
     return (
         "postgres",
         *connection.execute(
             "SELECT (SELECT system_identifier FROM pg_control_system()),"
             " (SELECT oid::bigint FROM pg_database WHERE datname=current_database()),"
-            " pg_is_in_recovery(),"
-            " ARRAY(SELECT to_regclass(name)::oid::bigint FROM unnest(%s::text[]) AS name)::text",
+            " CASE WHEN pg_is_in_recovery() THEN NULL"
+            " ELSE left(pg_walfile_name(pg_current_wal_lsn()), 8) END,"
+            " ARRAY(SELECT concat(c.oid, c.relpersistence) FROM unnest(%s::text[]) WITH ORDINALITY AS t(name, n)"
+            " LEFT JOIN pg_class c ON c.oid=to_regclass(t.name) ORDER BY t.n)::text",
             (tables,),
         ).fetchone(),
     )
@@ -573,12 +576,11 @@ class SqlLedger:
             if not _postgres_store_ready(connection):
                 if not create:
                     raise OpenError(f"the PostgreSQL ledger {name!r} has no artifact store")
-                connection.execute(_POSTGRES_SCHEMA_LOCK.format("pg_advisory_lock"))
-                try:
+                # A lock held by a transaction also holds behind a transaction pooler.
+                with connect() as lock, lock.transaction():
+                    lock.execute(_POSTGRES_SCHEMA_LOCK)
                     records.init()
                     records.migrate()
-                finally:
-                    connection.execute(_POSTGRES_SCHEMA_LOCK.format("pg_advisory_unlock"))
             _require_logged_tables(connection)
             return cls._compose(
                 name,
@@ -626,7 +628,7 @@ class SqlLedger:
         """The log may have reconnected, so every transaction checks that it
         still writes the database the store reads."""
         if self._identity_of(log_connection) != self._identity:
-            raise RefusedError("the log and the artifact store are on different databases")
+            raise RefusedError("the log and the artifact store are on different databases or tables")
 
     def _store(self) -> Any:
         """The artifact store, on a live connection to the same database."""

@@ -72,7 +72,8 @@ from capsule_emit.sql_ledger import SqlLedger
 # An `entry` record: opaque bytes under the id the caller names.
 record = Record("ab" * 32, b"hello", b"", record_class="entry")
 
-with SqlLedger.open("./sql-ledger") as ledger:  # or open("mysql://…" or "postgres://…", "orders")
+# A server ledger takes a name: open("mysql://…", "orders"), open("postgres://…", "orders")
+with SqlLedger.open("./sql-ledger") as ledger:
     ledger.append(record)
     ledger.publish_checkpoint(LocalKeypairSigner("checkpoint-key.pem"), force=True)
 ```
