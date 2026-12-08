@@ -133,6 +133,9 @@ export_docker_host() {
     if [[ "$docker_endpoint" == *colima* ]]; then
       export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE:-/var/run/docker.sock}
     fi
+  elif [[ -n "${DOCKER_HOST:-}" && "$DOCKER_HOST" != "$docker_endpoint" ]]; then
+    echo "check.sh: DOCKER_HOST is $DOCKER_HOST but the docker CLI uses $docker_endpoint; unset one" >&2
+    return 1
   fi
   echo "==> docker: $docker_endpoint"
 }
@@ -146,8 +149,8 @@ need() {
 }
 need docker go rustup cargo uv git curl tar shasum perl
 docker_resolve || { echo "check.sh: cannot resolve the Docker endpoint" >&2; exit 2; }
+export_docker_host || exit 2
 dk info > /dev/null 2>&1 || { echo "check.sh: needs a running Docker daemon" >&2; exit 2; }
-export_docker_host
 # The run's lock comes before any container; every lane inherits it.
 run_lock_take || { echo "check.sh: cannot lock this run" >&2; exit 2; }
 reap_containers || echo "check.sh: could not look for old containers" >&2
@@ -247,12 +250,6 @@ select_lanes() {
   done
   if ((go_all)); then go_pkgs=./...; fi
   if [[ -n "$go_pkgs" ]]; then add_lane go_light; fi
-  # The python lane runs ruff itself.
-  if has python:3.12 && has ruff; then
-    local kept=() spec
-    for spec in "${lanes[@]}"; do [[ "$spec" == ruff ]] || kept+=("$spec"); done
-    lanes=("${kept[@]}")
-  fi
 }
 
 lanes=()

@@ -898,6 +898,10 @@ echo "$a2a_live"
         for path in ("python/capsule_emit/otel.py", "python/tests/fixtures/go_collector_record.json"):
             self.assertIn("otel_collector", self._select(path)[0], path)
 
+    def test_a_script_changed_with_the_package_is_still_linted(self):
+        lanes = self._select("scripts/check_otel_docs.py", "python/capsule_emit/otel.py")[0]
+        self.assertLessEqual({"ruff", "python:3.12"}, lanes)
+
     def test_inputs_outside_a_module_select_their_readers(self):
         self.assertEqual(self._select("docs/store/PORT-PARITY.tsv")[1], ["./store"])
         self.assertEqual(self._select("witnesses.json")[0], {"lints", "python:3.12"})
@@ -907,7 +911,7 @@ echo "$a2a_live"
     def test_an_example_directory_maps_to_its_entry_when_it_has_one(self):
         self.assertIn("example:agno", self._select("examples/agno-listener/demo.py")[0])
         self.assertIn("example:goose", self._select("examples/goose-capsule/x.md")[0])
-        self.assertEqual(self._select("examples/crewai-listener/demo.py")[0], {"lints", "python:3.12"})
+        self.assertEqual(self._select("examples/crewai-listener/demo.py")[0], {"lints", "ruff", "python:3.12"})
         self.assertTrue(self._select("examples/a2a-ap2/boundary-seal/check_controls.py")[2])
 
 
@@ -977,6 +981,12 @@ class LightRunTests(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("no merge base with origin/main", p.stderr)
         self.assertNotIn("==> lanes", p.stdout)
+
+    def test_a_docker_host_the_cli_does_not_use_is_refused(self):
+        self.env.update(LOCAL="ssh://builder", DOCKER_HOST="unix:///elsewhere.sock")
+        p = self._check()
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("unset one", p.stderr)
 
     def test_a_docs_change_passes_with_no_container(self):
         _git("update-ref", "refs/remotes/origin/main", "HEAD", cwd=self.repo)
