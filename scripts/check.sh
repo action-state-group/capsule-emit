@@ -646,9 +646,6 @@ python_test() {
   if [[ "$v" == 3.12 ]]; then
     "$py/bin/pip" install -q "git+https://github.com/action-state-group/capsule-anchor.git"
   fi
-  # capsule-anchor brings a scitt-cose release whose version the dev extra's
-  # pinned commit shares, so pip would keep the release (capsule-emit#609).
-  "$py/bin/pip" uninstall -q -y scitt-cose
   "$py/bin/pip" install -q -e ".[dev,agentgateway,langchain,agno,otel]"
   aac=$(aac_export)
   "$py/bin/pip" install -q --upgrade -e "$aac[anchor,envelope]"

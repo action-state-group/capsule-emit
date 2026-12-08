@@ -73,6 +73,7 @@ Both languages sign ML-DSA-65 (-49) and ML-DSA-87 (-50) following agent-action-c
 
 - Go: `NewMLDSA65SigningIdentity`, `NewMLDSA87SigningIdentity`, `SigningIdentity.WithCNSA2`, the accessors `Algorithm`, `PublicKey` and `KeyID`, and `NewSigningIdentity` now accepts external signers of all three algorithms (its public key argument is now `[]byte`: existing calls compile, but a stored function value of the old type does not).
 - Python: `new_mldsa65_signing_identity`, `new_mldsa87_signing_identity`, and `LocalKeypairSigner(path, algorithm=..., cnsa2=...)`. `LocalKeypairSigner.rotate` keeps the key's algorithm, and now signs the binding and writes the new key under one lock, switching to it only once it is on disk.
+- Python: `scitt-cose>=0.6.0` is now a direct requirement, because ML-DSA envelopes are signed through it.
 - Go: the verifier's `citation_purpose` registry now knows `checkpoint_equivocation`, which the agent-action-capsule module this builds on seeds.
 ([#609](https://github.com/action-state-group/capsule-emit/issues/609))
 

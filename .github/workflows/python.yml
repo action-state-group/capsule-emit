@@ -97,11 +97,7 @@ jobs:
           "git+https://github.com/action-state-group/capsule-anchor.git"
 
       - name: install capsule-emit
-        # capsule-anchor brings a scitt-cose release whose version the dev
-        # extra's pinned commit shares, so pip would keep it (capsule-emit#609).
-        run: |
-          pip uninstall -y scitt-cose
-          pip install -e ".[dev,agentgateway,langchain,agno,otel]"
+        run: pip install -e ".[dev,agentgateway,langchain,agno,otel]"
 
       - name: install agent-action-capsule from main (internal CI follows main, standing rule 3; the commit is printed)
         run: |
