@@ -1,7 +1,7 @@
 # The SQL ledger
 
-`seal()` does not write this ledger yet. The read commands and functions take
-one ([Reading](#reading)).
+`seal()` and the other writers take this ledger ([Writing](#writing)), as do the
+read commands and functions ([Reading](#reading)).
 
 An **SQL ledger**, called "the ledger" on this page, is two components on one
 SQL database:
@@ -103,6 +103,25 @@ Publishing needs a signer with `key_id`, `sign` and `sign_cose_statement`
 
 An entry whose record is missing is an error, not a gap.
 
+## Writing
+
+`seal()`, `log()`, the other producer verbs and adapters, holds, disclosure
+records, Evidence Results and `append_to_ledger` write a SQL ledger when
+`ledger=` or `CAPSULE_LEDGER` names a directory holding `ledger.db` (create it
+with `SqlLedger.open`) or a database URL with `#name`, and when
+`./capsule-ledger` is such a directory. Each line becomes one record: a signed
+capsule the store authenticates is `capsule`; one that claims no signature is
+`unsigned_capsule`; bookkeeping, and any line the store cannot hold as either,
+is `entry`, as written. A reader gets back the same line. The identical line
+again is not written; another line under its id is refused.
+
+Hold capsules are signed. A database URL has no key file beside it, so a write
+that signs needs `signer=`, `signing_key_path=` or `CAPSULE_SIGNING_KEY_PATH`.
+
+No checkpoint is cut on a SQL ledger yet: `push()` and `require_witness=True`
+are refused before anything is signed or written, and a `seal()` there reports
+`local_sealed`.
+
 ## Reading
 
 A directory holding `ledger.db`, or a `mysql://…#name` or `postgres://…#name`
@@ -150,9 +169,6 @@ are.
 package's ledger loader (entry point `agent_action_capsule.ledger_loaders`): a
 position that does not read is refused by position and the rest go on; a ledger
 that cannot be read is an error.
-
-Every writer (`seal()`, `log()`, `push()`, holds, disclosures) refuses a SQL
-ledger.
 
 ## Append
 

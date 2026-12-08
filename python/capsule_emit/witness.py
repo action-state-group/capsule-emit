@@ -1425,6 +1425,9 @@ def push(
     Returns the built ``CheckpointRecord`` (see ``capsule_emit.checkpoint``),
     or ``None`` when witnessing is off or there was nothing to checkpoint.
     """
+    from .sql_ledger_read import refuse_checkpoint
+
+    refuse_checkpoint(ledger_path)
     mode = witness_mode(witness)
     if mode == "off":
         return None
@@ -1494,6 +1497,9 @@ def require_witness_receipt(
 
     Returns the witnessed ``CheckpointRecord`` on success.
     """
+    from .sql_ledger_read import refuse_checkpoint
+
+    refuse_checkpoint(ledger_path)
     if witness_mode(witness) == "off":
         raise WitnessRequiredError(
             f"require_witness=True but witnessing is disabled for {ledger_path!r} "
@@ -1561,6 +1567,10 @@ def maybe_checkpoint(
     driving this function directly; ``core._emit_capsule()`` already checks
     before this point is ever reached.
     """
+    from .sql_ledger_read import is_sql_ledger
+
+    if is_sql_ledger(ledger_path):
+        return None  # no checkpoint is cut on a SQL ledger yet
     mode = witness_mode(enabled)
     if mode == "off":
         return

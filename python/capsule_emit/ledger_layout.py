@@ -137,17 +137,26 @@ def _classify(path: Path, chosen: str) -> Resolution:
 def resolve_ledger(ledger: str | os.PathLike | None = None, *, env: tuple[str, ...] = (LEDGER_ENV,)) -> Resolution:
     """The ledger a call writes: ``ledger`` when given, else the first of
     ``env`` that is set, else the default (see the module docstring)."""
-    from .sql_ledger_read import refuse_write
+    from ._locator import is_url
+    from .sql_ledger_read import is_sql_ledger
+
+    def named(value: str | os.PathLike, chosen: str) -> Resolution:
+        if is_url(value):
+            # Never through Path, which would rewrite the URL.
+            return Resolution(os.fspath(value), "sql", chosen)
+        if is_sql_ledger(value):
+            return Resolution(Path(value), "sql", chosen)
+        return _classify(Path(value), chosen)
 
     if ledger is not None:
-        refuse_write(ledger)
-        return _classify(Path(ledger), "argument")
+        return named(ledger, "argument")
     for name in env:
         value = os.environ.get(name)
         if value:
-            refuse_write(value)
-            return _classify(Path(value), name)
+            return named(value, name)
     store = Path(DEFAULT_STORE)
+    if is_sql_ledger(store):
+        return Resolution(store, "sql", "default")
     if store.exists():
         if store.is_dir() and is_store_path(store):
             return Resolution(store, "store", "default")

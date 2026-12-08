@@ -1,0 +1,146 @@
+"""Writers over a SQL ledger: each line lands in its record class and reads
+back as the same line."""
+import json
+
+import pytest
+from test_holds_expiry import _action
+from test_result_append import _record
+
+from capsule_emit import push, seal, signing
+from capsule_emit.cli import main
+from capsule_emit.holds.engine import HoldEngine
+from capsule_emit.ledger import append_to_ledger, read_ledger_entries
+from capsule_emit.ledger_store import LedgerConflictError, LedgerLayoutError
+from capsule_emit.result import ResultRefused, append_result
+from capsule_emit.sql_ledger import SqlLedger
+from capsule_emit.surface import log
+from capsule_emit.witness import WitnessRequiredError
+
+URL = "mysql://user:hunter2@127.0.0.1:1/db#orders"
+
+
+@pytest.fixture
+def sql(tmp_path, monkeypatch):
+    monkeypatch.setenv("CAPSULE_WITNESS", "off")
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "sql"
+    with SqlLedger.open(path):
+        pass
+    return path
+
+
+def _classes(path):
+    with SqlLedger.open(path, create=False) as ledger:
+        return [p.record.record_class for p in ledger.entries(0, 100)]
+
+
+def _seal(path, n=0, **kwargs):
+    return seal({"n": n}, action="a", operator="acme", developer="agent@v1", anchor=False, ledger=path, **kwargs)
+
+
+def test_seal_and_log_land_in_their_classes_and_verify(sql, capsys):
+    sealed = _seal(sql)
+    logged = log(b"note", ledger=sql, operator="acme", developer="agent@v1")
+    assert _classes(sql) == ["capsule", "unsigned_capsule"]
+    assert read_ledger_entries(sql) == [sealed.capsule, logged.capsule]
+    assert sealed.witness_outcome == logged.witness_outcome == "local_sealed"
+    assert main(["verify", "--store", str(sql)]) == 0
+    assert "1/1 VALID" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("how", ["environment", "default"])
+def test_the_ledger_is_chosen_as_for_any_other(tmp_path, monkeypatch, how):
+    monkeypatch.setenv("CAPSULE_WITNESS", "off")
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / ("capsule-ledger" if how == "default" else "named")
+    with SqlLedger.open(path):
+        pass
+    if how == "environment":
+        monkeypatch.setenv("CAPSULE_LEDGER", str(path))
+    _seal(None)
+    assert _classes(path) == ["capsule"]
+
+
+def test_the_same_line_is_written_once_and_another_under_its_id_conflicts(sql):
+    capsule = _seal(sql).capsule
+    assert append_to_ledger(capsule, sql) == 1
+    with pytest.raises(LedgerConflictError):
+        append_to_ledger({**capsule, "signature": "00"}, sql)
+    assert _classes(sql) == ["capsule"]
+
+
+class _NotCose:
+    def sign(self, payload):
+        return "ab" * 64, "cd" * 32
+
+
+@pytest.mark.parametrize("line", ["not_cose", "bad_signature", "fails_class_1", "bookkeeping"])
+def test_what_the_store_cannot_hold_as_a_capsule_is_an_entry(sql, tmp_path, line):
+    if line == "not_cose":
+        written = _seal(sql, signer=_NotCose()).capsule
+    else:
+        written = _seal(tmp_path / "source").capsule
+        if line == "bad_signature":
+            written = {**written, "signature": written["signature"][:-2] + "00"}
+        elif line == "fails_class_1":
+            written = {k: v for k, v in written.items() if k != "operator"}
+            signer = signing.LocalKeypairSigner(tmp_path / "key.pem")
+            written["signature"], written["key_id"] = signing.sign_producer_envelope(signer, written["capsule_id"])
+        else:
+            written = {"kind": "disclosure", "capsule_id": written["capsule_id"], "note": "x"}
+        append_to_ledger(written, sql)
+    assert _classes(sql) == ["entry"]
+    assert read_ledger_entries(sql) == [written]
+
+
+def test_holds_are_signed_and_held_as_capsules(sql):
+    engine = HoldEngine(ledger_path=sql, cap_minor={"money.transfer": 10_000_000})
+    reserve = engine.evaluate_and_reserve(_action(amount_minor=1_000, target="acct-1"))
+    assert reserve.outcome == "allow"
+    assert engine.expire(reserve.capsule["capsule_id"]).outcome == "allow"
+    assert _classes(sql) == ["capsule", "capsule"]
+    assert read_ledger_entries(sql)[0] == reserve.capsule
+
+
+@pytest.mark.parametrize("verb", ["seal", "log"])
+def test_require_witness_is_refused_before_anything_is_written(sql, tmp_path, verb):
+    with pytest.raises(WitnessRequiredError):
+        if verb == "seal":
+            _seal(sql, require_witness=True)
+        else:
+            log(b"x", ledger=sql, operator="acme", developer="agent@v1", require_witness=True)
+    assert _classes(sql) == []
+    assert not (tmp_path / "sql.signing_key.pem").exists()
+
+
+def test_push_is_refused(sql):
+    _seal(sql)
+    with pytest.raises(LedgerLayoutError):
+        push(ledger=sql)
+
+
+def test_a_url_ledger_needs_a_configured_signer_and_is_never_echoed(tmp_path, monkeypatch):
+    monkeypatch.setenv("CAPSULE_WITNESS", "off")
+    monkeypatch.delenv("CAPSULE_SIGNING_KEY_PATH", raising=False)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(LedgerLayoutError) as refused:
+        _seal(URL)
+    assert "hunter2" not in str(refused.value)
+    with pytest.raises(OSError) as unreachable:
+        append_to_ledger({"capsule_id": "11" * 32, "kind": "disclosure", "x": json.dumps(1)}, URL)
+    assert "hunter2" not in str(unreachable.value)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_evidence_result_is_appended_after_its_citations(sql):
+    cited = [_record("day-1"), _record("day-2")]
+    result = _record("result")
+    with pytest.raises(ResultRefused):
+        append_result(result, sql)
+    for record in cited:
+        append_to_ledger(
+            {**json.loads(record.capsule), "signature": record.producer_envelope.hex()}, sql
+        )
+    first, again = append_result(result, sql), append_result(result, sql)
+    assert (first.seq, first.appended, again.appended) == (3, True, False)
+    assert _classes(sql)[2] == "capsule"

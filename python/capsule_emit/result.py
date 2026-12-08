@@ -37,7 +37,7 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .artifact.record import (
     PAYLOAD_DIGEST,
@@ -182,7 +182,10 @@ def append_result(
             raise ResultRefused(f"the ledger refused the Result: {exc}") from exc
         return ResultAppend(record.capsule_id, seq, appended)
 
-    path = _layout.resolve_ledger(ledger).path
+    resolution = _layout.resolve_ledger(ledger)
+    path = resolution.path
+    if resolution.layout == "sql":
+        return _append_sql(path, record, capsule, cited)
     if not Path(path).exists():
         raise ResultRefused(f"no ledger at {path}; the records the Result cites must be in it")
     target = shared(path)
@@ -200,6 +203,33 @@ def append_result(
     except ArtifactError as exc:
         raise ResultRefused(f"the ledger refused the Result: {exc}") from exc
     return ResultAppend(record.capsule_id, result.entry.seq, result.outcome == "inserted")
+
+
+def _append_sql(path: Any, record: Record, capsule: dict, cited: list) -> ResultAppend:
+    from .ledger import read_ledger_entries
+    from .sql_ledger import SqlLedgerError
+    from .sql_ledger_write import write
+
+    held = {entry.get("capsule_id") for entry in read_ledger_entries(path)}
+    missing = [digest for digest in cited if digest not in held]
+    if missing:
+        raise ResultRefused(_missing(missing, "the ledger"))
+    line = {**capsule, "signature": record.producer_envelope.hex()}
+    key_id = _signer_of(record)
+    if key_id:
+        line["key_id"] = key_id
+    try:
+        result = write(path, line)
+    except (ArtifactError, SqlLedgerError) as exc:
+        raise ResultRefused(f"the ledger refused the Result: {exc}") from exc
+    return ResultAppend(record.capsule_id, result.seq, result.inserted)
+
+
+def _signer_of(record: Record) -> str | None:
+    from agent_action_capsule.producer_envelope import verify_producer_envelope
+
+    key = verify_producer_envelope(record.capsule_id, record.producer_envelope).public_key
+    return None if key is None else key.hex()
 
 
 def _load(path: str | os.PathLike) -> Record:
