@@ -664,12 +664,7 @@ class SqlLedger:
     def _transaction(self, work: Callable[[Any], T]) -> T:
         with self._log.transaction() as transaction:
             if self._one_session:
-                connection = self._records._conn = transaction.connection
-                # Held to commit, so neither table can be made unlogged meanwhile.
-                connection.execute(
-                    "LOCK TABLE capsule_store_capsules, capsule_store_artifacts IN ROW EXCLUSIVE MODE"
-                )
-                _require_logged_tables(connection)
+                self._records._conn = transaction.connection
             else:
                 self._check_pair(transaction.connection)
             return work(transaction)

@@ -46,8 +46,12 @@ transaction capability, a store without `put_tx`, a store under another
 namespace, a store on another database and a MySQL `capsule_store_*` table that
 is not InnoDB are refused. Every MySQL write checks again that the log's
 connection is on the database the store reads. On PostgreSQL the log and the
-store use one connection, a standby server is refused, and so is a
-`capsule_store_*` table that is `UNLOGGED`, checked again by every write.
+store use one connection, and a standby server or an `UNLOGGED` table is
+refused.
+
+**A PostgreSQL URL reaches one logical primary.** The ledger checks the server
+and its tables when it opens, not on each write: a URL that can reach two
+diverged copies, or a table altered under an open ledger, is not detected.
 
 The artifact store admits every record class (`capsule`, `unsigned_capsule`,
 `entry`) with a 256 MiB record ceiling. `SqlLedger.open(..., trusted=[...])`

@@ -1040,35 +1040,12 @@ def test_opening_without_create_needs_both_components(database):
         assert connection.execute("SELECT to_regclass('capsule_store_capsules')").fetchone()[0] is None
 
 
-def test_a_table_made_unlogged_after_opening_is_not_written(database):
-    with SqlLedger.open(database, "a") as ledger:
-        sql(database, "ALTER TABLE capsule_store_artifacts SET UNLOGGED")
-        with pytest.raises(sql_ledger.RefusedError):
-            ledger.append(entry("a"))
-
-
 def test_an_unlogged_table_is_refused(database):
     with SqlLedger.open(database, "a"):
         pass
     sql(database, "ALTER TABLE capsule_store_artifacts SET UNLOGGED")
     with pytest.raises(sql_ledger.RefusedError, match="logged"):
         SqlLedger.open(database, "a")
-
-
-def test_a_write_holds_the_tables_it_checked(database, monkeypatch):
-    import psycopg
-
-    with SqlLedger.open(database, "a") as ledger:
-        put_tx = ledger._records.put_tx
-
-        def alter_meanwhile(tx, record):
-            put_tx(tx, record)
-            with psycopg.connect(database, autocommit=True, options="-c lock_timeout=200ms") as other:
-                with pytest.raises(psycopg.errors.LockNotAvailable):
-                    other.execute("ALTER TABLE capsule_store_artifacts SET UNLOGGED")
-
-        monkeypatch.setattr(ledger._records, "put_tx", alter_meanwhile)
-        assert ledger.append(entry("a")).inserted
 
 
 def test_a_dropped_connection_is_replaced(database):
