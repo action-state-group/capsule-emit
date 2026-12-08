@@ -12,6 +12,7 @@ this crate uses [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ### Added
 
+- `postgres::PostgresStore` (feature `postgres`): the PostgreSQL backend, with the transaction and index extensions, over the same tables as the Go, TypeScript and Python stores ([#645](https://github.com/action-state-group/capsule-evidence/issues/645)).
 - Record classes (`docs/artifact-store.md`, "Record classes"): `RecordClass` (`capsule`, `unsigned_capsule`, `entry`), checked by `check_class`; `StoreOptions` (`admit`, `any_signer`, `max_record_bytes`, 8 MiB by default and 256 MiB at most) through a `with_options` constructor on every backend; and `verify_with`, `prepare_with` and `check_config_with` for a backend of your own. Nothing authenticates an `entry`, an `unsigned_capsule` names no signer, and with `any_signer` the envelope is verified but trusting its signer is the consumer's decision ([#644](https://github.com/action-state-group/capsule-emit/issues/644)).
 - `SqliteStore::migrate` and `MysqlStore::migrate` add the `record_class` column to a database provisioned before it existed. Until then such a database keeps reading and writing `capsule` records, and writing another class is a storage error.
 - `conformance::run_record_classes` runs the record class vectors, with `conformance::OpenWithOptions` to pass the construction options. `run`, `run_limited` and `run_with` skip them.

@@ -641,7 +641,7 @@ kill -9 $$
     def _cleanup_harness(self, body: str) -> str:
         """check.sh's real cleanup and database functions, after its endpoint and lock."""
         script = CHECK_SH.read_text()
-        funcs = "".join(_function(script, f) for f in ("cleanup", "db", "start_db", "db_port", "wait_db", "reset_mysql", "reset_dbs", "reset_go_dbs"))
+        funcs = "".join(_function(script, f) for f in ("cleanup", "db", "start_db", "db_port", "wait_db", "reset_mysql", "reset_postgres", "reset_dbs", "reset_go_dbs"))
         return f"""set -euo pipefail
 . "{REAP_SH}"
 tmp="{self.dir}/tmp"; mkdir -p "$tmp"
@@ -723,7 +723,7 @@ class GoLaneDatabaseTests(unittest.TestCase):
     def _run(self, body: str, dk_status: int = 0):
         script = CHECK_SH.read_text()
         funcs = "".join(_function(script, f) for f in (
-            "db", "exclusive", "db_exclusive", "reset_mysql", "reset_dbs", "reset_go_dbs",
+            "db", "exclusive", "db_exclusive", "reset_mysql", "reset_postgres", "reset_dbs", "reset_go_dbs",
             "go_env", "go_test", "go_race", "step"))
         harness = f"""set -euo pipefail
 export CALLS="{self.log}"
@@ -768,17 +768,17 @@ go() {{ echo "go $* $CAPSULE_STORAGE_TEST_DSN $CAPSULE_STORAGE_TEST_POSTGRES_DSN
         setup = script[script.index('echo "==> setup:'):]
         setup = setup[:setup.index("export GOTOOLCHAIN")]
         servers = {}
-        for name in ("mysql", "go-mysql", "go-postgres"):
+        for name in ("mysql", "go-mysql", "go-postgres", "shared-postgres"):
             servers[name] = socket.socket()
             self.addCleanup(servers[name].close)
             servers[name].bind(("127.0.0.1", 0))
             servers[name].listen(8)
         ports = {name: s.getsockname()[1] for name, s in servers.items()}
-        funcs = "".join(_function(script, f) for f in ("db", "start_db", "start_mysql", "start_postgres", "db_port", "wait_db", "go_env"))
+        funcs = "".join(_function(script, f) for f in ("db", "start_db", "start_mysql", "start_postgres", "start_shared_postgres", "db_port", "wait_db", "go_env"))
         small = re.search(r"(?ms)^MYSQL_SMALL=\(.*?\)\n", script).group(0)
         harness = f"""set -euo pipefail
 export CALLS="{self.log}"
-repo="{self.dir}/repo" aac_ts_pin=unused run_labels=()
+repo="{self.dir}/repo" aac_ts_pin=unused run_labels=(--label=t)
 checkout() {{ echo unused; }}
 lanes=(go python:3.12)
 {_function(script, "has")}
@@ -789,6 +789,7 @@ dk() {{
   case "$1 $2" in
     "port "*-go-mysql) echo 127.0.0.1:{ports["go-mysql"]} ;;
     "port "*-go-postgres) echo 127.0.0.1:{ports["go-postgres"]} ;;
+    "port "*-shared-postgres) echo 127.0.0.1:{ports["shared-postgres"]} ;;
     "port "*-mysql) echo 127.0.0.1:{ports["mysql"]} ;;
   esac
 }}
@@ -814,7 +815,7 @@ echo "dsn $CAPSULE_STORAGE_TEST_DSN"
         script = CHECK_SH.read_text()
         stubs = f"""set -euo pipefail
 export CALLS="{self.log}"
-tmp="{self.dir}" repo="{self.dir}/repo" lane=shared mysql_port=1111 aac_main=unused
+tmp="{self.dir}" repo="{self.dir}/repo" lane=shared mysql_port=1111 shared_pg_port=4444 aac_main=unused
 mkdir -p "$tmp/results" "$repo/python" "$repo/rust"
 dk() {{ echo reset >> "$CALLS"; }}
 git() {{ echo unused; }}
@@ -826,7 +827,7 @@ venv() {{ echo "{self.dir}/venv"; }}
         for tool in ("python", "pip"):
             (bin_dir / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> "$CALLS"\n')
             (bin_dir / tool).chmod(0o755)
-        names = ("exclusive", "db_exclusive", "reset_mysql", "reset_dbs", *funcs)
+        names = ("db", "exclusive", "db_exclusive", "reset_mysql", "reset_postgres", "reset_dbs", *funcs)
         harness = stubs + "".join(_function(script, f) for f in names) + body
         started = self.dir / "locking"
         harness = harness.replace("exec 9>> \"$file\"", f'exec 9>> "$file"; touch "{started}"')

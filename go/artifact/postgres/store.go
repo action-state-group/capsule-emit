@@ -25,8 +25,9 @@ var idPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var schema string
 
 var dialect = index.Dialect{
-	TablesExist: `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=current_schema()` +
-		` AND table_name IN ('capsule_store_index_paths','capsule_store_index_records','capsule_store_index')`,
+	// The tables the statements use, wherever search_path resolves them.
+	TablesExist: `SELECT COUNT(to_regclass(name::text))` +
+		` FROM unnest(ARRAY['capsule_store_index_paths','capsule_store_index_records','capsule_store_index']) AS name`,
 	LockShared: ` FOR SHARE`,
 	LockUpdate: ` FOR UPDATE`,
 	Rebind:     rebind,

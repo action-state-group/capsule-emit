@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Language-neutral SQL access for the artifact store interlock.
 
-Usage (target: an SQLite file, or host:port/database for MySQL):
-  python artifact_store_rows.py dump     <sqlite|mysql> <target> <namespace>
-  python artifact_store_rows.py created  <sqlite|mysql> <target> <namespace>
-  python artifact_store_rows.py schema   <sqlite|mysql> <target>
-  python artifact_store_rows.py copy     <sqlite|mysql> <target> <from-namespace> <to-namespace>
-  python artifact_store_rows.py tamper   <sqlite|mysql> <target> <namespace>
-  python artifact_store_rows.py createdb mysql <host:port/database>
+Usage (target: an SQLite file, or host:port/database for MySQL and PostgreSQL):
+  python artifact_store_rows.py dump     <sqlite|mysql|postgres> <target> <namespace>
+  python artifact_store_rows.py created  <sqlite|mysql|postgres> <target> <namespace>
+  python artifact_store_rows.py schema   <sqlite|mysql|postgres> <target>
+  python artifact_store_rows.py copy     <sqlite|mysql|postgres> <target> <from-namespace> <to-namespace>
+  python artifact_store_rows.py tamper   <sqlite|mysql|postgres> <target> <namespace>
+  python artifact_store_rows.py createdb <mysql|postgres> <host:port/database>
 
 ``dump`` prints every row of one namespace in capsule_store_capsules and
 capsule_store_artifacts, ordered by key, with BLOBs in hex, so the rows each
@@ -16,15 +16,16 @@ declaration, its records in admission order and its entries by Capsule ID. The n
 ``<namespace>``. Timestamps are wall-clock values, so ``created_at`` and
 ``purged_at`` print only as NULL, or as whether the value has the contract's
 UTC form (SQLite ``%Y-%m-%dT%H:%M:%fZ``; MySQL a DATETIME(6) within the last
-hour of UTC_TIMESTAMP). ``created`` prints each row's exact ``created_at``, to
+hour of UTC_TIMESTAMP; PostgreSQL a TIMESTAMPTZ within the last hour). ``created`` prints each row's exact ``created_at``, to
 show a store left existing rows untouched. ``schema`` prints the tables' DDL as
 the database reports it. ``copy`` duplicates a namespace's rows, timestamps
 included; ``tamper`` changes one stored checksum (the interlock's negative
-control); ``createdb`` drops and creates a MySQL database.
+control); ``createdb`` drops and creates a database.
 """
 
 from __future__ import annotations
 
+import re
 import sys
 
 TABLES = ("capsule_store_capsules", "capsule_store_artifacts")  # parents first
@@ -40,6 +41,14 @@ def connect(kind: str, target: str, database: bool = True):
         import sqlite3
 
         return sqlite3.connect(target), "?"
+    if kind == "postgres":
+        import psycopg
+
+        name = target.partition("/")[2] if database else "postgres"
+        address = target.partition("/")[0]
+        # createdb runs outside a transaction.
+        url = f"postgresql://postgres@{address}/{name}"
+        return psycopg.connect(url, autocommit=not database), "%s"
     import pymysql
 
     address, _, name = target.partition("/")
@@ -59,10 +68,28 @@ def cell(value) -> str:
 def utc(kind: str, column: str) -> str:
     if kind == "sqlite":
         return f"CASE WHEN {column} IS NULL THEN NULL ELSE {column} LIKE '{SQLITE_UTC}' END"
+    if kind == "postgres":
+        return f"CASE WHEN {column} IS NULL THEN NULL ELSE {column} BETWEEN now() - INTERVAL '1 hour' AND now() END"
     return (
         f"CASE WHEN {column} IS NULL THEN NULL ELSE {column} BETWEEN "
         f"UTC_TIMESTAMP(6) - INTERVAL 1 HOUR AND UTC_TIMESTAMP(6) END"
     )
+
+
+def postgres_schema(cursor, table: str) -> None:
+    """PostgreSQL has no SHOW CREATE TABLE: columns, constraints and indexes
+    as the catalog reports them."""
+    for query in (
+        "SELECT column_name,data_type,character_maximum_length,collation_name,is_nullable,column_default,"
+        "is_identity,identity_generation FROM information_schema.columns "
+        "WHERE table_schema=current_schema() AND table_name=%s ORDER BY ordinal_position",
+        "SELECT conname,pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid=to_regclass(%s) ORDER BY conname",
+        "SELECT indexname,indexdef FROM pg_indexes WHERE schemaname=current_schema() AND tablename=%s "
+        "ORDER BY indexname",
+    ):
+        cursor.execute(query, (table,))
+        for row in cursor.fetchall():
+            print("schema " + table + "\t" + "\t".join(cell(c) for c in row))
 
 
 def main(argv: list[str]) -> int:
@@ -70,14 +97,21 @@ def main(argv: list[str]) -> int:
     if action == "createdb":
         conn, _ = connect(kind, target, database=False)
         name = target.partition("/")[2]
+        # The name goes into DDL: only the interlock's own databases.
+        if not re.fullmatch(r"capsule_interlock_[a-z0-9_]+", name):
+            raise SystemExit(f"createdb: refusing database {name!r}")
+        quote = '"' if kind == "postgres" else "`"
         with conn.cursor() as cursor:
-            cursor.execute(f"DROP DATABASE IF EXISTS `{name}`")
-            cursor.execute(f"CREATE DATABASE `{name}`")
+            cursor.execute(f"DROP DATABASE IF EXISTS {quote}{name}{quote}")
+            cursor.execute(f"CREATE DATABASE {quote}{name}{quote}")
         return 0
     conn, mark = connect(kind, target)
     cursor = conn.cursor()
     if action == "schema":
         for table in TABLES + INDEX_TABLES:
+            if kind == "postgres":
+                postgres_schema(cursor, table)
+                continue
             if kind == "sqlite":
                 cursor.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,))
             else:

@@ -12,6 +12,7 @@
 //! | Process memory | [`memory`] | default | no |
 //! | SQLite (bundled) | `sqlite` | `sqlite` | yes |
 //! | MySQL 8.4 | `mysql` | `mysql` | yes |
+//! | PostgreSQL | `postgres` | `postgres` | yes |
 //!
 //! A store keeps producer-signed `capsule` records; each backend's
 //! `with_options` constructor takes [`StoreOptions`] to admit the other
@@ -25,12 +26,14 @@
 pub mod conformance;
 mod error;
 pub mod index;
-#[cfg(any(feature = "sqlite", feature = "mysql"))]
+#[cfg(any(feature = "sqlite", feature = "mysql", feature = "postgres"))]
 mod index_sql;
 pub mod jsonl;
 pub mod memory;
 #[cfg(feature = "mysql")]
 pub mod mysql;
+#[cfg(feature = "postgres")]
+pub mod postgres;
 mod record;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;

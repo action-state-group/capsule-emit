@@ -4,9 +4,10 @@
 // dist/ (run `npm run build` first), and prints one report line per step;
 // every language's adapter must print the same bytes.
 //
-//   node scripts/artifact-interlock.mjs <phase> <jsonl|sqlite|mysql> <target> <namespace> <vectors-dir>
+//   node scripts/artifact-interlock.mjs <phase> <jsonl|sqlite|mysql|postgres> <target> <namespace> <vectors-dir>
 //
-// target is a file path for jsonl and sqlite, and host:port/database for mysql.
+// target is a file path for jsonl and sqlite, and host:port/database for mysql
+// and postgres.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -46,6 +47,16 @@ if (format === "jsonl") {
   const { MysqlArtifactStore } = await import("../dist/artifact/mysql.js");
   const pool = mysql.createPool(`mysql://root@${target}`); // host:port/database
   store = new MysqlArtifactStore(pool, namespace, keys, options);
+  close = async () => pool.end();
+} else if (format === "postgres") {
+  const { default: pg } = await import("pg");
+  const { PostgresArtifactStore } = await import(
+    "../dist/artifact/postgres.js"
+  );
+  const pool = new pg.Pool({
+    connectionString: `postgresql://postgres@${target}`,
+  });
+  store = new PostgresArtifactStore(pool, namespace, keys, options);
   close = async () => pool.end();
 } else {
   throw new Error(`unknown format ${format}`);

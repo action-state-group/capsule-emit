@@ -1,0 +1,268 @@
+# SPDX-License-Identifier: Apache-2.0
+"""PostgreSQL artifact store: caller transactions, isolation, locking and
+retries. The shared conformance suite runs in test_artifact_store.py, which
+documents ``CAPSULE_STORAGE_TEST_POSTGRES``."""
+
+from __future__ import annotations
+
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from test_artifact_store import INDEX_TABLES, MYSQL, POSTGRES, TRUSTED, need, postgres_connection, record
+
+from capsule_emit.artifact import PURGED, ConflictError, InvalidError, NotFoundError, TxStore, conformance
+from capsule_emit.artifact.index import IndexStore
+from capsule_emit.artifact.postgres import PostgresArtifactStore
+
+NAMESPACE = "py-pg-tx"
+
+
+def test_a_database_run_configures_postgres_too():
+    """A job that runs the MySQL tests also runs the PostgreSQL ones, so a
+    renamed variable cannot silently drop them."""
+    if os.environ.get("CI") and MYSQL:
+        assert POSTGRES, "CAPSULE_STORAGE_TEST_POSTGRES is not set"
+
+
+@pytest.fixture
+def database():
+    need("postgres")
+    connections = []
+
+    def connect(**options):
+        connections.append(postgres_connection(**options))
+        return connections[-1]
+
+    admin = connect(autocommit=True)
+    PostgresArtifactStore(admin, NAMESPACE, [TRUSTED]).init()
+    for table in INDEX_TABLES + ("capsule_store_artifacts", "capsule_store_capsules"):
+        admin.execute(f"DELETE FROM {table} WHERE namespace=%s", (NAMESPACE,))
+    admin.execute("CREATE TABLE IF NOT EXISTS py_business (note TEXT NOT NULL)")
+    admin.execute("DELETE FROM py_business")
+    yield connect
+    for connection in connections:
+        connection.close()
+
+
+def store_on(connection):
+    return PostgresArtifactStore(connection, NAMESPACE, [TRUSTED])
+
+
+def business_rows(connection):
+    return connection.execute("SELECT COUNT(*) FROM py_business").fetchone()[0]
+
+
+def different_record():
+    """The basic record's ID with different retention: a conflicting put."""
+    other = record("basic")
+    other.artifacts[0].content = None
+    other.artifacts[0].state = "never_retained"
+    other.artifacts[0].content_sha256 = ""
+    return other
+
+
+def wait_for_lock_waiter(admin):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        waiting = admin.execute(
+            "SELECT COUNT(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'"
+        ).fetchone()[0]
+        if waiting:
+            return
+        time.sleep(0.02)
+    raise AssertionError("no statement waited on a lock")
+
+
+def test_it_implements_the_extensions(database):
+    store = store_on(database())
+    assert isinstance(store, TxStore) and isinstance(store, IndexStore)
+
+
+@pytest.mark.parametrize("autocommit", [False, True])
+def test_identical_record_commits_and_different_record_rolls_back(database, autocommit):
+    admin = database(autocommit=True)
+    store = store_on(database(autocommit=autocommit))
+    connection = database(autocommit=autocommit)
+    store.put(record("basic"))
+    with connection.transaction():
+        connection.execute("INSERT INTO py_business VALUES ('identical')")
+        store.put_tx(connection, record("basic"))
+    assert business_rows(admin) == 1
+    before = store.get(record("basic").capsule_id)
+    with pytest.raises(ConflictError):
+        with connection.transaction():
+            connection.execute("INSERT INTO py_business VALUES ('different')")
+            store.put_tx(connection, different_record())
+    assert business_rows(admin) == 1
+    assert conformance.diff(before, store.get(record("basic").capsule_id)) == ""
+
+
+@pytest.mark.parametrize("level", ["REPEATABLE READ", "SERIALIZABLE"])
+def test_put_tx_requires_read_committed(database, level):
+    connection = database(autocommit=True)
+    store = store_on(database())
+    with pytest.raises(InvalidError, match="READ COMMITTED"):
+        with connection.transaction():
+            connection.execute(f"SET TRANSACTION ISOLATION LEVEL {level}")
+            store.put_tx(connection, record("basic"))
+    with pytest.raises(NotFoundError):
+        store.get(record("basic").capsule_id)
+
+
+def test_own_operations_set_their_isolation_level(database):
+    connection = database()
+    connection.execute("SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+    connection.commit()
+    store = store_on(connection)
+    store.put(record("basic"))
+    store.init_index(["operator"])
+    assert store.get(record("basic").capsule_id).capsule_id
+
+
+@pytest.mark.parametrize("autocommit", [False, True])
+def test_a_connection_outside_a_transaction_is_refused(database, autocommit):
+    connection = database(autocommit=autocommit)
+    store = store_on(database())
+    with pytest.raises(InvalidError):
+        store.put_tx(connection, record("basic"))
+    with pytest.raises(InvalidError):
+        store.get_tx(connection, record("basic").capsule_id, lock=True)
+    with pytest.raises(NotFoundError):
+        store.get(record("basic").capsule_id)
+
+
+def test_a_failed_transaction_is_refused(database):
+    import psycopg
+
+    connection = database()
+    store = store_on(database())
+    with pytest.raises(psycopg.Error):
+        connection.execute("SELECT 1/0")
+    with pytest.raises(InvalidError):
+        store.put_tx(connection, record("basic"))
+    with pytest.raises(InvalidError):
+        store.get_tx(connection, record("basic").capsule_id)
+
+
+def test_the_stores_connection_must_be_idle(database):
+    connection = database()
+    store = store_on(connection)
+    connection.execute("SELECT 1")
+    with pytest.raises(InvalidError):
+        store.put(record("basic"))
+    connection.rollback()
+    store.put(record("basic"))
+
+
+def test_a_rolled_back_put_tx_leaves_no_index_rows(database):
+    store = store_on(database())
+    store.init_index(["operator"])
+    connection = database()
+    connection.execute("SELECT 1")
+    store.put_tx(connection, record("index.a"))
+    connection.rollback()
+    assert store.find().ids == []
+
+
+@pytest.mark.parametrize("outcome", ["commit", "rollback"])
+def test_a_second_writer_waits_for_the_first(database, outcome):
+    """The waiter reconciles with a committed record, or inserts its own."""
+    admin = database(autocommit=True)
+    first = database()
+    store, other = store_on(database()), store_on(database())
+    first.execute("SELECT 1")
+    store.put_tx(first, record("basic"))
+    with ThreadPoolExecutor(1) as pool:
+        waiter = pool.submit(other.put, record("basic"))
+        try:
+            wait_for_lock_waiter(admin)
+        finally:
+            getattr(first, outcome)()  # before the pool waits for the waiter
+        waiter.result(timeout=30)
+    assert conformance.diff(record("basic.stored"), store.get(record("basic").capsule_id)) == ""
+
+
+def test_a_locked_read_blocks_purge(database):
+    admin = database(autocommit=True)
+    store, purger = store_on(database()), store_on(database())
+    store.put(record("basic"))
+    connection = database()
+    connection.execute("SELECT 1")
+    store.get_tx(connection, record("basic").capsule_id, lock=True)
+    with ThreadPoolExecutor(1) as pool:
+        purge = pool.submit(purger.purge, record("basic").capsule_id)
+        try:
+            wait_for_lock_waiter(admin)
+            assert not purge.done()
+        finally:
+            connection.commit()
+        purge.result(timeout=30)
+    assert store.get(record("basic").capsule_id).artifacts[0].state == PURGED
+
+
+def test_a_declaration_waits_for_an_in_flight_put(database):
+    admin = database(autocommit=True)
+    store, declarer = store_on(database()), store_on(database())
+    connection = database()
+    connection.execute("SELECT 1")
+    store.put_tx(connection, record("index.a"))
+    with ThreadPoolExecutor(1) as pool:
+        declaration = pool.submit(declarer.init_index, ["operator"])
+        try:
+            wait_for_lock_waiter(admin)
+        finally:
+            connection.commit()
+        declaration.result(timeout=30)
+    assert store.find().ids == [record("index.a").capsule_id]
+
+
+class _SqlState(Exception):
+    def __init__(self, sqlstate):
+        super().__init__(sqlstate)
+        self.sqlstate = sqlstate
+
+
+@pytest.mark.parametrize(("sqlstate", "calls"), [("40001", 5), ("40P01", 5), ("23505", 1)])
+def test_retries_are_bounded(monkeypatch, sqlstate, calls):
+    store = PostgresArtifactStore(object(), "ns", [TRUSTED])
+    seen = []
+
+    def run():
+        seen.append(1)
+        raise _SqlState(sqlstate)
+
+    monkeypatch.setattr("capsule_emit.artifact.postgres.time.sleep", lambda _s: None)
+    with pytest.raises(_SqlState):
+        store._retry(run)
+    assert len(seen) == calls
+
+
+def test_a_dict_row_connection_is_read_by_position(database):
+    from psycopg.rows import dict_row
+
+    connection = database(row_factory=dict_row)
+    store = store_on(connection)
+    store.init_index(["operator"])
+    store.put(record("index.a"))
+    store.put_tx(connection.execute("SELECT 1").connection, record("basic"))
+    assert store.get_tx(connection, record("basic").capsule_id).capsule_id == record("basic").capsule_id
+    connection.commit()
+    assert record("index.a").capsule_id in store.find().ids
+    assert connection.row_factory is dict_row
+
+
+def test_index_tables_are_found_where_search_path_resolves_them(database):
+    admin = database(autocommit=True)
+    store_on(database()).init_index(["operator"])
+    admin.execute("CREATE SCHEMA IF NOT EXISTS py_first")
+    try:
+        connection = database(autocommit=True)
+        connection.execute("SET search_path TO py_first, public")
+        connection.autocommit = False
+        store = store_on(connection)
+        store.put(record("index.a"))
+        assert store.find().ids == [record("index.a").capsule_id]
+    finally:
+        admin.execute("DROP SCHEMA py_first CASCADE")

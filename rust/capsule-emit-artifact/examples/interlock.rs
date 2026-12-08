@@ -6,17 +6,19 @@
 //!
 //! ```text
 //! cargo run -p capsule-emit-artifact --all-features --example interlock -- \
-//!     <phase> <jsonl|sqlite|mysql> <target> <namespace> <vectors-dir>
+//!     <phase> <jsonl|sqlite|mysql|postgres> <target> <namespace> <vectors-dir>
 //! ```
 //!
 //! `target` is a file path for jsonl and sqlite, and `host:port/database` for
-//! mysql.
+//! mysql and postgres.
 
 use std::io::Write;
 use std::path::Path;
 
 use capsule_emit_artifact::jsonl::JsonlStore;
 use capsule_emit_artifact::mysql::MysqlStore;
+use capsule_emit_artifact::postgres::postgres::{Client, NoTls};
+use capsule_emit_artifact::postgres::PostgresStore;
 use capsule_emit_artifact::sqlite::SqliteStore;
 use capsule_emit_artifact::{
     encode_record, storage_checksum, Query, Record, RecordClass, Result, Store, StoreOptions,
@@ -56,6 +58,13 @@ fn open(
             let pool = mysql::Pool::new(url.as_str()).expect("mysql pool");
             Box::new(MysqlStore::with_options(pool, namespace, keys, options)?)
         }
+        "postgres" => {
+            let url = format!("postgresql://postgres@{target}");
+            let client = Client::connect(&url, NoTls).expect("postgres client");
+            Box::new(PostgresStore::with_options(
+                client, namespace, keys, options,
+            )?)
+        }
         other => panic!("unknown format {other}"),
     })
 }
@@ -64,7 +73,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [phase, format, target, namespace, dir] = args.as_slice() else {
         eprintln!(
-            "usage: interlock <phase> <jsonl|sqlite|mysql> <target> <namespace> <vectors-dir>"
+            "usage: interlock <phase> <jsonl|sqlite|mysql|postgres> <target> <namespace> <vectors-dir>"
         );
         std::process::exit(2);
     };

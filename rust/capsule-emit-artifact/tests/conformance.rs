@@ -200,6 +200,67 @@ fn mysql_conforms() {
     );
 }
 
+/// Opt in with `CAPSULE_STORAGE_TEST_POSTGRES=127.0.0.1:5432` (a disposable
+/// PostgreSQL with database `capsule_storage_test` and user `postgres` without
+/// a password).
+#[cfg(feature = "postgres")]
+#[test]
+fn postgres_conforms() {
+    use capsule_emit_artifact::postgres::postgres::{Client, NoTls};
+    use capsule_emit_artifact::postgres::PostgresStore;
+    let addr = match std::env::var("CAPSULE_STORAGE_TEST_POSTGRES") {
+        Ok(addr) => addr,
+        // Under CI a missing variable fails, so coverage cannot vanish.
+        Err(_) if std::env::var_os("CI").is_some() => {
+            panic!("CI runs the PostgreSQL tests: set CAPSULE_STORAGE_TEST_POSTGRES")
+        }
+        Err(_) => {
+            eprintln!("skipped: set CAPSULE_STORAGE_TEST_POSTGRES for PostgreSQL tests");
+            return;
+        }
+    };
+    assert!(
+        addr.starts_with("127.0.0.1:"),
+        "local disposable server only"
+    );
+    let url = format!("postgresql://postgres@{addr}/capsule_storage_test");
+    let connect = |url: &str| Client::connect(url, NoTls).unwrap();
+    assert_conformant(
+        "postgres",
+        &Harness {
+            new_backing: Box::new(move || {
+                let store = PostgresStore::new(connect(&url), "conformance", [[0u8; 32]]).unwrap();
+                store.init().unwrap();
+                let mut client = connect(&url);
+                for table in [
+                    "capsule_store_artifacts",
+                    "capsule_store_capsules",
+                    "capsule_store_index",
+                    "capsule_store_index_records",
+                    "capsule_store_index_paths",
+                ] {
+                    client
+                        .batch_execute(&format!(
+                            "DELETE FROM {table} WHERE namespace IN ('conformance','alpha','beta')"
+                        ))
+                        .unwrap();
+                }
+                url.clone()
+            }),
+            open: Box::new(move |url: &String, ns: &str, keys: &[Vec<u8>]| {
+                Ok(Box::new(PostgresStore::new(connect(url), ns, keys)?) as Box<dyn Store>)
+            }),
+            durable: true,
+            shared_backing: true,
+        },
+        true,
+        Box::new(move |url: &String, ns: &str, keys: &[Vec<u8>], options| {
+            let store = PostgresStore::with_options(connect(url), ns, keys, options)?;
+            Ok(Box::new(store) as Box<dyn Store>)
+        }),
+    );
+}
+
 #[test]
 fn vectors_copy_is_byte_identical() {
     let canonical =
@@ -217,6 +278,10 @@ fn schemas_match_go() {
         (
             include_str!("../src/mysql_schema.sql"),
             "go/artifact/mysql/schema.sql",
+        ),
+        (
+            include_str!("../src/postgres_schema.sql"),
+            "go/artifact/postgres/schema.sql",
         ),
     ] {
         assert_eq!(

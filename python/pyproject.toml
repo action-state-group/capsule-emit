@@ -54,10 +54,12 @@ dependencies = [
 # that 1.46.0 rejects, so every request returned 500 (capsule-emit#559); 1.46.1
 # accepts them again. capsule-anchor lifted its own bound to the same exclusion
 # (capsule-anchor#158, PR 159), so only 1.46.0 stays out here too.
-dev = ["pytest>=7.0", "pydantic>=2", "ruff>=0.4,<0.16", "grpcio>=1.60", "protobuf>=5.0", "PyMySQL>=1.1", "numpy>=1.24", "opentelemetry-api!=1.46.0"]
+dev = ["pytest>=7.0", "pydantic>=2", "ruff>=0.4,<0.16", "grpcio>=1.60", "protobuf>=5.0", "PyMySQL>=1.1", "psycopg[binary]>=3.1", "numpy>=1.24", "opentelemetry-api!=1.46.0"]
 # The MySQL artifact store (capsule_emit.artifact.mysql). The JSONL, memory and
 # SQLite stores need no extra.
 mysql = ["PyMySQL>=1.1"]
+# The PostgreSQL artifact store (capsule_emit.artifact.postgres).
+postgres = ["psycopg[binary]>=3.1"]
 langchain = ["langchain-core>=0.1"]
 crewai = ["crewai>=0.40"]
 # Tested on mcp 1.x and 2.x (python_extras_tests.sh, entries mcp-1 and mcp).

@@ -6,6 +6,17 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Added (python, ts, rust): PostgreSQL artifact stores
+
+The artifact store has a PostgreSQL backend in Python (`capsule_emit.artifact.postgres`, the `postgres` extra), TypeScript (`./artifact/postgres`, optional `pg` and `@types/pg` peers) and Rust (the `capsule-emit-artifact` `postgres` feature), beside Go's. Each reads and writes the same tables and rows as the others. Each joins a caller's `READ COMMITTED` transaction ([artifact store contract](docs/artifact-store.md#optional-transactional-extension)).
+([#645](https://github.com/action-state-group/capsule-evidence/issues/645))
+
+### Fixed (go): PostgreSQL index tables in a later `search_path` schema
+
+`artifact/postgres` looked for the index tables only in the first schema, so it admitted records without indexing them. It now looks for the tables `search_path` resolves, as the other three languages do.
+Records admitted that way stay unindexed. To index them, run `Reindex` on a connection whose `search_path` lists the tables' schema first: with another schema ahead of it, `Reindex` creates empty tables there that hide the existing ones ([#694](https://github.com/action-state-group/capsule-evidence/issues/694)).
+([#667](https://github.com/action-state-group/capsule-evidence/issues/667))
+
 ### Fixed (go, python, ts): concurrent identical MySQL puts no longer deadlock
 
 When several identical `put`s found the record already stored, each held a shared lock from its failed `INSERT` and then read it `FOR UPDATE`, so they deadlocked one another and could use up the four retries and return MySQL error 1213. The duplicate check now reads `FOR SHARE`. A duplicate `put_tx` therefore takes a shared, not exclusive, lock on the record in the caller's transaction (a lock the transaction already holds stays) ([artifact store contract](docs/artifact-store.md#optional-transactional-extension)). The Rust crate has the same fix.

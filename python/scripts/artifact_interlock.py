@@ -5,7 +5,7 @@ Runs one phase of test-vectors/artifact-store/interlock.json against one store
 and prints one report line per step; every language's adapter must print the
 same bytes (.github/scripts/artifact-store-interlock.sh).
 
-    python artifact_interlock.py <phase> <jsonl|sqlite|mysql> <target> <namespace> <vectors-dir>
+    python artifact_interlock.py <phase> <jsonl|sqlite|mysql|postgres> <target> <namespace> <vectors-dir>
 
 target is a file path for jsonl and sqlite, and host:port/database for mysql.
 """
@@ -44,6 +44,13 @@ def open_store(fmt: str, target: str, namespace: str, keys: list, admit: tuple =
         host, _, port = address.partition(":")
         conn = pymysql.connect(host=host, port=int(port), user="root", database=database)
         return MysqlArtifactStore(conn, namespace, keys, admit=admit), conn.close
+    if fmt == "postgres":
+        import psycopg
+
+        from capsule_emit.artifact.postgres import PostgresArtifactStore
+
+        conn = psycopg.connect(f"postgresql://postgres@{target}")
+        return PostgresArtifactStore(conn, namespace, keys, admit=admit), conn.close
     raise SystemExit(f"unknown format {fmt}")
 
 

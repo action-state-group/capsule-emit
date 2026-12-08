@@ -146,8 +146,9 @@ byte-compatible TypeScript port of the Go module's `artifact` package.
 model, retention states (`present`, `purged`, `never_retained`), digest bindings
 to the four supported format-4 locations, `prepare`, `verify` (which reuses
 `verifyCapsule`, `verifyEnvelope`, `decodePayload`, and `digestJSON`), and
-`storageChecksum`. Four backends build on it: `./artifact/sqlite` on
-`better-sqlite3` and `./artifact/mysql` on `mysql2` (declared as optional peer
+`storageChecksum`. Five backends build on it: `./artifact/sqlite` on
+`better-sqlite3`, `./artifact/mysql` on `mysql2` and `./artifact/postgres` on
+`pg` (declared as optional peer
 dependencies so importing the root pulls no database driver),
 `./artifact/jsonl` on a single flat file using Node's built-in `fs` (no peer
 dependency), and `./artifact/memory` in process memory. All implement one
@@ -170,7 +171,8 @@ interoperate over a shared database. json/v2 encodes an empty inventory as `[]`
 (v1 used `null`), which `JSON.stringify([])` matches. Frozen Go golden vectors,
 including an empty-inventory case, pin this. MySQL integration tests are opt-in
 behind `ARTIFACT_MYSQL_TEST=1` and use testcontainers, or the server
-`ARTIFACT_MYSQL_URL` names. `ARTIFACT_LARGE_TEST=1` runs the large JSONL record
+`ARTIFACT_MYSQL_URL` names; PostgreSQL tests likewise, with
+`ARTIFACT_POSTGRES_TEST=1` and `ARTIFACT_POSTGRES_URL`. `ARTIFACT_LARGE_TEST=1` runs the large JSONL record
 test at the 256 MiB ceiling instead of 24 MiB.
 
 ## Exclusions

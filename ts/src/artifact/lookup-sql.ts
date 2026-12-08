@@ -1,4 +1,4 @@
-// The index extension's SQL, shared by the SQLite and MySQL backends. Each
+// The index extension's SQL, shared by the SQL backends. Each
 // backend adapts its driver to {@link SqlTx}. It imports no storage driver.
 import { ArtifactError, type RecordClass } from "./record.js";
 import {
@@ -34,6 +34,11 @@ export interface Dialect {
   lockUpdate: string;
   /** Starts an insert that skips rows already present. */
   insertIgnore: string;
+  /**
+   * The index record insert returns its own `seq`, and no row for a record
+   * already indexed (PostgreSQL, which has no last insert id).
+   */
+  insertReturningSeq?: boolean;
 }
 
 /**
@@ -144,16 +149,32 @@ export class SqlIndex {
     recordClass: RecordClass | undefined,
   ): Promise<void> {
     const extracted = extract(capsule, paths, recordClass);
-    const result = await tx.run(
-      `${this.dialect.insertIgnore} capsule_store_index_records (namespace,capsule_id,ts) VALUES(?,?,?)`,
-      [this.namespace, id, extracted.ts ?? null],
-    );
-    if (result.changes === 0) return; // already indexed
+    const seq = await this.insertRecord(tx, id, extracted.ts ?? null);
+    if (seq === undefined) return; // already indexed
     for (const { path, value } of extracted.entries)
       await tx.run(
         `INSERT INTO capsule_store_index (namespace,path,value_sha256,seq) VALUES(?,?,?,?)`,
-        [this.namespace, path, valueKey(value), result.lastId],
+        [this.namespace, path, valueKey(value), seq],
       );
+  }
+
+  // Returns the new admission number, or undefined if already indexed.
+  private async insertRecord(
+    tx: SqlTx,
+    id: string,
+    ts: unknown,
+  ): Promise<bigint | undefined> {
+    const sql = `${this.dialect.insertIgnore} capsule_store_index_records (namespace,capsule_id,ts) VALUES(?,?,?)`;
+    const params = [this.namespace, id, ts];
+    if (this.dialect.insertReturningSeq) {
+      const [row] = await tx.all(
+        `${sql} ON CONFLICT DO NOTHING RETURNING seq`,
+        params,
+      );
+      return row === undefined ? undefined : BigInt(String(row.seq));
+    }
+    const result = await tx.run(sql, params);
+    return result.changes === 0 ? undefined : result.lastId;
   }
 
   /** Declares paths inside tx, after the caller provisioned the tables. */

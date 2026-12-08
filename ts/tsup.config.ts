@@ -7,6 +7,7 @@ export default defineConfig({
     "artifact/index": "src/artifact/index.ts",
     "artifact/sqlite": "src/artifact/sqlite.ts",
     "artifact/mysql": "src/artifact/mysql.ts",
+    "artifact/postgres": "src/artifact/postgres.ts",
     "artifact/jsonl": "src/artifact/jsonl.ts",
     "artifact/memory": "src/artifact/memory.ts",
     "artifact/conformance": "src/artifact/conformance.ts",

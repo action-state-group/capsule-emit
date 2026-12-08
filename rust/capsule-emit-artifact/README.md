@@ -16,12 +16,19 @@ SQL rows.
 | Process memory | `memory` | none | no |
 | SQLite (rusqlite, bundled) | `sqlite` | `sqlite` | yes |
 | MySQL 8.4 (`mysql` crate) | `mysql` | `mysql` | yes |
+| PostgreSQL (`postgres` crate) | `postgres` | `postgres` | yes |
 
 Without features the crate links no database driver. Every backend implements
 `Store` (`namespace`, `init`, `put`, `get`, `purge`); the SQL backends also
 implement `TxStore` (`put_tx`, `get_tx` with `lock`). The `mysql` feature uses
 the `mysql` crate with no TLS; enable one of its TLS features in your own
 manifest when the connection needs it.
+
+`PostgresStore::new` takes a `postgres::Client` you connected, so TLS is your
+choice; it must be outside any transaction. Its `put_tx` and `get_tx` take a
+`Client` inside a transaction block: one you began with `BEGIN`, or the one a CLL
+PostgreSQL transaction's `connection()` returns. `put_tx` requires that
+transaction to be `READ COMMITTED`.
 
 ```rust
 use capsule_emit_artifact::{jsonl::JsonlStore, Store};

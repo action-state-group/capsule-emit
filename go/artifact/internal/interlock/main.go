@@ -3,9 +3,9 @@
 // test-vectors/artifact-store/interlock.json against one store and prints one
 // report line per step; every language's adapter must print the same bytes.
 //
-//	go run ./artifact/internal/interlock <phase> <jsonl|sqlite|mysql> <target> <namespace> <vectors-dir>
+//	go run ./artifact/internal/interlock <phase> <jsonl|sqlite|mysql|postgres> <target> <namespace> <vectors-dir>
 //
-// target is a file path for jsonl and sqlite, and host:port/database for mysql.
+// target is a file path for jsonl and sqlite, and host:port/database for mysql and postgres.
 package main
 
 import (
@@ -27,8 +27,10 @@ import (
 	"github.com/action-state-group/capsule-emit/go/artifact"
 	jsonlstore "github.com/action-state-group/capsule-emit/go/artifact/jsonl"
 	mysqlstore "github.com/action-state-group/capsule-emit/go/artifact/mysql"
+	postgresstore "github.com/action-state-group/capsule-emit/go/artifact/postgres"
 	sqlitestore "github.com/action-state-group/capsule-emit/go/artifact/sqlite"
 	_ "github.com/go-sql-driver/mysql"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 )
 
@@ -94,7 +96,7 @@ func readJSON(path string, v any) error {
 
 func run(args []string, out io.Writer) error {
 	if len(args) != 5 {
-		return fmt.Errorf("usage: interlock <phase> <jsonl|sqlite|mysql> <target> <namespace> <vectors-dir>")
+		return fmt.Errorf("usage: interlock <phase> <jsonl|sqlite|mysql|postgres> <target> <namespace> <vectors-dir>")
 	}
 	phase, format, target, namespace, dir := args[0], args[1], args[2], args[3], args[4]
 	var p plan
@@ -155,6 +157,13 @@ func run(args []string, out io.Writer) error {
 		}
 		defer db.Close()
 		store, err = mysqlstore.New(db, namespace, keys, options...)
+	case "postgres":
+		db, openErr := sql.Open("pgx", "postgres://postgres@"+target+"?sslmode=disable")
+		if openErr != nil {
+			return openErr
+		}
+		defer db.Close()
+		store, err = postgresstore.New(db, namespace, keys, options...)
 	default:
 		return fmt.Errorf("unknown format %q", format)
 	}

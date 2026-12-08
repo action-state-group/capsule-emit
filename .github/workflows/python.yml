@@ -46,8 +46,8 @@ jobs:
     strategy:
       matrix:
         python-version: ["3.9", "3.12"]
-    # The artifact store's MySQL backend runs the shared conformance suite
-    # against a real, disposable MySQL 8.4 (tests/test_artifact_store.py).
+    # The artifact store's SQL server backends run the shared conformance suite
+    # against real, disposable MySQL 8.4 and PostgreSQL 17 servers (tests/test_artifact_store.py).
     services:
       mysql:
         image: mysql:8.4
@@ -61,8 +61,21 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=20
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: capsule_storage_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     env:
       CAPSULE_STORAGE_TEST_MYSQL: "127.0.0.1:3306"
+      CAPSULE_STORAGE_TEST_POSTGRES: "127.0.0.1:5432"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

@@ -25,6 +25,7 @@ static DIALECT: Dialect = Dialect {
     lock_shared: " FOR SHARE",
     lock_update: " FOR UPDATE",
     insert_ignore: "INSERT IGNORE INTO",
+    insert_returning_seq: false,
     class_column_exists: "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='capsule_store_capsules' AND column_name='record_class'",
     cache_class_column: true, // MySQL DDL commits implicitly
 };
