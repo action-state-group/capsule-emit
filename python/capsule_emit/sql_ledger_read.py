@@ -3,7 +3,7 @@
 reader takes, through :class:`capsule_emit.sql_ledger.SqlLedger` only.
 
 A locator names a SQL ledger when it is a directory holding ``ledger.db`` or a
-``mysql://user:password@host/database#name`` URL. A URL carries a password, so
+``mysql://user:password@host/database#name`` (or ``postgres://``) URL. A URL carries a password, so
 it is never turned into a ``Path``, put in an error or logged.
 """
 from __future__ import annotations

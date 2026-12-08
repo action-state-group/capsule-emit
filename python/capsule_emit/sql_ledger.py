@@ -598,9 +598,12 @@ class SqlLedger:
             if isinstance(exc, SqlLedgerError) or not isinstance(exc, Exception):
                 raise
             # Driver errors can quote the URL and its password.
+            if isinstance(exc, ModuleNotFoundError):
+                raise OpenError("a PostgreSQL ledger needs capsule-emit[postgres]") from None
             code = _postgres_sqlstate(exc)
             detail = type(exc).__name__ + (f" {code}" if code else "")
-            raise OpenError(f"cannot open the PostgreSQL ledger {name!r}: {detail}") from None
+            # No ledger name: from a mistyped URL it can be part of the password.
+            raise OpenError(f"cannot open the PostgreSQL ledger: {detail}") from None
 
     def close(self) -> None:
         with self._lock:

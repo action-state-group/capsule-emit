@@ -105,8 +105,8 @@ An entry whose record is missing is an error, not a gap.
 
 ## Reading
 
-A directory holding `ledger.db`, or a `mysql://…#name` URL (the ledger name
-after `#`), is accepted wherever a ledger is read: `ledger view`, `ledger show`,
+A directory holding `ledger.db`, or a `mysql://…#name` or `postgres://…#name`
+URL (the ledger name after `#`), is accepted wherever a ledger is read: `ledger view`, `ledger show`,
 `verify --store`, `status`, `bundle`, `disclose`'s selection, `ledger export`
 and the functions behind them. Each read takes the entry count first and reads
 up to it. A URL is never echoed.

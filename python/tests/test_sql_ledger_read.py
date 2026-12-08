@@ -231,7 +231,13 @@ def test_holds_read_the_default_sql_ledger(pair, tmp_path, monkeypatch):
     assert HoldEngine().hold_status(first)[0] is HoldStatus.ACTIVE
 
 
-@pytest.mark.parametrize("url", ["MYSQL://u:hunter2@h/db#o", "  mysql://u:hunter2@h/db#o", "mysql://u:pa#hunter2@h/db#o"])
+@pytest.mark.parametrize("url", [
+    "MYSQL://u:hunter2@h/db#o",
+    "  mysql://u:hunter2@h/db#o",
+    "mysql://u:pa#hunter2@h/db#o",
+    "postgres://u:pa#hunter2@h/db#o",
+    "postgresql://u:hunter2@127.0.0.1:1/db#o",
+])
 def test_a_mistyped_url_is_not_echoed(url, capsys):
     assert main(["verify", "--store", url]) == 1
     assert "hunter2" not in "".join(capsys.readouterr())
@@ -262,11 +268,16 @@ def test_writes_are_refused_without_echoing_a_url(tmp_path, monkeypatch, how):
     assert ledger.read_ledger_entries(path) == []
 
 
-@pytest.mark.skipif(not os.environ.get("CAPSULE_STORAGE_TEST_MYSQL"), reason="set CAPSULE_STORAGE_TEST_MYSQL")
-def test_a_mysql_ledger_reads_as_the_ledger_store_does(pair, tmp_path):
+@pytest.mark.parametrize(
+    ("variable", "scheme"),
+    [("CAPSULE_STORAGE_TEST_MYSQL", "mysql://root"), ("CAPSULE_STORAGE_TEST_POSTGRES", "postgres://postgres")],
+)
+def test_a_server_ledger_reads_as_the_ledger_store_does(pair, tmp_path, variable, scheme):
+    if not os.environ.get(variable):
+        pytest.skip(f"set {variable}")
     source, _, first, *_ = pair
     name = f"t{uuid.uuid4().hex}"
-    url = f"mysql://root@{os.environ['CAPSULE_STORAGE_TEST_MYSQL']}/capsule_storage_test"
+    url = f"{scheme}@{os.environ[variable]}/capsule_storage_test"
     with SqlLedger.open(url, name) as sql:
         for line in ledger.read_ledger_entries(source):
             sql.append(_record(line))
@@ -274,7 +285,7 @@ def test_a_mysql_ledger_reads_as_the_ledger_store_does(pair, tmp_path):
     assert ledger.read_positioned_entries(locator) == ledger.read_positioned_entries(source)
     bundles = []
     for n, path in enumerate((source, locator)):
-        out = tmp_path / f"mysql-bundle-{n}.json"
+        out = tmp_path / f"server-bundle-{n}.json"
         assert main(["bundle", str(path), "--record", first, "--out", str(out)]) == 0
         bundles.append(out.read_bytes())
     assert bundles[0] == bundles[1]
