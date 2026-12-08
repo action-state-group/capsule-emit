@@ -218,23 +218,25 @@ def register_rekor(
         bytes.fromhex(signature_hex),
         bytes.fromhex(key_id),
     )
+    def left() -> float:
+        remaining = timeout if deadline is None else min(timeout, deadline - time.monotonic())
+        if remaining <= 0:
+            raise WitnessBindingError("Rekor registration did not complete within the deadline")
+        return remaining
+
     req = urllib.request.Request(
         endpoint_of(url) + _REKOR_ENTRIES_PATH,
         data=json.dumps(body).encode(),
         method="POST",
         headers={"Content-Type": "application/json", "Accept": "application/json"},
     )
-    status, headers, raw = _http(req, timeout)
+    status, headers, raw = _http(req, left())
     location = headers.get("Location") or headers.get("location")
     if status == 409 and location:
         # Already logged (an earlier answer was lost): read that entry back.
         existing = endpoint_of(url) + _REKOR_ENTRIES_PATH + "/" + location.rstrip("/").rsplit("/", 1)[-1]
-        if deadline is not None:
-            timeout = min(timeout, deadline - time.monotonic())
-            if timeout <= 0:
-                raise WitnessBindingError("Rekor already holds the entry; no time left to read it back")
         status, _headers, raw = _http(
-            urllib.request.Request(existing, headers={"Accept": "application/json"}), timeout
+            urllib.request.Request(existing, headers={"Accept": "application/json"}), left()
         )
     if status not in (200, 201):
         raise WitnessBindingError(f"Rekor returned HTTP {status}: {raw[:300].decode(errors='replace')}")

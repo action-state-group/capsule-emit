@@ -1088,12 +1088,16 @@ def checkpoint_witness_states(ledger_path: str) -> list[CheckpointWitnessState]:
             wr = WitnessRecord.from_dict(entry["witness"])
             backfills.setdefault(entry["checkpoint_entry_digest"], []).append(wr)
 
+    from .sql_ledger_read import is_sql_ledger
+
+    sql = is_sql_ledger(ledger_path)
     states = []
     for digest in order:
         cp = checkpoints[digest]
         receipts = (*cp.witnesses, *backfills.get(digest, ()))
         effective = {w.ts_url: w for w in receipts}
-        effective = _under_directory(cp, effective, receipts, cose_hexes[digest])
+        if sql:  # a file ledger's drain decides what to resend from this map
+            effective = _under_directory(cp, effective, receipts, cose_hexes[digest])
         states.append(CheckpointWitnessState(digest, cp, effective, cose_hexes[digest], receipts))
     return states
 
@@ -1729,13 +1733,18 @@ def _dispatch_sql(
         _sql_again.pop(name, None)
 
     def _worker() -> None:
-        work = {asked: signer}
+        work, queued = {asked: signer}, False
         try:
             while work:
                 for (to, entries, seconds), key in work.items():
                     try:
                         sql_ledger_witness.publish(
-                            locator, key, list(to), cadence_entries=entries, cadence_seconds=seconds
+                            locator,
+                            key,
+                            list(to),
+                            cadence_entries=entries,
+                            cadence_seconds=seconds,
+                            drain=queued,
                         )
                     except Exception as exc:  # noqa: BLE001 -- never raises into emit()
                         warnings.warn(
@@ -1744,7 +1753,7 @@ def _dispatch_sql(
                             stacklevel=1,
                         )
                 with _pending_lock:
-                    work = _sql_again.pop(name, None)
+                    work, queued = _sql_again.pop(name, None), True
                     if not work:
                         _pending.pop(name, None)
                         dispatch_lock.release()

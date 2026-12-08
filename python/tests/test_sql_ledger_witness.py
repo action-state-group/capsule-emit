@@ -268,6 +268,25 @@ def test_a_failed_backfill_write_is_not_quoted(at, start, monkeypatch):
     assert "hunter2" not in "".join(str(w.message) for w in warned)
 
 
+def test_a_queued_call_still_reaches_its_witness(at, start, monkeypatch):
+    start()
+    monkeypatch.setenv("CAPSULE_WITNESS_CADENCE_ENTRIES", "1")
+    release, sent, real = threading.Event(), [], sql_ledger_witness.publish
+
+    def publish(*args, **kwargs):
+        release.wait(5)  # before its scan, so it covers both appends
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sql_ledger_witness, "publish", publish)
+    monkeypatch.setattr(sql_ledger_witness, "_trusted", lambda urls: ({}, list(urls)))
+    monkeypatch.setattr(sql_ledger_witness, "_deliver", lambda _l, _p, urls, *a, **k: sent.append(urls))
+    _seal(at, 0)
+    _seal(at, 1, witness_url="http://127.0.0.1:1")
+    release.set()
+    _settle()
+    assert ["http://127.0.0.1:1"] in sent
+
+
 def test_an_append_during_delivery_is_checked_again(at, start, monkeypatch):
     start()
     release, calls = threading.Event(), []

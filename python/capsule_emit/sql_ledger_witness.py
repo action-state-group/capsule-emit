@@ -193,10 +193,11 @@ def publish(
     force: bool = False,
     cadence_entries: int | None = None,
     cadence_seconds: float | None = None,
+    drain: bool = False,
 ) -> Any:
     """Publishes a checkpoint when one is due (with ``force``, whenever an
     entry is uncovered), then drains the witnesses: after a publication, or
-    with ``force``. Returns the checkpoint published, or ``None``. ``urls``
+    with ``force`` or ``drain``. Returns the checkpoint published, or ``None``. ``urls``
     is empty in stub mode."""
     from .sql_ledger_read import open_for_read
 
@@ -213,7 +214,7 @@ def publish(
         checkpoint = ledger.publish_checkpoint(
             signer, force=force, cadence_entries=cadence_entries, cadence_seconds=cadence_seconds
         )
-        if trusted and (checkpoint is not None or force):
+        if trusted and (checkpoint is not None or force or drain):
             _deliver(ledger, locator, trusted, directory, signer.sign)
             if checkpoint is not None:
                 digest = checkpoint.entry_digest()

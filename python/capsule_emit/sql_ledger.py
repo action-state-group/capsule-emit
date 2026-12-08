@@ -772,6 +772,8 @@ class SqlLedger:
                         return None
                     covering = pending[-1][0]
                 checkpoint, statement, next_state = self._build(signer, state, values)
+                if deadline is not None and time.monotonic() >= deadline:
+                    break  # scanning and signing used it up
                 try:
                     self._commit(state, next_state, checkpoint, statement)
                     return checkpoint
