@@ -87,7 +87,7 @@ def _run_block(step: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-@unittest.skipUnless(BASH and GIT, "needs bash and git")
+@unittest.skipUnless(BASH and GIT and shutil.which("perl"), "needs bash, git and perl")
 class ResolveMainTests(unittest.TestCase):
     """Internal test dependencies follow main at run time (capsule-emit#560)."""
 
@@ -1012,6 +1012,7 @@ class LightRunTests(unittest.TestCase):
             self.assertIn("root@tcp(127.0.0.1:", c)
 
 
+@unittest.skipUnless(BASH and GIT and shutil.which("perl") and shutil.which("tar"), "needs bash, git, perl and tar")
 class SharedCheckoutTests(unittest.TestCase):
     """Runs on one machine share the cached checkouts (#684): one run at a time
     creates a commit's directory, and the interop step installs and builds only
@@ -1053,9 +1054,11 @@ class SharedCheckoutTests(unittest.TestCase):
 
     def test_two_runs_on_a_cold_cache_create_the_checkout_once(self):
         funcs = "".join(_function(self.script, f) for f in ("exclusive", "checkout", "checkout_locked"))
-        # Each run marks that it reached the lock.
-        funcs = funcs.replace('exec 9>> "$file" || exit 1', 'exec 9>> "$file" || exit 1; touch "$DIR/locking-$RUN"')
-        self.assertIn("locking-$RUN", funcs)
+        # A run that finds the lock held says so, from a non-blocking try.
+        probe = ("""perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or die; exit !flock($f, LOCK_EX | LOCK_NB)'"""
+                 ' || touch "$DIR/contended-$RUN"')
+        funcs = funcs.replace('exec 9>> "$file" || exit 1\n', f'exec 9>> "$file" || exit 1\n    {probe}\n')
+        self.assertIn("contended-$RUN", funcs)
         # git's fetch holds the first run inside the checkout until released.
         harness = f"""set -uo pipefail
 cache="{self.cache}"
@@ -1072,8 +1075,7 @@ checkout cll "{self.url}" {self.sha}
         first = self._spawn(harness, DIR=str(self.dir), RUN="1")
         self._wait_for(self.dir / "fetches")
         second = self._spawn(harness, DIR=str(self.dir), RUN="2")
-        self._wait_for(self.dir / "locking-2")
-        time.sleep(0.5)
+        self._wait_for(self.dir / "contended-2")
         self.assertIsNone(second.poll(), "the second run did not wait")
         (self.dir / "release").touch()
         for p in (first, second):
@@ -1094,6 +1096,23 @@ exit 0
         _, err = p.communicate(timeout=60)
         self.assertEqual(p.returncode, 0, err)
         self.assertFalse((self.dir / "ran").exists())
+
+    def test_a_failed_export_fails_the_step_before_any_install(self):
+        funcs = "".join(_function(self.script, f) for f in ("export_checkout", "producer_interop", "step"))
+        # git archive writes a whole archive, then fails.
+        harness = f"""set -uo pipefail
+tmp="{self.dir}" cll="{self.dir}/cll.git" lane=interop
+mkdir "$tmp/results"
+git() {{ command git "$@"; return 3; }}
+venv() {{ touch "$tmp/installed"; return 1; }}
+{funcs}
+step "producer interoperability" producer_interop
+"""
+        p = self._spawn(harness)
+        _, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, err)
+        self.assertRegex((self.dir / "results/interop").read_text(), r"^FAIL  producer interoperability .*exit 3")
+        self.assertFalse((self.dir / "installed").exists())
 
     def test_two_interop_runs_at_once_build_in_their_own_copies(self):
         funcs = "".join(_function(self.script, f) for f in (
