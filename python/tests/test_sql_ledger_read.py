@@ -206,6 +206,9 @@ def test_a_stamp_with_retyped_members_is_not_bookkeeping(pair):
     retyped = {**stamp, "checkpoint": {**stamp["checkpoint"], "mmr_size": str(stamp["checkpoint"]["mmr_size"])}}
     assert sql_ledger._is_bookkeeping(_record(stamp))
     assert not sql_ledger._is_bookkeeping(_record(retyped))
+    extra = [{**stamp["checkpoint"]["witnesses"][0], "more": "x"}]
+    padded = {**stamp, "checkpoint": {**stamp["checkpoint"], "witnesses": extra}}
+    assert not sql_ledger._is_bookkeeping(_record(padded))
 
 
 def test_the_loader_goes_on_past_a_missing_record(pair):
@@ -224,7 +227,7 @@ def test_holds_read_the_default_sql_ledger(pair, tmp_path, monkeypatch):
     assert HoldEngine().hold_status(first)[0] is HoldStatus.ACTIVE
 
 
-@pytest.mark.parametrize("url", ["MYSQL://u:hunter2@h/db#o", "  mysql://u:hunter2@h/db#o"])
+@pytest.mark.parametrize("url", ["MYSQL://u:hunter2@h/db#o", "  mysql://u:hunter2@h/db#o", "mysql://u:pa#hunter2@h/db#o"])
 def test_a_mistyped_url_is_not_echoed(url, capsys):
     assert main(["verify", "--store", url]) == 1
     assert "hunter2" not in "".join(capsys.readouterr())
@@ -362,3 +365,10 @@ def test_no_mcp_tool_shows_a_database_url(monkeypatch, tmp_path):
     url = "mysql://user:hunter2@host/db#empty"
     for text in (server.capsule_ledger(ledger=url), server.capsule_verify("00" * 32, ledger=url)):
         assert "hunter2" not in str(text)
+
+
+def test_a_refused_write_shows_no_part_of_a_url(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(LedgerLayoutError) as refused:
+        _seal("mysql://u:pa#hunter2@h/db#o", 1)
+    assert "hunter2" not in str(refused.value)
