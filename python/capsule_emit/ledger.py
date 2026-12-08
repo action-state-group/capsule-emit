@@ -474,7 +474,7 @@ def view(path: str | os.PathLike, *, out: Any = None) -> None:
     )
     classes = _classes(records, path)
     print(f"\ncapsule-emit ledger: {_shown(path)}  ({classes.count(None)} record(s))", file=out)
-    _print_apart(classes, out)
+    _print_apart(classes + _unreadable(path), out)
     print(header, file=out)
     print("-" * len(header), file=out)
 
@@ -518,6 +518,12 @@ def _classes(records: list, path: str | os.PathLike) -> list:
     from ._record_class import apart_classes
 
     return apart_classes(records, path)
+
+
+def _unreadable(path: str | os.PathLike) -> list:
+    from ._record_class import unreadable
+
+    return unreadable(path)
 
 
 def _print_apart(classes: list, out: Any) -> None:
@@ -611,7 +617,7 @@ def view_chains(path: str | os.PathLike, *, out: Any = None) -> None:
     classes = _classes(records, path)
     apart_by_id.update({c.get("capsule_id"): apart for c, apart in zip(records, classes)})
     print(f"\ncapsule-emit ledger (chains): {_shown(path)}  ({classes.count(None)} record(s))", file=out)
-    _print_apart(classes, out)
+    _print_apart(classes + _unreadable(path), out)
 
     roots = [c["capsule_id"] for c in records if not (c.get("chain") or {}).get("parent_capsule_id") and "capsule_id" in c]
     for root_id in roots:

@@ -73,7 +73,7 @@ from ._locator import display as _shown
 
 
 def _cmd_ledger_view(args: argparse.Namespace) -> int:
-    from ._record_class import apart_classes, unreadable
+    from ._record_class import apart_classes, unreadable, view_json
     from .ledger import read_ledger
     from .ledger import view_chains as _view_chains
     from .viewer import render_table
@@ -81,13 +81,7 @@ def _cmd_ledger_view(args: argparse.Namespace) -> int:
     records = read_ledger(args.path)
 
     if args.as_json:
-        # Beside the record, never inside it: a member added to a record would
-        # change what its capsule_id is the digest of.
-        marked = [
-            {"record_class": apart, "not_verified_evidence": apart, "record": record} if apart else record
-            for record, apart in zip(records, apart_classes(records, args.path))
-        ]
-        print(json.dumps(marked, indent=2, default=str))
+        print(json.dumps(view_json(records, args.path), indent=2, default=str))
         return 0
 
     if args.chains:
@@ -1255,8 +1249,11 @@ def _bundle_apart(ledger: str, bundle: dict) -> str | None:
 
     if not (is_sql_ledger(ledger) or is_ledger_store(ledger) or Path(ledger).is_file()):
         return None
-    records = read_ledger(ledger)
-    classes = dict(zip((r.get("capsule_id") for r in records), apart_classes(records, ledger)))
+    try:
+        records = read_ledger(ledger)
+        classes = dict(zip((r.get("capsule_id") for r in records), apart_classes(records, ledger)))
+    except Exception as exc:  # a count line never fails a bundle that was built
+        return f"record classes could not be read ({type(exc).__name__})"
     return apart_summary([classes.get(r.get("capsule_id")) for r in bundle["records"]])
 
 

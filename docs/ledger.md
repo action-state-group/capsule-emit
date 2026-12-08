@@ -134,7 +134,7 @@ its checks reports `checks_ok` where another record says `VALID` or `✓` and is
 left out of the totals; one that fails stays `INVALID`, in the totals.
 In
 `ledger view --json` such a record is listed as `{"record_class",
-"not_verified_evidence", "record"}`, the record itself unchanged. A position no
+"not_verified_evidence", "checks_ok", "record"}`, the record itself unchanged. A position no
 reader can take as a record is counted as an `entry` on that line. An older
 ledger therefore reports fewer `VALID` records than before when it holds such
 entries; the exit code does not change. A bundle's bytes do not carry the class,

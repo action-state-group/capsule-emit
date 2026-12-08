@@ -9,7 +9,7 @@ from collections import Counter
 
 from .signing import AuthorshipVerdict, verify_capsule_signature_tristate
 
-__all__ = ["apart_classes", "apart_summary", "mark_of", "unreadable"]
+__all__ = ["apart_classes", "apart_summary", "mark_of", "unreadable", "view_json"]
 
 
 def apart_classes(records: list[dict], path: str | os.PathLike) -> list[str | None]:
@@ -45,6 +45,28 @@ def unreadable(path: str | os.PathLike) -> list[str]:
     from .ledger import UNREADABLE_ENTRY_KIND, read_ledger_entries
 
     return ["entry" for e in read_ledger_entries(path) if e.get("kind") == UNREADABLE_ENTRY_KIND]
+
+
+def view_json(records: list[dict], path: str | os.PathLike) -> list[dict]:
+    """``ledger view --json``: a capsule as it is; every other record, and each
+    position no reader can take, beside its class. Never inside the record: a
+    member added there would change what its ``capsule_id`` is the digest of."""
+    from .ledger import UNREADABLE_ENTRY_KIND, read_ledger_entries
+    from .signing import verify_store_signed
+
+    results = verify_store_signed(records) if records else []
+    listed = [
+        {"record_class": apart, "not_verified_evidence": apart, "checks_ok": result.ok, "record": record}
+        if apart
+        else record
+        for record, apart, result in zip(records, apart_classes(records, path), results)
+    ]
+    listed += [
+        {"record_class": "entry", "not_verified_evidence": "entry", "checks_ok": False, "capsule_id": e["capsule_id"]}
+        for e in read_ledger_entries(path)
+        if e.get("kind") == UNREADABLE_ENTRY_KIND
+    ]
+    return listed
 
 
 def mark_of(record_class: str) -> str:

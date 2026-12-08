@@ -428,3 +428,8 @@ def test_an_unreadable_entry_is_counted_and_a_bundle_counts_what_it_carries(pair
     for argv in (["verify", "--store", str(sql)], ["ledger", "view", str(sql)]):
         assert main(argv) == 0
         assert "(1 entry, 1 unsigned_capsule)" in capsys.readouterr().out
+    assert main(["ledger", "view", "--chains", str(sql)]) == 0
+    assert "(1 entry, 1 unsigned_capsule)" in capsys.readouterr().out
+    assert main(["ledger", "view", "--json", str(sql)]) == 0
+    held = [r for r in json.loads(capsys.readouterr().out) if "record_class" in r]
+    assert [(r["record_class"], r["checks_ok"]) for r in held] == [("unsigned_capsule", True), ("entry", False)]
