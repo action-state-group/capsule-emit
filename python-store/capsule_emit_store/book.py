@@ -812,9 +812,13 @@ class Book:
 
     def append(self, entry: Entry) -> Record:
         """Seal ``entry`` as a record, store it with its payloads, and commit
-        its id to the log. :class:`BusyError` means the record is stored and
-        the log was busy: the next append commits it first, so appending
-        ``entry`` again adds a second record."""
+        its id to the log.
+
+        :class:`BusyError` means the log was busy and the record the message
+        names is stored but not committed; the next append commits it first.
+        That record is ``entry``'s when the message says it keeps a seq, and
+        appending ``entry`` again then adds a second record. Otherwise it is
+        an earlier one and ``entry`` was not stored."""
         with self._lock:
             return self._append(entry)
 

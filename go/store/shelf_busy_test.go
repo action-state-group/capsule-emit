@@ -76,19 +76,21 @@ func TestAnAppendWaitsForTheWriteLockUpToTheBusyTimeout(t *testing.T) {
 	f := newShelfFixture(t)
 	book := mustOpenBook(t, f.open(t), "deal/a")
 
-	release := lockShelfFile(t, f.path)
+	releaseEarly := lockShelfFile(t, f.path)
 	released := make(chan time.Time, 1)
 	time.AfterFunc(500*time.Millisecond, func() {
-		released <- time.Now()
-		release()
+		at := time.Now()
+		releaseEarly()
+		released <- at
 	})
 	start := time.Now()
 	first, err := book.Append(ctx, observation("a", "released in time"))
-	require.NoError(t, err)
+	done := time.Now()
 	releasedAt := <-released
-	assert.True(t, start.Before(releasedAt) && time.Now().After(releasedAt), "the append waited for the release")
+	require.NoError(t, err)
+	assert.True(t, start.Before(releasedAt) && done.After(releasedAt), "the append waited for the release")
 
-	release = lockShelfFile(t, f.path)
+	release := lockShelfFile(t, f.path)
 	start = time.Now()
 	_, err = book.Append(ctx, observation("a", "never stored"))
 	require.ErrorContains(t, err, "SQLITE_BUSY")
