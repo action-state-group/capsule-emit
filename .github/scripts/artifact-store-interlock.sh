@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Cross-language artifact store interlock (docs/artifact-store.md), for one
-# storage format: jsonl, sqlite or mysql. LANGUAGES (set by
+# storage format: jsonl, sqlite, mysql or postgres. LANGUAGES (set by
 # .github/workflows/artifact-interlock.yml) lists the languages that take part.
 #
 # Every language's adapter runs the phases of
@@ -31,14 +31,16 @@
 # request that adds its backend.
 #
 # MySQL needs CAPSULE_STORAGE_TEST_MYSQL=host:port of a disposable server where
-# root may create databases; each language gets its own database.
+# root may create databases; each language gets its own database. PostgreSQL
+# needs CAPSULE_STORAGE_TEST_POSTGRES=host:port of a disposable server where the
+# user postgres, without a password, may create databases.
 #
 # INTERLOCK_INJECT=report|storage|read|classes runs a negative control: it
 # corrupts the last language's write report, stored data, read report, or record
 # class read report, and the run must then fail.
 set -euo pipefail
 
-format=${1:?usage: artifact-store-interlock.sh <jsonl|sqlite|mysql>}
+format=${1:?usage: artifact-store-interlock.sh <jsonl|sqlite|mysql|postgres>}
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 vectors="$repo/test-vectors/artifact-store"
 work=$(mktemp -d)
@@ -56,7 +58,7 @@ il_ts() { node "$repo/ts/scripts/artifact-interlock.mjs" "$@"; }
 il_python() { "$python_bin" "$repo/python/scripts/artifact_interlock.py" "$@"; }
 setup_rust() {
   cargo build --quiet --locked --manifest-path "$repo/rust/Cargo.toml" \
-    -p capsule-emit-artifact --features sqlite,mysql --example interlock
+    -p capsule-emit-artifact --features sqlite,mysql,postgres --example interlock
 }
 il_rust() { "$repo/rust/target/debug/examples/interlock" "$@"; }
 
@@ -67,12 +69,13 @@ done
 rows() { "$python_bin" "$repo/.github/scripts/artifact_store_rows.py" "$@"; }
 
 # A store is a file per store for jsonl and sqlite, and a database per writing
-# language for mysql. Pair copies live next to their writer's store.
+# language for mysql and postgres. Pair copies live next to their writer's store.
 target() {
   case "$format" in
     jsonl) echo "$work/$1.jsonl" ;;
     sqlite) echo "$work/$1.db" ;;
     mysql) echo "${CAPSULE_STORAGE_TEST_MYSQL:?set CAPSULE_STORAGE_TEST_MYSQL}/capsule_interlock_$2" ;;
+    postgres) echo "${CAPSULE_STORAGE_TEST_POSTGRES:?set CAPSULE_STORAGE_TEST_POSTGRES}/capsule_interlock_$2" ;;
     *) echo "unknown format $format" >&2; exit 2 ;;
   esac
 }
@@ -95,7 +98,7 @@ first=${languages[0]}
 # 1. write
 for lang in "${languages[@]}"; do
   store=$(target "$lang" "$lang")
-  if test "$format" = mysql; then rows createdb mysql "$store"; fi
+  case "$format" in mysql | postgres) rows createdb "$format" "$store" ;; esac
   "il_$lang" write "$format" "$store" interlock "$vectors" > "$work/write-$lang.txt"
   if test "$inject" = report && test "$lang" = "$last"; then echo tampered >> "$work/write-$lang.txt"; fi
   same "$vectors/interlock-write.txt" "$work/write-$lang.txt" "$lang write report ($format)"
@@ -134,8 +137,8 @@ copy_store() { # <writer> <copy-name>: prints the copy's target and namespace
       cp "$source" "$(target "$2" "$1")"
       printf '%s\n%s\n' "$(target "$2" "$1")" interlock
       ;;
-    mysql)
-      rows copy mysql "$source" interlock "$2"
+    mysql | postgres)
+      rows copy "$format" "$source" interlock "$2"
       printf '%s\n%s\n' "$source" "$2"
       ;;
   esac
@@ -168,7 +171,7 @@ echo "read: every pair of ${languages[*]} reads, retries and purges the other's 
 # 4. record classes
 for lang in "${languages[@]}"; do
   store=$(target "classes_$lang" "classes_$lang")
-  if test "$format" = mysql; then rows createdb mysql "$store"; fi
+  case "$format" in mysql | postgres) rows createdb "$format" "$store" ;; esac
   "il_$lang" classes-write "$format" "$store" interlock "$vectors" > "$work/classes-write-$lang.txt"
   same "$vectors/interlock-classes-write.txt" "$work/classes-write-$lang.txt" "$lang classes-write report ($format)"
   dump "$store" interlock > "$work/classes-storage-$lang.txt"

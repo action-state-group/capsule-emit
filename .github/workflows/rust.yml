@@ -92,7 +92,7 @@ jobs:
           cargo test --locked -p capsule-emit-store --all-features
 
   # The artifact store with every backend, including MySQL against a real
-  # MySQL 8.4, through the shared conformance suite.
+  # MySQL 8.4 and PostgreSQL against a real PostgreSQL 17, through the shared conformance suite.
   artifact-store:
     name: artifact store (all backends, MySQL 8.4)
     runs-on: ubuntu-24.04
@@ -109,8 +109,21 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=20
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: capsule_storage_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     env:
       CAPSULE_STORAGE_TEST_MYSQL: "127.0.0.1:3306"
+      CAPSULE_STORAGE_TEST_POSTGRES: "127.0.0.1:5432"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -56,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        format: [jsonl, sqlite, mysql]
+        format: [jsonl, sqlite, mysql, postgres]
     services:
       mysql:
         image: mysql:8.4
@@ -72,9 +72,21 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=20
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     env:
       LANGUAGES: go ts python rust
       CAPSULE_STORAGE_TEST_MYSQL: "127.0.0.1:3306"
+      CAPSULE_STORAGE_TEST_POSTGRES: "127.0.0.1:5432"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,7 +106,7 @@ jobs:
           python-version: "3.12"
       - name: Install
         run: |
-          pip install "PyMySQL==1.2.3" -e "./python"
+          pip install "PyMySQL==1.2.3" "psycopg[binary]==3.3.9" -e "./python"
           (cd ts && npm ci && npm run build)
       - name: Interlock
         run: .github/scripts/artifact-store-interlock.sh ${{ matrix.format }}

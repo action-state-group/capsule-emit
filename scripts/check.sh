@@ -14,7 +14,7 @@
 #                             tests, TypeScript on Node 22 and 24, Rust (test,
 #                             artifact store, conformance, package), producer
 #                             interoperability, clean-room install, the artifact
-#                             store interlock (jsonl, sqlite, mysql), every
+#                             store interlock (jsonl, sqlite, mysql, postgres), every
 #                             example, the lints, the A2A controls against the
 #                             live anchor and each optional SDK's Python tests.
 #   scripts/check.sh --resolve-main NAME...
@@ -31,8 +31,9 @@
 # is a repository secret) or the Rust tests on Linux; CI runs those.
 #
 # Needs: a running Docker daemon (a MySQL 8.4 container, the Go lane's own MySQL
-# and Postgres 17 containers, an interlock MySQL started with its lane, and the
-# TypeScript MySQL tests' own container, one at a time), Go, rustup, uv (Python
+# and Postgres 17 containers, a Postgres 17 the Python and Rust lanes share, an
+# interlock MySQL started with its lane, and the TypeScript tests' own MySQL and
+# Postgres containers, one Node version at a time), Go, rustup, uv (Python
 # 3.9 and 3.12), git, curl and network access. It fetches Node 22 and 24, the
 # agent-action-capsule commits the other workflows pin, the default branch
 # heads of agent-action-capsule and checkpointed-local-log that
@@ -377,7 +378,8 @@ wait_db() {
 # own: it holds the database for most of the run (the coverage and race suites),
 # and its steps run one after the other. The Python and Rust lanes share one
 # MySQL and run their reset and test command under db_exclusive, so two lanes
-# never use its capsule_storage_test at once.
+# never use its capsule_storage_test at once. They share one Postgres the same
+# way; the artifact store interlock uses databases of its own on it.
 MYSQL_SMALL=(--performance-schema=OFF --innodb-buffer-pool-size=32M
   --innodb-log-buffer-size=4M --max-connections=50)
 # start_mysql NAME: "mysql" (shared) or "go-mysql". The shared server's cap is
@@ -401,13 +403,25 @@ start_postgres() {
     -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=capsule_storage_test \
     -- -c shared_buffers=16MB -c max_connections=50
 }
+start_shared_postgres() {
+  start_db shared-postgres postgres:17 -p 127.0.0.1::5432 --memory=300m \
+    -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=capsule_storage_test \
+    -- -c shared_buffers=16MB -c max_connections=50
+}
 # reset_mysql NAME, reset_dbs (the shared server) and reset_go_dbs (the Go
 # lane's pair): an empty capsule_storage_test.
 reset_mysql() {
   dk exec "$(db "$1")" mysql -h127.0.0.1 -uroot \
     -e "DROP DATABASE IF EXISTS capsule_storage_test; CREATE DATABASE capsule_storage_test"
 }
-reset_dbs() { reset_mysql mysql; }
+reset_dbs() {
+  reset_mysql mysql
+  reset_postgres shared-postgres
+}
+reset_postgres() {
+  dk exec "$(db "$1")" psql -q -U postgres \
+    -c "DROP DATABASE IF EXISTS capsule_storage_test WITH (FORCE)" -c "CREATE DATABASE capsule_storage_test"
+}
 reset_go_dbs() {
   reset_mysql go-mysql
   dk exec "$(db go-postgres)" psql -q -U postgres \
@@ -451,6 +465,8 @@ echo "==> setup: databases, checkouts and toolchains the lanes need"
 shared_mysql=0 go_dbs=0
 if has 'python:*' || has 'rust*'; then shared_mysql=1; start_mysql mysql; fi
 if has 'go*'; then go_dbs=1; start_mysql go-mysql; start_postgres; fi
+shared_pg=0
+if ((shared_mysql)) || has interlock; then shared_pg=1; start_shared_postgres; fi
 if has 'ts:*'; then aac_ts=$(checkout agent-action-capsule https://github.com/action-state-group/agent-action-capsule.git "$aac_ts_pin"); fi
 if has 'go*' || has 'python:*' || has 'store:*' || has inspect_ai || has extras || has interop; then
   aac_main=$(checkout_head agent-action-capsule https://github.com/action-state-group/agent-action-capsule.git)
@@ -467,6 +483,10 @@ if ((go_dbs)); then
   wait_db go-mysql "$go_mysql_port" mysql -h127.0.0.1 -uroot -e "SELECT 1"
   pg_port=$(db_port go-postgres 5432)
   wait_db go-postgres "$pg_port" pg_isready -h 127.0.0.1 -U postgres
+fi
+if ((shared_pg)); then
+  shared_pg_port=$(db_port shared-postgres 5432)
+  wait_db shared-postgres "$shared_pg_port" pg_isready -h 127.0.0.1 -U postgres
 fi
 
 export GOTOOLCHAIN=${GOTOOLCHAIN:-auto}
@@ -540,6 +560,7 @@ python_test() {
   py=$(venv "py$v" "$v")
   export PATH="$py/bin:$PATH" # the tests run the package's console scripts
   export CAPSULE_STORAGE_TEST_MYSQL="127.0.0.1:$mysql_port"
+  export CAPSULE_STORAGE_TEST_POSTGRES="127.0.0.1:$shared_pg_port"
   cd "$repo/python"
   if [[ "$v" == 3.12 ]]; then
     "$py/bin/pip" install -q "git+https://github.com/action-state-group/capsule-anchor.git"
@@ -593,7 +614,7 @@ python_extras() {
 ts_test() {
   local node
   node=$(node_home "$1")
-  export PATH="$node/bin:$PATH" AAC_ROOT=$aac_ts CAPSULE_EMIT_GO_ROOT=../go ARTIFACT_MYSQL_TEST=1
+  export PATH="$node/bin:$PATH" AAC_ROOT=$aac_ts CAPSULE_EMIT_GO_ROOT=../go ARTIFACT_MYSQL_TEST=1 ARTIFACT_POSTGRES_TEST=1
   cd "$repo/ts"
   node --version
   npm ci
@@ -647,6 +668,7 @@ rust_test() {
 # rust.yml artifact-store.
 rust_artifact_store() {
   export CAPSULE_STORAGE_TEST_MYSQL="127.0.0.1:$mysql_port"
+  export CAPSULE_STORAGE_TEST_POSTGRES="127.0.0.1:$shared_pg_port"
   cd "$repo/rust"
   cargo clippy --locked -p capsule-emit-artifact --all-targets --all-features -- -D warnings
   db_exclusive rust_artifact_tests
@@ -806,10 +828,11 @@ artifact_interlock() {
   node24_home=$(node_home 24)
   export PATH="$py/bin:$node24_home/bin:$PATH"
   export LANGUAGES="go ts python rust" CAPSULE_STORAGE_TEST_MYSQL="127.0.0.1:$interlock_port"
+  export CAPSULE_STORAGE_TEST_POSTGRES="127.0.0.1:$shared_pg_port"
   cd "$repo"
-  pip install -q "PyMySQL==1.2.3" -e "./python"
+  pip install -q "PyMySQL==1.2.3" "psycopg[binary]==3.3.9" -e "./python"
   (cd ts && npm ci && npm run build)
-  for format in jsonl sqlite mysql; do
+  for format in jsonl sqlite mysql postgres; do
     echo "--- interlock ($format)"
     .github/scripts/artifact-store-interlock.sh "$format"
     for inject in report storage read classes; do
