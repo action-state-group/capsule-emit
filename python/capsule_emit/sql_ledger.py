@@ -557,35 +557,37 @@ class SqlLedger:
         be on two servers or resolve two sets of tables."""
         log = None
         try:
-            import psycopg
             from cll.log import CorruptError
             from cll.log import postgres as log_postgres
 
             from .artifact.postgres import PostgresArtifactStore
 
-            with psycopg.connect(url, autocommit=True) as connection:
-                if connection.execute("SELECT pg_is_in_recovery()").fetchone()[0]:
-                    raise RefusedError("a standby server cannot hold a ledger")
-                # init() replays the whole log, so only a missing one is initialized.
-                try:
-                    log = log_postgres.open(url, name, validate=False)
-                except CorruptError:
-                    if not create:
-                        raise
-                    log_postgres.init(url, name)
-                    log = log_postgres.open(url, name, validate=False)
-                if not _postgres_store_ready(connection):
-                    if not create:
-                        raise OpenError(f"the PostgreSQL ledger {name!r} has no artifact store")
-                    _provision_postgres_store(PostgresArtifactStore(connection, name, **options))
-                _require_logged_tables(connection)
+            # init() replays the whole log, so only a missing one is initialized.
+            try:
+                log = log_postgres.open(url, name, validate=False)
+            except CorruptError:
+                if not create:
+                    raise
+                log_postgres.init(url, name)
+                log = log_postgres.open(url, name, validate=False)
+            # Check and provision the connection the ledger will use: a URL
+            # naming several hosts can reach another server each time.
+            connection = log._connection
+            if connection.execute("SELECT pg_is_in_recovery()").fetchone()[0]:
+                raise RefusedError("a standby server cannot hold a ledger")
+            records = PostgresArtifactStore(connection, name, **options)
+            if not _postgres_store_ready(connection):
+                if not create:
+                    raise OpenError(f"the PostgreSQL ledger {name!r} has no artifact store")
+                _provision_postgres_store(records)
+            _require_logged_tables(connection)
             return cls._compose(
                 name,
                 log,
-                PostgresArtifactStore(log._connection, name, **options),
+                records,
                 checkpoint_log_id=name,
                 identity=_postgres_identity,
-                records_connection=log._connection,
+                records_connection=connection,
                 one_session=True,
             )
         except BaseException as exc:
