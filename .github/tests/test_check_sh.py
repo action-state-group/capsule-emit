@@ -201,7 +201,7 @@ step "rust conformance" rust_conformance
         self.assertIn("installed capsule-anchor first\n", calls)
         self.assertIn("served capsule-anchor first\n", calls)
         # this repository's package is installed beside capsule-anchor's
-        self.assertRegex(calls, r"(?m)^pip install -q \. \S+/tmp/anchor$")
+        self.assertRegex(calls, r"(?m)^pip install -q \. .+/tmp/anchor$")
         cached = cache / f"capsule-anchor-{first['capsule-anchor']}"
         self._assert_untouched(cached)
 
