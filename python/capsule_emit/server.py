@@ -68,6 +68,8 @@ from __future__ import annotations
 import json
 import os
 
+from ._locator import display as _shown
+
 try:  # mcp >= 2 renamed FastMCP to MCPServer
     from mcp.server.mcpserver import MCPServer as FastMCP
 except ImportError:  # mcp < 2
@@ -182,7 +184,7 @@ def capsule_verify(capsule_id: str, ledger: str | None = _LEDGER) -> str:
         None,
     )
     if match is None:
-        return f"not_found capsule_id={capsule_id!r} ledger={ledger}"
+        return f"not_found capsule_id={capsule_id!r} ledger={_shown(ledger)}"
     try:
         vr = _aac_verify(match)
     except Exception as exc:
@@ -204,11 +206,11 @@ def capsule_ledger(ledger: str | None = _LEDGER, limit: int = 20) -> str:
     ledger = _ledger_to_read(ledger)
     records = read_ledger(ledger)
     if not records:
-        return f"empty ledger: {ledger}"
+        return f"empty ledger: {_shown(ledger)}"
     # Clamp limit: Python's -N[:] silently drops the first rows; 0 returns everything.
     limit = max(1, limit)
     rows = records[-limit:]
-    lines = [f"ledger: {ledger} — {len(records)} capsule(s), showing last {len(rows)}"]
+    lines = [f"ledger: {_shown(ledger)} — {len(records)} capsule(s), showing last {len(rows)}"]
     for r in rows:
         cid = r.get("capsule_id", "?")[:12]
         action = r.get("action_id", "?").split("/")[0]

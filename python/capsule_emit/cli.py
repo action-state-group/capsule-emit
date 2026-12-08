@@ -69,33 +69,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ._locator import display as _shown
+
 
 def _cmd_ledger_view(args: argparse.Namespace) -> int:
-    from .ledger import read_ledger
+    from ._record_class import listed, view_json
     from .ledger import view_chains as _view_chains
     from .viewer import render_table
 
-    records = read_ledger(args.path)
-
-    if args.as_json:
-        print(json.dumps(records, indent=2, default=str))
-        return 0
-
-    if args.chains:
+    if args.chains and not args.as_json:
         _view_chains(args.path)
         return 0
 
-    # Run verify for the verify column (fast — hash-only, no network)
-    verify_results: list | None = None
-    if records:
-        try:
-            from .signing import verify_store_signed
+    found = listed(args.path)
+    if args.as_json:
+        print(json.dumps(view_json(found), indent=2, default=str))
+        return 0
 
-            verify_results = verify_store_signed(records)
-        except Exception:
-            pass  # viewer degrades gracefully if verify unavailable
-
-    render_table(records, verify_results=verify_results, path=args.path)
+    render_table([], path=_shown(args.path), found=found)
     return 0
 
 
@@ -209,9 +200,9 @@ def _cmd_ledger_export(args: argparse.Namespace) -> int:
 
     try:
         if args.out:
-            report = export_to_file(args.store, args.out)
+            report = export_to_file(args.store, args.out, raw=args.raw)
         else:
-            report = export_ledger(args.store, sys.stdout.buffer)
+            report = export_ledger(args.store, sys.stdout.buffer, raw=args.raw)
             sys.stdout.flush()
     except OSError as exc:
         print(f"ledger export: {exc}", file=sys.stderr)
@@ -266,9 +257,11 @@ def _build_parser() -> argparse.ArgumentParser:
     imp.add_argument("store", help="the new ledger store directory (a new name without a '.', or an empty directory)")
 
     # ledger export
-    exp = ledger_sub.add_parser("export", help="write a ledger store's lines as plain JSON lines")
-    exp.add_argument("--jsonl", action="store_true", required=True, help="JSON lines (the one format)")
-    exp.add_argument("store", help="path to the ledger store directory")
+    exp = ledger_sub.add_parser("export", help="write a ledger's lines as plain JSON lines")
+    form = exp.add_mutually_exclusive_group(required=True)
+    form.add_argument("--jsonl", action="store_true", help="JSON lines; a SQL ledger record that is not one JSON line is refused")
+    form.add_argument("--raw", action="store_true", help="each record's bytes as stored (a SQL ledger)")
+    exp.add_argument("store", help="a ledger store directory, a SQL ledger directory or its database URL")
     exp.add_argument("-o", "--out", help="write to this file instead of stdout")
 
     # ledger append-result
@@ -454,7 +447,7 @@ def _build_parser() -> argparse.ArgumentParser:
     bundle_p.add_argument(
         "ledger",
         metavar="LEDGER",
-        help="a ledger.jsonl file, or a mesh ledger directory (capsules.jsonl, checkpoints.jsonl)",
+        help="a ledger.jsonl file, a ledger store or SQL ledger directory, a SQL ledger URL, or a mesh ledger directory",
     )
     bundle_p.add_argument("--exchange", metavar="ID", default=None, help="the records of one exchange")
     bundle_p.add_argument("--peer", metavar="NODE", default=None, help="the records naming one peer node")
@@ -765,36 +758,44 @@ def _record_name(record: dict, index: int) -> str:
 def _cmd_verify(args: argparse.Namespace) -> int:
     if args.bundle_path:
         return _cmd_verify_bundle(args)
-    from .ledger import read_ledger
+    from ._record_class import apart_summary, listed, mark_of
     from .otel.block import OTEL_BLOCK_KEY, block_problems
-    from .signing import verify_store_signed
     from .status import MODE_GROUPS, mode_group, provenance_label
 
     path = args.store_path
-    records = read_ledger(path)
-    if not records:
-        print(f"verify: {path} — empty or not found")
+    found = listed(path, require_signature=args.require_signature)
+    checked = [position for position in found if position.record is not None]
+    summary = apart_summary(found)
+    if not checked:
+        if summary:
+            print(summary)
+        print(f"verify: {_shown(path)} — empty or not found")
         return 1
-    results = verify_store_signed(records, require_signature=args.require_signature)
-    ok_count = sum(1 for r in results if r.ok)
-    fail_count = len(results) - ok_count
+    records = [position.record for position in checked]
+    results = [position.result for position in checked]
+    classes = [position.apart for position in checked]
+    # A record held apart is never counted as VALID: one that passes its checks
+    # is left out of the totals; one that fails stays in them as INVALID.
+    fail_count = sum(1 for r in results if not r.ok)
     # verify_store_signed returns one result per record, in order. Each record
     # is grouped by its provenance mode and by the provenance it declares.
     by_mode: dict[str, list[bool]] = {}
     by_provenance: dict[str, list[bool]] = {}
-    for index, (record, r) in enumerate(zip(records, results), 1):
-        status = "VALID" if r.ok else "INVALID"
+    for index, (record, r, apart) in enumerate(zip(records, results, classes), 1):
+        status = ("checks_ok" if apart else "VALID") if r.ok else "INVALID"
         mode = mode_group(record)
         provenance = provenance_label(record)
-        by_mode.setdefault(mode, []).append(r.ok)
-        by_provenance.setdefault(provenance, []).append(r.ok)
+        if not (apart and r.ok):
+            by_mode.setdefault(mode, []).append(r.ok)
+            by_provenance.setdefault(provenance, []).append(r.ok)
         findings = [
             f"{f.detail}" if f.check is None else f"{f.check}: {f.detail}"
             for f in r.findings
             if f.severity == "error"
         ]
         group = "unrecognized mode" if mode == "unrecognized" else mode
-        print(f"  {status}  [{group}; provenance {provenance}]  {findings[0] if findings else ''}".rstrip())
+        notes = ([mark_of(apart)] if apart else []) + findings[:1]
+        print(f"  {status}  [{group}; provenance {provenance}]  {'  '.join(notes)}".rstrip())
         # A malformed trace context block is not used; it never changes the
         # verdict above (capsule-emit#582). Only the problem codes are
         # printed, never the block's values.
@@ -812,7 +813,9 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         bad = oks.count(False)
         return f"{len(oks) - bad}/{len(oks)} VALID" + (f"  — {bad} INVALID" if bad else "")
 
-    print(f"\n{_tally([r.ok for r in results])}")
+    print(f"\n{_tally([r.ok for r, apart in zip(results, classes) if not (apart and r.ok)])}")
+    if summary:
+        print(summary)
     print("by provenance mode:")
     for mode in MODE_GROUPS:
         if mode in by_mode:
@@ -852,7 +855,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         return 0
 
     if result["capsule_count"] == 0 and result["checkpoint_count"] == 0:
-        print(f"status: {args.path} — empty or not found")
+        print(f"status: {_shown(args.path)} — empty or not found")
         return 0
 
     render_status(result, verbose=args.verbose)
@@ -1173,7 +1176,12 @@ def _open_bundle_log(args: argparse.Namespace):
     from .evidence_bundle import MeshLedgerLog
     from .ledger import is_ledger_store
     from .legacy_ledger import LegacyLedger
+    from .sql_ledger_read import ProofLog, is_sql_ledger
 
+    if is_sql_ledger(args.ledger):
+        if args.signing_key is not None:
+            raise ValueError("--signing-key applies to a mesh ledger directory; a SQL ledger carries its own COSE checkpoints")
+        return ProofLog(args.ledger)
     path = Path(args.ledger)
     if is_ledger_store(path):
         if args.signing_key is not None:
@@ -1293,7 +1301,7 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
 
     capsules = read_ledger(args.path)
     if not capsules:
-        print(f"disclose: {args.path} — empty or not found", file=sys.stderr)
+        print(f"disclose: {_shown(args.path)} — empty or not found", file=sys.stderr)
         return 1
 
     policy_text = None
@@ -1374,9 +1382,18 @@ def _check_disclose_options(parser: argparse.ArgumentParser, args: argparse.Name
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .sql_ledger import SqlLedgerError
+
     parser = _build_parser()
     args = parser.parse_args(argv)
+    try:
+        return _dispatch(parser, args)
+    except SqlLedgerError as exc:  # a message that never holds a database URL
+        print(f"capsule-emit {args.command}: {exc}", file=sys.stderr)
+        return 1
 
+
+def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     if args.command == "ledger":
         if args.ledger_cmd == "view":
             return _cmd_ledger_view(args)

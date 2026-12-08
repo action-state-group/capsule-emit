@@ -7,13 +7,22 @@ from __future__ import annotations
 
 import io
 import json
+import tempfile
+from pathlib import Path
 
 import pytest
 from test_otel_backfill import _effect, _write
 
-from capsule_emit import cli, seal, status
+from capsule_emit import cli, seal, signing, status
 from capsule_emit.builder import build_capsule
 from capsule_emit.otel import seal_otlp_file
+
+
+def _signed(capsule: dict) -> dict:
+    """``capsule`` with a producer signature, so ``verify`` counts it."""
+    signer = signing.LocalKeypairSigner(Path(tempfile.mkdtemp()) / "key.pem")
+    signature, key_id = signing.sign_producer_envelope(signer, capsule["capsule_id"])
+    return {**capsule, "signature": signature, "key_id": key_id}
 
 
 def _append(ledger_path, entry: dict) -> None:
@@ -25,7 +34,7 @@ def _append(ledger_path, entry: dict) -> None:
 def mixed_ledger(tmp_path, monkeypatch):
     """Two contemporaneous records sealed at the action, one backfilled from
     an exported trace, one record declaring ``provenance: "collector"``
-    (unsigned) and a padding leaf. The backfilled record declares ``collector`` too: seal_otlp_file
+    and a padding leaf. The backfilled record declares ``collector`` too: seal_otlp_file
     seals from telemetry after the span ended (#545)."""
     monkeypatch.setenv("CAPSULE_WITNESS_CADENCE_ENTRIES", "100")
     ledger_path = tmp_path / "ledger.jsonl"
@@ -33,7 +42,7 @@ def mixed_ledger(tmp_path, monkeypatch):
         seal(None, action=f"action-{i}", operator="acme", anchor=False, ledger=ledger_path, witness=False)
     report = seal_otlp_file(_write(tmp_path, _effect()), operator="acme", developer="agent@v1", ledger=str(ledger_path))
     assert len(report.sealed) == 1
-    _append(ledger_path, build_capsule(action_id="collected", operator="acme", developer="agent@v1", provenance="collector"))
+    _append(ledger_path, _signed(build_capsule(action_id="collected", operator="acme", developer="agent@v1", provenance="collector")))
     _append(ledger_path, {"capsule_id": "0" * 64, "record_type": "padding"})
     return ledger_path
 
@@ -124,7 +133,7 @@ def test_mode_outside_the_enum_is_counted_apart(tmp_path, capsys, provenance_mod
     ledger_path = tmp_path / "ledger.jsonl"
     record = build_capsule(action_id="a", operator="acme", developer="agent@v1")
     record["provenance_mode"] = provenance_mode
-    _append(ledger_path, record)
+    _append(ledger_path, _signed(record))
 
     result = status.compute_status(str(ledger_path), offline=True)
     assert result["capsule_count_by_mode"][group] == 1
@@ -159,8 +168,8 @@ def test_declared_provenance_is_shown_as_declared(tmp_path, capsys, value, label
     ledger_path = tmp_path / "ledger.jsonl"
     record = build_capsule(action_id="a", operator="acme", developer="agent@v1")
     record["provenance"] = value
-    _append(ledger_path, record)
-    _append(ledger_path, build_capsule(action_id="b", operator="acme", developer="agent@v1"))
+    _append(ledger_path, _signed(record))
+    _append(ledger_path, _signed(build_capsule(action_id="b", operator="acme", developer="agent@v1")))
 
     result = status.compute_status(str(ledger_path), offline=True)
     is_string = isinstance(value, str)

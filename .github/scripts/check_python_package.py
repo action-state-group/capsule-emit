@@ -26,7 +26,8 @@ entrypoints = {e.name:e.value for e in metadata.distribution('capsule-emit').ent
 assert entrypoints == {
  'capsule-emit':'capsule_emit.cli:main',
  'capsule-emit-server':'capsule_emit.server:main',
- 'capsule-emit-agentgateway':'capsule_emit.adapters.agentgateway:main'}
+ 'capsule-emit-agentgateway':'capsule_emit.adapters.agentgateway:main',
+ 'sql':'capsule_emit.sql_ledger_read:ledger_loader'}
 print('External import/seal/verification/entrypoints OK')
 """
 

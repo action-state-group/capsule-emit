@@ -63,6 +63,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ._locator import display as _shown
+
 if os.name == "posix":
     import fcntl
 else:  # pragma: no cover - CI is Linux-only; documented as a POSIX mechanism.
@@ -117,7 +119,17 @@ ARCHIVED_SEGMENT_KIND = "archived_segment"
 #: (``{"capsule_id", "record_type": "padding", ...}``, no ``kind``).
 PADDING_RECORD_TYPE = "padding"
 
-NON_CAPSULE_KINDS = (CHECKPOINT_STAMP_KIND, DISCLOSURE_RECORD_KIND, WITNESS_BACKFILL_KIND, ARCHIVED_SEGMENT_KIND)
+#: A SQL ledger position whose bytes are not an entry a reader can take; it
+#: holds its position and is never a capsule.
+UNREADABLE_ENTRY_KIND = "unreadable_entry"
+
+NON_CAPSULE_KINDS = (
+    CHECKPOINT_STAMP_KIND,
+    DISCLOSURE_RECORD_KIND,
+    WITNESS_BACKFILL_KIND,
+    ARCHIVED_SEGMENT_KIND,
+    UNREADABLE_ENTRY_KIND,
+)
 
 #: What ``cll.ledger.store.LedgerStore`` names its own bookkeeping file --
 #: presence (in a directory) is the store/flat discriminator
@@ -255,6 +267,8 @@ def append_to_ledger(
     witness backfill or disclosure record). ``path`` is a flat file or a
     ledger store directory (see ``capsule_emit.ledger_store``).
 
+    A SQL ledger is refused (``docs/ledger.md``).
+
     The line needs a 64-hex ``capsule_id``. An identical line already in the
     ledger is not written again; a different line under the same
     ``capsule_id`` raises ``ledger_store.LedgerConflictError`` (an
@@ -276,6 +290,10 @@ def append_to_ledger(
     under the same lock that serializes the write, so it reflects this
     process's own append order; most callers don't need it and ignore it.
     """
+    if path is not None:
+        from .sql_ledger_read import refuse_write
+
+        refuse_write(path)
     import sqlite3
 
     from cll.log import CllError
@@ -352,6 +370,10 @@ def read_ledger_entries(path: str | os.PathLike) -> list[dict]:
     the entire ledger unreadable; a missing path returns ``[]`` rather than
     raising.
     """
+    from . import sql_ledger_read
+
+    if sql_ledger_read.is_sql_ledger(path):
+        return sql_ledger_read.read_entries(path)
     p = Path(path)
     if p.is_dir():
         from . import ledger_store
@@ -392,7 +414,7 @@ def read_positioned_entries(path: str | os.PathLike) -> list[dict]:
         from .ledger_store import LedgerArchivedError
 
         raise LedgerArchivedError(
-            f"{path}: segment {archived[0]} is archived; mount it (cll segments mount) to read positions and proofs"
+            f"{_shown(path)}: segment {archived[0]} is archived; mount it (cll segments mount) to read positions and proofs"
         )
     return entries
 
@@ -431,9 +453,10 @@ def view(path: str | os.PathLike, *, out: Any = None) -> None:
     if out is None:
         out = sys.stdout
 
-    records = read_ledger(path)
+    found, records = _listed(path)
     if not records:
-        print(f"ledger: {path} — empty or not found", file=out)
+        _print_apart(found, out)
+        print(f"ledger: {_shown(path)} — empty or not found", file=out)
         return
 
     col_id = 14
@@ -450,11 +473,14 @@ def view(path: str | os.PathLike, *, out: Any = None) -> None:
         f"{'verdict':<{col_verdict}}  "
         f"{'chain'}"
     )
-    print(f"\ncapsule-emit ledger: {path}  ({len(records)} record(s))\n", file=out)
+    classes = [position.apart for position in found if position.record is not None]
+    print(f"\ncapsule-emit ledger: {_shown(path)}  ({classes.count(None)} record(s))", file=out)
+    _print_apart(found, out)
+    print(file=out)
     print(header, file=out)
     print("-" * len(header), file=out)
 
-    for cap in records:
+    for cap, apart in zip(records, classes):
         cid = cap.get("capsule_id", "?")[:col_id]
         action_id = cap.get("action_id", "?")
         action = action_id.split("/")[0] if "/" in action_id else action_id
@@ -483,10 +509,33 @@ def view(path: str | os.PathLike, *, out: Any = None) -> None:
             f"{operator:<{col_op}}  "
             f"{eff_str:<{col_effect}}  "
             f"{verdict:<{col_verdict}}  "
-            f"{chain_str}",
+            f"{chain_str}"
+            f"{_marked(apart)}",
             file=out,
         )
     print(file=out)
+
+
+def _listed(path: str | os.PathLike) -> tuple[list, list]:
+    """Every position, and the records among them."""
+    from ._record_class import listed
+
+    found = listed(path)
+    return found, [position.record for position in found if position.record is not None]
+
+
+def _print_apart(found: list, out: Any) -> None:
+    from ._record_class import apart_summary
+
+    held = apart_summary(found)
+    if held:
+        print(held, file=out)
+
+
+def _marked(apart: str | None) -> str:
+    from ._record_class import mark_of
+
+    return f"  {mark_of(apart)}" if apart else ""
 
 
 # ---------------------------------------------------------------------------
@@ -509,9 +558,10 @@ def view_chains(path: str | os.PathLike, *, out: Any = None) -> None:
     if out is None:
         out = sys.stdout
 
-    records = read_ledger(path)
+    found, records = _listed(path)
     if not records:
-        print(f"ledger: {path} — empty or not found", file=out)
+        _print_apart(found, out)
+        print(f"ledger: {_shown(path)} — empty or not found", file=out)
         return
 
     by_id: dict[str, dict] = {c["capsule_id"]: c for c in records if "capsule_id" in c}
@@ -523,6 +573,7 @@ def view_chains(path: str | os.PathLike, *, out: Any = None) -> None:
             children.setdefault(parent, []).append(cap["capsule_id"])
 
     printed: set[str] = set()
+    apart_by_id: dict = {}
 
     def _action(cap: dict) -> str:
         aid = cap.get("action_id", "?")
@@ -555,13 +606,18 @@ def view_chains(path: str | os.PathLike, *, out: Any = None) -> None:
         rel_tag = f"[{rel}] " if rel and depth else ""
         model_tag = f"  model={model_str}" if model_str else ""
         print(
-            f"{indent}{connector}{short_id}…  {action}  {rel_tag}{verdict}{model_tag}",
+            f"{indent}{connector}{short_id}…  {action}  {rel_tag}{verdict}{model_tag}{_marked(apart_by_id.get(cid))}",
             file=out,
         )
         for child_id in children.get(cid, []):
             _print_node(child_id, depth + 1)
 
-    print(f"\ncapsule-emit ledger (chains): {path}  ({len(records)} record(s))\n", file=out)
+    classes = [position.apart for position in found if position.record is not None]
+    # One node per id: it keeps a mark if any record under that id is held apart.
+    apart_by_id.update({c.get("capsule_id"): apart for c, apart in zip(records, classes) if apart})
+    print(f"\ncapsule-emit ledger (chains): {_shown(path)}  ({classes.count(None)} record(s))", file=out)
+    _print_apart(found, out)
+    print(file=out)
 
     roots = [c["capsule_id"] for c in records if not (c.get("chain") or {}).get("parent_capsule_id") and "capsule_id" in c]
     for root_id in roots:
@@ -613,13 +669,13 @@ def show(
         archived = [r for r in read_ledger_entries(path) if r.get("kind") == ARCHIVED_SEGMENT_KIND]
         if archived:
             print(
-                f"capsule {capsule_id!r} not found in {path} -- "
+                f"capsule {capsule_id!r} not found in {_shown(path)} -- "
                 f"{len(archived)} archived segment(s) not mounted, it may be among them "
                 "(archived -- mount to view)",
                 file=out,
             )
         else:
-            print(f"capsule {capsule_id!r} not found in {path}", file=out)
+            print(f"capsule {capsule_id!r} not found in {_shown(path)}", file=out)
         return False
 
     cid = cap.get("capsule_id", "?")

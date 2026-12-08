@@ -137,11 +137,15 @@ def _classify(path: Path, chosen: str) -> Resolution:
 def resolve_ledger(ledger: str | os.PathLike | None = None, *, env: tuple[str, ...] = (LEDGER_ENV,)) -> Resolution:
     """The ledger a call writes: ``ledger`` when given, else the first of
     ``env`` that is set, else the default (see the module docstring)."""
+    from .sql_ledger_read import refuse_write
+
     if ledger is not None:
+        refuse_write(ledger)
         return _classify(Path(ledger), "argument")
     for name in env:
         value = os.environ.get(name)
         if value:
+            refuse_write(value)
             return _classify(Path(value), name)
     store = Path(DEFAULT_STORE)
     if store.exists():

@@ -17,6 +17,8 @@ from __future__ import annotations
 import sys
 from typing import Any
 
+from ._record_class import Listed, apart_summary, mark_of
+
 __all__ = ["render_table"]
 
 # ---------------------------------------------------------------------------
@@ -160,21 +162,43 @@ def render_table(
     verify_results: list | None = None,
     out: Any = None,
     path: str = "",
+    found: list[Listed] | None = None,
 ) -> None:
-    """Render enhanced L1 table: actor lineage labels, refusal flags, verify status."""
+    """Render enhanced L1 table: actor lineage labels, refusal flags, verify
+    status. With ``found`` (``ledger view`` passes it) the records, their check
+    results and their classes come from it, and ``capsules`` is not read."""
     if out is None:
         out = sys.stdout
 
+    label = path or "<ledger>"
+    held = None
+    if found is not None:
+        records = [position for position in found if position.record is not None]
+        capsules = [position.record for position in records]
+        classes = [position.apart for position in records]
+        held = apart_summary(found)
+        counted = sum(1 for position in found if position.apart is None)
+    else:
+        classes = [None] * len(capsules)
+        counted = len(capsules)
+
     if not capsules:
-        label = path or "<ledger>"
+        if held:
+            print(held, file=out)
         print(f"ledger: {label} — empty or not found", file=out)
         return
 
-    vmap = _verify_map(capsules, verify_results)
-    rows = [_row(cap, vmap.get(cap.get("capsule_id", ""))) for cap in capsules]
+    if found is not None:
+        # By position: two records may carry one capsule_id and differ in result.
+        rows = [_row(position.record, position.ok) for position in records]
+    else:
+        vmap = _verify_map(capsules, verify_results)
+        rows = [_row(cap, vmap.get(cap.get("capsule_id", ""))) for cap in capsules]
 
-    label = path or "<ledger>"
-    print(f"\ncapsule ledger: {label}  ({len(rows)} record(s))\n", file=out)
+    print(f"\ncapsule ledger: {label}  ({counted} record(s))", file=out)
+    if held:
+        print(held, file=out)
+    print(file=out)
 
     header = (
         f"  {'capsule_id':<{_COL_ID}}  "
@@ -188,7 +212,7 @@ def render_table(
     print(header, file=out)
     print(sep, file=out)
 
-    for row in rows:
+    for row, apart in zip(rows, classes):
         cid = row["capsule_id"][:_COL_ID]
         actor = row["actor"][:_COL_ACTOR]
         verdict = row["verdict"][:_COL_VERDICT]
@@ -201,6 +225,8 @@ def render_table(
         chain = row["chain_label"]
         vok = row["verify_ok"]
         v_str = "✓" if vok is True else ("✗" if vok is False else "—")
+        if apart:
+            v_str = f"{'checks_ok' if vok is True else v_str}  {mark_of(apart)}"
         marker = "⊛" if row["is_refusal"] else " "
         print(
             f"{marker} {cid:<{_COL_ID}}  "

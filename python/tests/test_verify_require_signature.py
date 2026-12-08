@@ -70,7 +70,7 @@ def _corrupt_signature(record: dict) -> dict:
     return record
 
 
-def test_stripped_envelope_ledger_is_valid_by_default_with_unclaimed_summary(tmp_path, capsys):
+def test_stripped_envelope_ledger_passes_by_default_but_is_not_counted_valid(tmp_path, capsys):
     ledger_path = _sealed_two_record_ledger(tmp_path)
     _rewrite_one_record(ledger_path, _strip_envelope)
 
@@ -78,7 +78,8 @@ def test_stripped_envelope_ledger_is_valid_by_default_with_unclaimed_summary(tmp
     out = capsys.readouterr().out
 
     assert rc == 0
-    assert "2/2 VALID" in out
+    assert "\n1/1 VALID\n" in out and "checks_ok" in out
+    assert "1 record(s) not held as capsule, none verified evidence (1 unsigned_capsule)" in out
     assert "INVALID" not in out
     assert "1 record(s) carry no producer signature (producer_signature_unclaimed)" in out
 

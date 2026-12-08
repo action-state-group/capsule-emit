@@ -285,10 +285,37 @@ class ExportReport:
     skipped_repeats: int = 0
 
 
-def export_ledger(store: str | os.PathLike, out) -> ExportReport:
+def _not_json(token: str) -> None:
+    raise ValueError(f"{token} is not JSON")
+
+
+def _one_json_line(raw: bytes) -> bool:
+    if b"\n" in raw or b"\r" in raw:
+        return False
+    try:
+        json.loads(raw.decode("utf-8"), parse_constant=_not_json)
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return False
+    return True
+
+
+def export_ledger(store: str | os.PathLike, out, *, raw: bool = False) -> ExportReport:
     """Write the entries of ``store`` to the binary stream ``out`` as JSON
     lines, in order and as stored. Raises
     ``ledger_store.LedgerArchivedError`` when a segment is archived."""
+    from . import sql_ledger_read as _sql
+
+    if _sql.is_sql_ledger(store):
+        report = ExportReport()
+        with _sql.open_for_read(store) as ledger:
+            for row in _sql.read_rows(ledger):
+                if not raw and not _one_json_line(row.raw):
+                    raise _store.LedgerLayoutError(
+                        f"position {row.seq} is not one JSON value on a single line; --raw writes its bytes as stored"
+                    )
+                out.write(row.raw + b"\n")
+                report.lines += 1
+        return report
     root = Path(store)
     if not _ledger.is_ledger_store(root):
         raise _store.LedgerLayoutError(f"{root} is not a ledger store directory")
@@ -301,7 +328,7 @@ def export_ledger(store: str | os.PathLike, out) -> ExportReport:
     return report
 
 
-def export_to_file(store: str | os.PathLike, target: str | os.PathLike) -> ExportReport:
+def export_to_file(store: str | os.PathLike, target: str | os.PathLike, *, raw: bool = False) -> ExportReport:
     """Export to the new file ``target``: written to a temp file beside it
     (with the usual file mode), fsynced, then hard-linked to ``target``, which
     fails if anything exists under that name. So an export never replaces a
@@ -312,8 +339,14 @@ def export_to_file(store: str | os.PathLike, target: str | os.PathLike) -> Expor
     ``target``. Paths inside the store and its key and lock names are also
     refused up front, with a clearer message; all of these comparisons ignore
     letter case."""
-    root, target = _store.store_root(store), Path(target)
-    store_paths = {Path(store).absolute(), root}
+    from .sql_ledger_read import is_url
+
+    target = Path(target)
+    if is_url(store):  # no directory of its own to protect
+        root, store_paths = store, set()
+    else:
+        root, store_paths = _store.store_root(store), {Path(store).absolute()}
+        store_paths.add(root)
     names = {Path(os.fspath(p) + suffix) for p in store_paths for suffix in (".signing_key.pem", ".lock")}
     # Each reserved name, and where it resolves to if it is a symlink (even to
     # a file that does not exist yet), compared without letter case, since a
@@ -336,7 +369,7 @@ def export_to_file(store: str | os.PathLike, target: str | os.PathLike) -> Expor
             continue
     try:
         with os.fdopen(fd, "wb") as fh:
-            report = export_ledger(root, fh)
+            report = export_ledger(root, fh, raw=raw)
             fh.flush()
             os.fsync(fh.fileno())
         try:

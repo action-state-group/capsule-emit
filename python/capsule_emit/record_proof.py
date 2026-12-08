@@ -60,6 +60,8 @@ from __future__ import annotations
 from cll.checkpoint.bundle import Bundle as RecordProof
 from cll.checkpoint.bundle import BundleError as RecordProofError
 
+from ._locator import display as _shown
+
 __all__ = ["RecordProof", "RecordProofError", "record_proof", "verify_record_proof"]
 
 
@@ -83,7 +85,7 @@ def record_proof(path, capsule_id: str) -> RecordProof:
 
     entries = read_positioned_entries(path)
     if not entries:
-        raise RecordProofError(f"{path}: empty or not found")
+        raise RecordProofError(f"{_shown(path)}: empty or not found")
     return _cll_bundle(entries, capsule_id, non_leaf_kinds=frozenset(NON_CAPSULE_KINDS))
 
 

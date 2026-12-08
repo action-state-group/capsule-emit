@@ -71,6 +71,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from ._locator import display as _shown
 from .numbers import CANONICALIZATION_ID
 
 if TYPE_CHECKING:
@@ -390,7 +391,9 @@ def disclose(
     from .ledger import DISCLOSURE_RECORD_KIND, append_to_ledger, read_ledger
     from .record_proof import RecordProofError
     from .record_proof import record_proof as _record_proof
+    from .sql_ledger_read import refuse_write
 
+    refuse_write(path)  # a disclosure is recorded in the ledger
     policy_mode = policy_text is not None or recipient is not None
     if policy_mode:
         if policy_text is None or recipient is None:
@@ -413,7 +416,7 @@ def disclose(
 
     records = read_ledger(path)
     if not records:
-        raise DiscloseError(f"{path}: empty or not found")
+        raise DiscloseError(f"{_shown(path)}: empty or not found")
 
     selected, records_mode = _resolve_selector(records, selector)
     if policy_mode and not selected:

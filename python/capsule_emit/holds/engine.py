@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from enum import Enum
 
 from ..ledger import append_to_ledger, read_ledger
-from ..ledger_layout import check_new_flat_record, resolve_ledger
+from ..ledger_layout import DEFAULT_STORE, LEDGER_ENV, check_new_flat_record, resolve_ledger
+from ..sql_ledger_read import is_sql_ledger
 from ..verification import verify_capsule
 from .action import Action
 from .aggregate import active_exposure_minor
@@ -103,15 +104,22 @@ class HoldEngine:
         # ledger); every read and write uses the resolved path. Hold capsules
         # are new records, so on a flat ledger each write is checked against
         # the deprecation window (by the ledger's own write path).
-        self._resolution = resolve_ledger(ledger_path)
-        self._ledger_path = self._resolution.path
+        named = ledger_path if ledger_path is not None else os.environ.get(LEDGER_ENV)
+        if not named and is_sql_ledger(DEFAULT_STORE):
+            named = DEFAULT_STORE
+        if named and is_sql_ledger(named):
+            # hold_status reads it; every append is refused.
+            self._resolution, self._ledger_path = None, os.fspath(named)
+        else:
+            self._resolution = resolve_ledger(ledger_path)
+            self._ledger_path = self._resolution.path
         self._cap_minor = cap_minor or {}
         self._tolerance_minor = tolerance_minor or {}
         self._engine_available = engine_available
         self._scope_locks = scope_locks or ScopeLocks()
 
     def _append(self, capsule: dict) -> None:
-        if self._resolution.layout == "flat":
+        if self._resolution is not None and self._resolution.layout == "flat":
             # Checked here first so the warning names how this ledger was chosen.
             check_new_flat_record(self._ledger_path, self._resolution.chosen)
         append_to_ledger(capsule, self._ledger_path)

@@ -59,6 +59,7 @@ from .artifact.record import (
     InvalidError,
     NotFoundError,
     Record,
+    decode_strict_json,
     valid_id,
 )
 from .ledger import CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND
@@ -319,7 +320,7 @@ def _is_bookkeeping(record: Record) -> bool:
     if record.record_class != ENTRY:
         return False
     try:
-        line = json.loads(record.capsule)
+        line = decode_strict_json(record.capsule)  # a repeated member would fold away
         if line["kind"] == WITNESS_BACKFILL_KIND:
             body = {name: line[name] for name in ("checkpoint_entry_digest", "witness")}
             if not (valid_id(body["checkpoint_entry_digest"]) and _is_witness_record(body["witness"])):
@@ -328,8 +329,14 @@ def _is_bookkeeping(record: Record) -> bool:
             return hashlib.sha256(encoded).hexdigest() == record.capsule_id
         if line["kind"] != CHECKPOINT_STAMP_KIND:
             return False
+        if not all(_is_witness_record(w) for w in line["checkpoint"].get("witnesses", [])):
+            return False
         checkpoint = CheckpointRecord.from_dict(line["checkpoint"])
         statement = bytes.fromhex(line["checkpoint_cose"]) if "checkpoint_cose" in line else None
+        # from_dict coerces types and drops unknown members: the stored
+        # checkpoint must be exactly what it writes.
+        if json.dumps(line["checkpoint"], sort_keys=True) != json.dumps(checkpoint.to_dict(), sort_keys=True):
+            return False
         return checkpoint.entry_digest() == record.capsule_id and _stamp_agrees(checkpoint, statement)
     except Exception:  # an entry is opaque bytes: whatever does not parse is not bookkeeping
         return False
@@ -547,9 +554,12 @@ class SqlLedger:
             if isinstance(exc, SqlLedgerError) or not isinstance(exc, Exception):
                 raise
             # Driver and URL-parsing errors can quote the URL and its password.
+            if isinstance(exc, ModuleNotFoundError):
+                raise OpenError("a MySQL ledger needs capsule-emit[mysql]") from None
             code = _mysql_errno(exc)
             detail = type(exc).__name__ + (f" {code}" if isinstance(code, int) else "")
-            raise OpenError(f"cannot open the MySQL ledger {name!r}: {detail}") from None
+            # No ledger name: from a mistyped URL it can be part of the password.
+            raise OpenError(f"cannot open the MySQL ledger: {detail}") from None
 
     @classmethod
     def _open_postgres(cls, url: str, name: str, options: dict, create: bool) -> SqlLedger:
@@ -588,9 +598,12 @@ class SqlLedger:
             if isinstance(exc, SqlLedgerError) or not isinstance(exc, Exception):
                 raise
             # Driver errors can quote the URL and its password.
+            if isinstance(exc, ModuleNotFoundError):
+                raise OpenError("a PostgreSQL ledger needs capsule-emit[postgres]") from None
             code = _postgres_sqlstate(exc)
             detail = type(exc).__name__ + (f" {code}" if code else "")
-            raise OpenError(f"cannot open the PostgreSQL ledger {name!r}: {detail}") from None
+            # No ledger name: from a mistyped URL it can be part of the password.
+            raise OpenError(f"cannot open the PostgreSQL ledger: {detail}") from None
 
     def close(self) -> None:
         with self._lock:
@@ -698,6 +711,11 @@ class SqlLedger:
                     raise CorruptLedgerError(f"position {entry.seq} has no record") from exc
                 positions.append(Position(entry.seq, record))
             return positions
+
+    def scan_entries(self, after_seq: int, limit: int) -> list:
+        """Up to ``limit`` log entries after ``after_seq``, without records."""
+        with self._lock:
+            return list(self._read_log(lambda: self._log.scan_entries(after_seq, limit)))
 
     def get(self, capsule_id: str) -> Record:
         """The record of an entry. A record no entry names is ``NotFoundError``."""

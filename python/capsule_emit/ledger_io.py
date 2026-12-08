@@ -94,8 +94,6 @@ def _copy_store(source: Path, target: LedgerStore) -> None:
     lines included), into ``target``, keeping what the scan verbs query:
     authenticity (re-derived from each line's envelope, as CLL's ``reindex``
     does), the ``consequential`` flag and the correlation fields."""
-    from cll.ledger import SIGNED, AdmissionRequest, ProducerEnvelope
-
     from .ledger import read_positioned_entries
 
     # Segments first, then the index: every record the segments yield was
@@ -111,6 +109,12 @@ def _copy_store(source: Path, target: LedgerStore) -> None:
             len(unknown),
             source,
         )
+    _admit(entries, flags, target)
+
+
+def _admit(entries: list, flags: dict, target: LedgerStore) -> None:
+    from cll.ledger import SIGNED, AdmissionRequest, ProducerEnvelope
+
     for entry in entries:
         admission = None
         if target._reindex_authenticity(entry) == "signed":
@@ -141,6 +145,24 @@ def open_ledger(path: str | os.PathLike) -> Iterator[LedgerStore]:
     directory (no ``manifest.json``) is opened as before, and a JSONL file is
     imported into an ephemeral store, as before."""
     from .ledger_store import MANIFEST_FILENAME
+    from .sql_ledger_read import is_sql_ledger, read_entries
+
+    if is_sql_ledger(path):
+        with tempfile.TemporaryDirectory(prefix="capsule-ledger-cli-") as tmp:
+            store = LedgerStore(Path(tmp))
+            try:
+                # No consequential flag is kept: every record reports true.
+                for position, entry in enumerate(read_entries(path), start=1):
+                    try:
+                        _admit([entry], {}, store)
+                    except (ValueError, TypeError, KeyError, AttributeError) as exc:  # this record; I/O errors raise
+                        logging.getLogger(__name__).warning(
+                            "ledger scan: position %d is not indexed: %s", position, type(exc).__name__
+                        )
+                yield store
+            finally:
+                store.close()
+        return
 
     p = Path(path)
     if p.is_dir() and any(p.iterdir()) and not (p / MANIFEST_FILENAME).is_file():

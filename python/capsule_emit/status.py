@@ -47,6 +47,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ._locator import display as _shown
+
 
 def _fetch_witness_identity(ts_url: str, *, timeout: float = 15.0) -> dict:
     """Best-effort GET of the witness's own ``/.well-known/did.json``, purely
@@ -227,7 +229,7 @@ def compute_status(
     }
 
     result: dict[str, Any] = {
-        "path": str(path),
+        "path": _shown(path),
         "offline": offline,
         "capsule_count": len(capsules),
         # Each breakdown sums to capsule_count.

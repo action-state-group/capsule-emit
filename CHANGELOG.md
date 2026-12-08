@@ -6,6 +6,16 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Changed (python): `verify` and `ledger view` no longer count unsigned entries as valid capsules
+
+For every ledger form, a record with no producer signature (such as a `log()` entry) or with a signature claim that does not verify is marked "not verified evidence" and counted on its own line; one that passes its checks reports `checks_ok` in place of `VALID` or `✓` and is left out of the `VALID` and record totals. Exit codes are unchanged.
+([#635](https://github.com/action-state-group/capsule-evidence/issues/635))
+
+### Added (python): the ledger readers take a SQL ledger
+
+`ledger view` and `show`, `verify --store`, `status`, `bundle`, `ledger export` (with a new `--raw`) and the scan commands read a `ledger.db` directory or a `mysql://…#name` ledger; writers refuse one. The package registers the `agent_action_capsule.ledger_loaders` entry point.
+([#635](https://github.com/action-state-group/capsule-evidence/issues/635))
+
 ### Added (python): a ledger that writes a CLL log and an artifact store in one transaction
 
 `capsule_emit.sql_ledger.SqlLedger` keeps a ledger in one SQLite, MySQL or PostgreSQL database (PostgreSQL needs the `postgres` extra): each append writes the CLL entry and its artifact record together, and a checkpoint commits together with its stamp. The contract is [docs/ledger.md](docs/ledger.md), with its conformance cases in `test-vectors/ledger/`. `seal()` does not write it yet. It needs checkpointed-local-log 0.10 or later.
