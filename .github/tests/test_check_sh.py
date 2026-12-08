@@ -431,6 +431,8 @@ elif argv[0] == "rm":
     if os.environ.get("FAKE_DOCKER_RM_FAILS") in argv:
         argv, status = [], 1
     state["containers"] = [c for c in state["containers"] if c["id"] not in argv]
+    if "-v" in argv:
+        state["volumes"] = [v for v in state["volumes"] if v not in argv]
 elif argv[0] == "run":
     token = labels().get("capsule-emit-check.run")
     if token:
@@ -446,6 +448,7 @@ elif argv[0] == "run":
     else:
         n = argv[argv.index("--name") + 1]
         state["containers"].append({"id": "id-" + n, "name": n, "labels": labels()})
+        state["volumes"].append("id-" + n)  # its anonymous volume
 elif argv[0] == "port":
     print("127.0.0.1:" + os.environ.get("FAKE_DOCKER_PORT", "1"))
 json.dump(state, open(state_path, "w"))
@@ -477,7 +480,7 @@ class ContainerReapTests(unittest.TestCase):
         fake.write_text(f"#!{sys.executable}\n{FAKE_DOCKER}")
         fake.chmod(0o755)
         self.state = self.dir / "state.json"
-        self._save({"current": "colima", "containers": [],
+        self._save({"current": "colima", "containers": [], "volumes": [],
                     "contexts": {"colima": self.local, "other": self.other, "remote": "tcp://192.0.2.7:2376"}})
         env = {k: v for k, v in os.environ.items() if not k.startswith("DOCKER_")}
         self.env = {**env, "HOME": str(self.home), "FAKE_DOCKER_STATE": str(self.state),
@@ -502,6 +505,7 @@ class ContainerReapTests(unittest.TestCase):
     def _add(self, name: str, labels: dict):
         state = self._load()
         state["containers"].append({"id": "id-" + name, "name": name, "labels": labels})
+        state["volumes"].append("id-" + name)
         self._save(state)
 
     def _run_of(self, token="1-2-3", name="capsule-emit-check-1-mysql", **override) -> Path:
@@ -714,6 +718,33 @@ cleanup"""), FAKE_DOCKER_PORT=str(server.getsockname()[1]))
         self.assertEqual({c["host"] for c in calls}, {self.local})
         self.assertEqual(self._names(), [])
         self.assertEqual(list(self.locks.iterdir()), [])
+
+    def _volumes(self) -> list:
+        """The fake's anonymous volumes, each named by its container's ID."""
+        return self._load()["volumes"]
+
+    def test_check_sh_exit_trap_removes_each_container_with_its_volume(self):
+        trap = re.search(r"(?m)^trap cleanup EXIT$", CHECK_SH.read_text())
+        self.assertIsNotNone(trap)
+        p = self._bash(self._cleanup_harness(f"""lanes_running=0
+{trap.group(0)}
+start_db mysql mysql:8.4
+start_db go-postgres postgres:17
+exit 42"""))
+        self.assertEqual(p.returncode, 42, p.stderr)
+        self.assertEqual(len(self._calls("run")), 2)
+        self.assertEqual(len([a for a in self._calls("rm")[0]["argv"] if a.startswith("id-")]), 2)
+        self.assertEqual(self._names(), [])
+        self.assertEqual(self._volumes(), [])
+
+    def test_reap_after_a_killed_run_removes_each_container_with_its_volume(self):
+        p = self._bash(self._cleanup_harness("start_db mysql mysql:8.4\nkill -9 $$"))
+        self.assertEqual(p.returncode, -signal.SIGKILL, p.stderr)
+        self.assertEqual(len(self._names()), 1)
+        self.assertEqual(len(self._volumes()), 1)
+        self._reap()
+        self.assertEqual(self._names(), [])
+        self.assertEqual(self._volumes(), [])
 
     def test_check_sh_keeps_its_lock_file_while_a_lane_may_still_start_a_container(self):
         p = self._bash(self._cleanup_harness("lanes_running=1\ncleanup"))

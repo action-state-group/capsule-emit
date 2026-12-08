@@ -109,14 +109,16 @@ done
 # shellcheck source=scripts/check-reap.sh
 . "$repo/scripts/check-reap.sh"
 
-# The lock file is removed only when no container is left and no lane can still
-# start one; otherwise it stays for the reaper.
+# -v removes each container's anonymous volume with it (--rm does not once
+# `rm -f` removes the container). The lock file is removed only when no
+# container is left and no lane can still start one; otherwise it stays for the
+# reaper.
 run_token= lanes_running=0
 cleanup() {
   local ids
   if [[ -n "$run_token" ]] && ids=$(dk ps -aq --filter "label=capsule-emit-check.run=$run_token" 2> /dev/null); then
     # shellcheck disable=SC2086 # one container id per word
-    if [[ -z "$ids" ]] || dk rm -f $ids > /dev/null 2>&1; then
+    if [[ -z "$ids" ]] || dk rm -f -v $ids > /dev/null 2>&1; then
       ((lanes_running)) || rm -f "$run_lock"
     fi
   fi
