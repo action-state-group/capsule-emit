@@ -49,6 +49,7 @@ from agent_action_capsule.evidence_request import (
 from agent_action_capsule.interop_profile._common import is_profile_time
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cll.log import ContentionError
 
 from . import _decide
 from ._limits import (
@@ -83,7 +84,7 @@ from .subject import (
     read_subject_root,
 )
 from ._time import from_nanos, nanos, parse_ns, profile_time, profile_time_ns, rfc3339_nano, utc
-from .errors import CorruptError, InvalidError, NotFoundError, ReleasedError, UnavailableError
+from .errors import BusyError, CorruptError, InvalidError, NotFoundError, ReleasedError, UnavailableError
 from .record import (
     AVAILABLE,
     CITES,
@@ -227,6 +228,12 @@ OPENING_PREFIX = "opening."
 CapsuleSealer = Callable[[Header, bytes], Any]
 
 _NONCE = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def _uncommitted(exc: Exception) -> type[Exception]:
+    """The error for a stored record whose log append failed: a busy log is
+    worth retrying, anything else is not."""
+    return BusyError if isinstance(exc, ContentionError) else CorruptError
 
 
 @dataclass(frozen=True)
@@ -683,7 +690,7 @@ class Book:
         try:
             self._commit(record)
         except Exception as exc:
-            raise CorruptError(f"record {record.record_id} is stored but not yet committed: {exc}") from exc
+            raise _uncommitted(exc)(f"record {record.record_id} is stored but not yet committed: {exc}") from exc
         self._pending = None
         self._admit(record, stored)
 
@@ -825,8 +832,6 @@ class Book:
         it with :class:`BusyError` instead of sealing a record whose place is
         wrong. A stored record awaiting its log append takes its place
         first, so ``seq`` is checked against the tail it makes."""
-        from .errors import BusyError
-
         with self._lock:
             if self._released:
                 raise ReleasedError("the book is released")
@@ -1016,8 +1021,8 @@ class Book:
             self._commit(record)
         except Exception as exc:
             self._pending = (record, stored)
-            raise CorruptError(f"record {record_id} is stored but not yet committed; it keeps seq {seq} "
-                               f"and is retried first: {exc}") from exc
+            raise _uncommitted(exc)(f"record {record_id} is stored but not yet committed; it keeps seq {seq} "
+                                    f"and is retried first: {exc}") from exc
         self._admit(record, stored)
         return _detached(record)
 

@@ -10,12 +10,13 @@ import importlib.util
 import json
 import sqlite3
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from capsule_emit.artifact.sqlite import SqliteArtifactStore
-from cll.log import AppendInput
+from cll.log import AppendInput, ContentionError
 
 from capsule_emit_store import Entry, OBSERVED_EVENT
 from capsule_emit_store._gojson import go_json_indent
@@ -25,7 +26,7 @@ from capsule_emit_store.cadence import (
     WitnessRejected, WITNESS_NOT_CHECKED, WITNESS_VERIFIED, cadence_fold, cadence_leaf, derived_fillers, filler_leaf,
     padding_record_id, random_position,
 )
-from capsule_emit_store.errors import CorruptError, InvalidError, NotFoundError, ReleasedError, UnsupportedError
+from capsule_emit_store.errors import BusyError, CorruptError, InvalidError, NotFoundError, ReleasedError, UnsupportedError
 from capsule_emit_store.shelf import SHELF_VERSION, Shelf
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -675,6 +676,75 @@ def test_a_record_with_field_commitments_opens(fx):
         assert [r.retention for r in shelf.records().records] == ["AVAILABLE"]
 
 
+BUSY_WAIT = 5.0  # the busy timeout of the shelf's handle and its books' logs
+
+
+def past_busy_wait(op):
+    """Run op again while it fails after waiting out the whole busy timeout:
+    on a loaded host one commit can take longer than that. A busy error
+    returned sooner is not contention the timeout covers, and is raised. A
+    repeated append may add a second record, so it is only for tests that do
+    not count them."""
+    for attempt in range(6):
+        start = time.monotonic()
+        try:
+            return op()
+        except (sqlite3.OperationalError, ContentionError, BusyError) as exc:
+            busy = "locked" in str(exc) or "busy" in str(exc)
+            if attempt == 5 or not busy or time.monotonic() - start < BUSY_WAIT:
+                raise
+
+
+def lock_shelf_file(path):
+    """Take the shelf file's write lock, as another process would."""
+    other = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    other.execute("BEGIN IMMEDIATE")
+    return other
+
+
+def test_an_append_waits_for_the_write_lock_up_to_the_busy_timeout(fx, monkeypatch):
+    # The book's log gets a short wait, so exhausting it is quick.
+    monkeypatch.setattr("cll.log.sqlite.BUSY_TIMEOUT", 0.2)
+    with fx.open() as shelf:
+        book = shelf.open("deal/a")
+
+        other = lock_shelf_file(fx.path)
+        release = threading.Timer(0.5, other.close)
+        release.start()
+        book.append(obs("released in time"))
+        release.join()
+
+        other = lock_shelf_file(fx.path)
+        start = time.monotonic()
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            book.append(obs("never stored"))
+        assert time.monotonic() - start >= BUSY_WAIT
+        other.close()
+
+        # The lock is taken between the record's row and its log leaf, and
+        # held through the next append's retry of that leaf.
+        real, held = book._substrate.append, []
+
+        def locking(record_id, at=None):
+            if not held:
+                held.append(lock_shelf_file(fx.path))
+            return real(record_id, at)
+
+        book._substrate.append = locking
+        with pytest.raises(BusyError, match="stored but not yet committed; it keeps seq 2") as first:
+            book.append(obs("stored, not committed"))
+        with pytest.raises(BusyError, match="stored but not yet committed") as again:
+            book.append(obs("while still locked"))
+        assert isinstance(first.value.__cause__, ContentionError)
+        assert isinstance(again.value.__cause__, ContentionError)
+        held[0].close()
+
+        assert book.append(obs("after")).seq == 3
+        ids = [r.record_id for r in book.records()]
+        assert len(ids) == len(set(ids)) == 3
+        assert book._substrate.entry_ids() == ids
+
+
 def test_a_tick_and_a_chain_run_beside_appends_to_the_same_book(fx):
     """A cadence reads a book's log outside the book's lock; the log's
     mirror keeps its own."""
@@ -690,7 +760,7 @@ def test_a_tick_and_a_chain_run_beside_appends_to_the_same_book(fx):
         def appends():
             try:
                 for n in range(60):
-                    book.append(obs(str(n)))
+                    past_busy_wait(lambda: book.append(obs(str(n))))
             except Exception as exc:  # noqa: BLE001
                 errors.append(exc)
             finally:
@@ -701,10 +771,10 @@ def test_a_tick_and_a_chain_run_beside_appends_to_the_same_book(fx):
         due = first.due_next
         while not stop.is_set():
             try:
-                c.chain(statement)
-                result = c.tick(due)
+                past_busy_wait(lambda: c.chain(statement))
+                result = past_busy_wait(lambda: c.tick(due))
                 due = result.due_next
-                shelf.records("deal/a")
+                past_busy_wait(lambda: shelf.records("deal/a"))
             except Exception as exc:  # noqa: BLE001
                 errors.append(exc)
                 break
@@ -778,8 +848,12 @@ def test_a_book_checkpoints_while_another_appends(fx):
             except Exception as exc:  # noqa: BLE001
                 errors.append(exc)
 
-        threads = [threading.Thread(target=run, args=(lambda n: (a.append(obs(str(n))), a.checkpoint()),)),
-                   threading.Thread(target=run, args=(lambda n: b.append(obs(str(n))),))]
+        def append_and_checkpoint(n):
+            past_busy_wait(lambda: a.append(obs(str(n))))
+            past_busy_wait(a.checkpoint)
+
+        threads = [threading.Thread(target=run, args=(append_and_checkpoint,)),
+                   threading.Thread(target=run, args=(lambda n: past_busy_wait(lambda: b.append(obs(str(n)))),))]
         for t in threads:
             t.start()
         for t in threads:
@@ -819,8 +893,6 @@ def test_the_cadence_history_card_is_bounded(fx):
 def test_append_at_is_the_next_record_only_and_counts_a_pending_one(fx):
     # Go AppendAt (#528): only the book's next record, and a stored record
     # awaiting its log append takes its place first.
-    from capsule_emit_store.errors import BusyError
-
     with fx.open() as shelf:
         book = shelf.open("deal/a")
         assert book.append_at(1, obs("one")).seq == 1
