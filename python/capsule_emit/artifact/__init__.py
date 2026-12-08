@@ -12,6 +12,8 @@ database driver:
 - ``capsule_emit.artifact.sqlite.SqliteArtifactStore``: the standard ``sqlite3``
 - ``capsule_emit.artifact.mysql.MysqlArtifactStore``: MySQL 8.4 via PyMySQL
   (``pip install capsule-emit[mysql]``)
+- ``capsule_emit.artifact.postgres.PostgresArtifactStore``: PostgreSQL via
+  psycopg 3 (``pip install capsule-emit[postgres]``)
 
 - ``capsule_emit.legacy_ledger.LegacyLedger``: the flat ``ledger.jsonl``
   that ``seal()`` writes, with declared capability limits (no originals, no

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Shared logic of the MySQL and SQLite artifact stores.
+"""Shared logic of the MySQL, PostgreSQL and SQLite artifact stores.
 
-Both use the same tables and the same statements as the Go and TypeScript
+All use the same tables and the same statements as the Go and TypeScript
 SQL backends (``docs/artifact-store.md``), so rows written by any language read
 in the others. A dialect supplies the placeholder, timestamp expression,
 duplicate-key test, locking clauses and transaction control.
@@ -36,7 +36,7 @@ from .record import (
 
 
 class SqlArtifactStore:
-    """Base class; use :class:`MysqlArtifactStore` or :class:`SqliteArtifactStore`."""
+    """Base class; use the MySQL, PostgreSQL or SQLite store."""
 
     #: SQL that writes ``created_at`` on insert, or "" to use the column default.
     _created_at = ""
@@ -50,6 +50,12 @@ class SqlArtifactStore:
     _lock_update = ""
     #: Starts an insert that skips rows already present.
     _insert_ignore = ""
+    #: Ends the capsule insert where a duplicate must not raise (PostgreSQL
+    #: aborts the transaction on a failed statement): no row means duplicate.
+    _on_conflict = ""
+    #: Whether the duplicate read takes a shared lock, because the failed insert
+    #: already holds one (MySQL), or locks the record for update.
+    _duplicate_read_shared = True
     #: Counts the record_class column; returns 1 once it exists.
     _class_column_exists = ""
     #: The statement ``migrate`` runs to add it.
@@ -96,6 +102,20 @@ class SqlArtifactStore:
     def _lock_clause(self, lock: bool) -> str:
         return ""
 
+    def _check_tx(self, tx: Any) -> None:
+        """Refuses a handle a caller's transaction cannot use."""
+
+    def _before_put(self, cursor: Any) -> None:
+        """Runs inside put_tx's transaction before it inserts."""
+
+    def _insert_index_record(self, cursor: Any, capsule_id: str, ts: Any) -> Any:
+        """Returns the new admission number, or None if already indexed."""
+        cursor.execute(
+            self._sql(f"{self._insert_ignore} capsule_store_index_records (namespace,capsule_id,ts) VALUES(?,?,?)"),
+            (self._namespace, capsule_id, ts),
+        )
+        return None if cursor.rowcount == 0 else cursor.lastrowid
+
     def _blob(self, value: Any) -> Any:
         """Converts a driver BLOB value to bytes; None stays None."""
         if value is None:
@@ -136,8 +156,11 @@ class SqlArtifactStore:
             raise InvalidError("transaction")
         prepared = self._config.prepare(record)
         checksum = storage_checksum(prepared)
+        self._check_tx(tx)
         cursor = tx.cursor()
         try:
+            self._before_put(cursor)
+            duplicate = False
             try:
                 columns = "namespace,capsule_id,capsule_bytes,producer_envelope,record_sha256"
                 values = "?,?,?,?,?"
@@ -158,15 +181,18 @@ class SqlArtifactStore:
                 if self._created_at:
                     columns, values = columns + ",created_at", values + "," + self._created_at
                 cursor.execute(
-                    self._sql(f"INSERT INTO capsule_store_capsules ({columns}) VALUES({values})"),
+                    self._sql(f"INSERT INTO capsule_store_capsules ({columns}) VALUES({values}){self._on_conflict}"),
                     tuple(parameters),
                 )
+                duplicate = bool(self._on_conflict) and cursor.rowcount == 0
             except Exception as exc:
                 if not self._is_duplicate(exc):
                     raise
-                # The failed INSERT left a shared lock on the record. Reading it FOR UPDATE
+                duplicate = True
+            if duplicate:
+                # A failed MySQL INSERT leaves a shared lock on the record. Reading it FOR UPDATE
                 # would upgrade that lock, and identical puts upgrading together deadlock.
-                existing = self._read(tx, prepared.capsule_id, True, shared=True)
+                existing = self._read(tx, prepared.capsule_id, True, shared=self._duplicate_read_shared)
                 if storage_checksum(existing) != checksum:
                     raise ConflictError("immutable record conflict") from None
                 if has_purged(existing):
@@ -198,6 +224,7 @@ class SqlArtifactStore:
         the read serializes with concurrent writers of the same record."""
         if tx is None:
             raise InvalidError("transaction")
+        self._check_tx(tx)
         return self._read(tx, capsule_id, lock)
 
     def _read(self, tx: Any, capsule_id: str, lock: bool, shared: bool = False) -> Record:
@@ -292,13 +319,9 @@ class SqlArtifactStore:
 
     def _index_add(self, cursor: Any, paths: list, capsule_id: str, capsule: bytes, record_class: str) -> None:
         extracted = extract(capsule, paths, record_class)
-        cursor.execute(
-            self._sql(f"{self._insert_ignore} capsule_store_index_records (namespace,capsule_id,ts) VALUES(?,?,?)"),
-            (self._namespace, capsule_id, extracted.ts),
-        )
-        if cursor.rowcount == 0:
+        seq = self._insert_index_record(cursor, capsule_id, extracted.ts)
+        if seq is None:
             return  # already indexed
-        seq = cursor.lastrowid
         for path, value in extracted.entries:
             cursor.execute(
                 self._sql("INSERT INTO capsule_store_index (namespace,path,value_sha256,seq) VALUES(?,?,?,?)"),
