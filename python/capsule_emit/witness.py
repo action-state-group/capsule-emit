@@ -598,6 +598,8 @@ _state_lock = threading.Lock()
 _states: dict[str, _WitnessState] = {}
 
 _pending_lock = threading.Lock()
+#: SQL ledgers appended to while their worker was running.
+_sql_again: set[str] = set()
 _pending: dict[str, threading.Thread] = {}
 
 #: One dispatch in flight per ledger path at a time. A non-blocking
@@ -1090,8 +1092,34 @@ def checkpoint_witness_states(ledger_path: str) -> list[CheckpointWitnessState]:
         cp = checkpoints[digest]
         receipts = (*cp.witnesses, *backfills.get(digest, ()))
         effective = {w.ts_url: w for w in receipts}
+        effective.update(_verifying(cp, receipts, cose_hexes[digest]))
         states.append(CheckpointWitnessState(digest, cp, effective, cose_hexes[digest], receipts))
     return states
+
+
+def _verifying(checkpoint: Any, receipts: tuple, cose_hex: str | None) -> dict:
+    """For a URL with differing receipts, the one that verifies under the
+    caller's ``CAPSULE_WITNESS_DIRECTORY``, so one that does not cannot stand
+    in front of it in ``status`` or a bundle. Without a directory, or when
+    none verifies, the latest stands."""
+    by_url: dict[str, list] = {}
+    for record in receipts:
+        found = by_url.setdefault(record.ts_url, [])
+        if record not in found:
+            found.append(record)
+    contested = {url: found for url, found in by_url.items() if len(found) > 1}
+    if not contested:
+        return {}
+    from . import sql_ledger_witness
+
+    directory, trusted = sql_ledger_witness._trusted(list(contested))
+    chosen = {}
+    for url in trusted:
+        for record in contested[url]:
+            if sql_ledger_witness._verified_for(checkpoint, cose_hex, record, directory):
+                chosen[url] = record
+                break
+    return chosen
 
 
 def checkpoint_witness_backlog(ledger_path: str, ts_urls: list[str]) -> dict[str, list]:
@@ -1227,6 +1255,12 @@ def retry_pending_witness_stamps(
         return {}
 
     urls = resolved_witness_urls(ts_url)
+    from .sql_ledger_read import is_sql_ledger
+
+    if is_sql_ledger(ledger_path):
+        from . import sql_ledger_witness
+
+        return sql_ledger_witness.retry(ledger_path, urls, sign)
     states = checkpoint_witness_states(ledger_path)
     backfilled = {url: 0 for url in urls}
     for url in urls:
@@ -1682,8 +1716,11 @@ def _dispatch_sql(
 
     name = _public_log_id(locator)
     dispatch_lock = _dispatch_lock_for(name)
-    if not dispatch_lock.acquire(blocking=False):
-        return  # the next append asks the ledger again
+    with _pending_lock:
+        if not dispatch_lock.acquire(blocking=False):
+            _sql_again.add(name)  # the running worker asks the ledger once more
+            return
+        _sql_again.discard(name)
     try:
         signer = signer or _signing.resolve_signer(locator)
     except BaseException:
@@ -1691,20 +1728,24 @@ def _dispatch_sql(
         raise
 
     def _worker() -> None:
-        try:
-            sql_ledger_witness.publish(
-                locator, signer, urls, cadence_entries=cadence_entries, cadence_seconds=cadence_seconds
-            )
-        except Exception as exc:  # noqa: BLE001 -- never raises into emit()
-            warnings.warn(
-                f"capsule-emit: checkpointing a SQL ledger failed: {type(exc).__name__}",
-                RuntimeWarning,
-                stacklevel=1,
-            )
-        finally:
+        again = True
+        while again:
+            try:
+                sql_ledger_witness.publish(
+                    locator, signer, urls, cadence_entries=cadence_entries, cadence_seconds=cadence_seconds
+                )
+            except Exception as exc:  # noqa: BLE001 -- never raises into emit()
+                warnings.warn(
+                    f"capsule-emit: checkpointing a SQL ledger failed: {type(exc).__name__}",
+                    RuntimeWarning,
+                    stacklevel=1,
+                )
             with _pending_lock:
-                _pending.pop(name, None)
-            dispatch_lock.release()
+                again = name in _sql_again
+                _sql_again.discard(name)
+                if not again:
+                    _pending.pop(name, None)
+                    dispatch_lock.release()
 
     thread = threading.Thread(target=_worker, daemon=True, name="capsule-emit-witness")
     with _pending_lock:

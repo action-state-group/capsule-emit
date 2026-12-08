@@ -7,6 +7,7 @@ import http.server
 import io
 import json
 import os
+import threading
 import time
 import warnings
 from dataclasses import replace
@@ -29,6 +30,7 @@ from test_witness_bindings import (
 
 from capsule_emit import log, seal, sql_ledger_witness, witness
 from capsule_emit import witness_bindings as wb
+from capsule_emit.cli import main
 from capsule_emit.ledger import WITNESS_BACKFILL_KIND, read_ledger_entries
 from capsule_emit.sql_ledger import SqlLedger
 from capsule_emit.witness import WitnessRequiredError, WitnessUnsupportedError
@@ -197,7 +199,7 @@ def test_an_unreachable_witness_fails_within_the_deadline(at, start, monkeypatch
 
 
 @pytest.mark.parametrize("binding", BINDINGS)
-def test_a_fabricated_backfill_neither_satisfies_nor_blocks(at, start, binding):
+def test_a_fabricated_backfill_neither_satisfies_nor_blocks(at, start, tmp_path, binding):
     url = start(binding)
     _seal(at, 0, witness=False)
     with at.open() as ledger:
@@ -211,15 +213,41 @@ def test_a_fabricated_backfill_neither_satisfies_nor_blocks(at, start, binding):
     real = [b for b in _backfills(at) if b["witness"]["receipt_b64"] != "AAAA"]
     assert [b["checkpoint_entry_digest"] for b in real] == [checkpoint.entry_digest()]
 
-    from capsule_emit.checkpoint import Grade
-    from capsule_emit.sql_ledger_witness import _trusted
-    from capsule_emit.status import _grade
-
     with at.open() as ledger:
-        ledger.append(record_for(witness._backfill_entry(checkpoint, WitnessRecord(
-            ts_url=url, entry_hash="1" * 64, receipt_b64="AAAA", leaf_index=0, tree_size=1))))
+        later = WitnessRecord(ts_url=url, entry_hash="1" * 64, receipt_b64="AAAA", leaf_index=0, tree_size=1)
+        ledger.append(record_for(witness._backfill_entry(checkpoint, later)))
+    # A fake before and one after the real receipt hide it from no reader.
     [state] = witness.checkpoint_witness_states(at.writer)
-    assert _grade(state, None, _trusted([url])[0]) is Grade.WITNESSED  # a later fake hides nothing
+    assert state.effective_witnesses[url].receipt_b64 != "AAAA"
+    out = str(tmp_path / "bundle.json")
+    assert main(["bundle", at.writer, "--all", "-o", out]) == 0
+    assert [w["receipt_b64"] != "AAAA" for w in json.loads(Path(out).read_text())["checkpoint"]["witnesses"]] == [True]
+
+
+@pytest.mark.parametrize("binding", BINDINGS)
+def test_the_public_retry_follows_the_same_rules(at, start, binding):
+    url = start(binding)
+    _seal(at, witness=False)
+    with at.open() as ledger:
+        ledger.publish_checkpoint(at.signer, force=True)
+    assert witness.retry_pending_witness_stamps(at.writer, sign=at.signer.sign) == {url: 1}
+    assert witness.retry_pending_witness_stamps(at.writer, sign=at.signer.sign) == {url: 0}
+
+
+def test_an_append_during_delivery_is_checked_again(at, start, monkeypatch):
+    start()
+    release, calls = threading.Event(), []
+
+    def publish(*_a, **_k):
+        calls.append(1)
+        release.wait(5)
+
+    monkeypatch.setattr(sql_ledger_witness, "publish", publish)
+    _seal(at, 0)
+    _seal(at, 1)
+    release.set()
+    _settle()
+    assert len(calls) == 2
 
 
 def test_a_witness_without_a_trusted_key_is_sent_nothing(at, start):

@@ -67,15 +67,14 @@ def precheck(witness: bool | None, ts_url: str | list[str] | None) -> None:
     raise _witness.WitnessUnsupportedError(f"require_witness=True on a SQL ledger, but {reason}")
 
 
-def _verified(state: Any, record: Any, directory: Any) -> bool:
+def _verified_for(checkpoint: Any, cose_hex: str | None, record: Any, directory: Any) -> bool:
     return bool(
-        _bindings.verify_witnesses(
-            state.checkpoint,
-            [record],
-            directory=directory,
-            checkpoint_cose_hex=state.checkpoint_cose_hex,
-        ).counted
+        _bindings.verify_witnesses(checkpoint, [record], directory=directory, checkpoint_cose_hex=cose_hex).counted
     )
+
+
+def _verified(state: Any, record: Any, directory: Any) -> bool:
+    return _verified_for(state.checkpoint, state.checkpoint_cose_hex, record, directory)
 
 
 def _chain(ledger: SqlLedger, locator: str) -> list:
@@ -110,15 +109,20 @@ def _deliver(
     directory: Any,
     sign: Any,
     deadline: float | None = None,
+    stopped: set | None = None,
 ) -> bool:
     """Sends each witness the checkpoints it has no verified receipt for, in
-    checkpoint order, and appends what it returns as backfills. True when a
+    checkpoint order, and appends what it returns as backfills. A witness that
+    refuses or fails is added to ``stopped`` and not asked again. True when a
     witness was ahead of a checkpoint whose receipt the ledger does not hold."""
     from .sql_ledger_write import record_for
 
     states = _chain(ledger, locator)
     ahead = False
+    stopped = set() if stopped is None else stopped
     for url in urls:
+        if url in stopped:
+            continue
         for state in states:
             if state.checkpoint_cose_hex is None or any(
                 r.ts_url == url and _verified(state, r, directory) for r in state.receipts
@@ -138,6 +142,9 @@ def _deliver(
                     timeout=timeout,
                     deadline=deadline,
                 )
+                verified = _verified(state, record, directory)
+                if verified:
+                    ledger.append(record_for(_witness._backfill_entry(state.checkpoint, record)))
             except Exception as exc:  # noqa: BLE001 -- this witness waits for the next drain
                 last = getattr(exc, "last_accepted_mmr_size", None)
                 if (
@@ -150,12 +157,18 @@ def _deliver(
                 ):
                     ahead = True
                     continue
-                _warn(url, state, str(exc))
+                # Only a request's own error is quoted: a database's can
+                # name the ledger's URL.
+                from .checkpoint import CheckpointError
+
+                quoted = isinstance(exc, (CheckpointError, _bindings.WitnessBindingError, OSError))
+                _warn(url, state, str(exc) if quoted else type(exc).__name__)
+                stopped.add(url)
                 break
-            if not _verified(state, record, directory):
+            if not verified:
                 _warn(url, state, "its receipt does not verify under the directory's key")
+                stopped.add(url)
                 break
-            ledger.append(record_for(_witness._backfill_entry(state.checkpoint, record)))
     return ahead
 
 
@@ -202,8 +215,29 @@ def publish(
                 digest = checkpoint.entry_digest()
                 for state in _witness.checkpoint_witness_states(locator):
                     if state.entry_digest == digest:
-                        checkpoint.witnesses.extend(r for r in state.receipts if _verified(state, r, directory))
+                        checkpoint.witnesses.extend(
+                            r for r in state.receipts if r.ts_url in trusted and _verified(state, r, directory)
+                        )
         return checkpoint
+
+
+def retry(locator: str, urls: list[str], sign: Any) -> dict[str, int]:
+    """``retry_pending_witness_stamps`` on a SQL ledger: the backfills
+    appended per URL."""
+    from .sql_ledger_read import open_for_read
+
+    directory, trusted = _trusted(urls)
+    if sign is None:
+        trusted = [u for u in trusted if _bindings.binding_of(u) != _bindings.BINDING_REKOR]
+
+    def held() -> dict[str, int]:
+        states = _witness.checkpoint_witness_states(locator)
+        return {url: sum(r.ts_url == url for s in states for r in s.receipts) for url in urls}
+
+    with open_for_read(locator) as ledger:
+        before = held()
+        _deliver(ledger, locator, trusted, directory, sign)
+        return {url: count - before[url] for url, count in held().items()}
 
 
 def require_receipt(locator: str, signer: Any, ts_url: str | list[str] | None, seq: int | None) -> Any:
@@ -217,13 +251,14 @@ def require_receipt(locator: str, signer: Any, ts_url: str | list[str] | None, s
     deadline = time.monotonic() + REQUIRE_DEADLINE_SECONDS
     directory, urls = _trusted(_witness.resolved_witness_urls(ts_url))
     failure = "no configured witness returned a receipt that verifies"
+    stopped: set = set()
     with open_for_read(locator) as ledger:
         seq = ledger.count() if seq is None else seq
         while True:
             ahead = False
             try:
                 ledger.publish_checkpoint(signer, force=True, deadline=deadline)
-                ahead = _deliver(ledger, locator, urls, directory, signer.sign, deadline)
+                ahead = _deliver(ledger, locator, urls, directory, signer.sign, deadline, stopped)
             except ContendedError:
                 ahead, failure = True, "other writers kept the checkpoint from being committed"
             for state in _chain(ledger, locator):

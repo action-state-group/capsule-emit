@@ -121,10 +121,24 @@ class _RekorHandler(http.server.BaseHTTPRequestHandler):
             key.verify(base64.b64decode(s["sig"]), wb.dsse_pae(envelope["payloadType"], payload))
         entry = rekor_entry_for(envelope, pc["verifiers"][0], len(self.entries))
         uuid = hashlib.sha256(payload).hexdigest()
+        if any(uuid == known for known, _, _ in self.entries):  # as Rekor answers a duplicate
+            self.send_response(409)
+            self.send_header("Location", f"/api/v1/log/entries/{uuid}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self.entries.append((uuid, entry, payload))
         out = json.dumps({uuid: entry}).encode()
         self.send_response(201)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def do_GET(self):
+        uuid = self.path.rsplit("/", 1)[-1]
+        out = json.dumps({u: e for u, e, _ in self.entries if u == uuid}).encode()
+        self.send_response(200)
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
         self.wfile.write(out)

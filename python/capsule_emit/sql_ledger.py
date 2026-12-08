@@ -756,6 +756,8 @@ class SqlLedger:
         covering: int | None = None  # the entry that made it due, fixed on the first round
         with self._lock:
             for attempt in range(MAX_RETRIES + 1):
+                if attempt and deadline is not None and time.monotonic() >= deadline:
+                    break
                 state = self._read_log(self._log.load_cll)
                 covered = _covered(state)
                 if covering is not None and covered >= covering:
@@ -775,9 +777,10 @@ class SqlLedger:
                     return checkpoint
                 except _CommitRejected:
                     # Another checkpointer, or a database abort: the reload tells.
-                    time.sleep((1 << attempt) * 0.01)
-                    if deadline is not None and time.monotonic() >= deadline:
-                        break
+                    pause = (1 << attempt) * 0.01
+                    if deadline is not None:
+                        pause = max(0.0, min(pause, deadline - time.monotonic()))
+                    time.sleep(pause)
         raise ContendedError("the checkpoint was not committed within the bound")
 
     def _scan(self, state: CllState, covered: int) -> tuple[list, list]:

@@ -223,7 +223,14 @@ def register_rekor(
         method="POST",
         headers={"Content-Type": "application/json", "Accept": "application/json"},
     )
-    status, _headers, raw = _http(req, timeout)
+    status, headers, raw = _http(req, timeout)
+    location = headers.get("Location") or headers.get("location")
+    if status == 409 and location:
+        # Already logged (an earlier answer was lost): read that entry back.
+        existing = endpoint_of(url) + _REKOR_ENTRIES_PATH + "/" + location.rstrip("/").rsplit("/", 1)[-1]
+        status, _headers, raw = _http(
+            urllib.request.Request(existing, headers={"Accept": "application/json"}), timeout
+        )
     if status not in (200, 201):
         raise WitnessBindingError(f"Rekor returned HTTP {status}: {raw[:300].decode(errors='replace')}")
     try:
