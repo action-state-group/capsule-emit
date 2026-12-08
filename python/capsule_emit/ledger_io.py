@@ -113,7 +113,7 @@ def _copy_store(source: Path, target: LedgerStore) -> None:
         )
     for entry in entries:
         admission = None
-        if LedgerStore._reindex_authenticity(entry) == "signed":
+        if target._reindex_authenticity(entry) == "signed":
             admission = AdmissionRequest(
                 mode=SIGNED, envelopes=(ProducerEnvelope(envelope=entry["signature"], key_id=entry["key_id"]),)
             )
