@@ -1058,7 +1058,7 @@ aac_export() {{ echo unused; }}
         (python.parent / "pip").chmod(0o755)
         script = CHECK_SH.read_text()
         funcs = "".join(_function(script, f) for f in ("python_test", "python_mysql_pytest"))
-        p = self._run(f'shared_pg_port=4444\n{funcs}\nvenv() {{ echo "{self.dir}/venv"; }}\ngit() {{ :; }}\nstep python python_test 3.9')
+        p = self._run(f'shared_pg_port=4444\n{funcs}\nvenv() {{ echo "{self.dir}/venv"; }}\ngit() {{ :; }}\naac_export() {{ echo unused; }}\nstep python python_test 3.9')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("-m pytest -q tests/test_db.py", self._calls())
         self.assertIn("FAIL  python", (self.dir / "results/go").read_text())
@@ -1418,6 +1418,9 @@ class AacExportTests(unittest.TestCase):
         for sub in ("repo/python", "repo/python-store", "repo/.github/scripts"):
             (self.tmp / sub).mkdir(parents=True)
         (self.tmp / "repo/.github/scripts/python_extras_tests.sh").write_text("")
+        # python_test needs a database test file to run under the lock.
+        (self.tmp / "repo/python/tests").mkdir()
+        (self.tmp / "repo/python/tests/test_db.py").write_text("CAPSULE_STORAGE_TEST_MYSQL")
         # pip checks the export it is given, then writes what an editable install does.
         bin_dir = self.dir / "venv/bin"
         bin_dir.mkdir(parents=True)
