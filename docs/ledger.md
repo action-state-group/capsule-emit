@@ -49,9 +49,11 @@ connection is on the database the store reads. On PostgreSQL the log and the
 store use one connection, and a standby server or an `UNLOGGED` table is
 refused.
 
-**A PostgreSQL URL reaches one logical primary.** The ledger checks the server
-and its tables when it opens, not on each write: a URL that can reach two
-diverged copies, or a table altered under an open ledger, is not detected.
+**A PostgreSQL URL must reach one logical primary.** Keeping it so is the
+operator's responsibility. The ledger checks the server and its tables when it
+opens, not on each write. It does not detect a URL that can reach two diverged
+copies (each then takes its own appends, so the log forks), or a table altered
+under an open ledger.
 
 The artifact store admits every record class (`capsule`, `unsigned_capsule`,
 `entry`) with a 256 MiB record ceiling. `SqlLedger.open(..., trusted=[...])`
