@@ -3,6 +3,7 @@
 // ARTIFACT_POSTGRES_TEST=1, which needs Docker, unless ARTIFACT_POSTGRES_URL
 // names a server to use (as a user that may create databases, such as
 // postgresql://postgres@127.0.0.1:5432).
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
@@ -47,6 +48,8 @@ describe.skipIf(!enabled)("postgres", () => {
   let admin: pg.Pool;
   const pools: pg.Pool[] = [];
   const databases: string[] = [];
+  // Names this run's databases apart from another run's on the same server.
+  const run = randomBytes(6).toString("hex");
 
   beforeAll(async () => {
     const external = process.env.ARTIFACT_POSTGRES_URL;
@@ -65,7 +68,7 @@ describe.skipIf(!enabled)("postgres", () => {
 
   // A new, empty database of this run's own.
   async function database(options = ""): Promise<pg.Pool> {
-    const name = `capsule_ts_${process.pid}_${databases.length}`;
+    const name = `capsule_ts_${run}_${databases.length}`;
     await admin.query(`DROP DATABASE IF EXISTS ${name}`);
     await admin.query(`CREATE DATABASE ${name}`);
     databases.push(name);
@@ -345,6 +348,26 @@ describe.skipIf(!enabled)("postgres", () => {
     expect((await store.find()).ids).toContain(other.capsuleId);
   });
 
+  it("finds the index tables where search_path resolves them", async () => {
+    const pool = await database();
+    await (await open(BOTH, pool)).initIndex(["operator"]);
+    await pool.query("CREATE SCHEMA first");
+    const later = new pg.Pool({
+      ...pool.options,
+      options: "-c search_path=first,public",
+    });
+    pools.push(later);
+    const store = new PostgresArtifactStore(
+      later,
+      "conformance",
+      [TRUSTED],
+      BOTH,
+    );
+    const record = sizedEntry(2);
+    await store.put(record);
+    expect((await store.find()).ids).toContain(record.capsuleId);
+  });
+
   it("destroys a client that cannot roll back", async () => {
     const pool = await database();
     const store = await open(BOTH, pool);
@@ -356,8 +379,9 @@ describe.skipIf(!enabled)("postgres", () => {
         const put = store.put(record);
         const refused = expect(put).rejects.toBeInstanceOf(Error);
         await lockWaiter(pool);
-        await admin.query(
-          "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE wait_event_type='Lock' AND datname LIKE 'capsule_ts_%'",
+        // Only the waiter in this test's own database.
+        await pool.query(
+          "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE wait_event_type='Lock' AND datname=current_database()",
         );
         await refused;
       },

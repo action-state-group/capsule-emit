@@ -25,6 +25,7 @@ control); ``createdb`` drops and creates a database.
 
 from __future__ import annotations
 
+import re
 import sys
 
 TABLES = ("capsule_store_capsules", "capsule_store_artifacts")  # parents first
@@ -96,6 +97,9 @@ def main(argv: list[str]) -> int:
     if action == "createdb":
         conn, _ = connect(kind, target, database=False)
         name = target.partition("/")[2]
+        # The name goes into DDL: only the interlock's own databases.
+        if not re.fullmatch(r"capsule_interlock_[a-z0-9_]+", name):
+            raise SystemExit(f"createdb: refusing database {name!r}")
         quote = '"' if kind == "postgres" else "`"
         with conn.cursor() as cursor:
             cursor.execute(f"DROP DATABASE IF EXISTS {quote}{name}{quote}")

@@ -176,8 +176,10 @@ def test_a_second_writer_waits_for_the_first(database, outcome):
     store.put_tx(first, record("basic"))
     with ThreadPoolExecutor(1) as pool:
         waiter = pool.submit(other.put, record("basic"))
-        wait_for_lock_waiter(admin)
-        getattr(first, outcome)()
+        try:
+            wait_for_lock_waiter(admin)
+        finally:
+            getattr(first, outcome)()  # before the pool waits for the waiter
         waiter.result(timeout=30)
     assert conformance.diff(record("basic.stored"), store.get(record("basic").capsule_id)) == ""
 
@@ -191,9 +193,11 @@ def test_a_locked_read_blocks_purge(database):
     store.get_tx(connection, record("basic").capsule_id, lock=True)
     with ThreadPoolExecutor(1) as pool:
         purge = pool.submit(purger.purge, record("basic").capsule_id)
-        wait_for_lock_waiter(admin)
-        assert not purge.done()
-        connection.commit()
+        try:
+            wait_for_lock_waiter(admin)
+            assert not purge.done()
+        finally:
+            connection.commit()
         purge.result(timeout=30)
     assert store.get(record("basic").capsule_id).artifacts[0].state == PURGED
 
@@ -206,8 +210,10 @@ def test_a_declaration_waits_for_an_in_flight_put(database):
     store.put_tx(connection, record("index.a"))
     with ThreadPoolExecutor(1) as pool:
         declaration = pool.submit(declarer.init_index, ["operator"])
-        wait_for_lock_waiter(admin)
-        connection.commit()
+        try:
+            wait_for_lock_waiter(admin)
+        finally:
+            connection.commit()
         declaration.result(timeout=30)
     assert store.find().ids == [record("index.a").capsule_id]
 
@@ -231,3 +237,32 @@ def test_retries_are_bounded(monkeypatch, sqlstate, calls):
     with pytest.raises(_SqlState):
         store._retry(run)
     assert len(seen) == calls
+
+
+def test_a_dict_row_connection_is_read_by_position(database):
+    from psycopg.rows import dict_row
+
+    connection = database(row_factory=dict_row)
+    store = store_on(connection)
+    store.init_index(["operator"])
+    store.put(record("index.a"))
+    store.put_tx(connection.execute("SELECT 1").connection, record("basic"))
+    assert store.get_tx(connection, record("basic").capsule_id).capsule_id == record("basic").capsule_id
+    connection.commit()
+    assert record("index.a").capsule_id in store.find().ids
+    assert connection.row_factory is dict_row
+
+
+def test_index_tables_are_found_where_search_path_resolves_them(database):
+    admin = database(autocommit=True)
+    store_on(database()).init_index(["operator"])
+    admin.execute("CREATE SCHEMA IF NOT EXISTS py_first")
+    try:
+        connection = database(autocommit=True)
+        connection.execute("SET search_path TO py_first, public")
+        connection.autocommit = False
+        store = store_on(connection)
+        store.put(record("index.a"))
+        assert store.find().ids == [record("index.a").capsule_id]
+    finally:
+        admin.execute("DROP SCHEMA py_first CASCADE")

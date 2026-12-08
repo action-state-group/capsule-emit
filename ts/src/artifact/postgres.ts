@@ -88,8 +88,9 @@ CREATE TABLE IF NOT EXISTS capsule_store_index (
 
 const DIALECT = {
   tablesExist:
-    "SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema=current_schema()" +
-    " AND table_name IN ('capsule_store_index_paths','capsule_store_index_records','capsule_store_index')",
+    // The tables the statements use, wherever search_path resolves them.
+    "SELECT COUNT(to_regclass(name::text)) AS n FROM unnest(" +
+    "ARRAY['capsule_store_index_paths','capsule_store_index_records','capsule_store_index']) AS name",
   lockShared: " FOR SHARE",
   lockUpdate: " FOR UPDATE",
   insertIgnore: "INSERT INTO",

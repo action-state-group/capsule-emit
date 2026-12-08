@@ -368,8 +368,8 @@ Every backend implements the `Store` interface (`namespace`, `init`, `put`,
 [artifact store contract](../docs/artifact-store.md). The SQL backends also
 implement `TxStore`, detected with `isTxStore(store)`: `putTx(tx, record)` and
 `getTx(tx, id, lock)` join a transaction the caller opened, on a mysql2
-`PoolConnection`, on a `pg` `PoolClient` inside a `READ COMMITTED` transaction,
-or on the better-sqlite3 `Database` itself. The older SQLite
+`PoolConnection`, on a `pg` `PoolClient` (`putTx` requires `READ COMMITTED`), or
+on the better-sqlite3 `Database` itself. The older SQLite
 forms `putTx(record)` and `getTx(id)` still work and are deprecated.
 
 Every backend also implements the optional `IndexStore`, detected with

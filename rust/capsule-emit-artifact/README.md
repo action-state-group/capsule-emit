@@ -25,9 +25,10 @@ the `mysql` crate with no TLS; enable one of its TLS features in your own
 manifest when the connection needs it.
 
 `PostgresStore::new` takes a `postgres::Client` you connected, so TLS is your
-choice. Its `put_tx` and `get_tx` take a `Client` inside a `READ COMMITTED`
-transaction block: one you began with `BEGIN`, or the one a CLL PostgreSQL
-transaction's `connection()` returns.
+choice; it must be outside any transaction. Its `put_tx` and `get_tx` take a
+`Client` inside a transaction block: one you began with `BEGIN`, or the one a CLL
+PostgreSQL transaction's `connection()` returns. `put_tx` requires that
+transaction to be `READ COMMITTED`.
 
 ```rust
 use capsule_emit_artifact::{jsonl::JsonlStore, Store};

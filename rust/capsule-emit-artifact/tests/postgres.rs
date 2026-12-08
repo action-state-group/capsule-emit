@@ -350,3 +350,53 @@ fn migrate_a_database_provisioned_before_record_classes() {
         .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
         .unwrap();
 }
+
+#[test]
+fn a_client_inside_a_transaction_is_refused_at_construction() {
+    let Some(mut db) = Database::open() else {
+        return;
+    };
+    for failed in [false, true] {
+        let mut client = Client::connect(&db.url, NoTls).unwrap();
+        client
+            .batch_execute("BEGIN; INSERT INTO rust_business VALUES ('earlier')")
+            .unwrap();
+        if failed {
+            assert!(client.batch_execute("SELECT 1/0").is_err());
+        }
+        assert_eq!(
+            code(PostgresStore::new(client, NAMESPACE, trusted())),
+            "invalid"
+        );
+    }
+    let row = db
+        .admin
+        .query_one("SELECT COUNT(*) FROM rust_business", &[])
+        .unwrap();
+    assert_eq!(row.get::<_, i64>(0), 0);
+}
+
+#[test]
+fn index_tables_are_found_where_search_path_resolves_them() {
+    let Some(mut db) = Database::open() else {
+        return;
+    };
+    let declare = Client::connect(&db.url, NoTls).unwrap();
+    let declarer = PostgresStore::new(declare, NAMESPACE, trusted()).unwrap();
+    declarer.init_index(&["operator"]).unwrap();
+    db.admin
+        .batch_execute("CREATE SCHEMA IF NOT EXISTS rust_first")
+        .unwrap();
+    let mut client = Client::connect(&db.url, NoTls).unwrap();
+    client
+        .batch_execute("SET search_path TO rust_first, public")
+        .unwrap();
+    let store = PostgresStore::new(client, NAMESPACE, trusted()).unwrap();
+    let put = store.put(&record("index.a"));
+    let found = store.find(&Query::default());
+    db.admin
+        .batch_execute("DROP SCHEMA rust_first CASCADE")
+        .unwrap();
+    put.unwrap();
+    assert_eq!(found.unwrap().ids, vec![record("index.a").capsule_id]);
+}

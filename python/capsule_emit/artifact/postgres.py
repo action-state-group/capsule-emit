@@ -102,9 +102,10 @@ class PostgresArtifactStore(SqlArtifactStore):
     (:class:`capsule_emit.artifact.index.IndexStore`)."""
 
     _now = "now()"
+    # The tables the statements use, wherever search_path resolves them.
     _index_tables_exist = (
-        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=current_schema()"
-        " AND table_name IN ('capsule_store_index_paths','capsule_store_index_records','capsule_store_index')"
+        "SELECT COUNT(to_regclass(name::text)) FROM unnest("
+        "ARRAY['capsule_store_index_paths','capsule_store_index_records','capsule_store_index']) AS name"
     )
     _lock_shared = " FOR SHARE"
     _lock_update = " FOR UPDATE"
@@ -125,6 +126,12 @@ class PostgresArtifactStore(SqlArtifactStore):
     def __init__(self, *args: Any, **options: Any) -> None:
         super().__init__(*args, **options)
         self._own = threading.RLock()
+
+    def _cursor(self, connection: Any) -> Any:
+        # Rows are read by position, whatever row factory the connection has.
+        from psycopg.rows import tuple_row
+
+        return connection.cursor(row_factory=tuple_row)
 
     def _sql(self, statement: str) -> str:
         return statement.replace("%", "%%").replace("?", "%s")
@@ -178,7 +185,7 @@ class PostgresArtifactStore(SqlArtifactStore):
             if _status(self._conn) != "IDLE":
                 raise InvalidError("the store's connection is inside a transaction")
             with self._conn.transaction():
-                with self._conn.cursor() as cursor:
+                with self._cursor(self._conn) as cursor:
                     cursor.execute("SET TRANSACTION " + mode)
                 return run()
 
@@ -196,7 +203,7 @@ class PostgresArtifactStore(SqlArtifactStore):
         raise AssertionError("unreachable")
 
     def _with_cursor(self, run: Callable[[Any], None]) -> None:
-        with self._conn.cursor() as cursor:
+        with self._cursor(self._conn) as cursor:
             run(cursor)
 
     def init(self) -> None:

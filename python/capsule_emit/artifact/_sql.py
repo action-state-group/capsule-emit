@@ -148,6 +148,9 @@ class SqlArtifactStore:
 
     # Contract ------------------------------------------------------------
 
+    def _cursor(self, connection: Any) -> Any:
+        return connection.cursor()
+
     def put_tx(self, tx: Any, record: Record) -> None:
         """Admits a record inside the caller's open transaction on ``tx`` (a
         connection to this store's database). Never commits or retries; on any
@@ -157,7 +160,7 @@ class SqlArtifactStore:
         prepared = self._config.prepare(record)
         checksum = storage_checksum(prepared)
         self._check_tx(tx)
-        cursor = tx.cursor()
+        cursor = self._cursor(tx)
         try:
             self._before_put(cursor)
             duplicate = False
@@ -231,7 +234,7 @@ class SqlArtifactStore:
         if not valid_id(capsule_id):
             raise InvalidError("capsule id")
         lock_clause = self._lock_shared if shared else self._lock_clause(lock)
-        cursor = tx.cursor()
+        cursor = self._cursor(tx)
         try:
             class_column = ",record_class" if self._has_class_column(cursor) else ""
             cursor.execute(
@@ -274,7 +277,7 @@ class SqlArtifactStore:
         return record
 
     def _purge_tx(self, tx: Any, capsule_id: str) -> None:
-        cursor = tx.cursor()
+        cursor = self._cursor(tx)
         try:
             cursor.execute(
                 self._sql(
@@ -331,7 +334,7 @@ class SqlArtifactStore:
     def _declare_tx(self, tx: Any, paths: list) -> None:
         """init_index's declaration, after the caller provisioned the tables."""
         normalized = normalize_paths(paths)
-        cursor = tx.cursor()
+        cursor = self._cursor(tx)
         try:
             current = self._declared(cursor, self._lock_update)
             if current is not None:
@@ -349,7 +352,7 @@ class SqlArtifactStore:
     def _reindex_tx(self, tx: Any, paths: list) -> None:
         """Replaces the declaration and rebuilds the index."""
         normalized = normalize_paths(paths)
-        cursor = tx.cursor()
+        cursor = self._cursor(tx)
         try:
             # Lock the declaration first, so a concurrent put waits for the rebuild.
             try:
@@ -386,7 +389,7 @@ class SqlArtifactStore:
                 continue
 
     def _find_tx(self, tx: Any, where: Any, since: Any, after: Any, limit: Any) -> Page:
-        cursor = tx.cursor()
+        cursor = self._cursor(tx)
         try:
             paths = self._declared(cursor, "")
             if paths is None:

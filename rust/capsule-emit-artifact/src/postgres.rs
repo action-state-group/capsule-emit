@@ -32,7 +32,7 @@ use crate::store::{Store, TxStore};
 pub const SCHEMA: &str = include_str!("postgres_schema.sql");
 
 static DIALECT: Dialect = Dialect {
-    tables_exist: "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name IN ('capsule_store_index_paths','capsule_store_index_records','capsule_store_index')",
+    tables_exist: "SELECT COUNT(to_regclass(name::text)) FROM unnest(ARRAY['capsule_store_index_paths','capsule_store_index_records','capsule_store_index']) AS name",
     lock_shared: " FOR SHARE",
     lock_update: " FOR UPDATE",
     insert_ignore: "INSERT INTO",
@@ -190,6 +190,22 @@ fn require_transaction(client: &mut Client) -> Result<()> {
         })
 }
 
+/// Refuses a client inside a transaction block, probed as
+/// [`require_transaction`] does: outside a block `SAVEPOINT` fails.
+fn require_idle(client: &mut Client) -> Result<()> {
+    let refused = || ArtifactError::Invalid("the client is inside a transaction".into());
+    match client
+        .batch_execute("SAVEPOINT capsule_store_probe; RELEASE SAVEPOINT capsule_store_probe")
+    {
+        Ok(()) => Err(refused()),
+        Err(error) => match error.code() {
+            Some(code) if *code == SqlState::NO_ACTIVE_SQL_TRANSACTION => Ok(()),
+            Some(code) if *code == SqlState::IN_FAILED_SQL_TRANSACTION => Err(refused()),
+            _ => Err(storage(error)),
+        },
+    }
+}
+
 /// A transaction on the store's own client; rolled back unless committed.
 struct Own<'a> {
     client: &'a mut Client,
@@ -223,7 +239,9 @@ impl std::fmt::Debug for PostgresStore {
 }
 
 impl PostgresStore {
-    /// Takes a connection that is outside any transaction.
+    /// Takes a connection that is outside any transaction, and refuses one
+    /// inside a transaction: the store's own `COMMIT` would commit the
+    /// caller's earlier writes.
     pub fn new<K: AsRef<[u8]>>(
         client: Client,
         namespace: &str,
@@ -239,6 +257,8 @@ impl PostgresStore {
         trusted: impl IntoIterator<Item = K>,
         options: StoreOptions,
     ) -> Result<Self> {
+        let mut client = client;
+        require_idle(&mut client)?;
         Ok(PostgresStore {
             config: StoreConfig::new(namespace, trusted, options)?,
             namespace: namespace.to_string(),
