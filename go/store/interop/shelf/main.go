@@ -18,6 +18,10 @@
 //	                      replay the handover in FILE; its result on stdout
 //	shelf prune-state DIR
 //	                      exit 0 if Shelf.PruningInEffect is true on DIR/shelf.db
+//	                      and no superseded statement copy remains
+//	shelf prune-import DIR
+//	                      import a legacy cadence into DIR/shelf.db, then check
+//	                      as prune-state does
 //	shelf hold DIR SECS   open the shelf on DIR/shelf.db, print "held", keep
 //	                      it open SECS seconds
 //	shelf try DIR MS      open the shelf, waiting at most MS milliseconds for
@@ -56,7 +60,7 @@ type lockHeld struct{ error }
 
 func run(args []string) error {
 	if len(args) < 2 {
-		return fmt.Errorf("usage: shelf write|continue|migrate|recover|prune-state|plant-tick|plant-migration|plant-migration-checkpointed|plant-fields|dump|handover|record-time|subject|hold|try DIR [ARG], or shelf verify-handover FILE")
+		return fmt.Errorf("usage: shelf write|continue|migrate|recover|prune-state|prune-import|plant-tick|plant-migration|plant-migration-checkpointed|plant-fields|dump|handover|record-time|subject|hold|try DIR [ARG], or shelf verify-handover FILE")
 	}
 	ctx := context.Background()
 	dir := args[1]
@@ -149,6 +153,8 @@ func run(args []string) error {
 			return fmt.Errorf("pruning is not in effect")
 		}
 		return nil
+	case "prune-import":
+		return shelfscript.PruneImport(ctx, dir)
 	case "hold", "try":
 		if len(args) != 3 {
 			return fmt.Errorf("usage: shelf %s DIR N", args[0])

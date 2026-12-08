@@ -13,6 +13,9 @@ import (
 
 	"github.com/action-state-group/checkpointed-local-log/go/cll"
 	cllsqlite "github.com/action-state-group/checkpointed-local-log/go/store/sqlite"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // legacyFixture is a profile cut over from a pre-shelf writer: legacy logs
@@ -493,4 +496,65 @@ func TestNoJitterIsExact(t *testing.T) {
 	if want := tickTime.Add(time.Minute).Truncate(time.Second); !first.DueNext.Equal(want) {
 		t.Fatalf("due %s, want %s", first.DueNext, want)
 	}
+}
+
+// resetPruneMarker leaves the fixture's shelf as one that never held the
+// ticks it cut to make the legacy state.
+func resetPruneMarker(t *testing.T, s *Shelf) {
+	t.Helper()
+	_, err := s.db.Exec(`UPDATE shelf_prune SET cursor = 0, backlog_through = 0, written_through = 0`)
+	require.NoError(t, err)
+}
+
+func writtenThrough(t *testing.T, s *Shelf) int {
+	t.Helper()
+	return countRows(t, s, `SELECT written_through FROM shelf_prune WHERE id = 1`)
+}
+
+// An import prunes the statement copies its witnessed ticks supersede.
+func TestImportLegacyPrunesSupersededCopies(t *testing.T) {
+	l := newLegacyFixture(t, "deal/a")
+	resetPruneMarker(t, l.shelf)
+	witnessLegacy(t, &l.ticks[1])
+	require.NoError(t, l.c.ImportLegacy(context.Background(), LegacyCadence{Logs: l.logs(), Ticks: l.ticks}))
+	assert.Equal(t, []uint64{2}, leafCopies(t, l.c, "deal/a"))
+	assert.Equal(t, 2, writtenThrough(t, l.shelf))
+	assert.Zero(t, countRows(t, l.shelf, `SELECT backlog_through FROM shelf_prune WHERE id = 1`), "the import's own ticks are not another writer's backlog")
+	assert.True(t, inEffect(t, l.shelf))
+}
+
+// A re-run that adds a receipt to a held tick prunes in its transaction.
+func TestImportLegacyRerunPrunesSupersededCopies(t *testing.T) {
+	ctx := context.Background()
+	l := newLegacyFixture(t, "deal/a")
+	resetPruneMarker(t, l.shelf)
+	require.NoError(t, l.c.ImportLegacy(ctx, LegacyCadence{Logs: l.logs(), Ticks: l.ticks}))
+	require.Equal(t, []uint64{1, 2}, leafCopies(t, l.c, "deal/a"))
+	witnessLegacy(t, &l.ticks[1])
+	require.NoError(t, l.c.ImportLegacy(ctx, LegacyCadence{Logs: l.logs(), Ticks: l.ticks}))
+	assert.Equal(t, []uint64{2}, leafCopies(t, l.c, "deal/a"))
+	assert.True(t, inEffect(t, l.shelf))
+}
+
+// A strip that fails keeps the imported receipt, says "not pruned", and is
+// retried by a later run.
+func TestImportLegacyFailedStripIsRetried(t *testing.T) {
+	ctx := context.Background()
+	l := newLegacyFixture(t, "deal/a")
+	resetPruneMarker(t, l.shelf)
+	require.NoError(t, l.c.ImportLegacy(ctx, LegacyCadence{Logs: l.logs(), Ticks: l.ticks}))
+	var good string
+	require.NoError(t, l.shelf.db.QueryRow(`SELECT leaves FROM cadence_ticks WHERE tick = 1`).Scan(&good))
+	_, err := l.shelf.db.Exec(`UPDATE cadence_ticks SET leaves = 'not json' WHERE tick = 1`)
+	require.NoError(t, err)
+	witnessLegacy(t, &l.ticks[1])
+	state := LegacyCadence{Logs: l.logs(), Ticks: l.ticks}
+	require.NoError(t, l.c.ImportLegacy(ctx, state))
+	assert.Equal(t, 1, countRows(t, l.shelf, `SELECT witnessed FROM cadence_ticks WHERE tick = 2`))
+	assert.False(t, inEffect(t, l.shelf))
+	_, err = l.shelf.db.Exec(`UPDATE cadence_ticks SET leaves = ? WHERE tick = 1`, good)
+	require.NoError(t, err)
+	require.NoError(t, l.c.ImportLegacy(ctx, state))
+	assert.Equal(t, []uint64{2}, leafCopies(t, l.c, "deal/a"))
+	assert.True(t, inEffect(t, l.shelf))
 }

@@ -4,11 +4,17 @@ package shelfscript
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/action-state-group/capsule-emit/go/store"
+	"github.com/action-state-group/checkpointed-local-log/go/cll"
 )
 
 // PruningInEffect opens the scripted shelf in dir as Go does and reports what
@@ -22,9 +28,140 @@ func PruningInEffect(ctx context.Context, dir string) (bool, error) {
 	}
 	in, err := e.shelf.PruningInEffect(ctx)
 	if err == nil {
-		err = e.checkChains(ctx)
+		err = errors.Join(e.checkChains(ctx), e.checkSuperseded(ctx))
 	}
 	return in, errors.Join(err, e.release())
+}
+
+// checkSuperseded fails if a tree tick's leaf still holds a statement copy of
+// a checkpoint cadence_witnessed names for a newer tick, as the Python and
+// Rust prune-state do.
+func (e *env) checkSuperseded(ctx context.Context) error {
+	last, ok, err := e.cadence.Last(ctx)
+	if err != nil || !ok {
+		return err
+	}
+	for n := uint64(1); n <= last.N; n++ {
+		tick, err := e.cadence.Get(ctx, n)
+		if err != nil {
+			return err
+		}
+		if tick.Leaves.Stamp != nil {
+			continue
+		}
+		for id, leaf := range tick.Leaves.Deals {
+			if leaf.Statement == "" {
+				continue
+			}
+			var named uint64
+			err := e.db.QueryRowContext(ctx, `SELECT tick FROM cadence_witnessed WHERE log_id = ? AND checkpoint_sha256 = ?`, id, leaf.CheckpointSHA256).Scan(&named)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if named > n {
+				return fmt.Errorf("tick %d holds a copy of %s's checkpoint tick %d names", n, id, named)
+			}
+		}
+	}
+	return nil
+}
+
+// PruneImport imports a legacy cadence cut on a scratch shelf into the pruned
+// shelf in dir, then fails unless it is still pruned. The imported ticks are
+// another log's, so the file is not dumped afterwards.
+func PruneImport(ctx context.Context, dir string) (err error) {
+	e, err := open(ctx, filepath.Join(dir, FileName), "evidencebook shelf prune import", Start)
+	if err != nil {
+		return err
+	}
+	released := false
+	defer func() {
+		if !released {
+			err = errors.Join(err, e.release())
+		}
+	}()
+	var newest uint64
+	if last, ok, err := e.cadence.Last(ctx); err != nil {
+		return err
+	} else if ok {
+		newest = last.EntrySeq
+	}
+	ticks, err := legacyTicks(ctx, newest)
+	if err != nil {
+		return err
+	}
+	if err := e.cadence.ImportLegacy(ctx, store.LegacyCadence{Logs: []string{"legacy/x"}, Ticks: ticks}); err != nil {
+		return err
+	}
+	released = true
+	if err := e.release(); err != nil {
+		return err
+	}
+	in, err := PruningInEffect(ctx, dir)
+	if err == nil && !in {
+		err = errors.New("pruning is not in effect after the import")
+	}
+	return err
+}
+
+// legacyTicks cuts, on a scratch shelf, two ticks past entry newest of one
+// unchanged log, the last witnessed, each with its statement copy, as a
+// pre-shelf writer kept them.
+func legacyTicks(ctx context.Context, newest uint64) (ticks []store.CadenceTick, err error) {
+	scratch, err := os.MkdirTemp("", "prune-import")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(scratch)) }()
+	other, err := open(ctx, filepath.Join(scratch, FileName), "evidencebook shelf prune legacy", Start)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, other.release()) }()
+	host, err := other.shelf.HostLog(ctx, "legacy/x", true)
+	if err != nil {
+		return nil, err
+	}
+	value := sha256.Sum256([]byte("legacy"))
+	if err := host.Write(ctx, func(stores store.HostLogStores) error {
+		_, err := stores.Log.Append(ctx, cll.AppendInput{Value: value[:], AppendedAt: other.clock.Now().UTC()})
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	var cut []store.CadenceTick
+	for past := 0; past < 2; {
+		tick, err := other.tick(ctx)
+		if err != nil {
+			return nil, err
+		}
+		cut = append(cut, tick)
+		if tick.EntrySeq > newest {
+			past++
+		}
+	}
+	if err := other.witness(ctx, cut[len(cut)-1]); err != nil {
+		return nil, err
+	}
+	// The scratch shelf's own receipt pruned the older copies: put them back.
+	var statement string
+	for i := len(cut) - 1; i >= 0; i-- {
+		held, err := other.cadence.Get(ctx, cut[i].N)
+		if err != nil {
+			return nil, err
+		}
+		if held.EntrySeq <= newest {
+			break
+		}
+		leaf := held.Leaves.Deals["legacy/x"]
+		if statement == "" {
+			statement = leaf.Statement
+		}
+		leaf.Statement = statement
+		held.Leaves.Deals["legacy/x"] = leaf
+		ticks = append([]store.CadenceTick{held}, ticks...)
+	}
+	return ticks, nil
 }
 
 // checkChains builds the cadence chain of every checkpoint a receipt has
