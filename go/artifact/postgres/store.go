@@ -113,21 +113,25 @@ func (s *Store) Namespace() string { return s.namespace }
 // Init creates v1 tables. Run explicitly during provisioning, not within an
 // application transaction. No existing table or
 // application data is altered. Future schema upgrades require versioned migrations.
-func (s *Store) Init(ctx context.Context) error {
+func (s *Store) Init(ctx context.Context) error { return create(ctx, s.db) }
+
+func create(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}) error {
 	for _, statement := range strings.Split(schema, ";") {
 		if strings.TrimSpace(statement) == "" {
 			continue
 		}
-		if _, err := s.db.ExecContext(ctx, statement); err != nil {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("initialize artifact store: %w", err)
 		}
 	}
 	return nil
 }
 
-// provision runs Init unless search_path already resolves every table. Init
-// creates in the first schema, where an empty set would hide tables found in a
-// later one.
+// provision creates any table search_path does not resolve. It creates them
+// beside an existing records table: Init creates in the first schema, where an
+// empty records table would hide one found in a later schema.
 func (s *Store) provision(ctx context.Context) error {
 	var tables int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(to_regclass(name::text))`+
@@ -137,7 +141,14 @@ func (s *Store) provision(ctx context.Context) error {
 	if tables == 5 {
 		return nil
 	}
-	return s.Init(ctx)
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		// No row, and no change, without a records table.
+		if _, err := tx.ExecContext(ctx, "SELECT set_config('search_path', quote_ident(n.nspname), true) FROM pg_class c"+
+			" JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=to_regclass('capsule_store_capsules')"); err != nil {
+			return fmt.Errorf("initialize artifact store: %w", err)
+		}
+		return create(ctx, tx)
+	})
 }
 
 // Put persists an immutable record atomically, accepting byte-identical retries.

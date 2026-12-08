@@ -210,27 +210,33 @@ class PostgresArtifactStore(SqlArtifactStore):
     def init(self) -> None:
         """Creates the tables if absent. Run during provisioning."""
 
-        def create(cursor: Any) -> None:
-            for statement in SCHEMA.split(";"):
-                if statement.strip():
-                    cursor.execute(statement)
+        self._transaction(lambda: self._with_cursor(self._create))
 
-        self._transaction(lambda: self._with_cursor(create))
+    def _create(self, cursor: Any) -> None:
+        for statement in SCHEMA.split(";"):
+            if statement.strip():
+                cursor.execute(statement)
 
     def _provision(self) -> None:
-        """:meth:`init`, unless ``search_path`` already resolves every table:
-        it creates in the first schema, where an empty set would hide tables
-        found in a later one."""
+        """Creates any table ``search_path`` does not resolve, beside an
+        existing records table: :meth:`init` creates in the first schema, where
+        an empty records table would hide one found in a later schema."""
 
-        def missing(cursor: Any) -> bool:
+        def provision(cursor: Any) -> None:
             cursor.execute(
                 "SELECT COUNT(to_regclass(name::text)) FROM unnest("
                 "ARRAY['capsule_store_capsules','capsule_store_artifacts','capsule_store_index_paths','capsule_store_index_records','capsule_store_index']) AS name"
             )
-            return cursor.fetchone()[0] != 5
+            if cursor.fetchone()[0] == 5:
+                return
+            # No row, and no change, without a records table.
+            cursor.execute(
+                "SELECT set_config('search_path', quote_ident(n.nspname), true) FROM pg_class c"
+                " JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=to_regclass('capsule_store_capsules')"
+            )
+            self._create(cursor)
 
-        if self._transaction(lambda: self._with_cursor(missing)):
-            self.init()
+        self._transaction(lambda: self._with_cursor(provision))
 
     def migrate(self) -> None:
         """Adds the ``record_class`` column to a database provisioned before it

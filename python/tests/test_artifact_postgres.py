@@ -264,6 +264,7 @@ def test_index_tables_are_found_where_search_path_resolves_them(database):
         store = store_on(connection)
         store.put(record("index.a"))
         assert store.find().ids == [record("index.a").capsule_id]
+        admin.execute("DROP TABLE public.capsule_store_index")  # as after an interrupted provisioning
         store.init_index(["operator"])
         store.reindex(["operator"])
         assert store.find().ids == [record("index.a").capsule_id]

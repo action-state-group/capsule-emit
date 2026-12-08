@@ -145,6 +145,9 @@ func TestIndexInALaterSchema(t *testing.T) {
 	require.NoError(t, err)
 	record := v.Records["index.a"]
 	require.NoError(t, store.Put(t.Context(), record))
+	// As after an interrupted or earlier provisioning.
+	_, err = db.ExecContext(t.Context(), "DROP TABLE "+tables+".capsule_store_index")
+	require.NoError(t, err)
 	require.NoError(t, store.InitIndex(t.Context(), []string{"operator"}))
 	require.NoError(t, store.Reindex(t.Context(), []string{"operator"}))
 	page, err := store.Find(t.Context(), artifact.Query{})

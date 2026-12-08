@@ -276,9 +276,9 @@ impl PostgresStore {
         })
     }
 
-    /// `init`, unless `search_path` already resolves every table: it creates
-    /// in the first schema, where an empty set would hide tables found in a
-    /// later one.
+    /// Creates any table `search_path` does not resolve, beside an existing
+    /// records table: `init` creates in the first schema, where an empty
+    /// records table would hide one found in a later schema.
     fn provision(&self) -> Result<()> {
         let tables: i64 = self
             .lock()
@@ -291,7 +291,13 @@ impl PostgresStore {
         if tables == 5 {
             return Ok(());
         }
-        self.init()
+        self.with_tx(READ_COMMITTED, |client| {
+            // No row, and no change, without a records table.
+            client
+                .batch_execute("SELECT set_config('search_path', quote_ident(n.nspname), true) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=to_regclass('capsule_store_capsules')")
+                .map_err(storage)?;
+            client.batch_execute(SCHEMA).map_err(storage)
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, Client> {
