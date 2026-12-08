@@ -404,7 +404,7 @@ class SqlLedger:
         if not callable(getattr(records, "put_tx", None)):
             raise RefusedError("the artifact store has no transaction capability")
         if records.namespace != name:
-            raise RefusedError(f"the artifact store's namespace is not the ledger name {name!r}")
+            raise RefusedError("the artifact store's namespace is not the ledger name")
         self = object.__new__(cls)
         self.name = name
         self.checkpoint_log_id = checkpoint_log_id
@@ -580,7 +580,7 @@ class SqlLedger:
             records = PostgresArtifactStore(connection, name, **options)
             if not _postgres_store_ready(connection):
                 if not create:
-                    raise OpenError(f"the PostgreSQL ledger {name!r} has no artifact store")
+                    raise OpenError("the PostgreSQL ledger has no artifact store")
                 _provision_postgres_store(records)
             _require_logged_tables(connection)
             return cls._compose(

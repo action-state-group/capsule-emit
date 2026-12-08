@@ -168,3 +168,16 @@ def test_no_part_of_a_url_reaches_a_repr_a_warning_or_a_path():
     from capsule_emit.ledger_layout import resolve_ledger
 
     assert "hunter2" not in repr(resolve_ledger(URL))
+
+
+def test_the_verification_comment_names_no_part_of_a_database_url(sql, monkeypatch, capsys):
+    from capsule_emit import cli, sql_ledger_read
+
+    _seal(sql)
+    real = sql_ledger_read.SqlLedger.open
+    monkeypatch.setattr(sql_ledger_read.SqlLedger, "open", lambda locator, name=None, **o: real(sql, **o))
+    url = "postgres://host/db?password=hunter2#orders"
+    cli.main(["evidence", "--ledger", url, "--issue", "https://example.com/i/1", "--no-viewer-link"])
+    captured = capsys.readouterr()
+    assert "verify --store capsule-ledger" in captured.out
+    assert "hunter2" not in captured.out + captured.err
