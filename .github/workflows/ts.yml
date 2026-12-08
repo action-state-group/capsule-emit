@@ -41,6 +41,7 @@ jobs:
       AAC_ROOT: ${{ github.workspace }}/agent-action-capsule
       CAPSULE_EMIT_GO_ROOT: ../go
       ARTIFACT_MYSQL_TEST: '1'
+      ARTIFACT_POSTGRES_TEST: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,7 +66,7 @@ jobs:
       - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
-      - name: Unit, frozen interoperability and real MySQL 8.4 tests
+      - name: Unit, frozen interoperability and real MySQL 8.4 and PostgreSQL 17 tests
         run: npm test
       - run: npm run build
       - name: Packed external consumer and optional-driver isolation

@@ -31,7 +31,7 @@ try {
     `import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-for (const driver of ['mysql2','better-sqlite3','@types/better-sqlite3']) assert.throws(() => require.resolve(driver), {code:'MODULE_NOT_FOUND'});
+for (const driver of ['mysql2','better-sqlite3','@types/better-sqlite3','pg','@types/pg']) assert.throws(() => require.resolve(driver), {code:'MODULE_NOT_FOUND'});
 import { build, verifyCapsule } from '@action-state-group/capsule-emit';
 import { jcs } from '@action-state-group/capsule-emit/aac';
 import * as artifact from '@action-state-group/capsule-emit/artifact';
@@ -52,12 +52,14 @@ assert(Object.keys(memory).length && conformance.conformanceVectors.cases.length
     "--save-exact",
     `better-sqlite3@${metadata.devDependencies["better-sqlite3"]}`,
     `mysql2@${metadata.devDependencies.mysql2}`,
+    `pg@${metadata.devDependencies.pg}`,
+    `@types/pg@${metadata.devDependencies["@types/pg"]}`,
   ]);
   writeFileSync(
     join(consumer, "exports.mjs"),
     `import assert from 'node:assert/strict';
 const paths = ${JSON.stringify(Object.keys(metadata.exports))};
-assert.equal(paths.length, 8);
+assert.equal(paths.length, 9);
 for (const path of paths) {
  const module = await import('@action-state-group/capsule-emit' + (path === '.' ? '' : path.slice(1)));
  assert(Object.keys(module).length, path);
@@ -65,8 +67,32 @@ for (const path of paths) {
 `,
   );
   run(process.execPath, ["exports.mjs"]);
+  // The PostgreSQL export's declarations name pg's types: they must resolve in
+  // a consumer that checks them.
+  writeFileSync(
+    join(consumer, "postgres.mts"),
+    `import type { Pool } from "pg";
+import { PostgresArtifactStore } from "@action-state-group/capsule-emit/artifact/postgres";
+export const open = (pool: Pool) => new PostgresArtifactStore(pool, "n", []);
+`,
+  );
+  run(join(root, "node_modules", ".bin", "tsc"), [
+    "--noEmit",
+    "--strict",
+    "--skipLibCheck",
+    "false",
+    "--module",
+    "nodenext",
+    "--target",
+    "es2023",
+    "--types",
+    "node",
+    "--typeRoots",
+    join(consumer, "node_modules", "@types"),
+    "postgres.mts",
+  ]);
   console.log(
-    "Packed consumer: eight exports load; core works without storage drivers.",
+    "Packed consumer: nine exports load; core works without storage drivers.",
   );
 } finally {
   rmSync(consumer, { recursive: true, force: true });

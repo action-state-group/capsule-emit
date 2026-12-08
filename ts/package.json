@@ -34,6 +34,10 @@
       "types": "./dist/artifact/mysql.d.ts",
       "import": "./dist/artifact/mysql.js"
     },
+    "./artifact/postgres": {
+      "types": "./dist/artifact/postgres.d.ts",
+      "import": "./dist/artifact/postgres.js"
+    },
     "./artifact/jsonl": {
       "types": "./dist/artifact/jsonl.d.ts",
       "import": "./dist/artifact/jsonl.js"
@@ -74,11 +78,16 @@
   },
   "peerDependencies": {
     "@types/better-sqlite3": ">=7",
+    "@types/pg": ">=8",
     "better-sqlite3": ">=11",
-    "mysql2": ">=3"
+    "mysql2": ">=3",
+    "pg": ">=8"
   },
   "peerDependenciesMeta": {
     "@types/better-sqlite3": {
+      "optional": true
+    },
+    "@types/pg": {
       "optional": true
     },
     "better-sqlite3": {
@@ -86,16 +95,22 @@
     },
     "mysql2": {
       "optional": true
+    },
+    "pg": {
+      "optional": true
     }
   },
   "devDependencies": {
     "@testcontainers/mysql": "11.7.2",
+    "@testcontainers/postgresql": "11.7.2",
     "@types/better-sqlite3": "7.6.13",
     "@types/node": "22.20.2",
+    "@types/pg": "8.23.1",
     "@vitest/coverage-v8": "4.1.11",
     "better-sqlite3": "13.0.3",
     "mysql2": "3.24.3",
     "oxlint": "1.81.0",
+    "pg": "8.23.1",
     "prettier": "3.6.2",
     "tsup": "8.5.1",
     "typescript": "7.0.2",
