@@ -112,6 +112,7 @@
     "oxlint": "1.81.0",
     "pg": "8.23.1",
     "prettier": "3.6.2",
+    "testcontainers": "11.14.0",
     "tsup": "8.5.1",
     "typescript": "7.0.2",
     "vitest": "4.1.11"

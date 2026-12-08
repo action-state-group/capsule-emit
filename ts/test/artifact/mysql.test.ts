@@ -2,9 +2,9 @@
 // migrate(). Opt-in with ARTIFACT_MYSQL_TEST=1, which needs Docker, unless
 // ARTIFACT_MYSQL_URL names a server to use (as a user that may create
 // databases and has PROCESS, such as mysql://root@127.0.0.1:3306).
-import { MySqlContainer } from "@testcontainers/mysql";
+import type { MySqlContainer } from "@testcontainers/mysql";
 import mysql from "mysql2/promise";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { runArtifactConformance } from "../../src/artifact/conformance.js";
 import { ENTRY, type StoreOptions } from "../../src/artifact/index.js";
@@ -19,11 +19,15 @@ import {
   sizedEntry,
   TRUSTED,
 } from "./classes-fixture.js";
+import { tearDown } from "./diagnose.js";
+import { RecordedMySqlContainer } from "./mysql-container.js";
 
 const enabled = process.env.ARTIFACT_MYSQL_TEST === "1";
 
 describe.skipIf(!enabled)("mysql", () => {
   let container: Awaited<ReturnType<MySqlContainer["start"]>> | undefined;
+  let source: RecordedMySqlContainer | undefined;
+  let failed = false;
   let server: string;
   let admin: mysql.Pool;
   const pools: mysql.Pool[] = [];
@@ -32,7 +36,12 @@ describe.skipIf(!enabled)("mysql", () => {
   beforeAll(async () => {
     const external = process.env.ARTIFACT_MYSQL_URL;
     if (external === undefined) {
-      container = await new MySqlContainer("mysql:8.4")
+      // scripts/check.sh names the file a failed container is recorded in.
+      source = new RecordedMySqlContainer(
+        "mysql:8.4",
+        process.env.ARTIFACT_MYSQL_DIAGNOSTICS,
+      );
+      container = await source
         .withRootPassword("capsule-password")
         // Small, as the other test servers are: the suite runs beside them.
         .withCommand([
@@ -44,12 +53,24 @@ describe.skipIf(!enabled)("mysql", () => {
     } else server = external.replace(/\/$/u, "");
     admin = mysql.createPool(server);
   }, 180_000);
-  afterAll(async () => {
-    for (const pool of pools) await pool.end();
-    for (const name of databases) await admin.query(`DROP DATABASE ${name}`);
-    await admin?.end();
-    await container?.stop();
-  }, 60_000);
+  afterEach(({ task }) => {
+    if (task.result?.state === "fail") failed = true;
+  });
+  afterAll(
+    () =>
+      tearDown(
+        failed,
+        async (why) => source?.recordFailure(why),
+        async () => {
+          for (const pool of pools) await pool.end();
+          for (const name of databases)
+            await admin.query(`DROP DATABASE ${name}`);
+          await admin?.end();
+        },
+        async () => container?.stop(),
+      ),
+    60_000,
+  );
 
   // A new, empty database of this run's own.
   async function database(): Promise<mysql.Pool> {
