@@ -364,11 +364,20 @@ that record exclusively later in the same transaction (`get_tx` with `lock`) can
 deadlock with another such transaction; be ready to retry the whole
 transaction.
 
+On PostgreSQL a failed statement aborts the whole transaction, so `put_tx`
+detects a stored record with `INSERT ... ON CONFLICT DO NOTHING` and then reads
+it `FOR UPDATE`. `put_tx` requires a `READ COMMITTED` transaction and reports
+`invalid` for any other isolation level: under `REPEATABLE READ` its snapshot
+could predate an index declaration. The Python, TypeScript and Rust stores also
+report `invalid` for a connection with no open transaction (or a failed one),
+where each statement would commit on its own; `get_tx` does too.
+
 Callers detect the extension at run time (a Go type assertion to
 `artifact.TxStore`, a TypeScript `TxStore` type guard, a Python `TxStore`
 protocol check, a Rust `TxStore` trait bound). Only the SQL backends implement
-it. `put` outside a transaction may retry a MySQL deadlock on its own
-transaction, at most four times with bounded backoff; `put_tx` never does. A
+it. `put` outside a transaction may retry a MySQL deadlock, or a PostgreSQL
+deadlock or serialization failure, on its own transaction, at most four times
+with bounded backoff; `put_tx` never does. A
 CLL append does not belong in the same transaction unless the CLL backend
 supports that transaction too.
 
@@ -479,7 +488,7 @@ it (see
 | `jsonl` | One file per namespace, one record per line | No |
 | `memory` | Process memory, for tests and short-lived tools | No |
 | `mysql` | MySQL 8.4 / InnoDB | Yes |
-| `postgres` (Go only) | PostgreSQL through `database/sql` and the pgx stdlib driver | Yes |
+| `postgres` | PostgreSQL: Go `database/sql` with the pgx stdlib driver, Python psycopg 3, TypeScript `pg`, Rust `postgres` | Yes |
 | `sqlite` | One SQLite file, which may also hold a CLL SQLite log in its own tables | Yes |
 | legacy ledger | The flat ledger `seal()` writes, with [capability limits](#capability-limits); exempt from interop ([legacy-ledger.md](legacy-ledger.md)) | No |
 

@@ -294,10 +294,10 @@ There is no separate reference builder or closed purpose enum.
 
 The optional `./artifact` subpath persists exact sealed Capsules, Producer
 Envelopes, and business originals. The root entry point stays storage-free:
-`better-sqlite3` and `mysql2` are optional peer dependencies, and an application
+`better-sqlite3`, `mysql2` and `pg` are optional peer dependencies, and an application
 installs only the backend it imports. TypeScript users of the SQLite backend
 also install `@types/better-sqlite3` (an optional peer dependency), because
-`better-sqlite3` ships no bundled type declarations; `mysql2` bundles its own. Reads verify Capsule identity, the
+`better-sqlite3` ships no bundled type declarations; `mysql2` bundles its own. TypeScript users of the PostgreSQL backend also install `@types/pg`. Reads verify Capsule identity, the
 Producer Envelope against caller-owned trusted keys, and every retained bound
 original before returning. The SQL backends additionally verify a stored
 inventory checksum; the JSONL backend has none, so it verifies the retained
@@ -335,6 +335,8 @@ const record = await store.get(sealed.capsuleId);
 checksum is byte-compatible with the Go module's, so a Go writer and a
 TypeScript reader interoperate over a shared database. See
 [DESIGN.md](DESIGN.md#artifact-storage) for the full contract.
+`./artifact/postgres` (`PostgresArtifactStore`) does the same over a `pg` pool,
+sharing its tables with the Go, Python and Rust PostgreSQL stores.
 
 `./artifact/jsonl` (`JsonlArtifactStore`) exposes the same
 `init`/`put`/`get`/`purge` API over a single flat JSONL file and needs no peer
@@ -366,7 +368,8 @@ Every backend implements the `Store` interface (`namespace`, `init`, `put`,
 [artifact store contract](../docs/artifact-store.md). The SQL backends also
 implement `TxStore`, detected with `isTxStore(store)`: `putTx(tx, record)` and
 `getTx(tx, id, lock)` join a transaction the caller opened, on a mysql2
-`PoolConnection` or on the better-sqlite3 `Database` itself. The older SQLite
+`PoolConnection`, on a `pg` `PoolClient` inside a `READ COMMITTED` transaction,
+or on the better-sqlite3 `Database` itself. The older SQLite
 forms `putTx(record)` and `getTx(id)` still work and are deprecated.
 
 Every backend also implements the optional `IndexStore`, detected with
@@ -419,7 +422,7 @@ Override those paths with `AAC_ROOT` and `CAPSULE_EMIT_GO_ROOT`.
 The producer root uses `node:crypto` and requires Node.js. Consolidation does
 not introduce browser support. Storage drivers remain optional peers.
 `node scripts/check-packed-consumer.mjs` checks an isolated tarball consumer
-without drivers before exercising all eight exports with their optional peers.
+without drivers before exercising all nine exports with their optional peers.
 
 ## Release
 
@@ -432,7 +435,8 @@ republished.
 A release must preserve the six export paths, optional storage peers, and the
 paired AAC runtime/corpus pins. Verify the packed external consumer and real
 MySQL tests before publication; set `ARTIFACT_MYSQL_TEST=1` to run the Docker
-MySQL 8.4 suite locally. Existing published versions are not republished.
+MySQL 8.4 suite locally and `ARTIFACT_POSTGRES_TEST=1` the PostgreSQL 17 one.
+Existing published versions are not republished.
 
 ## License
 
