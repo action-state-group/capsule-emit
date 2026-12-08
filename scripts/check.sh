@@ -715,7 +715,9 @@ rust_conformance() {
   anchor_sha=$(git -C "$anchor" rev-parse HEAD)
   echo "used  rust conformance: action-state-group/scitt-cose main $scitt_sha, action-state-group/capsule-anchor main $anchor_sha" >> "$tmp/results/$lane"
   ref=$(venv rust-ref 3.12)
-  (cd "$repo/python" && "$ref/bin/pip" install -q . "$anchor")
+  # The install builds in its source, and the conformance server runs in it.
+  export_checkout "$anchor" "$tmp/anchor"
+  (cd "$repo/python" && "$ref/bin/pip" install -q . "$tmp/anchor")
   "$ref/bin/python" -c "import scitt_cose, agent_action_capsule, capsule_emit, capsule_anchor.app, uvicorn"
   export AAC_PYTHON="$ref/bin/python"
   cd "$repo/rust"
@@ -726,7 +728,7 @@ rust_conformance() {
   AAC_CHECKPOINT_VERIFY_SCRIPT="$scripts/checkpoint_invariance_check.py" run checkpoint_invariance
   AAC_SETTLEMENT_VERIFY_SCRIPT="$scripts/verify_rust_settlement.py" run settlement_conformance
   AAC_VERIFY_SCRIPT="$scripts/verify_rust_capsule.py" AAC_GO_VERIFY_DIR="$scitt/scitt-cose-go-verify" run cross_language_conformance
-  AAC_VERIFY_ANCHOR_RECEIPT_SCRIPT="$scripts/verify_anchor_receipt.py" CAPSULE_ANCHOR_DIR="$anchor/packages" run anchor_conformance
+  AAC_VERIFY_ANCHOR_RECEIPT_SCRIPT="$scripts/verify_anchor_receipt.py" CAPSULE_ANCHOR_DIR="$tmp/anchor/packages" run anchor_conformance
   if grep -i "skipping" "$log"; then
     echo "a conformance test skipped itself" >&2
     exit 1
