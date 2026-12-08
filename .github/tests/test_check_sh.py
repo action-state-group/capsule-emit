@@ -822,6 +822,7 @@ dk() {{ echo reset >> "$CALLS"; }}
 git() {{ echo unused; }}
 cargo() {{ echo "cargo $*" >> "$CALLS"; }}
 venv() {{ echo "{self.dir}/venv"; }}
+aac_export() {{ echo unused; }}
 """
         bin_dir = self.dir / "venv/bin"
         bin_dir.mkdir(parents=True)
@@ -1116,7 +1117,7 @@ step "producer interoperability" producer_interop
 
     def test_two_interop_runs_at_once_build_in_their_own_copies(self):
         funcs = "".join(_function(self.script, f) for f in (
-            "exclusive", "checkout", "checkout_locked", "export_checkout", "producer_interop"))
+            "exclusive", "checkout", "checkout_locked", "export_checkout", "aac_export", "producer_interop"))
         bin_dir = self.dir / "bin"
         repo_files = ("go/scripts/check-format4-interop.sh", "go/scripts/check-producer-cll-interop.sh")
         bin_dir.mkdir()
@@ -1136,11 +1137,12 @@ esac
         for tool in bin_dir.iterdir():
             tool.chmod(0o755)
         harness = f"""set -euo pipefail
-cache="{self.cache}" tmp="$TMP_RUN" repo="$TMP_RUN/repo" aac_main=unused
+cache="{self.cache}" tmp="$TMP_RUN" repo="$TMP_RUN/repo"
 venv() {{ echo "{self.dir}/venv"; }}
 node_home() {{ echo "{self.dir}/node"; }}
 {funcs}
 cll=$(checkout cll "{self.url}" {self.sha})
+aac_main=$cll
 producer_interop
 """
         # A warm cache, holding the build output an earlier version left there.
@@ -1175,9 +1177,97 @@ producer_interop
                          f"npm --prefix {own}/ts run build", f"interop {own}/go {own}/ts"):
                 self.assertIn(call + "\n", calls)
             self.assertNotIn(str(self.cache), calls)
+            self.assertRegex(calls, rf"(?m)^python -m pip install -q -e {re.escape(str(tmp))}/aac\.\w+/src/python$")
             self.assertEqual((tmp / "cll/go/file").read_text(), "go")
             self.assertFalse((tmp / "cll/ts/node_modules/stale").exists())
         self.assertEqual(before, sorted(str(f.relative_to(cached)) for f in cached.rglob("*") if ".git" not in f.parts))
+
+@unittest.skipUnless(BASH and GIT, "needs bash and git")
+class AacExportTests(unittest.TestCase):
+    """No agent-action-capsule install writes into the shared cached checkout (#700)."""
+
+    INSTALLS = ("python_test 3.12", "python_inspect_ai", "python_extras mcp", "python_extras adk", "python_store 3.12")
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.script = CHECK_SH.read_text()
+        # A warm cache: a checkout holding what earlier editable installs left.
+        self.cached = self.dir / "cache/aac"
+        (self.cached / "python/pkg").mkdir(parents=True)
+        (self.cached / ".gitignore").write_text("*.egg-info/\n__pycache__/\n")
+        (self.cached / "python/pkg/__init__.py").write_text("committed")
+        _git("init", "-q", cwd=self.cached)
+        _git("add", ".", cwd=self.cached)
+        _git("commit", "-q", "-m", "first", cwd=self.cached)
+        for stale in ("python/pkg.egg-info/PKG-INFO", "python/pkg/__pycache__/stale.pyc"):
+            (self.cached / stale).parent.mkdir()
+            (self.cached / stale).write_text("stale")
+        self.tmp = self.dir / "run"
+        (self.tmp / "results").mkdir(parents=True)
+        for sub in ("repo/python", "repo/python-store", "repo/.github/scripts"):
+            (self.tmp / sub).mkdir(parents=True)
+        (self.tmp / "repo/.github/scripts/python_extras_tests.sh").write_text("")
+        # pip checks the export it is given, then writes what an editable install does.
+        bin_dir = self.dir / "venv/bin"
+        bin_dir.mkdir(parents=True)
+        (bin_dir / "pip").write_text("""#!/bin/sh
+for a in "$@"; do
+  case "$a" in
+    */src/python*)
+      src=${a%%\\[*}
+      [ -f "$src/pkg/__init__.py" ] && [ ! -e "$src/pkg.egg-info" ] && [ ! -e "$src/pkg/__pycache__" ] || exit 7
+      mkdir "$src/pkg.egg-info" "$src/pkg/__pycache__" || exit 8
+      echo "$src" >> "$DIR/installs" ;;
+  esac
+done
+""")
+        (bin_dir / "python").write_text("#!/bin/sh\n")
+        for tool in bin_dir.iterdir():
+            tool.chmod(0o755)
+
+    def _run(self, body: str, prelude: str = ""):
+        funcs = "".join(_function(self.script, f) for f in (
+            "export_checkout", "aac_export", "step", "python_test", "python_inspect_ai", "python_extras", "python_store"))
+        harness = f"""set -uo pipefail
+tmp="{self.tmp}" repo="{self.tmp}/repo" aac_main="{self.cached}" lane=py mysql_port=1 shared_pg_port=2
+venv() {{ echo "{self.dir}/venv"; }}
+db_exclusive() {{ :; }}
+{prelude}
+{funcs}
+{body}
+"""
+        return subprocess.run([BASH, "-c", harness], env={**os.environ, "DIR": str(self.dir)},
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+
+    def _cache_state(self):
+        return {str(f.relative_to(self.cached)): (f.stat().st_mtime_ns, f.read_bytes() if f.is_file() else None)
+                for f in self.cached.rglob("*") if ".git" not in f.relative_to(self.cached).parts}
+
+    def test_lanes_of_one_run_each_install_their_own_export(self):
+        before = self._cache_state()
+        # All at once, as the lanes run.
+        p = self._run("\n".join(f'step "{i}" {i} &' for i in self.INSTALLS) + "\nwait")
+        results = (self.tmp / "results/py").read_text()
+        self.assertEqual(len(re.findall(r"(?m)^ok ", results)), len(self.INSTALLS), results + p.stderr + p.stdout)
+        installs = (self.dir / "installs").read_text().splitlines()
+        self.assertEqual(len(set(installs)), len(self.INSTALLS), installs)
+        for src in installs:
+            self.assertTrue(src.startswith(f"{self.tmp}/aac."), src)
+        self.assertEqual(self._cache_state(), before)
+
+    def test_a_failed_export_fails_the_step_before_the_install(self):
+        # git archive writes a whole archive, then fails.
+        p = self._run('step "python inspect-ai" python_inspect_ai',
+                      prelude='git() { command git "$@"; local rc=$?; [[ " $* " != *" archive "* ]] || return 3; return $rc; }')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertRegex((self.tmp / "results/py").read_text(), r"^FAIL  python inspect-ai .*exit 3")
+        self.assertFalse((self.dir / "installs").exists())
+
+    def test_check_sh_installs_nothing_from_the_cached_checkout(self):
+        self.assertEqual([line for line in self.script.splitlines()
+                          if re.search(r"\bpip\b.*\binstall\b.*\$\{?aac_main", line)], [])
+
 
 if __name__ == "__main__":
     unittest.main()
