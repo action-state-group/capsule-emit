@@ -642,7 +642,12 @@ def _with_resolved_ledger(fn: Any, ledger: Any, args: tuple, kwargs: dict, *, en
         resolution = _layout.resolve_ledger(ledger, env=env or (_layout.LEDGER_ENV,))
         if resolution.layout == "sql" and kwargs.get("require_witness"):
             # Before any signer or append.
-            raise _witness.WitnessUnsupportedError("require_witness=True is not supported on a SQL ledger yet")
+            from .sql_ledger_witness import precheck
+
+            precheck(
+                kwargs.get("witness"),
+                kwargs.get("witness_url") or os.environ.get(_witness.WITNESS_URL_ENV_VAR),
+            )
         if resolution.layout == "flat":
             _layout.check_new_flat_record(resolution.path, resolution.chosen)
         try:
@@ -1072,7 +1077,6 @@ def _emit_capsule_at(
         # stub mode never makes -- see maybe_checkpoint()'s own stub-specific
         # scream instead.
         witness_active=_witness.witness_mode(witness) == "on"
-        and not (_resolution is not None and _resolution.layout == "sql")
         and bool(_witness.resolved_witness_urls(witness_endpoint)),
         anchor_endpoint=anchor_endpoint,
         witness_endpoint=witness_endpoint,
@@ -1086,7 +1090,7 @@ def _emit_capsule_at(
     # unchanged best-effort path.
     if require_witness:
         _witness.require_witness_receipt(
-            os.fspath(ledger), ts_url=witness_endpoint, witness=witness, signer=signer_obj
+            os.fspath(ledger), ts_url=witness_endpoint, witness=witness, signer=signer_obj, seq=seq
         )
         witness_outcome: WitnessOutcome = "witness_receipt_obtained"
     else:
@@ -1096,7 +1100,6 @@ def _emit_capsule_at(
         witness_outcome = (
             "local_sealed"
             if _witness.witness_mode(witness) == "off"
-            or (_resolution is not None and _resolution.layout == "sql")
             or (_witness.witness_mode(witness) == "on" and not _witness.resolved_witness_urls(witness_endpoint))
             else "checkpoint_queued"
         )
@@ -1292,9 +1295,18 @@ def _emit_log_entry_at(
     # Deliberately NO signature / key_id keys -- see LogEntry's docstring
     # and verify_capsule_signature_tristate's UNCLAIMED state.
 
+    witness_endpoint = witness_url or os.environ.get(_witness.WITNESS_URL_ENV_VAR, None)
+    sql = _resolution is not None and _resolution.layout == "sql"
+    # On a SQL ledger a signer is resolved only for a checkpoint, and then
+    # before the append, so a missing key writes nothing.
+    checkpoints = require_witness or _witness.witness_mode(witness) == "stub" or (
+        _witness.witness_mode(witness) == "on" and bool(_witness.resolved_witness_urls(witness_endpoint))
+    )
+    if sql and checkpoints:
+        signer = _signing.resolve_signer(os.fspath(ledger), signer=signer, key_path=signing_key_path)
+
     seq = _append_capsule(entry, ledger, _resolution)
-    if _resolution is not None and _resolution.layout == "sql":
-        # No checkpoint is cut on a SQL ledger yet, so no signer is needed.
+    if sql and not checkpoints:
         return LogEntry(capsule_id=entry["capsule_id"], capsule=entry, seq=seq, witness_outcome="local_sealed")
 
     # The checkpoint/witness layer needs a real Signer regardless -- it
@@ -1303,11 +1315,10 @@ def _emit_log_entry_at(
     signer_obj = _signing.resolve_signer(
         os.fspath(ledger), signer=signer, key_path=signing_key_path
     )
-    witness_endpoint = witness_url or os.environ.get(_witness.WITNESS_URL_ENV_VAR, None)
 
     if require_witness:
         _witness.require_witness_receipt(
-            os.fspath(ledger), ts_url=witness_endpoint, witness=witness, signer=signer_obj
+            os.fspath(ledger), ts_url=witness_endpoint, witness=witness, signer=signer_obj, seq=seq
         )
         witness_outcome: WitnessOutcome = "witness_receipt_obtained"
     else:

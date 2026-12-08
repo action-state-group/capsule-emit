@@ -266,7 +266,7 @@ def _merge_witnesses(groups: Iterable[Iterable[Any]]) -> list[dict]:
     for group in groups:
         for witness in group:
             wire = witness.to_dict()
-            merged[wire["ts_url"]] = wire
+            merged[json.dumps(wire, sort_keys=True)] = wire
     return list(merged.values())
 
 
@@ -285,7 +285,7 @@ def checkpoint_witnesses(ledger: str | Path, log: Any, signed: Mapping[str, Any]
     from .witness import checkpoint_witness_states
 
     return _merge_witnesses(
-        state.effective_witnesses.values()
+        state.receipts
         for state in checkpoint_witness_states(str(ledger))
         if _is_checkpoint(state.checkpoint, signed)
     )

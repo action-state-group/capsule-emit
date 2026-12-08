@@ -6,7 +6,7 @@ import pytest
 from test_holds_expiry import _action
 from test_result_append import _record
 
-from capsule_emit import push, seal, signing
+from capsule_emit import seal, signing
 from capsule_emit.cli import main
 from capsule_emit.holds.engine import HoldEngine
 from capsule_emit.ledger import append_to_ledger, read_ledger_entries
@@ -112,12 +112,6 @@ def test_require_witness_is_refused_before_anything_is_written(sql, tmp_path, ve
             log(b"x", ledger=sql, operator="acme", developer="agent@v1", require_witness=True)
     assert _classes(sql) == []
     assert not (tmp_path / "sql.signing_key.pem").exists()
-
-
-def test_push_is_refused(sql):
-    _seal(sql)
-    with pytest.raises(LedgerLayoutError):
-        push(ledger=sql)
 
 
 def test_a_url_ledger_needs_a_configured_signer_and_is_never_echoed(tmp_path, monkeypatch):

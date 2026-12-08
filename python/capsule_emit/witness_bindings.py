@@ -275,6 +275,7 @@ def register_scrapi(
     timeout: float = 30.0,
     poll_interval: float = 1.0,
     max_polls: int = 10,
+    deadline: float | None = None,
 ) -> Any:
     """Register ``checkpoint_cose`` -- already a COSE_Sign1 signed statement --
     with the SCRAPI service at ``url`` and return a ``WitnessRecord`` whose
@@ -294,7 +295,15 @@ def register_scrapi(
         method="POST",
         headers={"Content-Type": "application/cose", "Accept": "application/cose"},
     )
-    status, headers, raw = _http(req, timeout)
+    def left() -> float:
+        if deadline is None:
+            return timeout
+        remaining = min(timeout, deadline - time.monotonic())
+        if remaining <= 0:
+            raise WitnessBindingError(f"SCRAPI registration at {base} did not complete within the deadline")
+        return remaining
+
+    status, headers, raw = _http(req, left())
     polls = 0
     while status in (202, 302, 303):
         location = headers.get("Location") or headers.get("location")
@@ -302,11 +311,11 @@ def register_scrapi(
             raise WitnessBindingError(f"SCRAPI registration at {base} did not complete (HTTP {status})")
         polls += 1
         if status == 202:
-            time.sleep(poll_interval)
+            time.sleep(min(poll_interval, left()))
         get = urllib.request.Request(
             urllib.parse.urljoin(base + "/", location), headers={"Accept": "application/cose"}
         )
-        status, headers, raw = _http(get, timeout)
+        status, headers, raw = _http(get, left())
     if status not in (200, 201) or not raw:
         raise WitnessBindingError(f"SCRAPI returned HTTP {status}: {raw[:300].decode(errors='replace')}")
     return WitnessRecord(

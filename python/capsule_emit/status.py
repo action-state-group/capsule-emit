@@ -314,7 +314,7 @@ def _grade(state: Any, trust_anchor: dict | None, directory: Any) -> Any:
 
         result = verify_witnesses(
             state.checkpoint,
-            state.effective_witnesses,
+            state.receipts,
             directory=directory,
             checkpoint_cose_hex=state.checkpoint_cose_hex,
         )
@@ -323,7 +323,7 @@ def _grade(state: Any, trust_anchor: dict | None, directory: Any) -> Any:
         not w.is_stub
         and stamp_verdict(state.checkpoint, w, ts_pubkey_pem=(trust_anchor or {}).get(w.ts_url))[0]
         is StampVerdict.WITNESSED
-        for w in state.effective_witnesses.values()
+        for w in state.receipts
     )
     return Grade.WITNESSED if witnessed else Grade.SELF_ATTESTED
 
