@@ -613,7 +613,8 @@ def view_chains(path: str | os.PathLike, *, out: Any = None) -> None:
             _print_node(child_id, depth + 1)
 
     classes = [position.apart for position in found if position.record is not None]
-    apart_by_id.update({c.get("capsule_id"): apart for c, apart in zip(records, classes)})
+    # One node per id: it keeps a mark if any record under that id is held apart.
+    apart_by_id.update({c.get("capsule_id"): apart for c, apart in zip(records, classes) if apart})
     print(f"\ncapsule-emit ledger (chains): {_shown(path)}  ({classes.count(None)} record(s))", file=out)
     _print_apart(found, out)
     print(file=out)

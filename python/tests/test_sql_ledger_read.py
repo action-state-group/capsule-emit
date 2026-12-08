@@ -472,3 +472,18 @@ def test_every_view_marks_and_counts_what_is_held_apart(tmp_path, capsys, comman
     assert f"{len(held)} record(s) not held as capsule, none verified evidence ({parts})" in out
     if "unsigned_capsule" in held:
         assert "unsigned_capsule, not verified evidence" in out
+
+
+def test_each_row_shows_its_own_result_when_an_id_repeats(tmp_path, capsys):
+    path = tmp_path / "ledger.jsonl"
+    record = seal(None, action="a", operator="acme", anchor=False, witness=False, ledger=tmp_path / "source").capsule
+    unsigned = {k: v for k, v in record.items() if k not in ("signature", "key_id")}
+    bad = {**record, "signature": "00" * (len(record["signature"]) // 2)}
+    path.write_text(json.dumps(bad) + "\n" + json.dumps(unsigned) + "\n")
+    assert main(["ledger", "view", str(path)]) == 0
+    rows = [line for line in capsys.readouterr().out.splitlines() if "not verified evidence" in line and record["capsule_id"][:14] in line]
+    assert ["✗" in rows[0], "checks_ok" in rows[1]] == [True, True]
+    assert "entry, not verified evidence" in rows[0] and "unsigned_capsule, not verified evidence" in rows[1]
+    assert main(["ledger", "view", "--chains", str(path)]) == 0
+    node = [line for line in capsys.readouterr().out.splitlines() if line.startswith(record["capsule_id"][:12])]
+    assert len(node) == 1 and "not verified evidence" in node[0]

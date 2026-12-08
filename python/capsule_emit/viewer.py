@@ -175,7 +175,6 @@ def render_table(
     if found is not None:
         records = [position for position in found if position.record is not None]
         capsules = [position.record for position in records]
-        verify_results = [position.result for position in records]
         classes = [position.apart for position in records]
         held = apart_summary(found)
         counted = sum(1 for position in found if position.apart is None)
@@ -189,8 +188,12 @@ def render_table(
         print(f"ledger: {label} — empty or not found", file=out)
         return
 
-    vmap = _verify_map(capsules, verify_results)
-    rows = [_row(cap, vmap.get(cap.get("capsule_id", ""))) for cap in capsules]
+    if found is not None:
+        # By position: two records may carry one capsule_id and differ in result.
+        rows = [_row(position.record, position.ok) for position in records]
+    else:
+        vmap = _verify_map(capsules, verify_results)
+        rows = [_row(cap, vmap.get(cap.get("capsule_id", ""))) for cap in capsules]
 
     print(f"\ncapsule ledger: {label}  ({counted} record(s))", file=out)
     if held:
