@@ -93,9 +93,14 @@ class Resolution:
     """Where a call writes. ``chosen`` is how the path was picked:
     ``"argument"``, the environment variable's name, or ``"default"``."""
 
-    path: Path
-    layout: str  # "store" or "flat"
+    path: Path  # a str for a database URL
+    layout: str  # "store", "flat" or "sql"
     chosen: str
+
+    def __repr__(self) -> str:
+        from ._locator import display
+
+        return f"Resolution(path={display(self.path)!r}, layout={self.layout!r}, chosen={self.chosen!r})"
 
     @property
     def default_flat(self) -> bool:

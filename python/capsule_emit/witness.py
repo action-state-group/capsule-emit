@@ -261,6 +261,11 @@ DEFAULT_CADENCE_SECONDS = 900
 _ATEXIT_WITNESS_TIMEOUT = float(os.environ.get("CAPSULE_EMIT_ATEXIT_WITNESS_TIMEOUT", "5.0"))
 
 
+class WitnessUnsupportedError(WitnessRequiredError):
+    """``require_witness=True`` refused before anything was signed or
+    written."""
+
+
 def witness_mode(explicit: bool | None) -> str:
     """Resolve the three-way mode: ``"off"``, ``"on"`` (real witness), or
     ``"stub"`` (in-process, zero-network).

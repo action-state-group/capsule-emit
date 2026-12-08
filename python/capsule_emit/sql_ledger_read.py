@@ -67,7 +67,8 @@ def is_sql_ledger(locator: str | os.PathLike) -> bool:
 
 @contextlib.contextmanager
 def open_for_read(locator: str | os.PathLike) -> Iterator[SqlLedger]:
-    """The ledger at ``locator``, provisioning nothing."""
+    """The ledger at ``locator``, for a read or an append, provisioning
+    nothing."""
     text = os.fspath(locator)
     name = None
     if is_url(text):

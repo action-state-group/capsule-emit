@@ -206,20 +206,26 @@ def append_result(
 
 
 def _append_sql(path: Any, record: Record, capsule: dict, cited: list) -> ResultAppend:
-    from .ledger import read_ledger_entries
+    from .artifact.record import NotFoundError
     from .sql_ledger import SqlLedgerError
-    from .sql_ledger_write import write
+    from .sql_ledger_read import open_for_read
+    from .sql_ledger_write import record_for
 
-    held = {entry.get("capsule_id") for entry in read_ledger_entries(path)}
-    missing = [digest for digest in cited if digest not in held]
-    if missing:
-        raise ResultRefused(_missing(missing, "the ledger"))
     line = {**capsule, "signature": record.producer_envelope.hex()}
     key_id = _signer_of(record)
     if key_id:
         line["key_id"] = key_id
     try:
-        result = write(path, line)
+        with open_for_read(path) as ledger:
+            missing = []
+            for digest in cited:
+                try:
+                    ledger.get(digest)
+                except NotFoundError:
+                    missing.append(digest)
+            if missing:
+                raise ResultRefused(_missing(missing, "the ledger"))
+            result = ledger.append(record_for(line))
     except (ArtifactError, SqlLedgerError) as exc:
         raise ResultRefused(f"the ledger refused the Result: {exc}") from exc
     return ResultAppend(record.capsule_id, result.seq, result.inserted)

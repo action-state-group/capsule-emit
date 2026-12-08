@@ -642,7 +642,7 @@ def _with_resolved_ledger(fn: Any, ledger: Any, args: tuple, kwargs: dict, *, en
         resolution = _layout.resolve_ledger(ledger, env=env or (_layout.LEDGER_ENV,))
         if resolution.layout == "sql" and kwargs.get("require_witness"):
             # Before any signer or append.
-            raise _witness.WitnessRequiredError("require_witness=True is not supported on a SQL ledger yet")
+            raise _witness.WitnessUnsupportedError("require_witness=True is not supported on a SQL ledger yet")
         if resolution.layout == "flat":
             _layout.check_new_flat_record(resolution.path, resolution.chosen)
         try:
@@ -1147,6 +1147,18 @@ def _in_ledger(capsule_id: str, ledger: str | os.PathLike) -> bool:
     from .legacy_ledger import LogNotFoundError, _as_artifact_errors, shared
 
     if not valid_id(capsule_id):
+        return True
+    from .sql_ledger_read import is_sql_ledger
+
+    if is_sql_ledger(ledger):
+        from .artifact.record import NotFoundError
+        from .sql_ledger_read import open_for_read
+
+        with open_for_read(ledger) as opened:
+            try:
+                opened.get(capsule_id)
+            except NotFoundError:
+                return False
         return True
     try:
         with _as_artifact_errors():

@@ -209,13 +209,15 @@ def _warn_on_duplicate_ledger(ledger: Any) -> None:
     but it produces two independent chains for every tool call. That should be a
     decision, not a discovery made later while reading the ledger.
     """
+    from .._locator import display
+
     try:
         key = str(ledger)
     except Exception:  # noqa: BLE001 — a warning is never worth an exception
         return
     if key in _LEDGERS_SEEN:
         warnings.warn(
-            f"capsule-emit: a second OpenAI Agents listener is bound to ledger {key!r}. "
+            f"capsule-emit: a second OpenAI Agents listener is bound to ledger {display(key)!r}. "
             "The TracingProcessor and RunHooks surfaces seal independently, so each "
             "tool call will produce two chains. This is supported (they observe "
             "different things — see the module docstring) but is rarely what you want; "

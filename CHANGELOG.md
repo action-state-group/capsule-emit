@@ -18,7 +18,7 @@ For every ledger form, a record with no producer signature (such as a `log()` en
 
 ### Added (python): the ledger readers take a SQL ledger
 
-`ledger view` and `show`, `verify --store`, `status`, `bundle`, `ledger export` (with a new `--raw`) and the scan commands read a `ledger.db` directory or a `mysql://…#name` ledger; writers refuse one. The package registers the `agent_action_capsule.ledger_loaders` entry point.
+`ledger view` and `show`, `verify --store`, `status`, `bundle`, `ledger export` (with a new `--raw`) and the scan commands read a `ledger.db` directory or a `mysql://…#name` ledger. The package registers the `agent_action_capsule.ledger_loaders` entry point.
 ([#635](https://github.com/action-state-group/capsule-evidence/issues/635))
 
 ### Added (python): a ledger that writes a CLL log and an artifact store in one transaction

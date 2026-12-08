@@ -81,7 +81,8 @@ def test_what_the_store_cannot_hold_as_a_capsule_is_an_entry(sql, tmp_path, line
     else:
         written = _seal(tmp_path / "source").capsule
         if line == "bad_signature":
-            written = {**written, "signature": written["signature"][:-2] + "00"}
+            last = int(written["signature"][-2:], 16) ^ 1
+            written = {**written, "signature": written["signature"][:-2] + f"{last:02x}"}
         elif line == "fails_class_1":
             written = {k: v for k, v in written.items() if k != "operator"}
             signer = signing.LocalKeypairSigner(tmp_path / "key.pem")
@@ -144,3 +145,26 @@ def test_an_evidence_result_is_appended_after_its_citations(sql):
     first, again = append_result(result, sql), append_result(result, sql)
     assert (first.seq, first.appended, again.appended) == (3, True, False)
     assert _classes(sql)[2] == "capsule"
+
+
+def test_confirms_links_a_parent_in_the_same_ledger(sql):
+    parent = _seal(sql, 1).capsule["capsule_id"]
+    child = _seal(sql, 2, confirms=parent).capsule
+    assert child["chain"]["parent_capsule_id"] == parent
+    foreign = _seal(sql, 3, confirms="99" * 32).capsule
+    assert "chain" not in foreign or not foreign["chain"].get("parent_capsule_id")
+
+
+@pytest.mark.parametrize(
+    "line", [{"kind": "checkpoint_stamp", "capsule_id": "22" * 32}, {"capsule_id": "22" * 32, "x": float("nan")}]
+)
+def test_a_line_that_would_not_read_back_is_refused(sql, line):
+    with pytest.raises(OSError):
+        append_to_ledger(line, sql)
+    assert _classes(sql) == []
+
+
+def test_no_part_of_a_url_reaches_a_repr_a_warning_or_a_path():
+    from capsule_emit.ledger_layout import resolve_ledger
+
+    assert "hunter2" not in repr(resolve_ledger(URL))

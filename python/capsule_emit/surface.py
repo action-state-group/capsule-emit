@@ -350,10 +350,12 @@ def _sealed_for_span(span: Any, emit: Callable[[], Capsule]) -> Capsule:
     if span is None:
         return emit()
     from .otel.processor import _mark_sealed_inline
-    from .witness import WitnessRequiredError
+    from .witness import WitnessRequiredError, WitnessUnsupportedError
 
     try:
         capsule = emit()
+    except WitnessUnsupportedError:
+        raise  # nothing was written: the span stays for the exporter
     except WitnessRequiredError:
         _mark_sealed_inline(span)
         raise

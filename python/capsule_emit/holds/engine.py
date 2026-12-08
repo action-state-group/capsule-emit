@@ -118,13 +118,14 @@ class HoldEngine:
 
     def _append(self, capsule: dict) -> None:
         """Signs the hold capsule, as every producer capsule is, and appends it."""
+        if self._resolution.layout == "flat":
+            # Checked first: the warning names how this ledger was chosen, and a
+            # refused write makes no key.
+            check_new_flat_record(self._ledger_path, self._resolution.chosen)
         signer = signing.resolve_signer(
             os.fspath(self._ledger_path), signer=self._signer, key_path=self._signing_key_path
         )
         capsule["signature"], capsule["key_id"] = signing.sign_producer_envelope(signer, capsule["capsule_id"])
-        if self._resolution is not None and self._resolution.layout == "flat":
-            # Checked here first so the warning names how this ledger was chosen.
-            check_new_flat_record(self._ledger_path, self._resolution.chosen)
         append_to_ledger(capsule, self._ledger_path)
 
     # -- atomic evaluate-and-reserve --------------------------------------

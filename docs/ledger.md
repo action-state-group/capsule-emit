@@ -108,12 +108,18 @@ An entry whose record is missing is an error, not a gap.
 `seal()`, `log()`, the other producer verbs and adapters, holds, disclosure
 records, Evidence Results and `append_to_ledger` write a SQL ledger when
 `ledger=` or `CAPSULE_LEDGER` names a directory holding `ledger.db` (create it
-with `SqlLedger.open`) or a database URL with `#name`, and when
+with `SqlLedger.open`; a server ledger too, since a write provisions nothing) or
+a database URL with `#name`, and when
 `./capsule-ledger` is such a directory. Each line becomes one record: a signed
 capsule the store authenticates is `capsule`; one that claims no signature is
 `unsigned_capsule`; bookkeeping, and any line the store cannot hold as either,
 is `entry`, as written. A reader gets back the same line. The identical line
 again is not written; another line under its id is refused.
+
+A line a reader would report as unreadable is refused. Hold reserve checks stay
+serialized inside one process only: two processes writing one ledger can both
+reserve against the same balance. A disclosure needs a checkpoint covering the
+records it discloses, so on a ledger with none it is refused.
 
 Hold capsules are signed. A database URL has no key file beside it, so a write
 that signs needs `signer=`, `signing_key_path=` or `CAPSULE_SIGNING_KEY_PATH`.

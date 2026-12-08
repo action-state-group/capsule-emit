@@ -419,7 +419,10 @@ class MCPCapsuleEmitter(CapsuleEmitterBase):
     def _manifest_dir(self) -> Path:
         if self._manifest_artifact_dir is not None:
             return Path(self._manifest_artifact_dir)
-        ledger_path = Path(self._ledger)
+        from .._locator import is_url
+
+        # A URL names no directory: nothing of it goes into a path.
+        ledger_path = Path("capsule-ledger" if is_url(self._ledger) else self._ledger)
         return ledger_path.parent / f"{ledger_path.stem}.mcp-manifests"
 
     def _write_manifest_artifact(self, digest: str, projected: list[dict[str, Any]]) -> Path:

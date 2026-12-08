@@ -17,7 +17,7 @@ from .artifact.record import (
     valid_id,
     verify,
 )
-from .sql_ledger import Appended, SqlLedger
+from .sql_ledger import Appended
 
 __all__ = ["record_for", "write"]
 
@@ -56,17 +56,22 @@ def record_for(line: dict) -> Record:
 
 
 def write(locator: str | os.PathLike, line: dict) -> Appended:
-    """Appends ``line`` to the SQL ledger at ``locator``. The identical line
-    again is not written; another line under the id is ``ConflictError``."""
-    from ._locator import is_url
+    """Appends ``line`` to the SQL ledger at ``locator``, which already exists.
+    The identical line again is not written; another line under the id is
+    ``ConflictError``."""
+    from .sql_ledger_read import open_for_read
 
-    text, name = os.fspath(locator), None
-    if is_url(text):
-        text, _, name = text.partition("#")
-        if not name:
-            from .sql_ledger import RefusedError
-
-            raise RefusedError("a database URL names its ledger after '#'")
-    record = record_for(line)
-    with SqlLedger.open(text, name) as ledger:
+    record = _readable(record_for(line))
+    with open_for_read(locator) as ledger:  # provisions nothing
         return ledger.append(record)
+
+
+def _readable(record: Record) -> Record:
+    """``record``, unless a reader would report its position as unreadable
+    (a malformed checkpoint stamp or witness backfill, a ``NaN``)."""
+    from .sql_ledger_read import Row, decode_row, line_of
+
+    raw = line_of(record.record_class, record.capsule, record.producer_envelope)
+    if decode_row(Row(1, record.capsule_id, record, raw)) is None:
+        raise ArtifactError("this line would not read back from a SQL ledger")
+    return record
