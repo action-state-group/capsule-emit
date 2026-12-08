@@ -272,8 +272,11 @@ echo "==> lanes: ${lanes[*]}${go_pkgs:+ (go packages: $go_pkgs)}"
 
 # checkout NAME URL SHA: a cached checkout of one commit. HEAD is checked on
 # every call, a cached one too, so the directory returned is at SHA; the .done
-# marker is written only after a new checkout passed that check.
-checkout() {
+# marker is written only after a new checkout passed that check. The cache is
+# shared by every run on the machine, so one run at a time does this for a
+# SHA; the lock file sits beside the directory, which a new checkout removes.
+checkout() { exclusive "$cache/$1-$3.lock" checkout_locked "$@"; }
+checkout_locked() {
   local dir="$cache/$1-$3"
   if [[ ! -e "$dir/.done" ]]; then
     rm -rf "$dir" || return 1
@@ -299,6 +302,14 @@ checkout_main() {
   local sha
   sha=$(resolve_main "$1") || return 1
   checkout "$1" "$git_base/$1.git" "$sha"
+}
+
+# export_checkout DIR DEST: the files of DIR's HEAD in a new directory DEST,
+# for a step that installs or builds there: runs share the cached checkout, so
+# none may write in it.
+export_checkout() {
+  mkdir "$2" || return 1
+  git -C "$1" archive HEAD | tar -xf - -C "$2"
 }
 
 # node_home MAJOR: the latest Node MAJOR.x, as actions/setup-node resolves it,
@@ -434,8 +445,9 @@ exclusive() {
   local file=$1
   shift
   (
-    exec 9>> "$file"
-    perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or die "lock: $!"; flock($f, LOCK_EX) or die "lock: $!"'
+    # Called through $(...) too, where errexit is off: never run unlocked.
+    exec 9>> "$file" || exit 1
+    perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or die "lock: $!"; flock($f, LOCK_EX) or die "lock: $!"' || exit 1
     "$@"
   )
 }
@@ -723,22 +735,25 @@ rust_package() {
 # producer-interop.yml (main and nightly in CI). The vector generator rewrites
 # committed vectors under go/testdata, so it runs in its lane's own tree.
 producer_interop() {
-  local py node24_home
+  local py node24_home cll_run="$tmp/cll"
+  export_checkout "$cll" "$cll_run"
+  # npm ci --prefix fails through a symlink, and macOS's mktemp path has one.
+  cll_run=$(cd "$cll_run" && pwd -P)
   py=$(venv interop 3.12)
   node24_home=$(node_home 24)
   cd "$repo"
   export PATH="$py/bin:$node24_home/bin:$PATH"
   export AAC_REPO=$aac_main CAPSULE_EMIT_TS_ROOT="$repo/ts" CAPSULE_EMIT_GO_ROOT="$repo/go"
-  export CLL_GO_ROOT="$cll/go" CLL_TS_ROOT="$cll/ts"
+  export CLL_GO_ROOT="$cll_run/go" CLL_TS_ROOT="$cll_run/ts"
   python -m pip install -q -e "$aac_main/python"
   python -m pip install -q -e ./python
-  python -m pip install -q -e "$cll/python"
+  python -m pip install -q -e "$cll_run/python"
   python go/testdata/capsule-emit/format4-interop/scripts/generate_vectors.py
   (cd go && scripts/check-format4-interop.sh)
   (cd ts && npm ci && npm run test:interop)
   npm --prefix ts run build
-  npm --prefix "$cll/ts" ci
-  npm --prefix "$cll/ts" run build
+  npm --prefix "$cll_run/ts" ci
+  npm --prefix "$cll_run/ts" run build
   (cd go && scripts/check-producer-cll-interop.sh)
 }
 
