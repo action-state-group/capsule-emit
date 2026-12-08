@@ -13,10 +13,11 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
+from typing import Any
 
+from .. import signing
 from ..ledger import append_to_ledger, read_ledger
-from ..ledger_layout import DEFAULT_STORE, LEDGER_ENV, check_new_flat_record, resolve_ledger
-from ..sql_ledger_read import is_sql_ledger
+from ..ledger_layout import check_new_flat_record, resolve_ledger
 from ..verification import verify_capsule
 from .action import Action
 from .aggregate import active_exposure_minor
@@ -99,29 +100,32 @@ class HoldEngine:
         tolerance_minor: dict[str, int] | None = None,
         engine_available: Callable[[], bool] = lambda: True,
         scope_locks: ScopeLocks | None = None,
+        signer: Any = None,
+        signing_key_path: str | os.PathLike | None = None,
     ) -> None:
         # Resolved once, as seal() resolves its ledger (None is the default
         # ledger); every read and write uses the resolved path. Hold capsules
         # are new records, so on a flat ledger each write is checked against
         # the deprecation window (by the ledger's own write path).
-        named = ledger_path if ledger_path is not None else os.environ.get(LEDGER_ENV)
-        if not named and is_sql_ledger(DEFAULT_STORE):
-            named = DEFAULT_STORE
-        if named and is_sql_ledger(named):
-            # hold_status reads it; every append is refused.
-            self._resolution, self._ledger_path = None, os.fspath(named)
-        else:
-            self._resolution = resolve_ledger(ledger_path)
-            self._ledger_path = self._resolution.path
+        self._resolution = resolve_ledger(ledger_path)
+        self._ledger_path = self._resolution.path
+        self._signer = signer
+        self._signing_key_path = signing_key_path
         self._cap_minor = cap_minor or {}
         self._tolerance_minor = tolerance_minor or {}
         self._engine_available = engine_available
         self._scope_locks = scope_locks or ScopeLocks()
 
     def _append(self, capsule: dict) -> None:
-        if self._resolution is not None and self._resolution.layout == "flat":
-            # Checked here first so the warning names how this ledger was chosen.
+        """Signs the hold capsule, as every producer capsule is, and appends it."""
+        if self._resolution.layout == "flat":
+            # Checked first: the warning names how this ledger was chosen, and a
+            # refused write makes no key.
             check_new_flat_record(self._ledger_path, self._resolution.chosen)
+        signer = signing.resolve_signer(
+            os.fspath(self._ledger_path), signer=self._signer, key_path=self._signing_key_path
+        )
+        capsule["signature"], capsule["key_id"] = signing.sign_producer_envelope(signer, capsule["capsule_id"])
         append_to_ledger(capsule, self._ledger_path)
 
     # -- atomic evaluate-and-reserve --------------------------------------

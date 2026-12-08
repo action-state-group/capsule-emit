@@ -357,6 +357,15 @@ def resolve_signer(
     """
     if signer is not None:
         return signer
+    from ._locator import is_url
+
+    if key_path is None and not os.environ.get(SIGNING_KEY_PATH_ENV_VAR) and is_url(ledger_path):
+        from .ledger_store import LedgerLayoutError
+
+        raise LedgerLayoutError(
+            "a database ledger needs signer=, signing_key_path= or "
+            f"{SIGNING_KEY_PATH_ENV_VAR}: no key file is made from a URL"
+        )
 
     resolved_path = Path(
         key_path

@@ -642,7 +642,10 @@ def _cmd_evidence(args: argparse.Namespace) -> int:
             print(f"evidence: {args.bundle_file}: {exc}", file=sys.stderr)
             return 1
 
-    ledger_name = Path(args.ledger).name if args.ledger else "capsule-ledger"
+    from ._locator import is_url
+
+    # The name goes into the published comment: nothing of a database URL does.
+    ledger_name = Path(args.ledger).name if args.ledger and not is_url(args.ledger) else "capsule-ledger"
     try:
         markdown = build_verification_comment(
             capsules,

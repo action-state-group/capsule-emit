@@ -391,9 +391,6 @@ def disclose(
     from .ledger import DISCLOSURE_RECORD_KIND, append_to_ledger, read_ledger
     from .record_proof import RecordProofError
     from .record_proof import record_proof as _record_proof
-    from .sql_ledger_read import refuse_write
-
-    refuse_write(path)  # a disclosure is recorded in the ledger
     policy_mode = policy_text is not None or recipient is not None
     if policy_mode:
         if policy_text is None or recipient is None:

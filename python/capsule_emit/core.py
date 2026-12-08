@@ -640,6 +640,9 @@ def _with_resolved_ledger(fn: Any, ledger: Any, args: tuple, kwargs: dict, *, en
 
     for attempt in (1, 2):
         resolution = _layout.resolve_ledger(ledger, env=env or (_layout.LEDGER_ENV,))
+        if resolution.layout == "sql" and kwargs.get("require_witness"):
+            # Before any signer or append.
+            raise _witness.WitnessUnsupportedError("require_witness=True is not supported on a SQL ledger yet")
         if resolution.layout == "flat":
             _layout.check_new_flat_record(resolution.path, resolution.chosen)
         try:
@@ -1069,6 +1072,7 @@ def _emit_capsule_at(
         # stub mode never makes -- see maybe_checkpoint()'s own stub-specific
         # scream instead.
         witness_active=_witness.witness_mode(witness) == "on"
+        and not (_resolution is not None and _resolution.layout == "sql")
         and bool(_witness.resolved_witness_urls(witness_endpoint)),
         anchor_endpoint=anchor_endpoint,
         witness_endpoint=witness_endpoint,
@@ -1092,6 +1096,7 @@ def _emit_capsule_at(
         witness_outcome = (
             "local_sealed"
             if _witness.witness_mode(witness) == "off"
+            or (_resolution is not None and _resolution.layout == "sql")
             or (_witness.witness_mode(witness) == "on" and not _witness.resolved_witness_urls(witness_endpoint))
             else "checkpoint_queued"
         )
@@ -1143,6 +1148,18 @@ def _in_ledger(capsule_id: str, ledger: str | os.PathLike) -> bool:
 
     if not valid_id(capsule_id):
         return True
+    from .sql_ledger_read import is_sql_ledger
+
+    if is_sql_ledger(ledger):
+        from .artifact.record import NotFoundError
+        from .sql_ledger_read import open_for_read
+
+        with open_for_read(ledger) as opened:
+            try:
+                opened.get(capsule_id)
+            except NotFoundError:
+                return False
+        return True
     try:
         with _as_artifact_errors():
             shared(ledger).get_entry(bytes.fromhex(capsule_id))
@@ -1179,6 +1196,12 @@ def _append_capsule(capsule: dict[str, Any], ledger: str | os.PathLike, resoluti
     (``ledger_layout.DefaultMoved`` if it moved)."""
     from . import ledger_layout as _layout
     from .legacy_ledger import shared
+    from .sql_ledger_read import is_sql_ledger
+
+    if is_sql_ledger(ledger):
+        from .sql_ledger_write import write
+
+        return write(ledger, capsule).seq
 
     precheck = None
     if resolution is not None and resolution.default_flat:
@@ -1270,6 +1293,9 @@ def _emit_log_entry_at(
     # and verify_capsule_signature_tristate's UNCLAIMED state.
 
     seq = _append_capsule(entry, ledger, _resolution)
+    if _resolution is not None and _resolution.layout == "sql":
+        # No checkpoint is cut on a SQL ledger yet, so no signer is needed.
+        return LogEntry(capsule_id=entry["capsule_id"], capsule=entry, seq=seq, witness_outcome="local_sealed")
 
     # The checkpoint/witness layer needs a real Signer regardless -- it
     # signs the COVERING CHECKPOINT, never this entry's own content (see

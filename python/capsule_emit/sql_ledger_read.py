@@ -34,7 +34,7 @@ __all__ = [
     "ProofLog",
     "Row",
     "decode_row",
-    "refuse_write",
+    "refuse_checkpoint",
     "display",
     "is_sql_ledger",
     "is_url",
@@ -67,7 +67,8 @@ def is_sql_ledger(locator: str | os.PathLike) -> bool:
 
 @contextlib.contextmanager
 def open_for_read(locator: str | os.PathLike) -> Iterator[SqlLedger]:
-    """The ledger at ``locator``, provisioning nothing."""
+    """The ledger at ``locator``, for a read or an append, provisioning
+    nothing."""
     text = os.fspath(locator)
     name = None
     if is_url(text):
@@ -194,14 +195,14 @@ def record_classes(locator: str | os.PathLike) -> dict[str, str]:
         return {row.capsule_id: row.record.record_class for row in read_rows(ledger)}
 
 
-def refuse_write(locator: str | os.PathLike) -> None:
-    """This release writes no SQL ledger from ``seal()`` and the other ledger
-    writers; refuse before a path or file is made from the locator."""
+def refuse_checkpoint(locator: str | os.PathLike) -> None:
+    """No checkpoint is cut on a SQL ledger yet; refuse before a path or file
+    is made from the locator."""
     text = os.fspath(locator)
     if is_sql_ledger(text):
         from .ledger_store import LedgerLayoutError
 
-        raise LedgerLayoutError(f"{display(text)}: writing a SQL ledger is not supported yet")
+        raise LedgerLayoutError(f"{display(text)}: checkpointing a SQL ledger is not supported yet")
 
 
 class ProofLog:

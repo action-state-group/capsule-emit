@@ -267,7 +267,7 @@ def append_to_ledger(
     witness backfill or disclosure record). ``path`` is a flat file or a
     ledger store directory (see ``capsule_emit.ledger_store``).
 
-    A SQL ledger is refused (``docs/ledger.md``).
+    A SQL ledger stores the line as one record (``docs/ledger.md``).
 
     The line needs a 64-hex ``capsule_id``. An identical line already in the
     ledger is not written again; a different line under the same
@@ -290,10 +290,6 @@ def append_to_ledger(
     under the same lock that serializes the write, so it reflects this
     process's own append order; most callers don't need it and ignore it.
     """
-    if path is not None:
-        from .sql_ledger_read import refuse_write
-
-        refuse_write(path)
     import sqlite3
 
     from cll.log import CllError
@@ -302,11 +298,21 @@ def append_to_ledger(
     from .artifact.record import ArtifactError, ConflictError
     from .ledger_store import LedgerConflictError, LedgerWriteError
     from .legacy_ledger import shared
+    from .sql_ledger import SqlLedgerError
+    from .sql_ledger_read import is_sql_ledger
 
     if not isinstance(capsule, dict):
         raise LedgerWriteError(f"a ledger line is a JSON object, not {type(capsule).__name__}")
+    if path is None:
+        default = _layout.resolve_ledger(None)
+        if default.layout == "sql":
+            path = default.path
     try:
         if path is not None:
+            if is_sql_ledger(path):
+                from .sql_ledger_write import write
+
+                return write(path, capsule).seq
             return shared(path).append_any(capsule, wait=wait, timeout=timeout).entry.seq
         # The default, as seal() resolves it: when it fell back to
         # ./ledger.jsonl and an import published ./capsule-ledger/ while this
@@ -331,12 +337,14 @@ def append_to_ledger(
         raise AssertionError("unreachable")  # pragma: no cover
     except ConflictError as exc:
         raise LedgerConflictError(
-            f"{path} already holds a different line under capsule_id {capsule.get('capsule_id')}"
+            f"{_shown(path)} already holds a different line under capsule_id {capsule.get('capsule_id')}"
         ) from exc
     except OSError:
         raise
     except (ArtifactError, CllError, ValueError, TypeError, RuntimeError, sqlite3.Error) as exc:
-        raise LedgerWriteError(f"{path}: cannot append this line: {exc}") from exc
+        raise LedgerWriteError(f"{_shown(path)}: cannot append this line: {exc}") from exc
+    except SqlLedgerError as exc:
+        raise LedgerWriteError(f"{_shown(path)}: cannot append this line: {exc}") from exc
 
 
 def _write_line(path: Path, line: str) -> None:

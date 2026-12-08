@@ -243,8 +243,8 @@ def test_a_mistyped_url_is_not_echoed(url, capsys):
     assert "hunter2" not in "".join(capsys.readouterr())
 
 
-@pytest.mark.parametrize("how", ["argument", "environment", "url", "append", "push", "disclose"])
-def test_writes_are_refused_without_echoing_a_url(tmp_path, monkeypatch, how):
+@pytest.mark.parametrize("how", ["environment", "url", "push"])
+def test_refused_writes_echo_no_url(tmp_path, monkeypatch, how):
     path = tmp_path / "sql"
     with SqlLedger.open(path):
         pass
@@ -257,10 +257,6 @@ def test_writes_are_refused_without_echoing_a_url(tmp_path, monkeypatch, how):
             _seal(None, 1)
         elif how == "push":
             push(path)
-        elif how == "disclose":
-            disclose(path, "11" * 32, audience="auditor")
-        elif how == "append":
-            ledger.append_to_ledger({"capsule_id": "11" * 32}, path)
         else:
             _seal(target, 1)
     assert "hunter2" not in str(refused.value)
@@ -331,12 +327,12 @@ def test_the_loader_refuses_a_corrupt_stored_record_and_goes_on(pair):
     assert len(found) == count and [f["position"] for f in found if "refusal" in f] == [1]
 
 
-def test_holds_read_a_sql_ledger_and_refuse_to_write(pair):
+def test_holds_read_and_write_a_sql_ledger(pair):
     _, sql, first, *_ = pair
     engine = HoldEngine(ledger_path=sql)
     assert engine.hold_status(first)[0] is HoldStatus.ACTIVE
-    with pytest.raises(LedgerLayoutError):
-        engine.release(first)
+    assert engine.release(first).outcome == "allow"
+    assert engine.hold_status(first)[0] is HoldStatus.RELEASED
 
 
 def test_no_output_shows_a_database_url(pair, monkeypatch, capsys, tmp_path):
