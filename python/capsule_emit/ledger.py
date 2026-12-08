@@ -453,8 +453,9 @@ def view(path: str | os.PathLike, *, out: Any = None) -> None:
     if out is None:
         out = sys.stdout
 
-    records = read_ledger(path)
+    found, records = _listed(path)
     if not records:
+        _print_apart(found, out)
         print(f"ledger: {_shown(path)} — empty or not found", file=out)
         return
 
@@ -472,9 +473,10 @@ def view(path: str | os.PathLike, *, out: Any = None) -> None:
         f"{'verdict':<{col_verdict}}  "
         f"{'chain'}"
     )
-    classes = _classes(records, path)
+    classes = [position.apart for position in found if position.record is not None]
     print(f"\ncapsule-emit ledger: {_shown(path)}  ({classes.count(None)} record(s))", file=out)
-    _print_apart(classes + _unreadable(path), out)
+    _print_apart(found, out)
+    print(file=out)
     print(header, file=out)
     print("-" * len(header), file=out)
 
@@ -514,25 +516,20 @@ def view(path: str | os.PathLike, *, out: Any = None) -> None:
     print(file=out)
 
 
-def _classes(records: list, path: str | os.PathLike) -> list:
-    from ._record_class import apart_classes
+def _listed(path: str | os.PathLike) -> tuple[list, list]:
+    """Every position, and the records among them."""
+    from ._record_class import listed
 
-    return apart_classes(records, path)
-
-
-def _unreadable(path: str | os.PathLike) -> list:
-    from ._record_class import unreadable
-
-    return unreadable(path)
+    found = listed(path)
+    return found, [position.record for position in found if position.record is not None]
 
 
-def _print_apart(classes: list, out: Any) -> None:
+def _print_apart(found: list, out: Any) -> None:
     from ._record_class import apart_summary
 
-    held = apart_summary(classes)
+    held = apart_summary(found)
     if held:
         print(held, file=out)
-    print(file=out)
 
 
 def _marked(apart: str | None) -> str:
@@ -561,8 +558,9 @@ def view_chains(path: str | os.PathLike, *, out: Any = None) -> None:
     if out is None:
         out = sys.stdout
 
-    records = read_ledger(path)
+    found, records = _listed(path)
     if not records:
+        _print_apart(found, out)
         print(f"ledger: {_shown(path)} — empty or not found", file=out)
         return
 
@@ -614,10 +612,11 @@ def view_chains(path: str | os.PathLike, *, out: Any = None) -> None:
         for child_id in children.get(cid, []):
             _print_node(child_id, depth + 1)
 
-    classes = _classes(records, path)
+    classes = [position.apart for position in found if position.record is not None]
     apart_by_id.update({c.get("capsule_id"): apart for c, apart in zip(records, classes)})
     print(f"\ncapsule-emit ledger (chains): {_shown(path)}  ({classes.count(None)} record(s))", file=out)
-    _print_apart(classes + _unreadable(path), out)
+    _print_apart(found, out)
+    print(file=out)
 
     roots = [c["capsule_id"] for c in records if not (c.get("chain") or {}).get("parent_capsule_id") and "capsule_id" in c]
     for root_id in roots:

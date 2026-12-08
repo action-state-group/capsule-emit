@@ -17,7 +17,7 @@ from __future__ import annotations
 import sys
 from typing import Any
 
-from ._record_class import apart_summary, mark_of
+from ._record_class import Listed, apart_summary, mark_of
 
 __all__ = ["render_table"]
 
@@ -162,27 +162,37 @@ def render_table(
     verify_results: list | None = None,
     out: Any = None,
     path: str = "",
-    classes: list | None = None,
-    unread: list | None = None,
+    found: list[Listed] | None = None,
 ) -> None:
-    """Render enhanced L1 table: actor lineage labels, refusal flags, verify status."""
+    """Render enhanced L1 table: actor lineage labels, refusal flags, verify
+    status. With ``found`` (``ledger view`` passes it) the records, their check
+    results and their classes come from it, and ``capsules`` is not read."""
     if out is None:
         out = sys.stdout
 
+    label = path or "<ledger>"
+    held = None
+    if found is not None:
+        records = [position for position in found if position.record is not None]
+        capsules = [position.record for position in records]
+        verify_results = [position.result for position in records]
+        classes = [position.apart for position in records]
+        held = apart_summary(found)
+        counted = sum(1 for position in found if position.apart is None)
+    else:
+        classes = [None] * len(capsules)
+        counted = len(capsules)
+
     if not capsules:
-        if apart_summary(unread or []):
-            print(apart_summary(unread), file=out)
-        label = path or "<ledger>"
+        if held:
+            print(held, file=out)
         print(f"ledger: {label} — empty or not found", file=out)
         return
 
     vmap = _verify_map(capsules, verify_results)
     rows = [_row(cap, vmap.get(cap.get("capsule_id", ""))) for cap in capsules]
 
-    label = path or "<ledger>"
-    classes = classes or [None] * len(rows)
-    held = apart_summary(classes + (unread or []))
-    print(f"\ncapsule ledger: {label}  ({classes.count(None)} record(s))", file=out)
+    print(f"\ncapsule ledger: {label}  ({counted} record(s))", file=out)
     if held:
         print(held, file=out)
     print(file=out)

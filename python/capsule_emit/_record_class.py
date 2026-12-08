@@ -1,81 +1,95 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Which records of a ledger are not verified evidence (capsule-emit#633 door
-2): an ``unsigned_capsule`` or an ``entry``, in every ledger layout. The names
-and wording are those of ``agent-action-capsule verify --store``."""
+"""Every position of a ledger with its class and check result, the one thing
+``verify`` and ``ledger view`` render from. An ``unsigned_capsule`` or an
+``entry`` is not verified evidence (capsule-emit#633 door 2), in every ledger
+layout. The names and wording are those of ``agent-action-capsule verify
+--store``."""
 from __future__ import annotations
 
 import os
 from collections import Counter
+from dataclasses import dataclass
+from typing import Any
 
-from .signing import AuthorshipVerdict, verify_capsule_signature_tristate
+from .signing import AuthorshipVerdict, verify_capsule_signature_tristate, verify_store_signed
 
-__all__ = ["apart_classes", "apart_summary", "mark_of", "unreadable", "view_json"]
+__all__ = ["Listed", "apart_summary", "listed", "mark_of", "view_json"]
 
 
-def apart_classes(records: list[dict], path: str | os.PathLike) -> list[str | None]:
-    """For each record, its class when it is held apart from signed capsules,
-    else ``None``. A SQL ledger states each record's class; a record it holds
-    as ``capsule``, and every record of another layout, is classed from the
-    line itself: no signature claimed, or a claim that does not verify."""
+@dataclass(frozen=True)
+class Listed:
+    """One position. ``record`` is ``None`` for a position no reader can take
+    as a record; ``apart`` is the class when it is not a signed capsule;
+    ``result`` is the record's check result."""
+
+    capsule_id: str | None
+    record: dict | None
+    apart: str | None
+    result: Any
+
+    @property
+    def ok(self) -> bool:
+        return self.result is not None and self.result.ok
+
+
+def listed(path: str | os.PathLike, *, require_signature: bool = False) -> list[Listed]:
+    """The records in ledger order, then the positions that are not records. A
+    SQL ledger states each record's class; a record it holds as ``capsule``,
+    and every record of another layout, is classed from the line itself."""
     from . import sql_ledger_read
+    from .ledger import UNREADABLE_ENTRY_KIND, read_ledger, read_ledger_entries
 
+    records = read_ledger(path)
+    results = verify_store_signed(records, require_signature=require_signature) if records else []
     stored: dict[str, str] = {}
     if sql_ledger_read.is_sql_ledger(path):
         stored = sql_ledger_read.record_classes(path)
-    classes: list[str | None] = []
-    for record in records:
-        held = stored.get(record.get("capsule_id"))
-        if held in ("unsigned_capsule", "entry"):
-            classes.append(held)
-            continue
-        verdict, _ = verify_capsule_signature_tristate(record)
-        classes.append(
-            None
-            if verdict is AuthorshipVerdict.AUTHORED
-            else "unsigned_capsule"
-            if verdict is AuthorshipVerdict.UNCLAIMED
-            else "entry"
-        )
-    return classes
-
-
-def unreadable(path: str | os.PathLike) -> list[str]:
-    """One ``entry`` for each position no reader can take as a record: it is
-    listed nowhere, but it is counted."""
-    from .ledger import UNREADABLE_ENTRY_KIND, read_ledger_entries
-
-    return ["entry" for e in read_ledger_entries(path) if e.get("kind") == UNREADABLE_ENTRY_KIND]
-
-
-def view_json(records: list[dict], path: str | os.PathLike) -> list[dict]:
-    """``ledger view --json``: a capsule as it is; every other record, and each
-    position no reader can take, beside its class. Never inside the record: a
-    member added there would change what its ``capsule_id`` is the digest of."""
-    from .ledger import UNREADABLE_ENTRY_KIND, read_ledger_entries
-    from .signing import verify_store_signed
-
-    results = verify_store_signed(records) if records else []
-    listed = [
-        {"record_class": apart, "not_verified_evidence": apart, "checks_ok": result.ok, "record": record}
-        if apart
-        else record
-        for record, apart, result in zip(records, apart_classes(records, path), results)
+    found = [
+        Listed(r.get("capsule_id"), r, _apart(r, stored.get(r.get("capsule_id"))), result)
+        for r, result in zip(records, results)
     ]
-    listed += [
-        {"record_class": "entry", "not_verified_evidence": "entry", "checks_ok": False, "capsule_id": e["capsule_id"]}
+    found += [
+        Listed(e.get("capsule_id"), None, "entry", None)
         for e in read_ledger_entries(path)
         if e.get("kind") == UNREADABLE_ENTRY_KIND
     ]
-    return listed
+    return found
+
+
+def _apart(record: dict, stored: str | None) -> str | None:
+    if stored in ("unsigned_capsule", "entry"):
+        return stored
+    verdict, _ = verify_capsule_signature_tristate(record)
+    if verdict is AuthorshipVerdict.AUTHORED:
+        return None
+    return "unsigned_capsule" if verdict is AuthorshipVerdict.UNCLAIMED else "entry"
+
+
+def view_json(found: list[Listed]) -> list[dict]:
+    """``ledger view --json``: a capsule as it is; everything else beside its
+    class. Never inside the record: a member added there would change what its
+    ``capsule_id`` is the digest of."""
+    out = []
+    for position in found:
+        if position.apart is None:
+            out.append(position.record)
+            continue
+        held = {"record_class": position.apart, "not_verified_evidence": position.apart, "checks_ok": position.ok}
+        if position.record is None:
+            held["capsule_id"] = position.capsule_id
+        else:
+            held["record"] = position.record
+        out.append(held)
+    return out
 
 
 def mark_of(record_class: str) -> str:
     return f"{record_class}, not verified evidence"
 
 
-def apart_summary(classes: list[str | None]) -> str | None:
-    """The count line for the records held apart, or ``None`` when none is."""
-    held = Counter(c for c in classes if c)
+def apart_summary(found: list[Listed]) -> str | None:
+    """The count line for the positions held apart, or ``None`` when none is."""
+    held = Counter(p.apart for p in found if p.apart)
     if not held:
         return None
     parts = ", ".join(f"{n} {c}" for c, n in sorted(held.items()))

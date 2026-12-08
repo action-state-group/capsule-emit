@@ -139,7 +139,8 @@ reader can take as a record is counted as an `entry` on that line. An older
 ledger therefore reports fewer `VALID` records than before when it holds such
 entries; the exit code does not change. A bundle's bytes do not carry the class,
 so a bundle reader cannot tell them apart from the bundle alone: its verifier
-reports them as unsigned. `bundle` says how many it wrote.
+reports them as unsigned. The `bundle` command prints no
+count by class.
 
 `ledger export --jsonl` writes each line as stored and refuses, naming the
 position, one that is not a single JSON line; `--raw` writes the bytes as they

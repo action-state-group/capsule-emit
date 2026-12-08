@@ -73,38 +73,20 @@ from ._locator import display as _shown
 
 
 def _cmd_ledger_view(args: argparse.Namespace) -> int:
-    from ._record_class import apart_classes, unreadable, view_json
-    from .ledger import read_ledger
+    from ._record_class import listed, view_json
     from .ledger import view_chains as _view_chains
     from .viewer import render_table
 
-    records = read_ledger(args.path)
-
-    if args.as_json:
-        print(json.dumps(view_json(records, args.path), indent=2, default=str))
-        return 0
-
-    if args.chains:
+    if args.chains and not args.as_json:
         _view_chains(args.path)
         return 0
 
-    # Run verify for the verify column (fast — hash-only, no network)
-    verify_results: list | None = None
-    if records:
-        try:
-            from .signing import verify_store_signed
+    found = listed(args.path)
+    if args.as_json:
+        print(json.dumps(view_json(found), indent=2, default=str))
+        return 0
 
-            verify_results = verify_store_signed(records)
-        except Exception:
-            pass  # viewer degrades gracefully if verify unavailable
-
-    render_table(
-        records,
-        verify_results=verify_results,
-        path=_shown(args.path),
-        classes=apart_classes(records, args.path),
-        unread=unreadable(args.path),
-    )
+    render_table([], path=_shown(args.path), found=found)
     return 0
 
 
@@ -776,25 +758,25 @@ def _record_name(record: dict, index: int) -> str:
 def _cmd_verify(args: argparse.Namespace) -> int:
     if args.bundle_path:
         return _cmd_verify_bundle(args)
-    from ._record_class import apart_classes, apart_summary, mark_of, unreadable
-    from .ledger import read_ledger
+    from ._record_class import apart_summary, listed, mark_of
     from .otel.block import OTEL_BLOCK_KEY, block_problems
-    from .signing import verify_store_signed
     from .status import MODE_GROUPS, mode_group, provenance_label
 
     path = args.store_path
-    records = read_ledger(path)
-    if not records:
-        held = apart_summary(unreadable(path))
-        if held:
-            print(held)
+    found = listed(path, require_signature=args.require_signature)
+    checked = [position for position in found if position.record is not None]
+    summary = apart_summary(found)
+    if not checked:
+        if summary:
+            print(summary)
         print(f"verify: {_shown(path)} — empty or not found")
         return 1
-    results = verify_store_signed(records, require_signature=args.require_signature)
-    fail_count = sum(1 for r in results if not r.ok)
+    records = [position.record for position in checked]
+    results = [position.result for position in checked]
+    classes = [position.apart for position in checked]
     # A record held apart is never counted as VALID: one that passes its checks
     # is left out of the totals; one that fails stays in them as INVALID.
-    classes = apart_classes(records, path)
+    fail_count = sum(1 for r in results if not r.ok)
     # verify_store_signed returns one result per record, in order. Each record
     # is grouped by its provenance mode and by the provenance it declares.
     by_mode: dict[str, list[bool]] = {}
@@ -832,7 +814,6 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         return f"{len(oks) - bad}/{len(oks)} VALID" + (f"  — {bad} INVALID" if bad else "")
 
     print(f"\n{_tally([r.ok for r, apart in zip(results, classes) if not (apart and r.ok)])}")
-    summary = apart_summary(classes + unreadable(path))
     if summary:
         print(summary)
     print("by provenance mode:")
@@ -1239,24 +1220,6 @@ class _PinnedLog:
         return self._log.get(capsule_id)
 
 
-def _bundle_apart(ledger: str, bundle: dict) -> str | None:
-    """The count line for the records ``bundle`` carries that are not held as
-    capsule. A bundled record has no signature members, so the class is the
-    ledger's; a mesh ledger directory states none."""
-    from ._record_class import apart_classes, apart_summary
-    from .ledger import is_ledger_store, read_ledger
-    from .sql_ledger_read import is_sql_ledger
-
-    if not (is_sql_ledger(ledger) or is_ledger_store(ledger) or Path(ledger).is_file()):
-        return None
-    try:
-        records = read_ledger(ledger)
-        classes = dict(zip((r.get("capsule_id") for r in records), apart_classes(records, ledger)))
-    except Exception as exc:  # a count line never fails a bundle that was built
-        return f"record classes could not be read ({type(exc).__name__})"
-    return apart_summary([classes.get(r.get("capsule_id")) for r in bundle["records"]])
-
-
 def _cmd_bundle(args: argparse.Namespace) -> int:
     from agent_action_capsule.bundle import (
         BundleBuildError,
@@ -1316,15 +1279,12 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         witnesses = checkpoint_witnesses(args.ledger, log.inner, bundle["checkpoint"])
         if witnesses:
             bundle["checkpoint"]["witnesses"] = witnesses
-        held = _bundle_apart(args.ledger, bundle)
     except (BundleBuildError, CllError, ArtifactError, ValueError, OSError) as exc:
         print(f"bundle: {exc}", file=sys.stderr)
         return 1
     Path(args.out).write_bytes(jcs(bundle))
     verdict = verify_bundle(bundle, strict=True).verdict
     print(f"bundle: {len(bundle['records'])} record(s), {verdict} under strict verification -- wrote {args.out}")
-    if held:
-        print(f"bundle: {held}")
     if args.all and non_record:
         seq, what, until = non_record
         print(f"bundle: no range: seq {seq} {what}; each record is proven alone ({until})")

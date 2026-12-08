@@ -418,11 +418,8 @@ def test_a_stored_class_and_a_failed_claim_are_held_apart(pair, capsys, tmp_path
     assert "0/1 VALID  — 1 INVALID" in out and "(2 entry)" in out
 
 
-def test_an_unreadable_entry_is_counted_and_a_bundle_counts_what_it_carries(pair, tmp_path, capsys):
-    _, sql, first, unsigned, _ = pair
-    for scope, expected in ((first, False), (unsigned, True)):
-        assert main(["bundle", str(sql), "--record", scope, "--out", str(tmp_path / "b.json")]) == 0
-        assert ("not held as capsule" in capsys.readouterr().out) is expected
+def test_an_unreadable_entry_is_counted(pair, capsys):
+    _, sql, *_ = pair
     with SqlLedger.open(sql) as opened:
         opened.append(Record("88" * 32, b"not json", b"", record_class=ENTRY))
     for argv in (["verify", "--store", str(sql)], ["ledger", "view", str(sql)]):
@@ -433,3 +430,45 @@ def test_an_unreadable_entry_is_counted_and_a_bundle_counts_what_it_carries(pair
     assert main(["ledger", "view", "--json", str(sql)]) == 0
     held = [r for r in json.loads(capsys.readouterr().out) if "record_class" in r]
     assert [(r["record_class"], r["checks_ok"]) for r in held] == [("unsigned_capsule", True), ("entry", False)]
+
+
+@pytest.mark.parametrize("layout", ["store", "sql"])
+@pytest.mark.parametrize("state", ["empty", "unreadable", "unsigned", "mixed"])
+@pytest.mark.parametrize("command", ["verify", "view", "chains", "json"])
+def test_every_view_marks_and_counts_what_is_held_apart(tmp_path, capsys, command, state, layout):
+    if layout == "store" and state == "unreadable":
+        pytest.skip("a ledger store takes no line that is not a record")
+    source = tmp_path / "capsule-ledger"
+    if state == "mixed":
+        _seal(source, 1)
+    if state in ("unsigned", "mixed"):
+        log(b"a note", ledger=source, operator="acme", developer="agent@v1")
+    source.mkdir(exist_ok=True)
+    path = source
+    if layout == "sql":
+        path = _copy(source, tmp_path / "sql")
+        if state in ("unreadable", "mixed"):
+            with SqlLedger.open(path) as opened:
+                opened.append(Record("88" * 32, b"not json", b"", record_class=ENTRY))
+    held = {"empty": [], "unreadable": ["entry"], "unsigned": ["unsigned_capsule"], "mixed": ["unsigned_capsule"]}[state]
+    if state == "mixed" and layout == "sql":
+        held = ["unsigned_capsule", "entry"]
+    argv = {
+        "verify": ["verify", "--store", str(path)],
+        "view": ["ledger", "view", str(path)],
+        "chains": ["ledger", "view", "--chains", str(path)],
+        "json": ["ledger", "view", "--json", str(path)],
+    }[command]
+    code = main(argv)
+    out = capsys.readouterr().out
+    assert code == (1 if command == "verify" and state in ("empty", "unreadable") else 0)
+    if command == "json":
+        assert [r["record_class"] for r in json.loads(out) if "record_class" in r] == held
+        return
+    if not held:
+        assert "not held as capsule" not in out
+        return
+    parts = ", ".join(f"{held.count(c)} {c}" for c in sorted(set(held)))
+    assert f"{len(held)} record(s) not held as capsule, none verified evidence ({parts})" in out
+    if "unsigned_capsule" in held:
+        assert "unsigned_capsule, not verified evidence" in out
