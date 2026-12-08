@@ -243,22 +243,19 @@ def test_a_mistyped_url_is_not_echoed(url, capsys):
     assert "hunter2" not in "".join(capsys.readouterr())
 
 
-@pytest.mark.parametrize("how", ["environment", "url", "push"])
+@pytest.mark.parametrize("how", ["environment", "url"])
 def test_refused_writes_echo_no_url(tmp_path, monkeypatch, how):
     path = tmp_path / "sql"
     with SqlLedger.open(path):
         pass
     monkeypatch.chdir(tmp_path)
     url = "mysql://user:hunter2@127.0.0.1:1/db#orders"
-    target = url if how in ("url", "environment") else path
     with pytest.raises(LedgerLayoutError) as refused:
         if how == "environment":
-            monkeypatch.setenv("CAPSULE_LEDGER", target)
+            monkeypatch.setenv("CAPSULE_LEDGER", url)
             _seal(None, 1)
-        elif how == "push":
-            push(path)
         else:
-            _seal(target, 1)
+            _seal(url, 1)
     assert "hunter2" not in str(refused.value)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["sql"]
     assert ledger.read_ledger_entries(path) == []

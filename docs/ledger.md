@@ -124,9 +124,35 @@ records it discloses, so on a ledger with none it is refused.
 Hold capsules are signed. A database URL has no key file beside it, so a write
 that signs needs `signer=`, `signing_key_path=` or `CAPSULE_SIGNING_KEY_PATH`.
 
-No checkpoint is cut on a SQL ledger yet: `push()` and `require_witness=True`
-are refused before anything is signed or written, and a `seal()` there reports
-`local_sealed`.
+## Checkpoints and witnesses
+
+As on any ledger, a checkpoint is cut only with witnessing on and a witness
+configured. After `seal()`, `log()` and the other producer verbs, one is due when
+the entries past the last checkpoint, not counting stamps and backfills, reach
+the entry cadence, or the oldest of them reaches the age cadence; both are
+counted from the ledger, so writers in many processes share them. `push()`
+publishes at once. The checkpoint and its stamp entry are committed together.
+
+Unlike a file ledger, a SQL ledger sends a checkpoint only to a witness whose
+key is in the witness directory: set `CAPSULE_WITNESS_DIRECTORY` to the path of a
+`witnesses.json` file (the repository's own [`witnesses.json`](../witnesses.json),
+or yours in the same format). It stores a receipt only when it verifies under
+that key. A configured witness without one gets nothing, with a warning.
+Delivery and `require_witness=True` ignore a stored receipt that does not verify;
+`status` and `bundle` do so when `CAPSULE_WITNESS_DIRECTORY` is set.
+
+Delivery is at least once, each witness in checkpoint order, and the stamp and
+backfill entries are its only state. If a process stops after a witness accepted
+a checkpoint and before its receipt was appended: a `cll` witness refuses the
+resend as one it already holds, so that checkpoint keeps no receipt and the next
+one is delivered; `rekor` and `scrapi` accept it again and the receipt is
+appended then.
+
+`require_witness=True` publishes at once and returns only when a receipt that
+verifies covers the caller's record. It is refused before anything is signed or
+written when witnessing is off or stubbed, or no configured witness has a key.
+Otherwise it raises `WitnessRequiredError` after 30 seconds at most, with the
+record already in the ledger.
 
 ## Reading
 

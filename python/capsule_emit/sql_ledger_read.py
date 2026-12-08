@@ -34,7 +34,6 @@ __all__ = [
     "ProofLog",
     "Row",
     "decode_row",
-    "refuse_checkpoint",
     "display",
     "is_sql_ledger",
     "is_url",
@@ -193,16 +192,6 @@ def record_classes(locator: str | os.PathLike) -> dict[str, str]:
     """Each entry's stored record class, by id."""
     with open_for_read(locator) as ledger:
         return {row.capsule_id: row.record.record_class for row in read_rows(ledger)}
-
-
-def refuse_checkpoint(locator: str | os.PathLike) -> None:
-    """No checkpoint is cut on a SQL ledger yet; refuse before a path or file
-    is made from the locator."""
-    text = os.fspath(locator)
-    if is_sql_ledger(text):
-        from .ledger_store import LedgerLayoutError
-
-        raise LedgerLayoutError(f"{display(text)}: checkpointing a SQL ledger is not supported yet")
 
 
 class ProofLog:

@@ -11,9 +11,14 @@ All notable changes to `capsule-emit` are documented here. The format follows
 For every ledger form, a record with no producer signature (such as a `log()` entry) or with a signature claim that does not verify is marked "not verified evidence" and counted on its own line; one that passes its checks reports `checks_ok` in place of `VALID` or `✓` and is left out of the `VALID` and record totals. Exit codes are unchanged.
 ([#635](https://github.com/action-state-group/capsule-evidence/issues/635))
 
+### Added (python): checkpoints and witness delivery on a SQL ledger
+
+`seal()`, `log()` and `push()` publish checkpoints on a SQL ledger, with the cadence counted from the ledger, and `require_witness=True` works there. A SQL ledger sends only to witnesses whose key is in the `witnesses.json` named by the new `CAPSULE_WITNESS_DIRECTORY`. On a SQL ledger with that directory set, `status` and `bundle` skip a witness backfill that does not verify and show the receipt that does. On every ledger layout, the `status` grade now counts any receipt of a checkpoint that verifies, not only the latest per witness. A Rekor witness that answers a resend with "already logged" (HTTP 409) now yields that entry's receipt instead of failing every retry.
+([#635](https://github.com/action-state-group/capsule-evidence/issues/635))
+
 ### Added (python): the ledger writers take a SQL ledger
 
-- `seal()`, `log()` and the other ledger writers write a SQL ledger (a directory holding `ledger.db`, or a database URL with `#name`); no checkpoint is cut on one yet, so `push()` and `require_witness=True` are refused there. Hold capsules are now signed, in every ledger layout.
+- `seal()`, `log()` and the other ledger writers write a SQL ledger (a directory holding `ledger.db`, or a database URL with `#name`). Hold capsules are now signed, in every ledger layout.
 ([#635](https://github.com/action-state-group/capsule-evidence/issues/635))
 
 ### Added (python): the ledger readers take a SQL ledger

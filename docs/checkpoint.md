@@ -86,6 +86,8 @@ endpoint (or add more) with `seal(..., witness_url=...)` or
 `CAPSULE_WITNESS_URL=…`; override the entry-count cadence with
 `CAPSULE_WITNESS_CADENCE_ENTRIES=…` and the age-based cadence with
 `CAPSULE_WITNESS_CADENCE_SECONDS=…`.
+A SQL ledger also needs `CAPSULE_WITNESS_DIRECTORY`; see
+[ledger.md](ledger.md#checkpoints-and-witnesses).
 
 ### Kill switch scope
 

@@ -744,16 +744,20 @@ class SqlLedger:
         cadence_entries: int | None = None,
         cadence_seconds: float | None = None,
         force: bool = False,
+        deadline: float | None = None,
     ) -> CheckpointRecord | None:
         """Publishes a checkpoint when one is due, or with ``force`` whenever
         an entry is uncovered, together with its stamp entry. Returns None
         when none is due or another writer's checkpoint already covers what
-        made it due. Does not contact a witness."""
+        made it due. Retries stop at ``deadline`` (a ``time.monotonic()``
+        value). Does not contact a witness."""
         cadence_entries = witness._resolved_cadence(cadence_entries)
         cadence_seconds = witness._resolved_age_cadence(cadence_seconds)
         covering: int | None = None  # the entry that made it due, fixed on the first round
         with self._lock:
             for attempt in range(MAX_RETRIES + 1):
+                if deadline is not None and time.monotonic() >= deadline:
+                    break
                 state = self._read_log(self._log.load_cll)
                 covered = _covered(state)
                 if covering is not None and covered >= covering:
@@ -768,12 +772,17 @@ class SqlLedger:
                         return None
                     covering = pending[-1][0]
                 checkpoint, statement, next_state = self._build(signer, state, values)
+                if deadline is not None and time.monotonic() >= deadline:
+                    break  # scanning and signing used it up
                 try:
                     self._commit(state, next_state, checkpoint, statement)
                     return checkpoint
                 except _CommitRejected:
                     # Another checkpointer, or a database abort: the reload tells.
-                    time.sleep((1 << attempt) * 0.01)
+                    pause = (1 << attempt) * 0.01
+                    if deadline is not None:
+                        pause = max(0.0, min(pause, deadline - time.monotonic()))
+                    time.sleep(pause)
         raise ContendedError("the checkpoint was not committed within the bound")
 
     def _scan(self, state: CllState, covered: int) -> tuple[list, list]:

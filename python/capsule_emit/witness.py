@@ -598,6 +598,9 @@ _state_lock = threading.Lock()
 _states: dict[str, _WitnessState] = {}
 
 _pending_lock = threading.Lock()
+#: SQL ledgers appended to while their worker was running, with what each such
+#: call asked for.
+_sql_again: dict[str, dict] = {}
 _pending: dict[str, threading.Thread] = {}
 
 #: One dispatch in flight per ledger path at a time. A non-blocking
@@ -1009,6 +1012,11 @@ class CheckpointWitnessState:
     #: means this checkpoint cannot be (re)registered until a fresh one comes
     #: due and carries its own COSE form.
     checkpoint_cose_hex: str | None = None
+    #: Every receipt the ledger holds for this checkpoint, in ledger order.
+    #: ``effective_witnesses`` keeps one per URL, so a later backfill that
+    #: does not verify could stand in front of one that does: whatever
+    #: verifies receipts reads these.
+    receipts: tuple = ()
 
     def grade(self, *, ts_pubkey_pem: bytes | str | None = None) -> Any:  # -> capsule_emit.checkpoint.Grade
         """Same authenticity bar as ``CheckpointRecord.grade()`` -- a
@@ -1025,7 +1033,7 @@ class CheckpointWitnessState:
             if any(
                 not w.is_stub
                 and stamp_verdict(self.checkpoint, w, ts_pubkey_pem=ts_pubkey_pem)[0] is StampVerdict.WITNESSED
-                for w in self.effective_witnesses.values()
+                for w in self.receipts
             )
             else Grade.SELF_ATTESTED
         )
@@ -1067,7 +1075,7 @@ def checkpoint_witness_states(ledger_path: str) -> list[CheckpointWitnessState]:
     # entry_digest -> {ts_url: WitnessRecord}, accumulated in ledger order so
     # a later backfill for a URL a checkpoint already held simply overwrites
     # with an equal-or-newer record rather than duplicating.
-    backfills: dict[str, dict[str, Any]] = {}
+    backfills: dict[str, list] = {}
 
     for entry in read_ledger_entries(ledger_path):
         kind = entry.get("kind")
@@ -1078,15 +1086,46 @@ def checkpoint_witness_states(ledger_path: str) -> list[CheckpointWitnessState]:
             order.append(digest)
         elif kind == WITNESS_BACKFILL_KIND:
             wr = WitnessRecord.from_dict(entry["witness"])
-            backfills.setdefault(entry["checkpoint_entry_digest"], {})[wr.ts_url] = wr
+            backfills.setdefault(entry["checkpoint_entry_digest"], []).append(wr)
 
+    from .sql_ledger_read import is_sql_ledger
+
+    sql = is_sql_ledger(ledger_path)
     states = []
     for digest in order:
         cp = checkpoints[digest]
-        effective = {w.ts_url: w for w in cp.witnesses}
-        effective.update(backfills.get(digest, {}))
-        states.append(CheckpointWitnessState(digest, cp, effective, cose_hexes[digest]))
+        receipts = (*cp.witnesses, *backfills.get(digest, ()))
+        effective = {w.ts_url: w for w in receipts}
+        if sql:  # a file ledger's drain decides what to resend from this map
+            effective = _under_directory(cp, effective, receipts, cose_hexes[digest])
+        states.append(CheckpointWitnessState(digest, cp, effective, cose_hexes[digest], receipts))
     return states
+
+
+def _under_directory(checkpoint: Any, effective: dict, receipts: tuple, cose_hex: str | None) -> dict:
+    """``effective`` as the caller's ``CAPSULE_WITNESS_DIRECTORY`` allows: for a
+    URL whose key it holds, the first receipt that verifies, or none, so one
+    that does not verify neither stands in front of one that does nor counts as
+    delivered, in ``status`` or a bundle. Other URLs are unchanged."""
+    from . import sql_ledger_witness
+
+    if not effective or not os.environ.get(sql_ledger_witness.DIRECTORY_ENV):
+        return effective
+    directory, trusted = sql_ledger_witness._trusted(list(effective))
+    for url in trusted:
+        found = next(
+            (
+                r
+                for r in receipts
+                if r.ts_url == url and sql_ledger_witness._verified_for(checkpoint, cose_hex, r, directory)
+            ),
+            None,
+        )
+        if found is None:
+            del effective[url]
+        else:
+            effective[url] = found
+    return effective
 
 
 def checkpoint_witness_backlog(ledger_path: str, ts_urls: list[str]) -> dict[str, list]:
@@ -1113,22 +1152,10 @@ def _persist_witness_backfill(cp: Any, witness_record: Any, ledger_path: str) ->
     own record of having obtained it is at risk, and it will simply be
     retried on the next drain.
     """
-    from .ledger import WITNESS_BACKFILL_KIND, append_to_ledger
+    from .ledger import append_to_ledger
 
-    body = {
-        "checkpoint_entry_digest": cp.entry_digest(),
-        "witness": witness_record.to_dict(),
-    }
-    entry = {
-        "kind": WITNESS_BACKFILL_KIND,
-        "v": 1,
-        "capsule_id": hashlib.sha256(
-            json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
-        ).hexdigest(),
-        **body,
-    }
     try:
-        append_to_ledger(entry, ledger_path)
+        append_to_ledger(_backfill_entry(cp, witness_record), ledger_path)
     except OSError as exc:  # noqa: BLE001 -- best-effort, never raises into a caller
         warnings.warn(
             f"capsule-emit: failed to persist witness backfill for checkpoint "
@@ -1139,8 +1166,31 @@ def _persist_witness_backfill(cp: Any, witness_record: Any, ledger_path: str) ->
         )
 
 
+def _backfill_entry(cp: Any, witness_record: Any) -> dict:
+    from .ledger import WITNESS_BACKFILL_KIND
+
+    body = {
+        "checkpoint_entry_digest": cp.entry_digest(),
+        "witness": witness_record.to_dict(),
+    }
+    return {
+        "kind": WITNESS_BACKFILL_KIND,
+        "v": 1,
+        "capsule_id": hashlib.sha256(
+            json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest(),
+        **body,
+    }
+
+
 def _register_with(
-    checkpoint_cose: bytes, url: str, checkpoint: Any, *, sign: Any = None
+    checkpoint_cose: bytes,
+    url: str,
+    checkpoint: Any,
+    *,
+    sign: Any = None,
+    timeout: float | None = None,
+    deadline: float | None = None,
 ) -> Any:
     """Register one checkpoint with one witness, through the binding its URL
     names (``capsule_emit.witness_bindings.binding_of``): ``cll`` is the
@@ -1152,14 +1202,17 @@ def _register_with(
     from .checkpoint import register_checkpoint
 
     binding = wb.binding_of(url)
+    limit = {} if timeout is None else {"timeout": timeout}
+    if deadline is not None and binding != wb.BINDING_CLL:
+        limit["deadline"] = deadline  # their follow-up requests
     if binding == wb.BINDING_CLL:
-        return register_checkpoint(checkpoint_cose, url)
+        return register_checkpoint(checkpoint_cose, url, **limit)
     entry_hash = hashlib.sha256(bytes.fromhex(checkpoint.digest())).hexdigest()
     if binding == wb.BINDING_REKOR:
         if sign is None:
             raise wb.WitnessBindingError("rekor binding needs the checkpoint signer; none in scope")
-        return wb.register_rekor(checkpoint_cose, url, entry_hash=entry_hash, sign=sign)
-    return wb.register_scrapi(checkpoint_cose, url, entry_hash=entry_hash)
+        return wb.register_rekor(checkpoint_cose, url, entry_hash=entry_hash, sign=sign, **limit)
+    return wb.register_scrapi(checkpoint_cose, url, entry_hash=entry_hash, **limit)
 
 
 def retry_pending_witness_stamps(
@@ -1208,6 +1261,14 @@ def retry_pending_witness_stamps(
         return {}
 
     urls = resolved_witness_urls(ts_url)
+    from .sql_ledger_read import is_sql_ledger
+
+    if is_sql_ledger(ledger_path):
+        from . import sql_ledger_witness
+
+        if witness_mode(enabled) != "on":
+            return {}  # a stub sends nothing
+        return sql_ledger_witness.retry(ledger_path, urls, sign)
     states = checkpoint_witness_states(ledger_path)
     backfilled = {url: 0 for url in urls}
     for url in urls:
@@ -1430,9 +1491,6 @@ def push(
     Returns the built ``CheckpointRecord`` (see ``capsule_emit.checkpoint``),
     or ``None`` when witnessing is off or there was nothing to checkpoint.
     """
-    from .sql_ledger_read import refuse_checkpoint
-
-    refuse_checkpoint(ledger_path)
     mode = witness_mode(witness)
     if mode == "off":
         return None
@@ -1443,6 +1501,14 @@ def push(
     _print_first_use_notice_once(urls, stub=is_stub)
     if not urls and not is_stub:
         return None  # no witness configured: nothing to send
+
+    from .sql_ledger_read import is_sql_ledger
+
+    if is_sql_ledger(ledger_path):
+        from . import sql_ledger_witness
+
+        signer = signer or _signing.resolve_signer(ledger_path)
+        return sql_ledger_witness.publish(ledger_path, signer, [] if is_stub else urls, force=True)
 
     key = _resolve_key(ledger_path)
     dispatch_lock = _dispatch_lock_for(key)
@@ -1474,6 +1540,7 @@ def require_witness_receipt(
     ts_url: str | list[str] | None = None,
     witness: bool | None = None,
     signer: _signing.Signer | None = None,
+    seq: int | None = None,
 ):
     """The fail-closed counterpart to the default best-effort
     :func:`maybe_checkpoint` -- force a checkpoint covering everything sealed
@@ -1502,9 +1569,14 @@ def require_witness_receipt(
 
     Returns the witnessed ``CheckpointRecord`` on success.
     """
-    from .sql_ledger_read import refuse_checkpoint
+    from .sql_ledger_read import is_sql_ledger
 
-    refuse_checkpoint(ledger_path)
+    if is_sql_ledger(ledger_path):
+        from . import sql_ledger_witness
+
+        sql_ledger_witness.precheck(witness, ts_url)
+        signer = signer or _signing.resolve_signer(ledger_path)
+        return sql_ledger_witness.require_receipt(ledger_path, signer, ts_url, seq)
     if witness_mode(witness) == "off":
         raise WitnessRequiredError(
             f"require_witness=True but witnessing is disabled for {ledger_path!r} "
@@ -1572,10 +1644,6 @@ def maybe_checkpoint(
     driving this function directly; ``core._emit_capsule()`` already checks
     before this point is ever reached.
     """
-    from .sql_ledger_read import is_sql_ledger
-
-    if is_sql_ledger(ledger_path):
-        return None  # no checkpoint is cut on a SQL ledger yet
     mode = witness_mode(enabled)
     if mode == "off":
         return
@@ -1586,6 +1654,12 @@ def maybe_checkpoint(
     _print_first_use_notice_once(urls, stub=is_stub)
     if not urls and not is_stub:
         return  # no witness configured: nothing to send
+
+    from .sql_ledger_read import is_sql_ledger
+
+    if is_sql_ledger(ledger_path):
+        _dispatch_sql(ledger_path, signer, [] if is_stub else urls, cadence_entries, cadence_seconds)
+        return
 
     cadence = _resolved_cadence(cadence_entries)
     age_cadence = _resolved_age_cadence(cadence_seconds)
@@ -1633,6 +1707,65 @@ def maybe_checkpoint(
     thread = threading.Thread(target=_worker, daemon=True, name="capsule-emit-witness")
     with _pending_lock:
         _pending[state.log_id] = thread
+    thread.start()
+
+
+def _dispatch_sql(
+    locator: str,
+    signer: _signing.Signer | None,
+    urls: list[str],
+    cadence_entries: int | None,
+    cadence_seconds: float | None,
+) -> None:
+    """:func:`maybe_checkpoint` for a SQL ledger, where the ledger itself says
+    whether a checkpoint is due. The locator may hold a password: it is hashed
+    wherever it names the work."""
+    from . import sql_ledger_witness
+
+    name = _public_log_id(locator)
+    dispatch_lock = _dispatch_lock_for(name)
+    signer = signer or _signing.resolve_signer(locator)
+    asked = (tuple(urls), cadence_entries, cadence_seconds)
+    with _pending_lock:
+        if not dispatch_lock.acquire(blocking=False):
+            _sql_again.setdefault(name, {})[asked] = signer  # the running worker does it next
+            return
+        _sql_again.pop(name, None)
+
+    def _worker() -> None:
+        work, queued = {asked: signer}, False
+        try:
+            while work:
+                for (to, entries, seconds), key in work.items():
+                    try:
+                        sql_ledger_witness.publish(
+                            locator,
+                            key,
+                            list(to),
+                            cadence_entries=entries,
+                            cadence_seconds=seconds,
+                            drain=queued,
+                        )
+                    except Exception as exc:  # noqa: BLE001 -- never raises into emit()
+                        warnings.warn(
+                            f"capsule-emit: checkpointing a SQL ledger failed: {type(exc).__name__}",
+                            RuntimeWarning,
+                            stacklevel=1,
+                        )
+                with _pending_lock:
+                    work, queued = _sql_again.pop(name, None), True
+                    if not work:
+                        _pending.pop(name, None)
+                        dispatch_lock.release()
+        finally:
+            if work:  # left by an exception: free the ledger for the next append
+                with _pending_lock:
+                    _pending.pop(name, None)
+                    dispatch_lock.release()
+
+    thread = threading.Thread(target=_worker, daemon=True, name="capsule-emit-witness")
+    with _pending_lock:
+        _pending[name] = thread
     thread.start()
 
 
