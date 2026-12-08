@@ -1,8 +1,10 @@
-# capsule-emit
+# capsule-evidence
 
-[![CI](https://github.com/action-state-group/capsule-emit/actions/workflows/python.yml/badge.svg)](https://github.com/action-state-group/capsule-emit/actions/workflows/python.yml)
+[![CI](https://github.com/action-state-group/capsule-evidence/actions/workflows/python.yml/badge.svg)](https://github.com/action-state-group/capsule-evidence/actions/workflows/python.yml)
 
 **Record what your AI agent did — so others can check the record.**
+
+The published packages keep the `capsule-emit` name: PyPI `capsule-emit`, npm `@action-state-group/capsule-emit`, the `capsule-emit` crate and the Go module `github.com/action-state-group/capsule-emit/go`.
 
 capsule-emit records each consequential action your AI agent takes as a **capsule**: a signed, content-addressed record that anyone can check offline, from the bytes alone. `seal()` is the one call you make.
 
