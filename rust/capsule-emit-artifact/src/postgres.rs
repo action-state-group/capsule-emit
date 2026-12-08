@@ -4,9 +4,10 @@
 //! store serializes its own operations on that one connection.
 //!
 //! [`TxStore::put_tx`] and [`TxStore::get_tx`] take another [`Client`] on the
-//! same database that is inside a `READ COMMITTED` transaction block: one the
-//! caller began with `BEGIN`, or the client a CLL PostgreSQL transaction's
-//! `connection()` returns. A client outside a transaction is refused.
+//! same database that is inside a transaction block: one the caller began with
+//! `BEGIN`, or the client a CLL PostgreSQL transaction's `connection()`
+//! returns. A client outside a transaction is refused, and `put_tx` requires
+//! `READ COMMITTED`.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -275,6 +276,24 @@ impl PostgresStore {
         })
     }
 
+    /// `init`, unless `search_path` already resolves every table: it creates
+    /// in the first schema, where an empty set would hide tables found in a
+    /// later one.
+    fn provision(&self) -> Result<()> {
+        let tables: i64 = self
+            .lock()
+            .query_one(
+                "SELECT COUNT(to_regclass(name::text)) FROM unnest(ARRAY['capsule_store_capsules','capsule_store_artifacts','capsule_store_index_paths','capsule_store_index_records','capsule_store_index']) AS name",
+                &[],
+            )
+            .map_err(storage)?
+            .get(0);
+        if tables == 5 {
+            return Ok(());
+        }
+        self.init()
+    }
+
     fn lock(&self) -> MutexGuard<'_, Client> {
         // A panic inside a transaction rolled it back as it unwound.
         self.client.lock().unwrap_or_else(PoisonError::into_inner)
@@ -415,11 +434,11 @@ impl Store for PostgresStore {
 /// The declaration persists in `capsule_store_index_paths`, so every store
 /// opened on the namespace indexes its writes.
 impl IndexStore for PostgresStore {
-    /// Provisions the tables as `init` does, then declares paths for the
+    /// Provisions any missing table, then declares paths for the
     /// namespace and indexes its stored records, retrying as `put` does.
     fn init_index(&self, paths: &[&str]) -> Result<()> {
         normalize_paths(paths)?;
-        self.init()?;
+        self.provision()?;
         retry(|| {
             self.with_tx(READ_COMMITTED, |client| {
                 self.lock_index(client, false)?;
@@ -430,7 +449,7 @@ impl IndexStore for PostgresStore {
 
     fn reindex(&self, paths: &[&str]) -> Result<()> {
         normalize_paths(paths)?;
-        self.init()?;
+        self.provision()?;
         retry(|| {
             self.with_tx(READ_COMMITTED, |client| {
                 self.lock_index(client, false)?;

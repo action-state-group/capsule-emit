@@ -393,10 +393,23 @@ fn index_tables_are_found_where_search_path_resolves_them() {
         .unwrap();
     let store = PostgresStore::new(client, NAMESPACE, trusted()).unwrap();
     let put = store.put(&record("index.a"));
+    let declared = store
+        .init_index(&["operator"])
+        .and_then(|()| store.reindex(&["operator"]));
     let found = store.find(&Query::default());
+    let shadows: i64 = db
+        .admin
+        .query_one(
+            "SELECT COUNT(*) FROM pg_tables WHERE schemaname='rust_first'",
+            &[],
+        )
+        .unwrap()
+        .get(0);
     db.admin
         .batch_execute("DROP SCHEMA rust_first CASCADE")
         .unwrap();
     put.unwrap();
+    declared.unwrap();
+    assert_eq!(shadows, 0);
     assert_eq!(found.unwrap().ids, vec![record("index.a").capsule_id]);
 }

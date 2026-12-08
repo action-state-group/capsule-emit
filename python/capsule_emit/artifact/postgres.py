@@ -7,9 +7,10 @@ connection for its own operations and serializes them; it needs that
 connection to be outside a transaction.
 
 ``put_tx`` and ``get_tx`` take a psycopg connection to this store's database
-that is inside a ``READ COMMITTED`` transaction the caller began (``with
+that is inside a transaction the caller began (``with
 connection.transaction():``, or a CLL PostgreSQL transaction's
-``connection``). The caller keeps that connection to itself meanwhile.
+``connection``); ``put_tx`` requires it to be ``READ COMMITTED``. The caller
+keeps that connection to itself meanwhile.
 
 Importing this module does not import psycopg.
 """
@@ -216,6 +217,21 @@ class PostgresArtifactStore(SqlArtifactStore):
 
         self._transaction(lambda: self._with_cursor(create))
 
+    def _provision(self) -> None:
+        """:meth:`init`, unless ``search_path`` already resolves every table:
+        it creates in the first schema, where an empty set would hide tables
+        found in a later one."""
+
+        def missing(cursor: Any) -> bool:
+            cursor.execute(
+                "SELECT COUNT(to_regclass(name::text)) FROM unnest("
+                "ARRAY['capsule_store_capsules','capsule_store_artifacts','capsule_store_index_paths','capsule_store_index_records','capsule_store_index']) AS name"
+            )
+            return cursor.fetchone()[0] != 5
+
+        if self._transaction(lambda: self._with_cursor(missing)):
+            self.init()
+
     def migrate(self) -> None:
         """Adds the ``record_class`` column to a database provisioned before it
         existed; does nothing once it is there. Run during provisioning."""
@@ -239,17 +255,17 @@ class PostgresArtifactStore(SqlArtifactStore):
         self._transaction(lambda: self._purge_tx(self._conn, capsule_id))
 
     def init_index(self, paths: Iterable[str]) -> None:
-        """Provisions the tables as :meth:`init` does, then declares paths for
+        """Provisions any missing table, then declares paths for
         the namespace and indexes its stored records. The same set again does
         nothing; a different set raises ``ConflictError``."""
         paths = normalize_paths(paths)
-        self.init()
+        self._provision()
         self._declare(lambda: self._declare_tx(self._conn, paths))
 
     def reindex(self, paths: Iterable[str]) -> None:
         """Replaces the namespace's declared paths and rebuilds its index."""
         paths = normalize_paths(paths)
-        self.init()
+        self._provision()
         self._declare(lambda: self._reindex_tx(self._conn, paths))
 
     def _declare(self, run: Callable[[], None]) -> None:

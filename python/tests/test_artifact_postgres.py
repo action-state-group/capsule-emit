@@ -264,5 +264,10 @@ def test_index_tables_are_found_where_search_path_resolves_them(database):
         store = store_on(connection)
         store.put(record("index.a"))
         assert store.find().ids == [record("index.a").capsule_id]
+        store.init_index(["operator"])
+        store.reindex(["operator"])
+        assert store.find().ids == [record("index.a").capsule_id]
+        shadows = admin.execute("SELECT COUNT(*) FROM pg_tables WHERE schemaname='py_first'").fetchone()[0]
+        assert shadows == 0
     finally:
         admin.execute("DROP SCHEMA py_first CASCADE")

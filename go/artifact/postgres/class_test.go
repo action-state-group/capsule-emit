@@ -117,3 +117,41 @@ func TestRecordClassColumnInALaterSchema(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, artifact.ClassEntry, got.Class)
 }
+
+// The index tables are probed, and kept, where search_path finds them: here in
+// its second schema.
+func TestIndexInALaterSchema(t *testing.T) {
+	db := emptySchema(t)
+	var tables string
+	require.NoError(t, db.QueryRowContext(t.Context(), "SELECT current_schema()").Scan(&tables))
+	first := tables + "_first"
+	v, err := artifacttest.Load()
+	require.NoError(t, err)
+	declarer, err := postgres.New(db, "conformance", nil, artifact.AnySigner())
+	require.NoError(t, err)
+	require.NoError(t, declarer.InitIndex(t.Context(), []string{"operator"}))
+	for _, statement := range []string{"DROP SCHEMA IF EXISTS " + first + " CASCADE", "CREATE SCHEMA " + first} {
+		_, err = db.ExecContext(t.Context(), statement)
+		require.NoError(t, err)
+	}
+	t.Cleanup(func() {
+		_, err := db.Exec("DROP SCHEMA " + first + " CASCADE")
+		assert.NoError(t, err)
+	})
+	db.SetMaxOpenConns(1)
+	_, err = db.ExecContext(t.Context(), "SET search_path TO "+first+", "+tables)
+	require.NoError(t, err)
+	store, err := postgres.New(db, "conformance", nil, artifact.AnySigner())
+	require.NoError(t, err)
+	record := v.Records["index.a"]
+	require.NoError(t, store.Put(t.Context(), record))
+	require.NoError(t, store.InitIndex(t.Context(), []string{"operator"}))
+	require.NoError(t, store.Reindex(t.Context(), []string{"operator"}))
+	page, err := store.Find(t.Context(), artifact.Query{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{record.CapsuleID}, page.IDs)
+	var shadows int
+	require.NoError(t, db.QueryRowContext(t.Context(),
+		"SELECT COUNT(*) FROM pg_tables WHERE schemaname=$1", first).Scan(&shadows))
+	assert.Zero(t, shadows)
+}

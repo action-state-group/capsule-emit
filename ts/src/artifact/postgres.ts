@@ -2,9 +2,9 @@
 // Python and Rust PostgreSQL stores. The caller owns the pool, credentials,
 // TLS, and trusted keys.
 //
-// `putTx` and `getTx` take a client of that database inside a READ COMMITTED
-// transaction the caller began (or the one a CLL PostgreSQL transaction hands
-// out). A client outside a transaction is refused.
+// `putTx` and `getTx` take a client of that database inside a transaction the
+// caller began (or the one a CLL PostgreSQL transaction hands out). A client
+// outside a transaction is refused, and `putTx` requires READ COMMITTED.
 import type { Pool, PoolClient } from "pg";
 
 import {
@@ -195,6 +195,16 @@ export class PostgresArtifactStore implements TxStore<PoolClient>, IndexStore {
     await this.transaction(READ_COMMITTED, async (client) => {
       await client.query(POSTGRES_SCHEMA);
     });
+  }
+
+  // init, unless search_path already resolves every table: it creates in the
+  // first schema, where an empty set would hide tables found in a later one.
+  private async provision(): Promise<void> {
+    const { rows } = await this.pool.query<{ n: string }>(
+      "SELECT COUNT(to_regclass(name::text)) AS n FROM unnest(" +
+        "ARRAY['capsule_store_capsules','capsule_store_artifacts','capsule_store_index_paths','capsule_store_index_records','capsule_store_index']) AS name",
+    );
+    if (Number(rows[0]?.n) !== 5) await this.init();
   }
 
   /**
@@ -438,7 +448,7 @@ export class PostgresArtifactStore implements TxStore<PoolClient>, IndexStore {
    */
   public async initIndex(paths: readonly string[]): Promise<void> {
     normalizePaths(paths);
-    await this.init();
+    await this.provision();
     await this.retrying(async (client) => {
       await this.lockIndex(client, false);
       await this.lookup.declare(sqlTx(client), paths);
@@ -448,7 +458,7 @@ export class PostgresArtifactStore implements TxStore<PoolClient>, IndexStore {
   /** Replaces the namespace's declared index paths and rebuilds its index. */
   public async reindex(paths: readonly string[]): Promise<void> {
     normalizePaths(paths);
-    await this.init();
+    await this.provision();
     await this.retrying(async (client) => {
       await this.lockIndex(client, false);
       await this.lookup.reindex(sqlTx(client), paths);

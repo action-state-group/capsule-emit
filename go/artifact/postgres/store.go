@@ -25,8 +25,9 @@ var idPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var schema string
 
 var dialect = index.Dialect{
-	TablesExist: `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=current_schema()` +
-		` AND table_name IN ('capsule_store_index_paths','capsule_store_index_records','capsule_store_index')`,
+	// The tables the statements use, wherever search_path resolves them.
+	TablesExist: `SELECT COUNT(to_regclass(name::text))` +
+		` FROM unnest(ARRAY['capsule_store_index_paths','capsule_store_index_records','capsule_store_index']) AS name`,
 	LockShared: ` FOR SHARE`,
 	LockUpdate: ` FOR UPDATE`,
 	Rebind:     rebind,
@@ -122,6 +123,21 @@ func (s *Store) Init(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// provision runs Init unless search_path already resolves every table. Init
+// creates in the first schema, where an empty set would hide tables found in a
+// later one.
+func (s *Store) provision(ctx context.Context) error {
+	var tables int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(to_regclass(name::text))`+
+		` FROM unnest(ARRAY['capsule_store_capsules','capsule_store_artifacts','capsule_store_index_paths','capsule_store_index_records','capsule_store_index']) AS name`).Scan(&tables); err != nil {
+		return fmt.Errorf("initialize artifact store: %w", err)
+	}
+	if tables == 5 {
+		return nil
+	}
+	return s.Init(ctx)
 }
 
 // Put persists an immutable record atomically, accepting byte-identical retries.
@@ -369,7 +385,7 @@ func (s *Store) InitIndex(ctx context.Context, paths []string) error {
 	if _, err := index.NormalizePaths(paths); err != nil {
 		return err
 	}
-	if err := s.Init(ctx); err != nil {
+	if err := s.provision(ctx); err != nil {
 		return err
 	}
 	return retryConflict(ctx, func() error {
@@ -387,7 +403,7 @@ func (s *Store) Reindex(ctx context.Context, paths []string) error {
 	if _, err := index.NormalizePaths(paths); err != nil {
 		return err
 	}
-	if err := s.Init(ctx); err != nil {
+	if err := s.provision(ctx); err != nil {
 		return err
 	}
 	return retryConflict(ctx, func() error {
