@@ -58,8 +58,8 @@ updates:
   - package-ecosystem: "cargo"
     directory: "/rust"
     multi-ecosystem-group: "asg-libraries"
-    # Raise the declared floor even when the new release is already in range.
-    versioning-strategy: "increase"
+    # Cargo has no "increase" strategy: Dependabot edits a requirement only when
+    # it does not already allow the new release.
     patterns:
       - "agent-action-capsule"
       - "checkpointed-local-log"
