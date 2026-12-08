@@ -59,17 +59,14 @@ python examples/quickstart_demo.py # the 5-minute acceptance demo
 
 ## Before you push
 
-Before every push: `scripts/check.sh` (about 4 min on an 18-core Apple-silicon
-Mac; its steps run in parallel lanes). Before pushing a change to
-`examples/a2a-ap2/boundary-seal/`, or to an adapter whose tests need its
-framework (`.github/scripts/python_extras_tests.sh --list`), also
-`scripts/check.sh --full` (the same, plus network access to the live anchor and
-each adapter's tests with its framework installed). Both need Docker, Go, rustup and uv; the script's header
-lists every prerequisite and what it cannot run locally. Pull requests run only
-the fast set; producer interoperability, the clean-room install, the artifact
-store interlock, the examples (`.github/scripts/examples.sh`), TypeScript on Node 22, the
-Rust tests on macOS and the Python adapter tests that need their framework run
-nightly and on main.
+Before every push: `scripts/check.sh`. It runs the repository lints, then the
+lint, format, vet and tests of what your branch changes against `origin/main`
+(fetch first). Pull request CI runs the rest, path filtered to each job's
+inputs; `.asg-local-check` names the jobs. `scripts/check.sh --full` runs
+everything locally, including every language version, the interlocks, the
+examples, each adapter's tests with its framework and the A2A controls against
+the live anchor. Both need Docker, Go, rustup and uv; the script's header lists
+every prerequisite and what it cannot run locally.
 
 ## Releasing
 

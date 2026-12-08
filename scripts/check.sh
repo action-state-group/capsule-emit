@@ -1,26 +1,22 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# The local check before push (CONTRIBUTING.md). Pull requests run only a fast set of
-# CI jobs; this runs, on your machine, every job a pull request ran before
-# asg-agent-team-ethan#409, with the same commands and flags:
+# The local check before push (CONTRIBUTING.md).
 #
-#   scripts/check.sh          Go (quality, coverage, race), Python 3.9 and 3.12,
-#                             the store core's Python package (3.10 and 3.12)
-#                             and its Go, Python and Rust shelf interlock,
-#                             the inspect-ai tests, TypeScript on Node 22 and 24,
-#                             Rust (test, artifact store, conformance, package),
-#                             producer interoperability, clean-room install, the
-#                             artifact store interlock (jsonl, sqlite, mysql),
-#                             every example in .github/scripts/examples.sh, the
-#                             hostname lint, the messaging guard, the OTel
-#                             options page and agent guide check, the
-#                             neutrality scanner's self-test and dependency
-#                             allowlist check, and DCO.
-#   scripts/check.sh --full   Also what only main and the nightly ran: the A2A
-#                             controls against the live anchor (network GETs;
-#                             their offline tests run without --full too) and
-#                             the Python tests that need an optional SDK
-#                             (python.yml extras; one SDK per entry).
+#   scripts/check.sh          The light run: the repository lints (DCO, hostname,
+#                             messaging guard, neutrality dependencies, OTel
+#                             pages, A2A offline tests), then the lint, format,
+#                             vet and tests of what the diff against origin/main
+#                             touches (select_lanes). Pull request CI runs the
+#                             rest; .asg-local-check names the jobs.
+#   scripts/check.sh --full   Everything: Go (quality, coverage, race), Python
+#                             3.9 and 3.12, the store core's Python package (3.10
+#                             and 3.12) and shelf interlock, the inspect-ai
+#                             tests, TypeScript on Node 22 and 24, Rust (test,
+#                             artifact store, conformance, package), producer
+#                             interoperability, clean-room install, the artifact
+#                             store interlock (jsonl, sqlite, mysql), every
+#                             example, the lints, the A2A controls against the
+#                             live anchor and each optional SDK's Python tests.
 #   scripts/check.sh --resolve-main NAME...
 #                             Only resolve action-state-group/NAME's main to
 #                             its full commit, one NAME=SHA line each (the
@@ -44,10 +40,9 @@
 # that rust.yml's conformance job takes (resolved once per run; the commits
 # used are in the summary),
 # into $CAPSULE_EMIT_CHECK_CACHE (default ~/.cache/capsule-emit-check); Node comes
-# from $CHECK_NODE_DIST (default https://nodejs.org/dist). With Colima, point
-# DOCKER_HOST at its socket and set
-# TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock, or the TypeScript
-# tests' container cannot mount the host's socket path.
+# from $CHECK_NODE_DIST (default https://nodejs.org/dist). It uses the socket the
+# docker CLI resolves (DOCKER_HOST or the current context), and with Colima sets
+# TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE; it prints the host it used.
 #
 # It runs the steps in parallel lanes (see "run" below), prints each step's
 # result and time and the full output of any lane that failed, and exits
@@ -81,7 +76,7 @@ git_base=${CHECK_GIT_BASE:-https://github.com/action-state-group}
 # changed default branch never changes what is tested.
 resolve_main() { resolve_ref "$git_base/$1.git" refs/heads/main; }
 
-full=0
+full=0 a2a_live=0 go_pkgs=
 case "${1:-}" in
   "") ;;
   --full) full=1 ;;
@@ -128,6 +123,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# export_docker_host: the tests' own Docker clients (testcontainers) read
+# DOCKER_HOST, not the CLI's context, so they get the socket this run resolved
+# and every dk call uses. A remote context keeps its settings in the context and
+# is left alone. With Colima the VM mounts its socket at /var/run/docker.sock.
+export_docker_host() {
+  if [[ "$docker_endpoint" == unix://* ]]; then
+    export DOCKER_HOST=$docker_endpoint
+    if [[ "$docker_endpoint" == *colima* ]]; then
+      export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE:-/var/run/docker.sock}
+    fi
+  elif [[ -n "${DOCKER_HOST:-}" && "$DOCKER_HOST" != "$docker_endpoint" ]]; then
+    echo "check.sh: DOCKER_HOST is $DOCKER_HOST but the docker CLI uses $docker_endpoint; unset one" >&2
+    return 1
+  fi
+  echo "==> docker: $docker_endpoint"
+}
+
 need() {
   local missing=0
   for c in "$@"; do
@@ -137,10 +149,119 @@ need() {
 }
 need docker go rustup cargo uv git curl tar shasum perl
 docker_resolve || { echo "check.sh: cannot resolve the Docker endpoint" >&2; exit 2; }
+export_docker_host || exit 2
 dk info > /dev/null 2>&1 || { echo "check.sh: needs a running Docker daemon" >&2; exit 2; }
 # The run's lock comes before any container; every lane inherits it.
 run_lock_take || { echo "check.sh: cannot lock this run" >&2; exit 2; }
 reap_containers || echo "check.sh: could not look for old containers" >&2
+
+# ---- what to run ------------------------------------------------------------
+
+# changed_files: every path that differs from the merge base with origin/main,
+# committed or not, and every untracked path. Each git call is checked: a failure
+# must not look like "nothing changed".
+changed_files() {
+  local base diff untracked
+  base=$(git -C "$repo" merge-base HEAD origin/main) ||
+    { echo "check.sh: no merge base with origin/main; run git fetch origin" >&2; return 1; }
+  diff=$(git -C "$repo" -c core.quotePath=false diff --name-only --no-renames "$base") || return 1
+  untracked=$(git -C "$repo" -c core.quotePath=false ls-files --others --exclude-standard) || return 1
+  printf '%s\n%s\n' "$diff" "$untracked"
+}
+
+# add_lane SPEC...: appends each lane not already selected.
+add_lane() {
+  local spec
+  for spec in "$@"; do
+    [[ " ${lanes[*]} " == *" $spec "* ]] || lanes+=("$spec")
+  done
+}
+# has PATTERN: whether a selected lane matches the glob.
+has() {
+  local spec
+  for spec in "${lanes[@]}"; do
+    # shellcheck disable=SC2053 # $1 is a pattern
+    [[ "$spec" == $1 ]] && return 0
+  done
+  return 1
+}
+
+# add_go_package FILE: the Go package of a file under go/: its directory, or the
+# nearest one above it that holds Go files (testdata, SQL, deleted directories).
+add_go_package() {
+  local dir=${1%/*}
+  while [[ "$dir" != go ]] && { [[ "$dir/" == */testdata/* ]] || ! compgen -G "$repo/$dir/*.go" > /dev/null; }; do
+    dir=${dir%/*}
+  done
+  dir=".${dir#go}"
+  [[ " $go_pkgs " == *" $dir "* ]] || go_pkgs="${go_pkgs:+$go_pkgs }$dir"
+}
+
+# select_lanes: reads changed paths on stdin and sets the light run's lanes,
+# go_pkgs and a2a_live.
+select_lanes() {
+  local path entry entries go_all=0
+  entries=" $(bash "$repo/.github/scripts/examples.sh" --list | tr '\n' ' ') " || return 1
+  lanes=(lints) go_pkgs= a2a_live=0 py_files=()
+  while IFS= read -r path; do
+    case "$path" in
+      *.py)
+        add_lane ruff
+        if [[ -f "$repo/$path" ]]; then py_files+=("$path"); fi
+        ;;
+    esac
+    case "$path" in
+      test-vectors/* | commitment-conformance-vectors/* | go/testdata/* | go/store/testdata/*)
+        go_all=1
+        add_lane python:3.12 store:3.12 ts:24 rust
+        ;;
+      go/otelcollector/*) add_lane otel_collector ;;
+      go/go.mod | go/go.sum | go/scripts/*) go_all=1 ;;
+      go/artifact/*/schema.sql) add_go_package "$path"; add_lane python:3.12 rust ;;
+      go/*.md) ;;
+      # The shared conformance suite is run by the backends' tests.
+      go/artifact/artifacttest/*) add_go_package go/artifact/x; go_pkgs=${go_pkgs/%.\/artifact/.\/artifact\/...} ;;
+      go/*) add_go_package "$path" ;;
+      docs/store/PORT-PARITY.tsv) add_go_package go/store/x ;;
+      rust/*)
+        add_lane rust
+        if [[ "$path" == rust/capsule-emit-store/* ]]; then add_go_package go/store/x; fi
+        ;;
+      python/capsule_emit/otel* | python/pyproject.toml | python/tests/fixtures/go_collector_record.json)
+        add_lane python:3.12 store:3.12 otel_collector
+        ;;
+      python/*) add_lane python:3.12 store:3.12 ;;
+      python-store/*) add_lane store:3.12 ;;
+      ts/*) add_lane ts:24 ;;
+      witnesses.json | docs/adapters/* | docs/tutorials/fixtures/* | docs/schemas/* | .github/*.py | .github/scripts/python_extras_tests.sh) add_lane python:3.12 ;;
+      scripts/store-interlock.sh) add_lane store_interlock ;;
+      examples/otel-collector/*) add_lane otel_collector ;;
+      examples/*)
+        add_lane python:3.12
+        entry=${path#examples/}
+        entry=${entry%%/*}
+        entry=${entry%-listener}
+        entry=${entry%-capsule}
+        if [[ "$entries" == *" $entry "* ]]; then add_lane "example:$entry"; fi
+        if [[ "$path" == examples/a2a-ap2/boundary-seal/* ]]; then a2a_live=1; fi
+        ;;
+    esac
+    if [[ "$path" == test-vectors/otel/* ]]; then add_lane otel_collector; fi
+  done
+  if ((go_all)); then go_pkgs=./...; fi
+  if [[ -n "$go_pkgs" ]]; then add_lane go_light; fi
+}
+
+lanes=()
+if ((full)); then
+  lanes=(lints go otel_collector python:3.9 python:3.12 store:3.10 store:3.12 store_interlock inspect_ai rust_full interop clean_room interlock ts:22 ts:24 extras)
+  entries=$(bash "$repo/.github/scripts/examples.sh" --list)
+  for entry in $entries; do lanes+=("example:$entry"); done
+else
+  changed=$(changed_files)
+  select_lanes <<< "$changed"
+fi
+echo "==> lanes: ${lanes[*]}${go_pkgs:+ (go packages: $go_pkgs)}"
 
 # ---- shared setup ---------------------------------------------------------
 #
@@ -326,26 +447,34 @@ lane_tree() {
   echo "$tmp/tree-$1"
 }
 
-echo "==> setup: databases, pinned and main checkouts, Node 22 and 24"
-start_mysql mysql
-start_mysql go-mysql
-start_postgres
-aac_ts=$(checkout agent-action-capsule https://github.com/action-state-group/agent-action-capsule.git "$aac_ts_pin")
-aac_main=$(checkout_head agent-action-capsule https://github.com/action-state-group/agent-action-capsule.git)
-cll=$(checkout_head checkpointed-local-log https://github.com/action-state-group/checkpointed-local-log.git)
-node_home 22 > /dev/null
-node_home 24 > /dev/null
-mysql_port=$(db_port mysql 3306)
-wait_db mysql "$mysql_port" mysql -h127.0.0.1 -uroot -e "SELECT 1"
-go_mysql_port=$(db_port go-mysql 3306)
-wait_db go-mysql "$go_mysql_port" mysql -h127.0.0.1 -uroot -e "SELECT 1"
-pg_port=$(db_port go-postgres 5432)
-wait_db go-postgres "$pg_port" pg_isready -h 127.0.0.1 -U postgres
+echo "==> setup: databases, checkouts and toolchains the lanes need"
+shared_mysql=0 go_dbs=0
+if has 'python:*' || has 'rust*'; then shared_mysql=1; start_mysql mysql; fi
+if has 'go*'; then go_dbs=1; start_mysql go-mysql; start_postgres; fi
+if has 'ts:*'; then aac_ts=$(checkout agent-action-capsule https://github.com/action-state-group/agent-action-capsule.git "$aac_ts_pin"); fi
+if has 'go*' || has 'python:*' || has 'store:*' || has inspect_ai || has extras || has interop; then
+  aac_main=$(checkout_head agent-action-capsule https://github.com/action-state-group/agent-action-capsule.git)
+fi
+if has interop; then cll=$(checkout_head checkpointed-local-log https://github.com/action-state-group/checkpointed-local-log.git); fi
+if has 'ts:22'; then node_home 22 > /dev/null; fi
+if has 'ts:24' || has interop || has interlock; then node_home 24 > /dev/null; fi
+if ((shared_mysql)); then
+  mysql_port=$(db_port mysql 3306)
+  wait_db mysql "$mysql_port" mysql -h127.0.0.1 -uroot -e "SELECT 1"
+fi
+if ((go_dbs)); then
+  go_mysql_port=$(db_port go-mysql 3306)
+  wait_db go-mysql "$go_mysql_port" mysql -h127.0.0.1 -uroot -e "SELECT 1"
+  pg_port=$(db_port go-postgres 5432)
+  wait_db go-postgres "$pg_port" pg_isready -h 127.0.0.1 -U postgres
+fi
 
 export GOTOOLCHAIN=${GOTOOLCHAIN:-auto}
 export RUSTUP_TOOLCHAIN=$rust_toolchain
-rustup toolchain install --profile minimal -c clippy,rustfmt "$rust_toolchain" > /dev/null 2>&1 ||
-  rustup component add --toolchain "$rust_toolchain" clippy rustfmt
+if has 'rust*' || has interlock || has store_interlock; then
+  rustup toolchain install --profile minimal -c clippy,rustfmt "$rust_toolchain" > /dev/null 2>&1 ||
+    rustup component add --toolchain "$rust_toolchain" clippy rustfmt
+fi
 
 # ---- steps (each mirrors one CI job, same commands and flags) --------------
 
@@ -382,6 +511,27 @@ go_race() {
   go_env
   reset_go_dbs
   go test -race ./...
+}
+
+# The light run's Go tests: the touched packages, plain and under the race
+# detector, uncached because some tests read files outside the module.
+go_light() {
+  go_env
+  reset_go_dbs
+  # shellcheck disable=SC2086 # one package per word
+  go test -count=1 $go_pkgs
+  # shellcheck disable=SC2086
+  go test -count=1 -race $go_pkgs
+}
+
+# ruff alone, for a Python file no selected lane lints: the usual paths and the
+# changed files themselves.
+ruff_only() {
+  local py
+  py=$(venv ruff 3.12)
+  cd "$repo"
+  "$py/bin/pip" install -q -e "./python[dev]"
+  "$py/bin/python" -m ruff check --config python/pyproject.toml python .github examples commitment-conformance-vectors test-vectors docs rust ${py_files[@]+"${py_files[@]}"}
 }
 
 # python.yml test, for one Python version.
@@ -752,7 +902,7 @@ a2a_controls() {
   py=$(venv a2a 3.12)
   cd "$repo"
   "$py/bin/python" -m unittest discover -s examples/a2a-ap2/boundary-seal -p "test_*.py" -v
-  if ((full)); then
+  if ((full || a2a_live)); then
     "$py/bin/python" examples/a2a-ap2/boundary-seal/check_controls.py
   fi
 }
@@ -812,6 +962,14 @@ lane_go() {
   step "go test (coverage)" go_test
   step "go race" go_race
 }
+lane_go_light() {
+  step "go quality" go_quality
+  step "go test and race ($go_pkgs)" go_light
+}
+lane_ruff() {
+  repo=$(lane_tree ruff) || return 1
+  step "ruff" ruff_only
+}
 lane_python() {
   repo=$(lane_tree "py$1") || return 1
   step "python $1" python_test "$1"
@@ -830,6 +988,9 @@ lane_inspect_ai() {
 lane_rust() {
   step "rust test" rust_test
   step "rust artifact store" rust_artifact_store
+}
+lane_rust_full() {
+  lane_rust
   step "rust conformance" rust_conformance
   step "rust package" rust_package
 }
@@ -886,9 +1047,6 @@ lane_ts() {
 
 snapshot
 
-lanes=(lints go otel_collector python:3.9 python:3.12 store:3.10 store:3.12 store_interlock inspect_ai rust interop clean_room interlock ts:22 ts:24)
-while IFS= read -r entry; do lanes+=("example:$entry"); done < <(bash "$repo/.github/scripts/examples.sh" --list)
-if ((full)); then lanes+=(extras); fi
 pids=()
 lanes_running=1
 for spec in "${lanes[@]}"; do

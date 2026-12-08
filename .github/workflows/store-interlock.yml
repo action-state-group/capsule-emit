@@ -19,6 +19,7 @@ on:
       - "scripts/store-interlock.sh"
       - "docs/store/PORT-PARITY.tsv"
       - ".github/workflows/store-interlock.yml"
+      - "scripts/check.sh"
 
 permissions:
   contents: read
