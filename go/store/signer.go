@@ -113,7 +113,31 @@ func (b *Book) signedByRecordKey(capsuleID string, data []byte) error {
 	if !bytes.Equal(verified.PublicKey, want) {
 		return fmt.Errorf("it is not signed by the book's record key")
 	}
+	// One ML-DSA-87 key has two kids; a CNSA 2.0 identity takes only its own.
+	if b.recordIdentity != nil {
+		_, kid, err := envelopeHeader(data)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(kid, b.recordIdentity.KeyID()) {
+			return fmt.Errorf("its kid is not the book's record identity's")
+		}
+	}
 	return nil
+}
+
+// envelopeHeader is a Producer Envelope's algorithm and kid, unverified.
+func envelopeHeader(data []byte) (cose.Algorithm, []byte, error) {
+	var message cose.Sign1Message
+	if err := message.UnmarshalCBOR(data); err != nil {
+		return 0, nil, err
+	}
+	alg, err := message.Headers.Protected.Algorithm()
+	if err != nil {
+		return 0, nil, err
+	}
+	kid, _ := message.Headers.Protected[cose.HeaderLabelKeyID].([]byte)
+	return alg, kid, nil
 }
 
 // recordKeyContinues refuses to extend a window chain under another record key

@@ -44,7 +44,8 @@ type ShelfConfig struct {
 
 	Operator  string
 	Developer string
-	// Signer seals every book's records; CheckpointKey signs every book's
+	// Signer seals every book's records unless RecordIdentity is set, and
+	// signs everything else a book signs; CheckpointKey signs every book's
 	// checkpoints, as one key signs a profile's deal logs today.
 	Signer Signer
 	// RecordIdentity is every book's Config.RecordIdentity. A window chain

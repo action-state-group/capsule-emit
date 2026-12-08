@@ -169,6 +169,9 @@ func readWindowAnswer(header Header, reply []byte) (windowAnswer, error) {
 // cites nothing but those and the chain record. ReportFromDerivation is the
 // rule for the rest.
 func (b *Book) ReportFromWindows(ctx context.Context, chainRecordID string, responseRecordIDs []string, evaluate func([]WindowInputs) (json.RawMessage, error), opts ReportOptions, chainOpts VerifyChainOptions) (Report, error) {
+	if err := b.refuseReport(ctx); err != nil {
+		return Report{}, err
+	}
 	if len(responseRecordIDs) == 0 {
 		return Report{}, fmt.Errorf("%w: a report over windows needs their answers", ErrInvalid)
 	}

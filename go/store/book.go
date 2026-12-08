@@ -31,7 +31,9 @@ type Config struct {
 	Store     Store
 	Substrate Substrate
 	// Originals is the artifact store that holds every record's payload
-	// bytes (ArtifactStore). It must trust Signer's key.
+	// bytes (ArtifactStore). It must trust the key that seals the records:
+	// Signer's, or RecordIdentity's (and still Signer's to read records it
+	// sealed earlier).
 	Originals ArtifactStore
 	Signer    Signer
 	// RecordIdentity, when set, seals the records' Producer Envelopes in
@@ -683,7 +685,7 @@ func (b *Book) commitEntryLocked(ctx context.Context, entry Entry, originals []a
 	// An ML-DSA signature differs on every signing, so a retry after the
 	// originals were written and the record was not would conflict with
 	// them: it takes the envelope they already hold.
-	if callerSeal == nil && b.recordIdentity != nil && len(originals) > 0 {
+	if b.recordIdentity != nil && (len(originals) > 0 || callerSeal != nil) {
 		held, err := b.originals.Get(ctx, sealed.CapsuleID)
 		switch {
 		case errors.Is(err, artifact.ErrNotFound):

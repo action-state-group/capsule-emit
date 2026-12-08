@@ -138,6 +138,86 @@ func TestOriginalsThatOnlyResolveTheMLDSAKeyRefuseTheRecord(t *testing.T) {
 	assert.Zero(t, book.Size())
 }
 
+func TestACNSAIdentityRefusesTheSameKeysSHA256Kid(t *testing.T) {
+	cnsa := mldsa87Identity(t, 1, true)
+	assert.Len(t, cnsa.KeyID(), 48)
+	book := openConfig(t, mldsaConfig(t, newFixture(t, "book-a", 1), cnsa))
+	payload := `{"order":17}`
+	_, err := book.AppendCapsule(context.Background(), publishedEntry(), boundPayload(payload), callerSealer(t, payload, mldsa87Identity(t, 1, false)))
+	assert.ErrorIs(t, err, ErrInvalid)
+	assert.Zero(t, book.Size())
+}
+
+func TestARetriedCallerSealedRecordKeepsTheStoredEnvelope(t *testing.T) {
+	ctx := context.Background()
+	identity := mldsaIdentity(t, 1)
+	cfg := mldsaConfig(t, newFixture(t, "book-a", 1), identity)
+	cfg.Store = &failingStore{Store: cfg.Store, fail: true}
+	book := openConfig(t, cfg)
+	payload := `{"order":17}`
+	_, err := book.AppendCapsule(ctx, publishedEntry(), boundPayload(payload), callerSealer(t, payload, identity))
+	require.Error(t, err)
+	record, err := book.AppendCapsule(ctx, publishedEntry(), boundPayload(payload), callerSealer(t, payload, identity))
+	require.NoError(t, err)
+	held, err := book.originals.Get(ctx, record.RecordID)
+	require.NoError(t, err)
+	stored, err := book.store.GetRecord(ctx, record.RecordID)
+	require.NoError(t, err)
+	assert.Equal(t, held.ProducerEnvelope, stored.Envelope)
+	assert.EqualValues(t, 1, book.Size())
+}
+
+func TestTurningMLDSAOffDoesNotExportItsRecords(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, "book-a", 1)
+	identity := mldsaIdentity(t, 1)
+	on, err := Open(ctx, mldsaConfig(t, f, identity))
+	require.NoError(t, err)
+	record := mustAppend(t, on, observation("s", `{"n":1}`))
+	_, err = on.CloseForWindows(ctx, "acme", WindowMonth, 0)
+	assert.ErrorIs(t, err, ErrUnsupported)
+	assert.EqualValues(t, 1, on.Size())
+	_, err = on.ReportFromDerivation(ctx, record.RecordID, nil, ReportOptions{})
+	assert.ErrorIs(t, err, ErrUnsupported)
+	require.NoError(t, on.Release())
+
+	cfg := mldsaConfig(t, f, identity)
+	cfg.RecordIdentity = nil
+	off := openConfig(t, cfg)
+	_, err = off.Bundle(ctx, BundleRequest{Root: record.RecordID})
+	assert.ErrorIs(t, err, ErrUnsupported)
+	for _, r := range off.log {
+		assert.NotEqual(t, RecordTypeDisclosure, r.Header.RecordType)
+	}
+}
+
+// An ML-DSA record is answered under the Ed25519 Signer, and an ML-DSA
+// requester keeps the reply's octets.
+func TestAnMLDSARecordIsRequestedAndTheReplyKept(t *testing.T) {
+	ctx := context.Background()
+	identity := mldsaIdentity(t, 1)
+	responder := openConfig(t, mldsaConfig(t, newFixture(t, "responder", 9), identity))
+	record := mustAppend(t, responder, observation("s", `{"n":1}`))
+	f := newFixture(t, "requester", 31)
+	mine := mldsaIdentity(t, 3)
+	requester, err := Open(ctx, mldsaConfig(t, f, mine))
+	require.NoError(t, err)
+	sent, err := requester.Request(ctx, EvidenceRequest{Subject: Subject{Kind: SubjectRecord, Digest: record.RecordID}, Coverage: Coverage{ExpectedPin: anchorPin(t, responder)}}, "responder")
+	require.NoError(t, err)
+	reply := respondAs(t, responder, sent.Message(), "requester")
+	mustEnvelope(t, reply)
+	recorded, err := requester.RecordResponse(ctx, sent.RecordID, reply.Message, responderKeys(responder, 9))
+	require.NoError(t, err)
+	require.NoError(t, requester.Release())
+
+	reopened := openConfig(t, mldsaConfig(t, f, mine))
+	assertSealedBy(t, reopened, recorded.RecordID, mine)
+	held, err := reopened.originals.Get(ctx, recorded.RecordID)
+	require.NoError(t, err)
+	require.Len(t, held.Artifacts, 1)
+	assert.Equal(t, reply.Octets, held.Artifacts[0].Content)
+}
+
 func TestAnMLDSARetryKeepsTheEnvelopeTheOriginalsHold(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, "book-a", 1)

@@ -62,6 +62,11 @@ func (b *Book) CloseForWindows(ctx context.Context, base string, period WindowPe
 	if grace%time.Second != 0 {
 		return nil, fmt.Errorf("%w: a grace is whole seconds", ErrInvalid)
 	}
+	// A window predecessor cannot continue under an ML-DSA record key, so a
+	// close here would end a book nothing can follow.
+	if b.recordIdentity != nil {
+		return nil, fmt.Errorf("%w: a book with an ML-DSA record identity cannot be closed for windows yet", ErrUnsupported)
+	}
 	b.mu.Lock()
 	if b.window != nil {
 		b.mu.Unlock()
