@@ -6,6 +6,10 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Fixed (examples): the A2A task-evidence reference derives the evidence ID under RFC 8785
+
+`examples/a2a-task-evidence` hashed the Task Evidence payload with Python's sorted-key `json.dumps(ensure_ascii=True)`, which is not RFC 8785: non-ASCII text, a number written `1.0`, or member names above U+FFFF gave a different evidence ID than a JCS binding. It now uses RFC 8785, the CPB `jcs` canonicalization the profile declares. The published positive vector's ID is unchanged (its payload is ASCII-only with integers). New `test_canonicalization.py` pins seven cases from an outside cross-binding vector set ([a2aproject/A2A#2576](https://github.com/a2aproject/A2A/issues/2576)).
+
 ### Fixed (go, python, ts): concurrent identical MySQL puts no longer deadlock
 
 When several identical `put`s found the record already stored, each held a shared lock from its failed `INSERT` and then read it `FOR UPDATE`, so they deadlocked one another and could use up the four retries and return MySQL error 1213. The duplicate check now reads `FOR SHARE`. A duplicate `put_tx` therefore takes a shared, not exclusive, lock on the record in the caller's transaction (a lock the transaction already holds stays) ([artifact store contract](docs/artifact-store.md#optional-transactional-extension)). The Rust crate has the same fix.

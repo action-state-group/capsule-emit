@@ -16,9 +16,10 @@ immutable core manifest (§11) the extension attaches to the terminal Task.
 from __future__ import annotations
 
 import hashlib
-import json
 from dataclasses import dataclass
 from typing import Any
+
+import rfc8785
 
 from capsule_emit import seal
 from capsule_emit.record_proof import record_proof
@@ -73,18 +74,22 @@ _PAYLOAD_FIELDS = (
 
 
 def canonical_json_digest(value: Any) -> str:
-    """SHA-256 hex over a deterministic, sorted-key/compact JSON encoding.
+    """SHA-256 hex over the RFC 8785 (JCS) serialization of ``value``.
 
-    This reference implementation's declared canonicalization (§12, §11)
-    is intentionally simple -- sorted-key, compact-separator JSON, no
-    Unicode/number normalization beyond what ``json.dumps`` does. The
-    normative profile still has to define float/Unicode/map-ordering
-    handling for cross-binding vectors (§12); this is a reference
-    implementation of ONE binding (a2a-sdk JSON-RPC over Python objects),
-    not that cross-binding conformance suite.
+    The profile derives the evidence ID under CPB using the payload class's
+    declared canonicalization (§11, §12). That declaration is the CPB
+    ``jcs`` token: RFC 8785 over the JSON object, no normalization pass,
+    SHA-256, bare hex. RFC 8785 fixes the three places a local serializer
+    can part from another binding: string escaping (UTF-8, not ``\\uXXXX`` escapes),
+    numbers (ECMAScript form, so ``1.0`` serializes as ``1``) and member
+    order (UTF-16 code units).
+
+    Full RFC 8785 is used rather than ``agent_action_capsule.canonical.jcs``
+    because the payload carries messages written by the other party, which
+    may hold JSON numbers with a fraction; the capsule profile's own
+    digest-bearing fields refuse floats, this payload cannot.
     """
-    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    return hashlib.sha256(rfc8785.dumps(value)).hexdigest()
 
 
 def build_task_evidence_payload(
