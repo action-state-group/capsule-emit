@@ -893,6 +893,11 @@ echo "$a2a_live"
         self.assertEqual(lanes, {"lints", "go_light"})
         self.assertEqual(pkgs, ["./artifact/mysql", "./store", "."])
 
+    def test_shared_inputs_select_the_tests_that_use_them(self):
+        self.assertEqual(self._select("go/artifact/artifacttest/suite.go")[1], ["./artifact/..."])
+        for path in ("python/capsule_emit/otel.py", "python/tests/fixtures/go_collector_record.json"):
+            self.assertIn("otel_collector", self._select(path)[0], path)
+
     def test_inputs_outside_a_module_select_their_readers(self):
         self.assertEqual(self._select("docs/store/PORT-PARITY.tsv")[1], ["./store"])
         self.assertEqual(self._select("witnesses.json")[0], {"lints", "python:3.12"})
@@ -918,22 +923,45 @@ class LightRunTests(unittest.TestCase):
                      ".github/workflows/rust.yml", "ts/test/aac-pin.ts"):
             (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, self.repo / name)
+        (self.repo / "go").mkdir()
+        for name in ("go.mod", "go.sum"):
+            (self.repo / "go" / name).write_text("")
         _git("init", "-q", str(self.repo))
         _git("add", ".", cwd=self.repo)
         _git("commit", "-q", "-m", "base", cwd=self.repo)
         stubs = self.dir / "bin"
         stubs.mkdir()
         self.calls = self.dir / "docker-calls"
-        for tool in ("go", "rustup", "cargo", "uv", "curl", "docker"):
-            stub = stubs / tool
-            stub.write_text('#!/bin/sh\nexit 1\n')
-            stub.chmod(0o755)
-        (stubs / "docker").write_text(
-            '#!/bin/sh\necho "$*" >> "$CALLS"\ncase "$*" in\n"context inspect"*) printf "colima\\n%s\\n" "$CONTEXT_HOST" ;;\n'
-            '*" run "*|"run "*) exit 1 ;;\nesac\nexit 0\n')
-        env = {k: v for k, v in os.environ.items() if not k.startswith("DOCKER_")}
-        self.env = {**env, "HOME": str(self.dir), "CALLS": str(self.calls), "CONTEXT_HOST": f"unix://{self.dir}/.colima/default/docker.sock",
-                    "CAPSULE_EMIT_CHECK_CACHE": str(self.dir / "cache"),
+        # A local stand-in for the agent-action-capsule head the Go lane takes.
+        aac = self.dir / "aac"
+        _git("init", "-q", str(aac))
+        _git("commit", "-q", "--allow-empty", "-m", "head", cwd=aac)
+        server = socket.socket()
+        self.addCleanup(server.close)
+        server.bind(("127.0.0.1", 0))
+        server.listen(32)
+        port = server.getsockname()[1]
+        self.go_calls = self.dir / "go-calls"
+        self.local = f"unix://{self.dir}/.colima/default/docker.sock"
+        scripts = {
+            "docker": 'echo "$*" >> "$CALLS"\ncase "$*" in\n'
+                      '"context inspect"*) printf "colima\\n%s\\n" "$LOCAL" ;;\n'
+                      f'*" port "*) echo 127.0.0.1:{port} ;;\n'
+                      '*" run -d "*) [ -e /dev/fd/8 ] || exit 1 ;;\nesac\n',
+            "go": 'echo "$* $CAPSULE_STORAGE_TEST_DSN" >> "$GO_CALLS"\n',
+            # `uv venv ... DIR`: a venv whose python and pip do nothing.
+            "uv": 'for d; do :; done\nmkdir -p "$d/bin"\n'
+                  'for t in python pip; do printf "#!/bin/sh\\n" > "$d/bin/$t"; chmod +x "$d/bin/$t"; done\n',
+            **{tool: "" for tool in ("rustup", "cargo", "curl", "gofmt")},
+        }
+        for tool, body in scripts.items():
+            (stubs / tool).write_text("#!/bin/sh\n" + body)
+            (stubs / tool).chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("DOCKER_", "GIT_"))}
+        self.env = {**env, "HOME": str(self.dir), "CALLS": str(self.calls), "GO_CALLS": str(self.go_calls),
+                    "LOCAL": self.local, "CAPSULE_EMIT_CHECK_CACHE": str(self.dir / "cache"),
+                    "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{aac}.insteadOf",
+                    "GIT_CONFIG_VALUE_0": "https://github.com/action-state-group/agent-action-capsule.git",
                     "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}"}
 
     def _check(self):
@@ -950,25 +978,26 @@ class LightRunTests(unittest.TestCase):
         self.assertIn("no merge base with origin/main", p.stderr)
         self.assertNotIn("==> lanes", p.stdout)
 
-    def test_without_docker_host_it_uses_the_context_socket_and_says_so(self):
-        p = self._check()
-        self.assertIn(f"==> docker: {self.env['CONTEXT_HOST']}\n", p.stdout, p.stderr)
-
-    def test_a_docs_change_starts_no_container(self):
+    def test_a_docs_change_passes_with_no_container(self):
         _git("update-ref", "refs/remotes/origin/main", "HEAD", cwd=self.repo)
         (self.repo / "README.md").write_text("x\n")
         p = self._check()
-        self.assertIn("==> lanes: lints\n", p.stdout, p.stderr)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("==> lanes: lints\n", p.stdout)
+        self.assertIn(f"==> docker: {self.local}\n", p.stdout)
         self.assertEqual(self._docker_runs(), [])
 
-    def test_a_go_change_starts_its_databases(self):
+    def test_a_go_change_tests_its_package_against_the_databases_it_started(self):
         _git("update-ref", "refs/remotes/origin/main", "HEAD", cwd=self.repo)
         (self.repo / "go/artifact/mysql").mkdir(parents=True)
         (self.repo / "go/artifact/mysql/store.go").write_text("package mysql\n")
         p = self._check()
-        self.assertIn("go packages: ./artifact/mysql", p.stdout, p.stderr)
-        self.assertIn("go-mysql", self._docker_runs()[0])
-
+        self.assertIn("ok    go test and race (./artifact/mysql)", p.stdout, p.stdout + p.stderr)
+        self.assertEqual(len(self._docker_runs()), 2, "the locked go-mysql and go-postgres")
+        tests = [c for c in self.go_calls.read_text().splitlines() if c.startswith("test ")]
+        self.assertEqual([c.split(" ./")[0] for c in tests], ["test -count=1", "test -count=1 -race"])
+        for c in tests:
+            self.assertIn("root@tcp(127.0.0.1:", c)
 
 if __name__ == "__main__":
     unittest.main()

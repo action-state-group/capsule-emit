@@ -40,8 +40,8 @@
 # that rust.yml's conformance job takes (resolved once per run; the commits
 # used are in the summary),
 # into $CAPSULE_EMIT_CHECK_CACHE (default ~/.cache/capsule-emit-check); Node comes
-# from $CHECK_NODE_DIST (default https://nodejs.org/dist). Without DOCKER_HOST it
-# takes the current docker context's socket, and with Colima it sets
+# from $CHECK_NODE_DIST (default https://nodejs.org/dist). It uses the socket the
+# docker CLI resolves (DOCKER_HOST or the current context), and with Colima sets
 # TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE; it prints the host it used.
 #
 # It runs the steps in parallel lanes (see "run" below), prints each step's
@@ -124,17 +124,17 @@ cleanup() {
 trap cleanup EXIT
 
 # export_docker_host: the tests' own Docker clients (testcontainers) read
-# DOCKER_HOST, not the CLI's context, so a run without it takes the context's
-# socket. A remote context keeps its settings in the context and is left alone.
-# With Colima the VM mounts its socket at /var/run/docker.sock.
+# DOCKER_HOST, not the CLI's context, so they get the socket this run resolved
+# and every dk call uses. A remote context keeps its settings in the context and
+# is left alone. With Colima the VM mounts its socket at /var/run/docker.sock.
 export_docker_host() {
-  if [[ -z "${DOCKER_HOST:-}" && "$docker_endpoint" == unix://* ]]; then
+  if [[ "$docker_endpoint" == unix://* ]]; then
     export DOCKER_HOST=$docker_endpoint
+    if [[ "$docker_endpoint" == *colima* ]]; then
+      export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE:-/var/run/docker.sock}
+    fi
   fi
-  if [[ "${DOCKER_HOST:-}" == unix://*colima* ]]; then
-    export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE:-/var/run/docker.sock}
-  fi
-  echo "==> docker: ${DOCKER_HOST:-$docker_endpoint (from the docker context)}"
+  echo "==> docker: $docker_endpoint"
 }
 
 need() {
@@ -161,8 +161,8 @@ changed_files() {
   local base diff untracked
   base=$(git -C "$repo" merge-base HEAD origin/main) ||
     { echo "check.sh: no merge base with origin/main; run git fetch origin" >&2; return 1; }
-  diff=$(git -C "$repo" diff --name-only --no-renames "$base") || return 1
-  untracked=$(git -C "$repo" ls-files --others --exclude-standard) || return 1
+  diff=$(git -C "$repo" -c core.quotePath=false diff --name-only --no-renames "$base") || return 1
+  untracked=$(git -C "$repo" -c core.quotePath=false ls-files --others --exclude-standard) || return 1
   printf '%s\n%s\n' "$diff" "$untracked"
 }
 
@@ -199,10 +199,13 @@ add_go_package() {
 select_lanes() {
   local path entry entries go_all=0
   entries=" $(bash "$repo/.github/scripts/examples.sh" --list | tr '\n' ' ') " || return 1
-  lanes=(lints) go_pkgs= a2a_live=0
+  lanes=(lints) go_pkgs= a2a_live=0 py_files=()
   while IFS= read -r path; do
     case "$path" in
-      *.py) add_lane ruff ;;
+      *.py)
+        add_lane ruff
+        if [[ -f "$repo/$path" ]]; then py_files+=("$path"); fi
+        ;;
     esac
     case "$path" in
       test-vectors/* | commitment-conformance-vectors/* | go/testdata/* | go/store/testdata/*)
@@ -213,11 +216,16 @@ select_lanes() {
       go/go.mod | go/go.sum | go/scripts/*) go_all=1 ;;
       go/artifact/*/schema.sql) add_go_package "$path"; add_lane python:3.12 rust ;;
       go/*.md) ;;
+      # The shared conformance suite is run by the backends' tests.
+      go/artifact/artifacttest/*) add_go_package go/artifact/x; go_pkgs=${go_pkgs/%.\/artifact/.\/artifact\/...} ;;
       go/*) add_go_package "$path" ;;
       docs/store/PORT-PARITY.tsv) add_go_package go/store/x ;;
       rust/*)
         add_lane rust
         if [[ "$path" == rust/capsule-emit-store/* ]]; then add_go_package go/store/x; fi
+        ;;
+      python/capsule_emit/otel* | python/pyproject.toml | python/tests/fixtures/go_collector_record.json)
+        add_lane python:3.12 store:3.12 otel_collector
         ;;
       python/*) add_lane python:3.12 store:3.12 ;;
       python-store/*) add_lane store:3.12 ;;
@@ -516,16 +524,17 @@ go_light() {
   # shellcheck disable=SC2086 # one package per word
   go test -count=1 $go_pkgs
   # shellcheck disable=SC2086
-  go test -race $go_pkgs
+  go test -count=1 -race $go_pkgs
 }
 
-# ruff alone, for a Python file no selected lane lints.
+# ruff alone, for a Python file no selected lane lints: the usual paths and the
+# changed files themselves.
 ruff_only() {
   local py
   py=$(venv ruff 3.12)
-  "$py/bin/pip" install -q ruff
   cd "$repo"
-  "$py/bin/python" -m ruff check --config python/pyproject.toml python .github examples commitment-conformance-vectors test-vectors docs rust
+  "$py/bin/pip" install -q -e "./python[dev]"
+  "$py/bin/python" -m ruff check --config python/pyproject.toml python .github examples commitment-conformance-vectors test-vectors docs rust ${py_files[@]+"${py_files[@]}"}
 }
 
 # python.yml test, for one Python version.
@@ -960,7 +969,10 @@ lane_go_light() {
   step "go quality" go_quality
   step "go test and race ($go_pkgs)" go_light
 }
-lane_ruff() { step "ruff" ruff_only; }
+lane_ruff() {
+  repo=$(lane_tree ruff) || return 1
+  step "ruff" ruff_only
+}
 lane_python() {
   repo=$(lane_tree "py$1") || return 1
   step "python $1" python_test "$1"
