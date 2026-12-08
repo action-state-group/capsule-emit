@@ -13,7 +13,7 @@ For every ledger form, a record with no producer signature (such as a `log()` en
 
 ### Added (python): checkpoints and witness delivery on a SQL ledger
 
-`seal()`, `log()` and `push()` publish checkpoints on a SQL ledger, with the cadence counted from the ledger, and `require_witness=True` works there. A SQL ledger sends only to witnesses whose key is in the `witnesses.json` named by the new `CAPSULE_WITNESS_DIRECTORY`. For every ledger layout, a witness backfill that does not verify no longer hides a receipt that does, in `status` and `bundle` when that directory is set. A Rekor witness that answers a resend with "already logged" (HTTP 409) now yields that entry's receipt instead of failing every retry.
+`seal()`, `log()` and `push()` publish checkpoints on a SQL ledger, with the cadence counted from the ledger, and `require_witness=True` works there. A SQL ledger sends only to witnesses whose key is in the `witnesses.json` named by the new `CAPSULE_WITNESS_DIRECTORY`. On a SQL ledger with that directory set, a witness backfill that does not verify does not hide a receipt that does, in `status` and `bundle`. A Rekor witness that answers a resend with "already logged" (HTTP 409) now yields that entry's receipt instead of failing every retry.
 ([#635](https://github.com/action-state-group/capsule-evidence/issues/635))
 
 ### Added (python): the ledger writers take a SQL ledger
