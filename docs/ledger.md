@@ -1,0 +1,150 @@
+# The SQL ledger
+
+`seal()` does not write this ledger yet.
+
+An **SQL ledger**, called "the ledger" on this page, is two components on one
+SQL database:
+
+- one **CLL log** (a [checkpointed-local-log](https://github.com/action-state-group/checkpointed-local-log)
+  backend and a log ID): which 32-byte ids exist, in what order, and the
+  checkpoint state;
+- one **artifact store** ([artifact-store.md](artifact-store.md), a store and a
+  namespace): what each id was.
+
+Nothing else is persisted: the ledger has no tables of its own. Signing keys are
+signer configuration, not ledger content. Each component is used through its
+interface; a reader opens the two backends and never reads tables itself.
+
+The Python implementation is `capsule_emit.sql_ledger.SqlLedger`, on SQLite
+(the default) and MySQL. It does not contact a witness. It is separate from the
+[store-backed ledger](store-backed-ledger.md), which keeps its record-first
+order over any two backends.
+
+It needs checkpointed-local-log 0.10 or later.
+
+The conformance cases are listed in
+[`test-vectors/ledger/cases.json`](../test-vectors/ledger/cases.json).
+
+## Name and location
+
+A ledger has one name, used as both the CLL log ID and the artifact store
+namespace, so a log is never read against another log's records. A name is 1 to
+64 characters of `a-z 0-9 . _ -`, starting with a letter or digit.
+
+| | Directory ledger (SQLite) | Server ledger (MySQL) |
+|---|---|---|
+| Opened with | a directory; the file is `ledger.db` in it | a `mysql://` URL and the name |
+| Stored name | the fixed name `seal` (not the `seal()` call), so a moved directory still opens and reads; its next checkpoint starts a new chain ([Checkpoints](#checkpoints)) | the given name |
+| Checkpoint `log_id` | SHA-256 of the directory's resolved path | the name |
+
+A database URL carries credentials: it is never put in an error, a `repr` or a
+record. A directory that holds an older ledger (`ledger.jsonl` or
+`manifest.json`) is refused.
+
+The two components must be able to share one transaction. A log without a
+transaction capability, a store without `put_tx`, a store under another
+namespace, a store on another database and a MySQL `capsule_store_*` table that
+is not InnoDB are refused. Every write checks again that the log's connection is
+on the database the store reads.
+
+The artifact store admits every record class (`capsule`, `unsigned_capsule`,
+`entry`) with a 256 MiB record ceiling. `SqlLedger.open(..., trusted=[...])`
+admits `capsule` records only from those producer keys (Ed25519 public keys);
+without it, any signer whose signature verifies is admitted. The other two
+classes carry no signature, so pinned keys do not restrict them. The caller
+chooses each record's class. A MySQL deployment sets `max_allowed_packet` to at
+least twice its largest record.
+
+Being in the ledger is not verification. An `entry` carries no authenticity and
+no binding between its id and its bytes, and an `unsigned_capsule` has no
+signature; whoever consumes one parses and verifies it.
+
+## Using it
+
+```python
+from capsule_emit.artifact.record import Record
+from capsule_emit.signing import LocalKeypairSigner
+from capsule_emit.sql_ledger import SqlLedger
+
+# An `entry` record: opaque bytes under the id the caller names.
+record = Record("ab" * 32, b"hello", b"", record_class="entry")
+
+with SqlLedger.open("./sql-ledger") as ledger:  # or open("mysql://…", "orders")
+    ledger.append(record)
+    ledger.publish_checkpoint(LocalKeypairSigner("checkpoint-key.pem"), force=True)
+```
+
+Publishing needs a signer with `key_id`, `sign` and `sign_cose_statement`
+(`CheckpointSigner`).
+
+## Operations
+
+| Operation | Result |
+|---|---|
+| `append(record)` | the position, and whether it was inserted |
+| `entries(after, limit)` | each position after `after` with its record |
+| `get(id)` | the record; the log is checked for the id first, so a record no entry names is not part of the ledger |
+| `count()` | the number of entries |
+| `publish_checkpoint(signer, …)` | the checkpoint published, or none |
+| `checkpoint_state()` | the log's CLL state |
+
+An entry whose record is missing is an error, not a gap.
+
+## Append
+
+An append is one database transaction on one connection, which the ledger opens
+itself:
+
+1. begin: `BEGIN IMMEDIATE` (SQLite), `READ COMMITTED` (MySQL);
+2. take the log's write lock before any read, and append the id;
+3. put the record (`put_tx`);
+4. commit.
+
+If the id is already in the log, the identical record succeeds and nothing
+changes; a different record is `conflict` and everything rolls back. A record
+whose originals have since been purged is `purged` instead, and nothing changes.
+
+**Retry.** A transaction the database aborted (SQLite busy; MySQL deadlock or
+lock wait timeout) is rerun as a whole, at most four times, and then fails with
+nothing written. A lost connection is not retried: whether the commit happened
+is unknown, so the caller appends the same record again, which yields one entry
+either way.
+
+**Reading needs no snapshot across the components.** A reader takes an upper
+bound first (`count()`, or a checkpoint's entry count) and reads positions up to
+it. Positions are assigned under the log lock and commit in order, an entry and
+its record commit together, and neither changes afterwards, so every position up
+to the bound is complete. A scan of several pages uses one bound.
+
+| | SQLite | MySQL 8 |
+|---|---|---|
+| Writers | serialized per file; a bounded busy wait | serialized per log; different logs in parallel |
+| Readers | do not block writers (WAL) | take no locks |
+| Hosts | processes on one host | any number of hosts, no local disk |
+| Required for durability | `synchronous=FULL` (set by the ledger) | `innodb_flush_log_at_trx_commit=1`, and `sync_binlog=1` with replication (server settings) |
+
+The transaction gives atomicity. Surviving a database or host crash is the
+engine's, under the settings above.
+
+## Checkpoints
+
+**When due** is computed from the ledger, not from a process's counter: the
+uncovered entries that are not bookkeeping number at least `cadence_entries`, or
+the oldest of them is older than `cadence_seconds`. `force=True` needs only one
+such entry. Bookkeeping is a well-formed checkpoint stamp or witness backfill
+whose id matches its content; it is covered by the next checkpoint but never
+makes one due, so an idle ledger publishes none.
+
+**Publishing:**
+
+1. fix a bound, and build and sign the checkpoint over it (the JSON checkpoint
+   and its COSE statement) outside any lock;
+2. in one transaction under the log lock, compare-and-set the CLL checkpoint
+   state on the previous checkpoint and append the **stamp**, an `entry` record
+   holding both forms. If either fails, neither happens;
+3. a writer that loses the compare-and-set reloads. If the winner's checkpoint
+   covers what made its own due, it is done; otherwise it builds the next one.
+
+A signer whose key differs from the latest checkpoint's does not publish and
+reports it. Under a new checkpoint `log_id` (a moved directory) the next
+checkpoint starts a new chain.
