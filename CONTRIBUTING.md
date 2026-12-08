@@ -1,6 +1,7 @@
-# Contributing to capsule-emit
+# Contributing to capsule-evidence
 
-`capsule-emit` is the **producer/emission layer** for the Agent Action Capsule
+This repository, `capsule-evidence` (published as the `capsule-emit` packages),
+is the **producer/emission layer** for the Agent Action Capsule
 specification ([`agent-action-capsule`](https://github.com/action-state-group/agent-action-capsule)).
 Contributions are welcome.
 
