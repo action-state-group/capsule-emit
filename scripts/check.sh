@@ -259,9 +259,13 @@ wait_db() {
 # never use its capsule_storage_test at once.
 MYSQL_SMALL=(--performance-schema=OFF --innodb-buffer-pool-size=32M
   --innodb-log-buffer-size=4M --max-connections=50)
-# start_mysql NAME: "mysql" (shared) or "go-mysql".
+# start_mysql NAME: "mysql" (shared) or "go-mysql". The shared server's cap is
+# higher: it was OOM-killed at 400m while the Python artifact store tests ran
+# their 16 MiB record.
 start_mysql() {
-  start_db "$1" mysql:8.4 -p 127.0.0.1::3306 --memory=400m \
+  local memory=400m
+  if [[ "$1" == mysql ]]; then memory=600m; fi
+  start_db "$1" mysql:8.4 -p 127.0.0.1::3306 --memory="$memory" \
     -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=capsule_storage_test \
     -- "${MYSQL_SMALL[@]}"
 }

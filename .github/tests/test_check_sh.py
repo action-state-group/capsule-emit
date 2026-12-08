@@ -800,6 +800,12 @@ echo "dsn $CAPSULE_STORAGE_TEST_DSN"
         self.assertIn(f"127.0.0.1:{ports['go-mysql']})", p.stdout.splitlines()[-1])
         for verb in ("run", "exec"):
             self.assertTrue(any(c.startswith(f"dk {verb} ") and "-go-mysql" in c for c in self._calls()), verb)
+        caps = {}
+        for c in self._calls():
+            if c.startswith("dk run ") and "mysql:8.4" in c:
+                name = re.search(r"--name capsule-emit-check-\d+-(\S+)", c).group(1)
+                caps[name] = re.search(r"--memory=(\S+)", c).group(1)
+        self.assertEqual(caps, {"mysql": "600m", "go-mysql": "400m"})
 
     def _assert_waits_for_the_shared_lock(self, funcs: tuple, body: str, test_command: str):
         """The real step body resets and tests the shared server only once it has db.lock."""
