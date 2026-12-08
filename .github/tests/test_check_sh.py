@@ -791,6 +791,10 @@ class GoLaneDatabaseTests(unittest.TestCase):
         coverage.parent.mkdir(parents=True)
         coverage.write_text('#!/bin/sh\necho "coverage $CAPSULE_STORAGE_TEST_DSN" >> "$CALLS"\n')
         coverage.chmod(0o755)
+        for pkg, text in (("db", "CAPSULE_STORAGE_TEST_DSN"), ("pure", "package pure")):
+            test = self.dir / f"repo/go/{pkg}/x_test.go"
+            test.parent.mkdir()
+            test.write_text(text)
 
     def _run(self, body: str, dk_status: int = 0):
         script = CHECK_SH.read_text()
@@ -803,7 +807,10 @@ tmp="{self.dir}" repo="{self.dir}/repo" lane=go
 mkdir -p "$tmp/results"
 mysql_port=1111 go_mysql_port=2222 pg_port=3333 aac_main=unused
 dk() {{ echo "dk $2" >> "$CALLS"; return {dk_status}; }}
-go() {{ echo "go $* $CAPSULE_STORAGE_TEST_DSN $CAPSULE_STORAGE_TEST_POSTGRES_DSN" >> "$CALLS"; }}
+go() {{
+  if [[ $1 == list ]]; then printf 'm/db %s/db\\nm/pure %s/pure\\n' "$PWD" "$PWD"; return; fi
+  echo "go $* ${{CAPSULE_STORAGE_TEST_DSN:-}} ${{CAPSULE_STORAGE_TEST_POSTGRES_DSN:-}}" >> "$CALLS"
+}}
 {funcs}
 {body}
 """
@@ -815,25 +822,108 @@ go() {{ echo "go $* $CAPSULE_STORAGE_TEST_DSN $CAPSULE_STORAGE_TEST_POSTGRES_DSN
     def test_go_steps_run_on_their_own_servers_while_the_shared_lock_is_held(self):
         with open(self.dir / "db.lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            p = self._run('step "go test (coverage)" go_test\nstep "go race" go_race')
+            p = self._run('step "go test (coverage)" go_test\nstep "go race" go_race nodb\nstep "go race db" go_race db')
         self.assertEqual(p.returncode, 0, p.stderr)
         calls = self._calls()
         resets = [c.split()[1] for c in calls if c.startswith("dk ")]
         self.assertEqual([r.rsplit("-", 2)[-2:] for r in resets], [["go", "mysql"], ["go", "postgres"]] * 2)
         runs = [c for c in calls if not c.startswith("dk ")]
-        self.assertEqual([c.split()[:3] for c in runs][1:], [["go", "test", "-count=1"], ["go", "test", "-race"]])
-        for c in runs:
+        self.assertEqual([c.split()[:3] for c in runs][1:],
+                         [["go", "test", "-count=1"], ["go", "test", "-race"], ["go", "test", "-race"]])
+        # The packages without a database run without a DSN; every package runs once.
+        self.assertEqual(runs[2].split(), ["go", "test", "-race", "m/pure"])
+        self.assertEqual(runs[3].split()[:4], ["go", "test", "-race", "m/db"])
+        for c in runs[:2] + runs[3:]:
             self.assertIn("127.0.0.1:2222)", c)
         self.assertIn("127.0.0.1:3333/", runs[-1])
         results = (self.dir / "results/go").read_text()
-        self.assertEqual(re.findall(r"(?m)^(\w+) ", results), ["ok", "ok"], results)
+        self.assertEqual(re.findall(r"(?m)^(\w+) ", results), ["ok", "ok", "ok"], results)
 
     def test_a_failed_reset_fails_the_go_step_before_its_tests(self):
-        p = self._run('step "go test (coverage)" go_test\nstep "go race" go_race', dk_status=1)
+        p = self._run('step "go test (coverage)" go_test\nstep "go race" go_race db', dk_status=1)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual([c for c in self._calls() if not c.startswith("dk ")], [])
         results = (self.dir / "results/go").read_text()
         self.assertEqual(re.findall(r"(?m)^(\w+) ", results), ["FAIL", "FAIL"], results)
+
+    def test_the_go_lane_records_both_concurrent_suites_whichever_fails(self):
+        lane = _function(CHECK_SH.read_text(), "lane_go")
+        for failing in ("go_test", "go_race"):
+            body = f"""{lane}
+go_quality() {{ :; }}
+go_test() {{ [[ {failing} != go_test ]]; }}
+go_race() {{ [[ $1 == db ]] && return; sleep 1; echo race-output; [[ {failing} != go_race ]]; }}
+set +e
+lane_go"""
+            (self.dir / "results/go").unlink(missing_ok=True)
+            p = self._run(body)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn("race-output", p.stdout)
+            results = (self.dir / "results/go").read_text()
+            self.assertEqual(len(re.findall(r"(?m)^ok ", results)), 3, results)
+            self.assertEqual(len(re.findall(r"(?m)^FAIL ", results)), 1, results)
+
+    def _ramdisk(self, mount_status: int, existing: bool = False):
+        """ramdisk_start with its tools stubbed, then ramdisk_eject if it mounted."""
+        mounts = self.dir / "mounts"
+        mounts.mkdir()
+        if existing:
+            (mounts / "cec-1-2-3").mkdir()
+        script = CHECK_SH.read_text()
+        funcs = (_function(script, "ramdisk_start") + _function(script, "ramdisk_eject")).replace(
+            "/private/tmp", str(mounts))
+        stubs = ('uname() { echo Darwin; }\n'
+                 'hdiutil() { echo "hdiutil $*" >> "$CALLS"; echo /dev/disk9; }\n'
+                 'newfs_hfs() { :; }\n'
+                 f'mount() {{ return {mount_status}; }}\n'
+                 'umount() { echo "umount $*" >> "$CALLS"; }\n')
+        p = self._run(f'{stubs}{funcs}run_token=1-2-3 ramdisk=\nramdisk_start\n'
+                      'if [[ -n "$ramdisk" ]]; then ramdisk_eject; fi')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return mounts, p
+
+    def test_an_interrupted_or_unmounted_ram_disk_is_still_detached(self):
+        eject = _function(CHECK_SH.read_text(), "ramdisk_eject")
+        # Interrupted before the mount: a device, no directory. Then unmounted
+        # by someone else: umount fails and the device is detached all the same.
+        for state in ("ramdisk_dev=/dev/disk9", f'ramdisk_dev=/dev/disk9 ramdisk_dir="{self.dir}/gone"'):
+            self.log.unlink(missing_ok=True)
+            (self.dir / "gone").mkdir(exist_ok=True)
+            p = self._run(f'hdiutil() {{ echo "hdiutil $*" >> "$CALLS"; }}\numount() {{ return 1; }}\n'
+                          f'{eject}\n{state}\nramdisk_eject')
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(self._calls(), ["hdiutil detach /dev/disk9 -force"])
+        self.assertFalse((self.dir / "gone").exists())
+
+    def test_a_run_ejects_the_ram_disk_it_mounted(self):
+        mounts, _ = self._ramdisk(mount_status=0)
+        self.assertEqual(self._calls()[1:], [f"umount -f {mounts}/cec-1-2-3", "hdiutil detach /dev/disk9 -force"])
+        self.assertEqual(list(mounts.iterdir()), [])
+
+    def test_a_failed_mount_falls_back_to_the_disk_and_leaves_nothing(self):
+        mounts, p = self._ramdisk(mount_status=1)
+        self.assertIn("no RAM disk", p.stderr)
+        self.assertEqual(self._calls()[1:], [f"umount -f {mounts}/cec-1-2-3", "hdiutil detach /dev/disk9 -force"])
+        self.assertEqual(list(mounts.iterdir()), [])
+
+    def test_a_directory_the_run_did_not_make_is_kept(self):
+        mounts, p = self._ramdisk(mount_status=0, existing=True)
+        self.assertIn("no RAM disk", p.stderr)
+        self.assertEqual([d.name for d in mounts.iterdir()], ["cec-1-2-3"])
+
+    def test_the_go_suites_take_turns_when_a_fixture_is_being_rewritten(self):
+        lane = _function(CHECK_SH.read_text(), "lane_go")
+        body = f"""{lane}
+go_quality() {{ :; }}
+go_test() {{ sleep 1; echo coverage >> "$CALLS"; }}
+go_race() {{ echo "race $1" >> "$CALLS"; }}
+export EB_WRITE_SHELF_VECTORS=1
+export FILLER="$(printf 'x%.0s' {{1..100000}})"
+set +e
+lane_go"""
+        p = self._run(body)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self._calls(), ["coverage", "race nodb", "race db"])
 
     def test_setup_points_the_go_steps_at_the_go_server_it_waited_for(self):
         script = CHECK_SH.read_text()
@@ -886,14 +976,15 @@ echo "dsn $CAPSULE_STORAGE_TEST_DSN"
         tuned = ["MALLOC_ARENA_MAX=2", "MALLOC_MMAP_THRESHOLD_=131072", "MALLOC_TRIM_THRESHOLD_=131072"]
         self.assertEqual(malloc, {"mysql": tuned, "go-mysql": tuned, "interlock": []})
 
-    def _assert_waits_for_the_shared_lock(self, funcs: tuple, body: str, test_command: str):
+    def _assert_waits_for_the_shared_lock(self, funcs: tuple, body: str, test_command: str, before_lock: tuple):
         """The real step body resets and tests the shared server only once it has db.lock."""
         script = CHECK_SH.read_text()
         stubs = f"""set -euo pipefail
 export CALLS="{self.log}"
 tmp="{self.dir}" repo="{self.dir}/repo" lane=shared mysql_port=1111 shared_pg_port=4444 aac_main=unused
+export CAPSULE_STORAGE_TEST_MYSQL=outside:1 CAPSULE_STORAGE_TEST_POSTGRES=outside:2
 mkdir -p "$tmp/results" "$repo/python" "$repo/rust"
-dk() {{ echo reset >> "$CALLS"; }}
+dk() {{ echo reset >> "$CALLS"; echo "dk $*" >> "$CALLS"; }}
 git() {{ echo unused; }}
 cargo() {{ echo "cargo $*" >> "$CALLS"; }}
 venv() {{ echo "{self.dir}/venv"; }}
@@ -902,7 +993,9 @@ aac_export() {{ echo unused; }}
         bin_dir = self.dir / "venv/bin"
         bin_dir.mkdir(parents=True)
         for tool in ("python", "pip"):
-            (bin_dir / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> "$CALLS"\n')
+            (bin_dir / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> "$CALLS"\n'
+                                        'case "$*" in *--ignore*) [ -z "${CAPSULE_STORAGE_TEST_MYSQL:-}${CAPSULE_STORAGE_TEST_POSTGRES:-}" ] || echo leaked >> "$CALLS" ;; esac\n'
+                                        'case "$*" in *"-q tests/"*) echo "addresses $CAPSULE_STORAGE_TEST_MYSQL $CAPSULE_STORAGE_TEST_POSTGRES" >> "$CALLS" ;; esac\n')
             (bin_dir / tool).chmod(0o755)
         names = ("db", "exclusive", "db_exclusive", "reset_mysql", "reset_postgres", "reset_dbs", *funcs)
         harness = stubs + "".join(_function(script, f) for f in names) + body
@@ -921,17 +1014,59 @@ aac_export() {{ echo unused; }}
             held = self._calls()
             self.assertNotIn("reset", held)
             self.assertNotIn(test_command, held)
+        self.assertNotIn("leaked", "\n".join(held))
+        for command in before_lock:
+            self.assertIn(command, held)
         _, err = p.communicate(timeout=60)
         self.assertEqual(p.returncode, 0, err)
         calls = self._calls()
         self.assertLess(calls.index("reset"), calls.index(test_command))
+        for server in ("-mysql mysql ", "-shared-postgres psql "):
+            reset = next(i for i, c in enumerate(calls) if c.startswith("dk exec ") and server in c)
+            self.assertLess(reset, calls.index(test_command))
+            self.assertFalse([c for c in held if server in c], "reset without the lock")
 
     def test_python_resets_and_tests_the_shared_server_under_the_lock(self):
-        self._assert_waits_for_the_shared_lock(("python_test", "python_pytest"), "python_test 3.9", "python -m pytest -q")
+        tests = self.dir / "repo/python/tests"
+        tests.mkdir(parents=True)
+        (tests / "test_db.py").write_text("CAPSULE_STORAGE_TEST_MYSQL")
+        (tests / "test_pg.py").write_text("from test_artifact_store import POSTGRES")
+        (tests / "test_pure.py").write_text("")
+        self._assert_waits_for_the_shared_lock(("python_test", "python_mysql_pytest"), "python_test 3.9",
+                                               "python -m pytest -q tests/test_db.py tests/test_pg.py",
+                                               ("python -m pytest -q --ignore=tests/test_db.py --ignore=tests/test_pg.py",))
+        self.assertIn("addresses 127.0.0.1:1111 127.0.0.1:4444", self._calls())
+
+    def test_only_lanes_with_go_or_python_tests_make_a_ram_disk(self):
+        script = CHECK_SH.read_text()
+        line = next(x for x in script.splitlines() if x.endswith("then ramdisk_start; fi"))
+        for lanes, made in (("lints", False), ("lints rust interlock ts:22", False),
+                            ("go_light", True), ("python:3.12", True), ("store:3.10", True)):
+            harness = f"lanes=({lanes})\n{_function(script, 'has')}ramdisk_start() {{ echo made; }}\n{line}\n"
+            p = subprocess.run([BASH, "-c", harness], capture_output=True, text=True, timeout=60)
+            self.assertEqual((p.returncode, p.stdout.strip() == "made"), (0, made), (lanes, p.stderr))
+
+    def test_a_failure_outside_the_database_tests_still_runs_them_and_fails(self):
+        tests = self.dir / "repo/python/tests"
+        tests.mkdir(parents=True)
+        (tests / "test_db.py").write_text("CAPSULE_STORAGE_TEST_MYSQL")
+        python = self.dir / "venv/bin/python"
+        python.parent.mkdir(parents=True)
+        python.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\ncase "$*" in *--ignore*) exit 1 ;; esac\n')
+        python.chmod(0o755)
+        (python.parent / "pip").write_text("#!/bin/sh\n")
+        (python.parent / "pip").chmod(0o755)
+        script = CHECK_SH.read_text()
+        funcs = "".join(_function(script, f) for f in ("python_test", "python_mysql_pytest"))
+        p = self._run(f'shared_pg_port=4444\n{funcs}\nvenv() {{ echo "{self.dir}/venv"; }}\ngit() {{ :; }}\naac_export() {{ echo unused; }}\nstep python python_test 3.9')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("-m pytest -q tests/test_db.py", self._calls())
+        self.assertIn("FAIL  python", (self.dir / "results/go").read_text())
 
     def test_rust_resets_and_tests_the_shared_server_under_the_lock(self):
         self._assert_waits_for_the_shared_lock(("rust_artifact_store", "rust_artifact_tests"), "rust_artifact_store",
-                                               "cargo test --locked -p capsule-emit-artifact --all-features")
+                                               "cargo test --locked -p capsule-emit-artifact --all-features",
+                                               ("cargo test --locked -p capsule-emit-artifact --all-features --no-run",))
 
 
 
@@ -1283,6 +1418,9 @@ class AacExportTests(unittest.TestCase):
         for sub in ("repo/python", "repo/python-store", "repo/.github/scripts"):
             (self.tmp / sub).mkdir(parents=True)
         (self.tmp / "repo/.github/scripts/python_extras_tests.sh").write_text("")
+        # python_test needs a database test file to run under the lock.
+        (self.tmp / "repo/python/tests").mkdir()
+        (self.tmp / "repo/python/tests/test_db.py").write_text("CAPSULE_STORAGE_TEST_MYSQL")
         # pip checks the export it is given, then writes what an editable install does.
         bin_dir = self.dir / "venv/bin"
         bin_dir.mkdir(parents=True)

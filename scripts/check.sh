@@ -113,7 +113,7 @@ done
 # `rm -f` removes the container). The lock file is removed only when no
 # container is left and no lane can still start one; otherwise it stays for the
 # reaper.
-run_token= lanes_running=0
+run_token= lanes_running=0 ramdisk= ramdisk_dir= ramdisk_dev=
 cleanup() {
   local ids
   if [[ -n "$run_token" ]] && ids=$(dk ps -aq --filter "label=capsule-emit-check.run=$run_token" 2> /dev/null); then
@@ -121,6 +121,9 @@ cleanup() {
     if [[ -z "$ids" ]] || dk rm -f -v $ids > /dev/null 2>&1; then
       ((lanes_running)) || rm -f "$run_lock"
     fi
+  fi
+  if [[ -n "${ramdisk_dev:-}" ]]; then
+    ramdisk_eject || echo "check.sh: could not eject the RAM disk $ramdisk_dev" >&2
   fi
   rm -rf "$tmp"
 }
@@ -141,6 +144,40 @@ export_docker_host() {
     return 1
   fi
   echo "==> docker: $docker_endpoint"
+}
+
+# On macOS the Go and Python tests keep their temporary files on a RAM disk:
+# they spend most of their time flushing to disk (go/store alone: 433 s on disk,
+# 26 s in memory, #676). The tests and what they assert are the same, and CI runs
+# them on a real disk. Without the RAM disk they run on the normal one.
+# It is mounted by this user, not by diskutil under /Volumes, which would ignore
+# file ownership (a store test changes a directory's group), at a short path, for
+# the tests' Unix sockets. A run ejects only its own, on exit. One left by a run
+# killed outright is not touched by later runs: `mount | grep cec-` finds it, and
+# `umount` then `hdiutil detach` of its device (or a restart) frees it.
+ramdisk_start() {
+  local dir="/private/tmp/cec-$run_token"
+  [[ "$(uname -s)" == Darwin ]] || return 0
+  # 4 GiB in 512-byte sectors; memory is used only as files are written. The
+  # device and the directory are recorded as soon as they exist, so the exit
+  # trap frees them wherever the run is interrupted.
+  ramdisk_dev=$(hdiutil attach -nomount ram://8388608 2> /dev/null | awk '{print $1}') || ramdisk_dev=
+  if [[ "$ramdisk_dev" == /dev/disk* ]] && newfs_hfs -v capsule-emit-check "$ramdisk_dev" > /dev/null &&
+    mkdir -m 700 "$dir" && ramdisk_dir=$dir && mount -t hfs -o nobrowse "$ramdisk_dev" "$dir" && [[ -w "$dir" ]]; then
+    ramdisk=$dir
+  else
+    echo "check.sh: no RAM disk; the tests use the normal disk" >&2
+    ramdisk_eject || true
+  fi
+}
+# ramdisk_eject frees what this run recorded; the mount may already be gone.
+ramdisk_eject() {
+  local rc=0
+  if [[ -n "${ramdisk_dir:-}" ]]; then umount -f "$ramdisk_dir" 2> /dev/null || true; fi
+  if [[ "${ramdisk_dev:-}" == /dev/disk* ]]; then hdiutil detach "$ramdisk_dev" -force > /dev/null 2>&1 || rc=1; fi
+  if [[ -n "${ramdisk_dir:-}" ]]; then rmdir "$ramdisk_dir" || rc=1; fi
+  if ((rc == 0)); then ramdisk= ramdisk_dir= ramdisk_dev=; fi
+  return "$rc"
 }
 
 need() {
@@ -399,10 +436,11 @@ wait_db() {
 # each get a database on one server, and a server per lane (six at once) is
 # OOM-killed on a 2 GiB Docker VM. The Go lane has a MySQL and a Postgres of its
 # own: it holds the database for most of the run (the coverage and race suites),
-# and its steps run one after the other. The Python and Rust lanes share one
-# MySQL and run their reset and test command under db_exclusive, so two lanes
-# never use its capsule_storage_test at once. They share one Postgres the same
-# way; the artifact store interlock uses databases of its own on it.
+# and its database steps run one after the other. The Python and Rust lanes share
+# one MySQL and run their reset and database tests under db_exclusive, so two
+# lanes never use its capsule_storage_test at once.
+# They share one Postgres the same way; the artifact store interlock uses
+# databases of its own on it.
 MYSQL_SMALL=(--performance-schema=OFF --innodb-buffer-pool-size=32M
   --innodb-log-buffer-size=4M --max-connections=50)
 # start_mysql NAME: "mysql" (shared) or "go-mysql". The shared server's cap is
@@ -517,6 +555,8 @@ if ((shared_pg)); then
 fi
 
 export GOTOOLCHAIN=${GOTOOLCHAIN:-auto}
+# Only the lanes whose tests use it.
+if has 'go*' || has 'python:*' || has 'store:*'; then ramdisk_start; fi
 export RUSTUP_TOOLCHAIN=$rust_toolchain
 if has 'rust*' || has interlock || has store_interlock; then
   rustup toolchain install --profile minimal -c clippy,rustfmt "$rust_toolchain" > /dev/null 2>&1 ||
@@ -530,6 +570,8 @@ go_env() {
   export CAPSULE_STORAGE_TEST_DSN="root@tcp(127.0.0.1:$go_mysql_port)/capsule_storage_test?parseTime=true"
   export CAPSULE_STORAGE_TEST_POSTGRES_DSN="postgres://postgres@127.0.0.1:$pg_port/capsule_storage_test?sslmode=disable"
   export AAC_REPO=$aac_main
+  # t.TempDir follows GOTMPDIR before TMPDIR.
+  if [[ -n "${ramdisk:-}" ]]; then export TMPDIR=$ramdisk GOTMPDIR=$ramdisk; fi
 }
 
 # go.yml quality. CI diffs go.mod and go.sum against the commit after
@@ -554,10 +596,24 @@ go_test() {
   # go.yml: these read files outside the module, which the test cache does not recheck.
   go test -count=1 -run 'TestPortParity|TestRustCrateVendorsTheSameEpistemicTypes|TestRustFoldTableIsGos' ./store
 }
+# go_race db|nodb: go.yml's `go test -race ./...` in two parts, the packages
+# whose tests read a CAPSULE_STORAGE_TEST DSN and all the others, so the others
+# (go/store among them, the slowest) can run beside the coverage suite.
 go_race() {
   go_env
-  reset_go_dbs
-  go test -race ./...
+  local pkg dir all db=() nodb=()
+  all=$(go list -f '{{.ImportPath}} {{.Dir}}' ./...)
+  while read -r pkg dir; do
+    if grep -qs CAPSULE_STORAGE_TEST "$dir"/*_test.go; then db+=("$pkg"); else nodb+=("$pkg"); fi
+  done <<< "$all"
+  ((${#db[@]} && ${#nodb[@]})) || { echo "check.sh: could not split the Go packages" >&2; return 1; }
+  if [[ "$1" == db ]]; then
+    reset_go_dbs
+    go test -race "${db[@]}"
+  else
+    unset CAPSULE_STORAGE_TEST_DSN CAPSULE_STORAGE_TEST_POSTGRES_DSN
+    go test -race "${nodb[@]}"
+  fi
 }
 
 # The light run's Go tests: the touched packages, plain and under the race
@@ -586,8 +642,6 @@ python_test() {
   local v=$1 py aac
   py=$(venv "py$v" "$v")
   export PATH="$py/bin:$PATH" # the tests run the package's console scripts
-  export CAPSULE_STORAGE_TEST_MYSQL="127.0.0.1:$mysql_port"
-  export CAPSULE_STORAGE_TEST_POSTGRES="127.0.0.1:$shared_pg_port"
   cd "$repo/python"
   if [[ "$v" == 3.12 ]]; then
     "$py/bin/pip" install -q "git+https://github.com/action-state-group/capsule-anchor.git"
@@ -600,15 +654,35 @@ python_test() {
 assert a.DEFAULT_SPEC_VERSION == 'draft-mih-scitt-agent-action-capsule-05', a.DEFAULT_SPEC_VERSION;
 print(a.__file__, a.DEFAULT_SPEC_VERSION)"
   (cd "$repo" && "$py/bin/python" -m ruff check --config python/pyproject.toml python .github examples commitment-conformance-vectors test-vectors docs rust)
-  db_exclusive python_pytest "$py"
+  # Only the files that use MySQL or Postgres take the database lock; the rest of the suite
+  # runs beside the other lanes, without the servers' addresses.
+  local f db_files=() ignore=()
+  for f in $(grep -lE 'CAPSULE_STORAGE_TEST_|(from|import) test_artifact_store' tests/*.py); do
+    db_files+=("$f")
+    ignore+=("--ignore=$f")
+  done
+  ((${#db_files[@]})) || { echo "check.sh: found no database test files" >&2; return 1; }
+  # Both parts run, whichever fails (not with ||, which would turn errexit off
+  # inside them).
+  local rest db
+  set +e
+  env -u CAPSULE_STORAGE_TEST_MYSQL -u CAPSULE_STORAGE_TEST_POSTGRES ${ramdisk:+"TMPDIR=$ramdisk"} "$py/bin/python" -m pytest -q "${ignore[@]}"
+  rest=$?
+  (set -e; db_exclusive python_mysql_pytest "$py" "${db_files[@]}")
+  db=$?
+  set -e
+  ((rest == 0 && db == 0)) || exit 1
   "$py/bin/python" -m pytest -q ../.github/test_leak_lint.py
   "$py/bin/python" -m pytest -q ../.github/test_hostname_lint.py
   "$py/bin/python" -m pytest -q ../.github/test_release.py
 }
 
-python_pytest() {
+python_mysql_pytest() {
+  local py=$1
+  shift
   reset_dbs
-  "$1/bin/python" -m pytest -q
+  CAPSULE_STORAGE_TEST_MYSQL="127.0.0.1:$mysql_port" CAPSULE_STORAGE_TEST_POSTGRES="127.0.0.1:$shared_pg_port" \
+    env ${ramdisk:+"TMPDIR=$ramdisk"} "$py/bin/python" -m pytest -q "$@"
 }
 
 # python.yml inspect-ai.
@@ -672,7 +746,7 @@ python_store() {
   "$py/bin/pip" install -q --upgrade -e "$aac[anchor,envelope]"
   echo "used  python: action-state-group/agent-action-capsule main $(git -C "$aac_main" rev-parse HEAD)" >> "$tmp/results/$lane"
   "$py/bin/python" -m ruff check --config python-store/pyproject.toml python-store
-  (cd python-store && "$py/bin/python" -m pytest -q)
+  (cd python-store && env ${ramdisk:+"TMPDIR=$ramdisk"} "$py/bin/python" -m pytest -q)
 }
 
 # store-interlock.yml: the shelf written by one language and continued by
@@ -702,6 +776,8 @@ rust_artifact_store() {
   export CAPSULE_STORAGE_TEST_POSTGRES="127.0.0.1:$shared_pg_port"
   cd "$repo/rust"
   cargo clippy --locked -p capsule-emit-artifact --all-targets --all-features -- -D warnings
+  # Build before taking the lock, so it is held only while the tests run.
+  cargo test --locked -p capsule-emit-artifact --all-features --no-run
   db_exclusive rust_artifact_tests
 }
 rust_artifact_tests() {
@@ -976,7 +1052,8 @@ example() {
 
 # ---- run --------------------------------------------------------------------
 #
-# Lanes run at the same time; the steps in a lane run in order. Lanes that only
+# Lanes run at the same time; the steps in a lane run in order, except in the Go
+# lane, where the race tests that need no database run beside coverage. Lanes that only
 # read the working tree run in it (go: go_quality restores go.mod and go.sum
 # before the tests start; rust: cargo locks its target directory). Every other
 # lane works in its own copy (lane_tree). Each lane's output goes to its own log,
@@ -1018,9 +1095,27 @@ lane_lints() {
   step "a2a controls" a2a_controls
 }
 lane_go() {
+  local race_pid
   step "go quality" go_quality
-  step "go test (coverage)" go_test
-  step "go race" go_race
+  # Some tests rewrite committed fixtures when asked to; the two suites must
+  # then take turns.
+  # Not `env | grep -q`: under pipefail its early exit fails the pipeline.
+  local v rewrite=0
+  for v in $(compgen -e); do
+    case $v in EB_WRITE_* | EVIDENCEBOOK_* | UPDATE_* | CAPSULE_EMIT_UPDATE_*) rewrite=1 ;; esac
+  done
+  if [[ "${GOFLAGS:-}" == *-update* ]]; then rewrite=1; fi
+  if ((rewrite)); then
+    step "go test (coverage)" go_test
+    step "go race" go_race nodb
+  else
+    step "go race" go_race nodb > "$tmp/go-race.log" 2>&1 &
+    race_pid=$!
+    step "go test (coverage)" go_test
+    wait "$race_pid" || return 1
+    cat "$tmp/go-race.log"
+  fi
+  step "go race (database packages)" go_race db
 }
 lane_go_light() {
   step "go quality" go_quality
