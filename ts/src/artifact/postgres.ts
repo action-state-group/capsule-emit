@@ -105,6 +105,43 @@ const ADD_CLASS_COLUMN =
   "ALTER TABLE capsule_store_capsules ADD COLUMN IF NOT EXISTS record_class " +
   `VARCHAR(32) COLLATE "C" NOT NULL DEFAULT 'capsule'`;
 
+// The five tables, in schema order: the two record tables, then the three index
+// tables. For those search_path resolves, wherever that is: how many are record
+// tables, how many index tables, how many schemas hold them, and how many are in
+// the schema that CREATE TABLE writes to.
+const RESOLVED_TABLES =
+  "SELECT COUNT(*) FILTER (WHERE t.i<=2) AS records, COUNT(*) FILTER (WHERE t.i>2) AS indexes," +
+  " COUNT(DISTINCT c.relnamespace) AS schemas," +
+  " COUNT(*) FILTER (WHERE n.nspname=pg_catalog.current_schema()) AS current" +
+  " FROM pg_catalog.unnest(ARRAY['capsule_store_capsules','capsule_store_artifacts'," +
+  "'capsule_store_index_paths','capsule_store_index_records','capsule_store_index'])" +
+  " WITH ORDINALITY AS t(name,i)" +
+  " JOIN pg_catalog.pg_class c ON c.oid=pg_catalog.to_regclass(t.name::text)" +
+  " JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace";
+
+// The schema text init has to run on this client, "" for none; a layout it must
+// not add to is `invalid`.
+async function missingTables(client: PoolClient): Promise<string> {
+  const { rows } = await client.query<{
+    records: string;
+    indexes: string;
+    schemas: string;
+    current: string;
+  }>(RESOLVED_TABLES);
+  const records = Number(rows[0]?.records);
+  const indexes = Number(rows[0]?.indexes);
+  if (records === 0 && indexes === 0) return POSTGRES_SCHEMA;
+  if (records === 2 && indexes === 3 && Number(rows[0]?.schemas) === 1)
+    return "";
+  if (records === 2 && indexes === 0 && Number(rows[0]?.current) === 2)
+    // After the two record tables.
+    return POSTGRES_SCHEMA.split(";").slice(2).join(";");
+  throw new ArtifactError(
+    "invalid",
+    "search_path resolves only some of the artifact tables, finds them in more than one schema, or finds the record tables behind another schema; provision them explicitly",
+  );
+}
+
 const READ_COMMITTED = "BEGIN ISOLATION LEVEL READ COMMITTED";
 const SNAPSHOT = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
 const MAX_RETRIES = 4;
@@ -190,10 +227,42 @@ export class PostgresArtifactStore implements TxStore<PoolClient>, IndexStore {
     return Number(row?.n) > 0;
   }
 
-  /** Creates the v1 tables, all or none. Run during provisioning. */
+  /**
+   * Creates the tables that do not exist yet, all or none. Run during
+   * provisioning.
+   *
+   * A new table goes to the first schema of `search_path`, where it would hide
+   * one of the same name in a later schema. So this creates all five tables
+   * when `search_path` resolves none, the three index tables when it resolves
+   * only the two record tables and both are in the first schema, and nothing
+   * when it resolves all five in one schema. Anything else is `invalid`:
+   * provision those tables explicitly.
+   */
   public async init(): Promise<void> {
     await this.transaction(READ_COMMITTED, async (client) => {
-      await client.query(POSTGRES_SCHEMA);
+      // Held to commit, so that no other init is halfway through creating.
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_init',0))",
+      );
+      const statements = await missingTables(client);
+      if (statements !== "") await client.query(statements);
+    });
+  }
+
+  // An index declaration under the namespace's exclusive lock. The tables may
+  // have changed since init committed, and the pool may hand it another client,
+  // so it runs only if all five still resolve in one schema.
+  private async declaring(
+    run: (client: PoolClient) => Promise<void>,
+  ): Promise<void> {
+    await this.retrying(async (client) => {
+      await this.lockIndex(client, false);
+      if ((await missingTables(client)) !== "")
+        throw new ArtifactError(
+          "invalid",
+          "the artifact tables changed during provisioning; provision them explicitly",
+        );
+      await run(client);
     });
   }
 
@@ -439,20 +508,14 @@ export class PostgresArtifactStore implements TxStore<PoolClient>, IndexStore {
   public async initIndex(paths: readonly string[]): Promise<void> {
     normalizePaths(paths);
     await this.init();
-    await this.retrying(async (client) => {
-      await this.lockIndex(client, false);
-      await this.lookup.declare(sqlTx(client), paths);
-    });
+    await this.declaring((client) => this.lookup.declare(sqlTx(client), paths));
   }
 
   /** Replaces the namespace's declared index paths and rebuilds its index. */
   public async reindex(paths: readonly string[]): Promise<void> {
     normalizePaths(paths);
     await this.init();
-    await this.retrying(async (client) => {
-      await this.lockIndex(client, false);
-      await this.lookup.reindex(sqlTx(client), paths);
-    });
+    await this.declaring((client) => this.lookup.reindex(sqlTx(client), paths));
   }
 
   /** Returns one page of IDs matching the query, in admission order. */

@@ -110,19 +110,90 @@ func (s *Store) Migrate(ctx context.Context) error {
 // Namespace returns the explicit storage scope, independent of CLL coordinates.
 func (s *Store) Namespace() string { return s.namespace }
 
-// Init creates v1 tables. Run explicitly during provisioning, not within an
-// application transaction. No existing table or
-// application data is altered. Future schema upgrades require versioned migrations.
+// The five tables, in schema order: the two record tables, then the three index
+// tables. For those search_path resolves, wherever that is: how many are record
+// tables, how many index tables, how many schemas hold them, and how many are in
+// the schema that CREATE TABLE writes to.
+const resolvedTables = `SELECT COUNT(*) FILTER (WHERE t.i<=2), COUNT(*) FILTER (WHERE t.i>2),
+ COUNT(DISTINCT c.relnamespace), COUNT(*) FILTER (WHERE n.nspname=pg_catalog.current_schema())
+ FROM pg_catalog.unnest(ARRAY['capsule_store_capsules','capsule_store_artifacts',
+ 'capsule_store_index_paths','capsule_store_index_records','capsule_store_index']) WITH ORDINALITY AS t(name,i)
+ JOIN pg_catalog.pg_class c ON c.oid=pg_catalog.to_regclass(t.name::text)
+ JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace`
+
+// missingTables returns the schema statements Init has to run on tx's
+// connection, or artifact.ErrInvalid for a layout it must not add to.
+func missingTables(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	var records, indexes, schemas, current int
+	if err := tx.QueryRowContext(ctx, resolvedTables).Scan(&records, &indexes, &schemas, &current); err != nil {
+		return nil, err
+	}
+	statements := strings.Split(schema, ";")
+	switch {
+	case records == 0 && indexes == 0:
+		return statements, nil
+	case records == 2 && indexes == 3 && schemas == 1:
+		return nil, nil
+	case records == 2 && indexes == 0 && current == 2:
+		return statements[2:], nil // after the two record tables
+	}
+	return nil, fmt.Errorf("%w: search_path resolves only some of the artifact tables, finds them in more than one schema, "+
+		"or finds the record tables behind another schema; provision them explicitly", artifact.ErrInvalid)
+}
+
+// Init creates the v1 tables that do not exist yet. Run explicitly during
+// provisioning, not within an application transaction. No existing table or
+// application data is altered. Future schema upgrades require versioned
+// migrations.
+//
+// A new table goes to the first schema of search_path, where it would hide one
+// of the same name in a later schema. So Init creates all five tables when
+// search_path resolves none, the three index tables when it resolves only the
+// two record tables and both are in the first schema, and nothing when it
+// resolves all five in one schema. Anything else is artifact.ErrInvalid:
+// provision those tables explicitly.
 func (s *Store) Init(ctx context.Context) error {
-	for _, statement := range strings.Split(schema, ";") {
-		if strings.TrimSpace(statement) == "" {
-			continue
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		// Held to commit, so that no other Init is halfway through creating.
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_init',0))`); err != nil {
+			return err
 		}
-		if _, err := s.db.ExecContext(ctx, statement); err != nil {
-			return fmt.Errorf("initialize artifact store: %w", err)
+		statements, err := missingTables(ctx, tx)
+		if err != nil {
+			return err
 		}
+		for _, statement := range statements {
+			if _, err := tx.ExecContext(ctx, statement); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("initialize artifact store: %w", err)
 	}
 	return nil
+}
+
+// declare runs an index declaration under the namespace's exclusive lock. The
+// tables may have changed since Init committed, and the pool may give it another
+// connection, so it runs only if all five still resolve in one schema.
+func (s *Store) declare(ctx context.Context, run func(*sql.Tx) error) error {
+	return retryConflict(ctx, func() error {
+		return s.inTx(ctx, func(tx *sql.Tx) error {
+			if err := s.lockIndex(ctx, tx, false); err != nil {
+				return err
+			}
+			missing, err := missingTables(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if len(missing) > 0 {
+				return fmt.Errorf("%w: the artifact tables changed during provisioning; provision them explicitly", artifact.ErrInvalid)
+			}
+			return run(tx)
+		})
+	})
 }
 
 // Put persists an immutable record atomically, accepting byte-identical retries.
@@ -373,14 +444,7 @@ func (s *Store) InitIndex(ctx context.Context, paths []string) error {
 	if err := s.Init(ctx); err != nil {
 		return err
 	}
-	return retryConflict(ctx, func() error {
-		return s.inTx(ctx, func(tx *sql.Tx) error {
-			if err := s.lockIndex(ctx, tx, false); err != nil {
-				return err
-			}
-			return s.lookup.Declare(ctx, tx, paths)
-		})
-	})
+	return s.declare(ctx, func(tx *sql.Tx) error { return s.lookup.Declare(ctx, tx, paths) })
 }
 
 // Reindex replaces the namespace's declared paths and rebuilds its index.
@@ -391,14 +455,7 @@ func (s *Store) Reindex(ctx context.Context, paths []string) error {
 	if err := s.Init(ctx); err != nil {
 		return err
 	}
-	return retryConflict(ctx, func() error {
-		return s.inTx(ctx, func(tx *sql.Tx) error {
-			if err := s.lockIndex(ctx, tx, false); err != nil {
-				return err
-			}
-			return s.lookup.Reindex(ctx, tx, paths)
-		})
-	})
+	return s.declare(ctx, func(tx *sql.Tx) error { return s.lookup.Reindex(ctx, tx, paths) })
 }
 
 // Find returns one page of IDs matching q in admission order.

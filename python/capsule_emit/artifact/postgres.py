@@ -97,6 +97,39 @@ def _status(connection: Any) -> str:
     return connection.info.transaction_status.name
 
 
+# The five tables, in schema order: the two record tables, then the three index
+# tables. For those search_path resolves, wherever that is: how many are record
+# tables, how many index tables, how many schemas hold them, and how many are in
+# the schema that CREATE TABLE writes to.
+_RESOLVED_TABLES = (
+    "SELECT COUNT(*) FILTER (WHERE t.i<=2), COUNT(*) FILTER (WHERE t.i>2),"
+    " COUNT(DISTINCT c.relnamespace), COUNT(*) FILTER (WHERE n.nspname=pg_catalog.current_schema())"
+    " FROM pg_catalog.unnest(ARRAY['capsule_store_capsules','capsule_store_artifacts',"
+    "'capsule_store_index_paths','capsule_store_index_records','capsule_store_index'])"
+    " WITH ORDINALITY AS t(name,i)"
+    " JOIN pg_catalog.pg_class c ON c.oid=pg_catalog.to_regclass(t.name::text)"
+    " JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace"
+)
+
+
+def _missing_tables(cursor: Any) -> list[str]:
+    """The schema statements ``init`` has to run, or ``InvalidError`` for a
+    layout it must not add to."""
+    cursor.execute(_RESOLVED_TABLES)
+    records, indexes, schemas, current = cursor.fetchone()
+    statements = SCHEMA.split(";")
+    if not records and not indexes:
+        return statements
+    if records == 2 and indexes == 3 and schemas == 1:
+        return []
+    if records == 2 and indexes == 0 and current == 2:
+        return statements[2:]  # after the two record tables
+    raise InvalidError(
+        "search_path resolves only some of the artifact tables, finds them in more than one schema, "
+        "or finds the record tables behind another schema; provision them explicitly"
+    )
+
+
 class PostgresArtifactStore(SqlArtifactStore):
     """Implements the store contract, its transactional extension
     (:meth:`put_tx`, :meth:`get_tx`) and the index extension
@@ -208,12 +241,20 @@ class PostgresArtifactStore(SqlArtifactStore):
             run(cursor)
 
     def init(self) -> None:
-        """Creates the tables if absent. Run during provisioning."""
+        """Creates the tables that do not exist yet. Run during provisioning.
+
+        A new table goes to the first schema of ``search_path``, where it would
+        hide one of the same name in a later schema. So this creates all five
+        tables when ``search_path`` resolves none, the three index tables when
+        it resolves only the two record tables and both are in the first
+        schema, and nothing when it resolves all five in one schema. Anything
+        else raises ``InvalidError``: provision those tables explicitly."""
 
         def create(cursor: Any) -> None:
-            for statement in SCHEMA.split(";"):
-                if statement.strip():
-                    cursor.execute(statement)
+            # Held to commit, so that no other init is halfway through creating.
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_init',0))")
+            for statement in _missing_tables(cursor):
+                cursor.execute(statement)
 
         self._transaction(lambda: self._with_cursor(create))
 
@@ -254,8 +295,14 @@ class PostgresArtifactStore(SqlArtifactStore):
         self._declare(lambda: self._reindex_tx(self._conn, paths))
 
     def _declare(self, run: Callable[[], None]) -> None:
+        def check(cursor: Any) -> None:
+            self._lock_index(cursor, shared=False)
+            # The tables may have changed since init committed.
+            if _missing_tables(cursor):
+                raise InvalidError("the artifact tables changed during provisioning; provision them explicitly")
+
         def locked() -> None:
-            self._with_cursor(lambda cursor: self._lock_index(cursor, shared=False))
+            self._with_cursor(check)
             run()
 
         self._retry(lambda: self._transaction(locked))

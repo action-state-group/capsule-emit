@@ -10,7 +10,11 @@ import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { runArtifactConformance } from "../../src/artifact/conformance.js";
+import {
+  diffRecords,
+  runArtifactConformance,
+  vectorRecord,
+} from "../../src/artifact/conformance.js";
 import {
   ENTRY,
   type Record,
@@ -366,6 +370,197 @@ describe.skipIf(!enabled)("postgres", () => {
     const record = sizedEntry(2);
     await store.put(record);
     expect((await store.find()).ids).toContain(record.capsuleId);
+  });
+
+  const INDEX_TABLES = [
+    "capsule_store_index_paths",
+    "capsule_store_index_records",
+    "capsule_store_index",
+  ];
+
+  // Schemas app and shared in a database of their own, and a pool for a
+  // search_path over them.
+  async function twoSchemas() {
+    const admin = await database();
+    await admin.query("CREATE SCHEMA app; CREATE SCHEMA shared");
+    const on = (searchPath: string, max = 10): pg.Pool => {
+      const pool = new pg.Pool({
+        ...admin.options,
+        options: `-c search_path=${searchPath}`,
+        max,
+      });
+      pools.push(pool);
+      return pool;
+    };
+    return { admin, on };
+  }
+
+  async function tablesIn(admin: pg.Pool, schema: string): Promise<number> {
+    const { rows } = await admin.query(
+      "SELECT COUNT(*)::int AS n FROM pg_tables WHERE schemaname=$1",
+      [schema],
+    );
+    return (rows[0] as { n: number }).n;
+  }
+
+  const provisioning = (store: PostgresArtifactStore) => [
+    () => store.init(),
+    () => store.initIndex(["operator"]),
+    () => store.reindex(["operator"]),
+  ];
+
+  // index.a carries operator op-a.
+  async function declaredInShared(on: (searchPath: string) => pg.Pool) {
+    const owner = new PostgresArtifactStore(
+      on("shared"),
+      "conformance",
+      [TRUSTED],
+      BOTH,
+    );
+    await owner.initIndex(["operator"]);
+    const record = vectorRecord("index.a");
+    await owner.put(record);
+    await owner.put(vectorRecord("basic"));
+    return { owner, record };
+  }
+
+  const byOperator = { where: { operator: "op-a" } };
+
+  it("leaves a whole set in a later schema in use", async () => {
+    const { admin, on } = await twoSchemas();
+    const { record } = await declaredInShared(on);
+    const store = new PostgresArtifactStore(
+      on("app,shared"),
+      "conformance",
+      [TRUSTED],
+      BOTH,
+    );
+    for (const provision of provisioning(store)) {
+      await provision();
+      expect(await tablesIn(admin, "app")).toBe(0);
+    }
+    expect((await store.get(record.capsuleId)).capsuleId).toBe(
+      record.capsuleId,
+    );
+    const basic = await store.get(vectorRecord("basic").capsuleId);
+    expect(diffRecords(vectorRecord("basic.stored"), basic)).toBe("");
+    expect((await store.find(byOperator)).ids).toEqual([record.capsuleId]);
+  });
+
+  it.each([
+    ["no index tables", INDEX_TABLES],
+    ["no originals table", ["capsule_store_artifacts"]],
+    ["no index values table", ["capsule_store_index"]],
+  ])("refuses a partial set in a later schema: %s", async (_name, missing) => {
+    const { admin, on } = await twoSchemas();
+    await declaredInShared(on);
+    for (const table of missing)
+      await admin.query(`DROP TABLE shared.${table}`);
+    const store = new PostgresArtifactStore(
+      on("app,shared"),
+      "conformance",
+      [TRUSTED],
+      BOTH,
+    );
+    for (const provision of provisioning(store)) {
+      await expect(provision()).rejects.toThrow("provision them explicitly");
+      expect(await tablesIn(admin, "app")).toBe(0);
+    }
+    expect(await tablesIn(admin, "shared")).toBe(5 - missing.length);
+  });
+
+  it.each([
+    "TEMPORARY TABLE capsule_store_capsules",
+    "TABLE app.capsule_store_capsules",
+  ])("refuses to reindex behind another records table: %s", async (front) => {
+    const { on } = await twoSchemas();
+    const { owner, record } = await declaredInShared(on);
+    const later = on("app,shared", 1);
+    await later.query(
+      `CREATE ${front} (LIKE shared.capsule_store_capsules INCLUDING ALL)`,
+    );
+    const store = new PostgresArtifactStore(
+      later,
+      "conformance",
+      [TRUSTED],
+      BOTH,
+    );
+    await expect(store.reindex(["operator"])).rejects.toThrow(
+      "provision them explicitly",
+    );
+    expect((await owner.find(byOperator)).ids).toEqual([record.capsuleId]);
+  });
+
+  it("looks for the tables once it holds the provisioning lock", async () => {
+    const { admin, on } = await twoSchemas();
+    const store = new PostgresArtifactStore(
+      on("app,shared"),
+      "conformance",
+      [TRUSTED],
+      BOTH,
+    );
+    let waiting: Promise<void> | undefined;
+    await inTransaction(
+      on("shared"),
+      async (client) => {
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_init',0))",
+        );
+        await client.query(POSTGRES_SCHEMA);
+        waiting = store.init();
+        waiting.catch(() => {}); // awaited below
+        await lockWaiter(admin);
+      },
+      "COMMIT",
+    );
+    await waiting;
+    expect(await tablesIn(admin, "app")).toBe(0);
+  });
+
+  // The declaration may run on another client than init did.
+  it("checks the tables where it rebuilds", async () => {
+    const { admin, on } = await twoSchemas();
+    const { owner, record } = await declaredInShared(on);
+    const store = new PostgresArtifactStore(
+      on("app,shared"),
+      "conformance",
+      [TRUSTED],
+      BOTH,
+    );
+    let waiting: Promise<void> | undefined;
+    await inTransaction(
+      on("shared"),
+      async (client) => {
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_index:conformance',0))",
+        );
+        waiting = store.reindex(["operator"]);
+        waiting.catch(() => {}); // awaited below
+        await lockWaiter(admin);
+        await admin.query(
+          "CREATE TABLE app.capsule_store_capsules (LIKE shared.capsule_store_capsules INCLUDING ALL)",
+        );
+      },
+      "COMMIT",
+    );
+    await expect(waiting).rejects.toThrow("provision them explicitly");
+    expect((await owner.find()).ids).toContain(record.capsuleId);
+  });
+
+  // Compatibility: a database provisioned before the index tables existed.
+  it("adds the index tables beside the records", async () => {
+    const { admin, on } = await twoSchemas();
+    const store = new PostgresArtifactStore(
+      on("shared"),
+      "conformance",
+      [TRUSTED],
+      BOTH,
+    );
+    await store.init();
+    for (const table of INDEX_TABLES)
+      await admin.query(`DROP TABLE shared.${table}`);
+    await store.initIndex(["operator"]);
+    expect(await tablesIn(admin, "shared")).toBe(5);
   });
 
   it("destroys a client that cannot roll back", async () => {

@@ -14,7 +14,7 @@ from test_artifact_store import INDEX_TABLES, MYSQL, POSTGRES, TRUSTED, need, po
 
 from capsule_emit.artifact import PURGED, ConflictError, InvalidError, NotFoundError, TxStore, conformance
 from capsule_emit.artifact.index import IndexStore
-from capsule_emit.artifact.postgres import PostgresArtifactStore
+from capsule_emit.artifact.postgres import SCHEMA, PostgresArtifactStore
 
 NAMESPACE = "py-pg-tx"
 
@@ -266,3 +266,128 @@ def test_index_tables_are_found_where_search_path_resolves_them(database):
         assert store.find().ids == [record("index.a").capsule_id]
     finally:
         admin.execute("DROP SCHEMA py_first CASCADE")
+
+
+@pytest.fixture
+def two_schemas(database):
+    """Two empty schemas, and connections with a search_path over them."""
+    admin = database(autocommit=True)
+    app, shared = f"py_app_{os.getpid()}", f"py_shared_{os.getpid()}"
+    drop = f"DROP SCHEMA IF EXISTS {app}, {shared} CASCADE"
+    for statement in (drop, f"CREATE SCHEMA {app}", f"CREATE SCHEMA {shared}"):
+        admin.execute(statement)
+    opened = []
+
+    def connect(*schemas):
+        connection = database(autocommit=True)
+        connection.execute("SET search_path TO " + ", ".join(schemas))
+        connection.autocommit = False
+        opened.append(connection)
+        return connection
+
+    yield app, shared, connect, admin
+    for connection in opened:
+        connection.close()
+    admin.execute(drop)
+
+
+def tables_in(admin, schema):
+    return admin.execute("SELECT COUNT(*) FROM pg_tables WHERE schemaname=%s", (schema,)).fetchone()[0]
+
+
+def provisioning(store):
+    return (store.init, lambda: store.init_index(["operator"]), lambda: store.reindex(["operator"]))
+
+
+def declared_in_shared(shared, connect):
+    owner = connect(shared)
+    store = store_on(owner)
+    store.init_index(["operator"])
+    store.put(record("index.a"))
+    store.put(record("basic"))
+    return owner, store
+
+
+def test_provisioning_leaves_a_whole_set_in_a_later_schema_in_use(two_schemas):
+    app, shared, connect, admin = two_schemas
+    declared_in_shared(shared, connect)
+    store = store_on(connect(app, shared))
+    for provision in provisioning(store):
+        provision()
+        assert tables_in(admin, app) == 0
+    capsule_id = record("index.a").capsule_id
+    stored = store.get(record("basic").capsule_id).artifacts
+    assert sorted(stored, key=lambda a: a.name) == sorted(record("basic.stored").artifacts, key=lambda a: a.name)
+    assert store.find({"operator": "op-a"}).ids == [capsule_id]
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [INDEX_TABLES, ("capsule_store_artifacts",), ("capsule_store_index",)],
+    ids=["no index tables", "no originals table", "no index values table"],
+)
+def test_provisioning_refuses_a_partial_set_in_a_later_schema(two_schemas, missing):
+    app, shared, connect, admin = two_schemas
+    declared_in_shared(shared, connect)
+    for table in missing:
+        admin.execute(f"DROP TABLE {shared}.{table}")
+    for provision in provisioning(store_on(connect(app, shared))):
+        with pytest.raises(InvalidError, match="provision them explicitly"):
+            provision()
+        assert tables_in(admin, app) == 0
+    assert tables_in(admin, shared) == 5 - len(missing)
+
+
+@pytest.mark.parametrize("front", ["TEMPORARY TABLE capsule_store_capsules", "TABLE {app}.capsule_store_capsules"])
+def test_reindex_refuses_a_records_table_in_front_of_the_records(two_schemas, front):
+    app, shared, connect, _ = two_schemas
+    _, owner_store = declared_in_shared(shared, connect)
+    later = connect(app, shared)
+    like = f"(LIKE {shared}.capsule_store_capsules INCLUDING ALL)"
+    later.execute(f"CREATE {front.format(app=app)} {like}")
+    later.commit()
+    with pytest.raises(InvalidError):
+        store_on(later).reindex(["operator"])
+    assert owner_store.find({"operator": "op-a"}).ids == [record("index.a").capsule_id]
+
+
+def test_init_looks_for_the_tables_once_it_holds_the_lock(two_schemas):
+    app, shared, connect, admin = two_schemas
+    holder = connect(shared)
+    store = store_on(connect(app, shared))
+    with ThreadPoolExecutor(1) as pool:
+        with holder.transaction():
+            holder.execute("SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_init',0))")
+            for statement in SCHEMA.split(";"):
+                holder.execute(statement)
+            waiting = pool.submit(store.init)
+            wait_for_lock_waiter(admin)
+        waiting.result(timeout=30)
+    assert tables_in(admin, app) == 0
+
+
+def test_init_adds_the_index_tables_beside_the_records(two_schemas):
+    """Compatibility: a database provisioned before the index tables existed."""
+    _, shared, connect, admin = two_schemas
+    store = store_on(connect(shared))
+    store.init()
+    for table in INDEX_TABLES:
+        admin.execute(f"DROP TABLE {shared}.{table}")
+    store.init_index(["operator"])
+    assert tables_in(admin, shared) == 5
+
+
+def test_reindex_checks_the_tables_again_once_it_holds_the_lock(two_schemas):
+    app, shared, connect, admin = two_schemas
+    _, owner_store = declared_in_shared(shared, connect)
+    holder = connect(shared)
+    store = store_on(connect(app, shared))
+    with ThreadPoolExecutor(1) as pool:
+        with holder.transaction():
+            holder.execute(f"SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_index:{NAMESPACE}',0))")
+            waiting = pool.submit(store.reindex, ["operator"])
+            wait_for_lock_waiter(admin)
+            admin.execute(f"CREATE TABLE {app}.capsule_store_capsules (LIKE {shared}.capsule_store_capsules)")
+        with pytest.raises(InvalidError, match="provision them explicitly"):
+            waiting.result(timeout=30)
+    assert owner_store.find({"operator": "op-a"}).ids == [record("index.a").capsule_id]
