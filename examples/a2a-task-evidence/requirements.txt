@@ -12,3 +12,5 @@ uvicorn==0.38.0
 httpx
 cryptography
 capsule-emit
+# RFC 8785 (JCS) for the evidence ID: the CPB `jcs` canonicalization (§12).
+rfc8785>=0.1.4
