@@ -936,6 +936,26 @@ aac_export() {{ echo unused; }}
 
 
 @unittest.skipUnless(BASH and GIT, "needs bash and git")
+class FailureRecordTests(unittest.TestCase):
+    """The summary names the containers this run recorded when they failed."""
+
+    def _names(self, cache: Path) -> str:
+        function = _function((ROOT / "scripts" / "check.sh").read_text(), "failure_records")
+        return subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", f'cache="$1" run_token=1-2-3\n{function}\nfailure_records', "-", str(cache)],
+            capture_output=True, text=True, check=True,
+        ).stdout
+
+    def test_it_names_this_runs_records_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            cache = Path(d)
+            self.assertEqual(self._names(cache), "")
+            for run in ("1-2-3", "9-9-9"):
+                (cache / "failures" / run).mkdir(parents=True)
+                (cache / "failures" / run / "mysql-node22.log").write_text("x")
+            self.assertEqual(self._names(cache), f"failed container record: {cache}/failures/1-2-3/mysql-node22.log\n")
+
+
 class LightSelectionTests(unittest.TestCase):
     """The light run's choice of lanes from the paths a branch changes."""
 

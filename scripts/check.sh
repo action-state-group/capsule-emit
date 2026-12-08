@@ -657,6 +657,8 @@ ts_test() {
   # https://github.com/action-state-group/capsule-emit/issues/485
   # Its MySQL tests start a default-sized MySQL container of their own, so the
   # two Node versions take turns.
+  # A MySQL container that fails there is recorded in this file (#708).
+  export ARTIFACT_MYSQL_DIAGNOSTICS="$cache/failures/$run_token/mysql-node$1.log"
   exclusive "$tmp/ts-mysql.lock" npm test -- --testTimeout=60000
   npm run build
   node scripts/check-packed-consumer.mjs
@@ -1144,6 +1146,15 @@ for spec in "${lanes[@]}"; do
   fi
 done
 
+# failure_records: names the containers this run recorded when they failed.
+# Unlike last-run, the next run keeps them.
+failure_records() {
+  local f
+  for f in "$cache/failures/$run_token"/*.log; do
+    if [[ -f "$f" ]]; then echo "failed container record: $f"; fi
+  done
+}
+
 # Keep every lane's log, passing ones included, until the next run.
 rm -rf "$cache/last-run" && cp -R "$tmp/logs" "$cache/last-run" || true
 
@@ -1153,6 +1164,7 @@ for spec in "${lanes[@]}"; do
   lane=${spec/:/-}
   cat "$tmp/results/$lane" 2> /dev/null || echo "FAIL  lane $lane recorded no step"
 done
+failure_records
 if ((failed)); then
   echo "check.sh: $failed lane(s) failed" >&2
   exit 1
