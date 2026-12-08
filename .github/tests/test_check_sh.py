@@ -124,7 +124,8 @@ class ResolveMainTests(unittest.TestCase):
         script = CHECK_SH.read_text()
         git_base = re.search(r"(?m)^git_base=.*$", script).group(0)
         funcs = "".join(_function(script, f) for f in (
-            "resolve_ref", "resolve_main", "checkout", "checkout_main", "step", "rust_conformance"))
+            "resolve_ref", "resolve_main", "exclusive", "checkout", "checkout_locked", "checkout_main", "step",
+            "rust_conformance"))
         calls = self.dir / "calls"
         stub_dir.mkdir(exist_ok=True)
         for tool in ("cargo",):
@@ -1009,6 +1010,152 @@ class LightRunTests(unittest.TestCase):
         self.assertEqual([c.split(" ./")[0] for c in tests], ["test -count=1", "test -count=1 -race"])
         for c in tests:
             self.assertIn("root@tcp(127.0.0.1:", c)
+
+
+class SharedCheckoutTests(unittest.TestCase):
+    """Runs on one machine share the cached checkouts (#684): one run at a time
+    creates a commit's directory, and the interop step installs and builds only
+    in its own run's copy."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name).resolve()
+        self.cache = self.dir / "cache"
+        self.cache.mkdir()
+        src = self.dir / "cll.git"
+        _git("init", "-q", "-b", "main", str(src))
+        for part in ("go", "ts", "python"):
+            (src / part).mkdir()
+            (src / part / "file").write_text(part)
+        _git("add", ".", cwd=src)
+        _git("commit", "-q", "-m", "cll", cwd=src)
+        self.url, self.sha = src.as_uri(), _git("rev-parse", "HEAD", cwd=src)
+        self.script = CHECK_SH.read_text()
+
+    def _spawn(self, script: str, **env) -> subprocess.Popen:
+        p = subprocess.Popen([BASH, "-c", script], env={**os.environ, **env}, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+
+        def stop():
+            if p.poll() is None:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.communicate()
+
+        self.addCleanup(stop)
+        return p
+
+    def _wait_for(self, path: Path):
+        deadline = time.monotonic() + 30
+        while not path.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(path.exists(), f"{path.name} never appeared")
+
+    def test_two_runs_on_a_cold_cache_create_the_checkout_once(self):
+        funcs = "".join(_function(self.script, f) for f in ("exclusive", "checkout", "checkout_locked"))
+        # Each run marks that it reached the lock.
+        funcs = funcs.replace('exec 9>> "$file" || exit 1', 'exec 9>> "$file" || exit 1; touch "$DIR/locking-$RUN"')
+        self.assertIn("locking-$RUN", funcs)
+        # git's fetch holds the first run inside the checkout until released.
+        harness = f"""set -uo pipefail
+cache="{self.cache}"
+git() {{
+  if [[ " $* " == *" fetch "* ]]; then
+    echo "$RUN" >> "$DIR/fetches"
+    while [[ ! -e "$DIR/release" ]]; do sleep 0.02; done
+  fi
+  command git "$@"
+}}
+{funcs}
+checkout cll "{self.url}" {self.sha}
+"""
+        first = self._spawn(harness, DIR=str(self.dir), RUN="1")
+        self._wait_for(self.dir / "fetches")
+        second = self._spawn(harness, DIR=str(self.dir), RUN="2")
+        self._wait_for(self.dir / "locking-2")
+        time.sleep(0.5)
+        self.assertIsNone(second.poll(), "the second run did not wait")
+        (self.dir / "release").touch()
+        for p in (first, second):
+            out, err = p.communicate(timeout=60)
+            self.assertEqual(p.returncode, 0, err)
+            self.assertEqual(out.strip(), f"{self.cache}/cll-{self.sha}")
+        self.assertEqual((self.dir / "fetches").read_text(), "1\n")
+
+    def test_a_lock_that_cannot_be_taken_does_not_run_the_command(self):
+        harness = f"""set -uo pipefail
+perl() {{ return 42; }}
+{_function(self.script, "exclusive")}
+out=$(exclusive "{self.dir}/lock" touch "{self.dir}/ran") && exit 9
+out=$(exclusive "{self.dir}/missing/lock" touch "{self.dir}/ran") && exit 9
+exit 0
+"""
+        p = self._spawn(harness)
+        _, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, err)
+        self.assertFalse((self.dir / "ran").exists())
+
+    def test_two_interop_runs_at_once_build_in_their_own_copies(self):
+        funcs = "".join(_function(self.script, f) for f in (
+            "exclusive", "checkout", "checkout_locked", "export_checkout", "producer_interop"))
+        bin_dir = self.dir / "bin"
+        repo_files = ("go/scripts/check-format4-interop.sh", "go/scripts/check-producer-cll-interop.sh")
+        bin_dir.mkdir()
+        # npm ci waits until both runs are inside it.
+        (bin_dir / "npm").write_text("""#!/bin/sh
+echo "npm $*" >> "$LOG"
+case "$*" in
+  "--prefix $TMP_RUN/cll/ts ci")
+    mkdir "$TMP_RUN/cll/ts/node_modules" && touch "$DIR/in-ci-$RUN"
+    i=0
+    while [ ! -e "$DIR/in-ci-1" ] || [ ! -e "$DIR/in-ci-2" ]; do
+      i=$((i + 1)); [ "$i" -lt 1500 ] || exit 1; sleep 0.02
+    done ;;
+esac
+""")
+        (bin_dir / "python").write_text('#!/bin/sh\necho "python $*" >> "$LOG"\n')
+        for tool in bin_dir.iterdir():
+            tool.chmod(0o755)
+        harness = f"""set -euo pipefail
+cache="{self.cache}" tmp="$TMP_RUN" repo="$TMP_RUN/repo" aac_main=unused
+venv() {{ echo "{self.dir}/venv"; }}
+node_home() {{ echo "{self.dir}/node"; }}
+{funcs}
+cll=$(checkout cll "{self.url}" {self.sha})
+producer_interop
+"""
+        # A warm cache, holding the build output an earlier version left there.
+        cached = self.cache / f"cll-{self.sha}"
+        _git("clone", "-q", self.url, str(cached))
+        (cached / ".done").touch()
+        (cached / "ts/node_modules").mkdir()
+        (cached / "ts/node_modules/stale").touch()
+        before = sorted(str(f.relative_to(cached)) for f in cached.rglob("*") if ".git" not in f.parts)
+        runs = []
+        for run in ("1", "2"):
+            tmp = self.dir / f"run{run}"
+            for name in repo_files:
+                f = tmp / "repo" / name
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text('#!/bin/sh\necho "interop $CLL_GO_ROOT $CLL_TS_ROOT" >> "$LOG"\n')
+                f.chmod(0o755)
+            (tmp / "repo/ts").mkdir()
+            log = self.dir / f"log{run}"
+            runs.append((tmp, log, self._spawn(
+                harness, DIR=str(self.dir), RUN=run, TMP_RUN=str(tmp), LOG=str(log),
+                PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")))
+        for tmp, log, p in runs:
+            _, err = p.communicate(timeout=60)
+            self.assertEqual(p.returncode, 0, err)
+            calls = log.read_text()
+            own = f"{tmp}/cll"
+            for call in (f"python -m pip install -q -e {own}/python", f"npm --prefix {own}/ts ci",
+                         f"npm --prefix {own}/ts run build", f"interop {own}/go {own}/ts"):
+                self.assertIn(call + "\n", calls)
+            self.assertNotIn(str(self.cache), calls)
+            self.assertEqual((tmp / "cll/go/file").read_text(), "go")
+            self.assertFalse((tmp / "cll/ts/node_modules/stale").exists())
+        self.assertEqual(before, sorted(str(f.relative_to(cached)) for f in cached.rglob("*") if ".git" not in f.parts))
 
 if __name__ == "__main__":
     unittest.main()
