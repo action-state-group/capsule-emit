@@ -132,7 +132,10 @@ the class; for other ledger forms it is read from the line. `verify` and
 "not verified evidence" and count them on a line of their own. One that passes
 its checks reports `checks_ok` where another record says `VALID` or `✓` and is
 left out of the totals; one that fails stays `INVALID`, in the totals.
-`ledger view --json` adds `record_class` and `not_verified_evidence`. An older
+In
+`ledger view --json` such a record is listed as `{"record_class",
+"not_verified_evidence", "record"}`, the record itself unchanged. A position no
+reader can take as a record is counted as an `entry` on that line. An older
 ledger therefore reports fewer `VALID` records than before when it holds such
 entries; the exit code does not change. A bundle's bytes do not carry the class,
 so a bundle reader cannot tell them apart from the bundle alone: its verifier

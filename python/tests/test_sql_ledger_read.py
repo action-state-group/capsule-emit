@@ -398,8 +398,9 @@ def test_only_a_capsule_is_counted_as_valid(pair, capsys, layout):
         out = capsys.readouterr().out
         assert f"({total - 1} record(s))" in out and out.count("unsigned_capsule, not verified evidence") == 1
     assert main(["ledger", "view", "--json", path]) == 0
-    listed = {r["capsule_id"]: r for r in json.loads(capsys.readouterr().out)}
+    listed = {r.get("record", r)["capsule_id"]: r for r in json.loads(capsys.readouterr().out)}
     assert listed[unsigned]["not_verified_evidence"] == "unsigned_capsule"
+    assert listed[unsigned]["record"] == next(r for r in ledger.read_ledger(path) if r["capsule_id"] == unsigned)
     assert "not_verified_evidence" not in listed[first]
 
 
@@ -415,3 +416,15 @@ def test_a_stored_class_and_a_failed_claim_are_held_apart(pair, capsys, tmp_path
     assert main(["verify", "--store", str(as_entry)]) == 1
     out = capsys.readouterr().out
     assert "0/1 VALID  — 1 INVALID" in out and "(2 entry)" in out
+
+
+def test_an_unreadable_entry_is_counted_and_a_bundle_counts_what_it_carries(pair, tmp_path, capsys):
+    _, sql, first, unsigned, _ = pair
+    for scope, expected in ((first, False), (unsigned, True)):
+        assert main(["bundle", str(sql), "--record", scope, "--out", str(tmp_path / "b.json")]) == 0
+        assert ("not held as capsule" in capsys.readouterr().out) is expected
+    with SqlLedger.open(sql) as opened:
+        opened.append(Record("88" * 32, b"not json", b"", record_class=ENTRY))
+    for argv in (["verify", "--store", str(sql)], ["ledger", "view", str(sql)]):
+        assert main(argv) == 0
+        assert "(1 entry, 1 unsigned_capsule)" in capsys.readouterr().out

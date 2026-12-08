@@ -9,7 +9,7 @@ from collections import Counter
 
 from .signing import AuthorshipVerdict, verify_capsule_signature_tristate
 
-__all__ = ["apart_classes", "apart_summary", "mark_of"]
+__all__ = ["apart_classes", "apart_summary", "mark_of", "unreadable"]
 
 
 def apart_classes(records: list[dict], path: str | os.PathLike) -> list[str | None]:
@@ -37,6 +37,14 @@ def apart_classes(records: list[dict], path: str | os.PathLike) -> list[str | No
             else "entry"
         )
     return classes
+
+
+def unreadable(path: str | os.PathLike) -> list[str]:
+    """One ``entry`` for each position no reader can take as a record: it is
+    listed nowhere, but it is counted."""
+    from .ledger import UNREADABLE_ENTRY_KIND, read_ledger_entries
+
+    return ["entry" for e in read_ledger_entries(path) if e.get("kind") == UNREADABLE_ENTRY_KIND]
 
 
 def mark_of(record_class: str) -> str:

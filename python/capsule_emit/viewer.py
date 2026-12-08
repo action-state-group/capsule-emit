@@ -163,12 +163,15 @@ def render_table(
     out: Any = None,
     path: str = "",
     classes: list | None = None,
+    unread: list | None = None,
 ) -> None:
     """Render enhanced L1 table: actor lineage labels, refusal flags, verify status."""
     if out is None:
         out = sys.stdout
 
     if not capsules:
+        if apart_summary(unread or []):
+            print(apart_summary(unread), file=out)
         label = path or "<ledger>"
         print(f"ledger: {label} — empty or not found", file=out)
         return
@@ -178,7 +181,7 @@ def render_table(
 
     label = path or "<ledger>"
     classes = classes or [None] * len(rows)
-    held = apart_summary(classes)
+    held = apart_summary(classes + (unread or []))
     print(f"\ncapsule ledger: {label}  ({classes.count(None)} record(s))", file=out)
     if held:
         print(held, file=out)

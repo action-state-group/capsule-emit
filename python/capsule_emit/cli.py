@@ -73,7 +73,7 @@ from ._locator import display as _shown
 
 
 def _cmd_ledger_view(args: argparse.Namespace) -> int:
-    from ._record_class import apart_classes
+    from ._record_class import apart_classes, unreadable
     from .ledger import read_ledger
     from .ledger import view_chains as _view_chains
     from .viewer import render_table
@@ -81,8 +81,10 @@ def _cmd_ledger_view(args: argparse.Namespace) -> int:
     records = read_ledger(args.path)
 
     if args.as_json:
+        # Beside the record, never inside it: a member added to a record would
+        # change what its capsule_id is the digest of.
         marked = [
-            {**record, "record_class": apart, "not_verified_evidence": apart} if apart else record
+            {"record_class": apart, "not_verified_evidence": apart, "record": record} if apart else record
             for record, apart in zip(records, apart_classes(records, args.path))
         ]
         print(json.dumps(marked, indent=2, default=str))
@@ -107,6 +109,7 @@ def _cmd_ledger_view(args: argparse.Namespace) -> int:
         verify_results=verify_results,
         path=_shown(args.path),
         classes=apart_classes(records, args.path),
+        unread=unreadable(args.path),
     )
     return 0
 
@@ -779,7 +782,7 @@ def _record_name(record: dict, index: int) -> str:
 def _cmd_verify(args: argparse.Namespace) -> int:
     if args.bundle_path:
         return _cmd_verify_bundle(args)
-    from ._record_class import apart_classes, apart_summary, mark_of
+    from ._record_class import apart_classes, apart_summary, mark_of, unreadable
     from .ledger import read_ledger
     from .otel.block import OTEL_BLOCK_KEY, block_problems
     from .signing import verify_store_signed
@@ -788,6 +791,9 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     path = args.store_path
     records = read_ledger(path)
     if not records:
+        held = apart_summary(unreadable(path))
+        if held:
+            print(held)
         print(f"verify: {_shown(path)} — empty or not found")
         return 1
     results = verify_store_signed(records, require_signature=args.require_signature)
@@ -832,7 +838,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         return f"{len(oks) - bad}/{len(oks)} VALID" + (f"  — {bad} INVALID" if bad else "")
 
     print(f"\n{_tally([r.ok for r, apart in zip(results, classes) if not (apart and r.ok)])}")
-    summary = apart_summary(classes)
+    summary = apart_summary(classes + unreadable(path))
     if summary:
         print(summary)
     print("by provenance mode:")
@@ -1239,6 +1245,21 @@ class _PinnedLog:
         return self._log.get(capsule_id)
 
 
+def _bundle_apart(ledger: str, bundle: dict) -> str | None:
+    """The count line for the records ``bundle`` carries that are not held as
+    capsule. A bundled record has no signature members, so the class is the
+    ledger's; a mesh ledger directory states none."""
+    from ._record_class import apart_classes, apart_summary
+    from .ledger import is_ledger_store, read_ledger
+    from .sql_ledger_read import is_sql_ledger
+
+    if not (is_sql_ledger(ledger) or is_ledger_store(ledger) or Path(ledger).is_file()):
+        return None
+    records = read_ledger(ledger)
+    classes = dict(zip((r.get("capsule_id") for r in records), apart_classes(records, ledger)))
+    return apart_summary([classes.get(r.get("capsule_id")) for r in bundle["records"]])
+
+
 def _cmd_bundle(args: argparse.Namespace) -> int:
     from agent_action_capsule.bundle import (
         BundleBuildError,
@@ -1249,7 +1270,6 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
     from agent_action_capsule.canonical import jcs
     from cll.log import CllError
 
-    from ._record_class import apart_classes, apart_summary
     from .artifact.record import ArtifactError
     from .evidence_bundle import checkpoint_witnesses
 
@@ -1299,13 +1319,13 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         witnesses = checkpoint_witnesses(args.ledger, log.inner, bundle["checkpoint"])
         if witnesses:
             bundle["checkpoint"]["witnesses"] = witnesses
+        held = _bundle_apart(args.ledger, bundle)
     except (BundleBuildError, CllError, ArtifactError, ValueError, OSError) as exc:
         print(f"bundle: {exc}", file=sys.stderr)
         return 1
     Path(args.out).write_bytes(jcs(bundle))
     verdict = verify_bundle(bundle, strict=True).verdict
     print(f"bundle: {len(bundle['records'])} record(s), {verdict} under strict verification -- wrote {args.out}")
-    held = apart_summary(apart_classes(selected, args.ledger))
     if held:
         print(f"bundle: {held}")
     if args.all and non_record:
