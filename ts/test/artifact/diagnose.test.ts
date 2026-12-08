@@ -125,6 +125,20 @@ describe("tearDown", () => {
     expect(calls).toEqual(["a test failed", "clean", "stop"]);
   });
 
+  it("records a failing stop and rethrows", async () => {
+    const original = new Error("refused");
+    const seen: string[] = [];
+    await expect(
+      tearDown(
+        false,
+        async (why) => void seen.push(why),
+        async () => {},
+        async () => Promise.reject(original),
+      ),
+    ).rejects.toBe(original);
+    expect(seen).toEqual(["teardown failed: Error: refused"]);
+  });
+
   it("records a failing cleanup, stops and rethrows", async () => {
     const original = new Error("gone");
     const { calls, done } = await run(false, async () => {
@@ -154,9 +168,13 @@ describe.skipIf(!docker)("a container that stops", () => {
     const stopThenWait: WaitStrategy = {
       async waitUntilReady(started, boundPorts, startTime) {
         const options = { stdout: true, follow: false } as const;
-        while (!String(await started.logs(options)).includes("trapped"))
-          await new Promise((resolve) => setTimeout(resolve, 100));
+        await vi.waitFor(
+          async () =>
+            expect(String(await started.logs(options))).toContain("trapped"),
+          { timeout: 30_000, interval: 100 },
+        );
         await started.kill({ signal: "SIGUSR1" });
+        await started.wait();
         await ports.waitUntilReady(started, boundPorts, startTime);
       },
       withStartupTimeout(ms) {
@@ -180,12 +198,22 @@ describe.skipIf(!docker)("a container that stops", () => {
     expect(kept).toContain("trapped");
   }, 180_000);
 
-  it("is recorded when it stops before it is waited for", async () => {
+  it("is recorded when its start fails before it is waited for", async () => {
     const path = join(dir, "early.log");
-    const stopping = standIn(path, "echo gone-early; exit 4");
-    await quietly(() => expect(stopping.start()).rejects.toThrow());
+    // Fails in the hook testcontainers runs before the wait strategy.
+    class FailsEarly extends RecordedMySqlContainer {
+      protected override async containerStarting(): Promise<void> {
+        throw new Error("before readiness");
+      }
+    }
+    const failing = new FailsEarly("mysql:8.4", path)
+      .withEntrypoint(["/bin/sh", "-c"])
+      .withCommand(["echo started-early; sleep 60"]);
+    await quietly(() =>
+      expect(failing.start()).rejects.toThrow("before readiness"),
+    );
     const kept = readFileSync(path, "utf8");
-    expect(kept).toContain('"ExitCode":4');
-    expect(kept).toContain("gone-early");
+    expect(kept).toContain("start failed: Error: before readiness");
+    expect(kept).toContain('"Status":"running"');
   }, 180_000);
 });

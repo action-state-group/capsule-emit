@@ -139,7 +139,7 @@ export function recordingWait(
 
 /**
  * A suite's teardown. The container is recorded before `clean` if the suite
- * `failed`, or when `clean` is what fails; it is stopped either way.
+ * `failed`, or when `clean` or `stop` fails; `stop` runs either way.
  */
 export async function tearDown(
   failed: boolean,
@@ -152,9 +152,14 @@ export async function tearDown(
     await clean();
   } catch (error) {
     await recordFailure(`teardown failed: ${String(error)}`);
-    // The teardown's own error is the one to report.
+    // The cleanup's own error is the one to report.
     await stop().catch(() => {});
     throw error;
   }
-  await stop();
+  try {
+    await stop();
+  } catch (error) {
+    await recordFailure(`teardown failed: ${String(error)}`);
+    throw error;
+  }
 }
