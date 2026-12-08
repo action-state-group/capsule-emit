@@ -83,6 +83,7 @@ func TestProvisioningBehindALaterSchema(t *testing.T) {
 		store := anySigner(t, owner)
 		require.NoError(t, store.InitIndex(t.Context(), []string{"operator"}))
 		require.NoError(t, store.Put(t.Context(), record))
+		require.NoError(t, store.Put(t.Context(), v.Records["basic"]))
 		return app, shared, owner, open(app + "," + shared)
 	}
 
@@ -93,8 +94,9 @@ func TestProvisioningBehindALaterSchema(t *testing.T) {
 			require.NoError(t, provision(t.Context()), name)
 			assert.Zero(t, tablesIn(t, later, app), name)
 		}
-		_, err := store.Get(t.Context(), record.CapsuleID)
+		got, err := store.Get(t.Context(), v.Records["basic"].CapsuleID)
 		require.NoError(t, err)
+		assert.ElementsMatch(t, v.Records["basic.stored"].Artifacts, got.Artifacts)
 		page, err := store.Find(t.Context(), byOperator)
 		require.NoError(t, err)
 		assert.Equal(t, []string{record.CapsuleID}, page.IDs)
@@ -120,6 +122,18 @@ func TestProvisioningBehindALaterSchema(t *testing.T) {
 			assert.Equal(t, 5-len(missing), tablesIn(t, owner, tablesSchema(t, owner)))
 		})
 	}
+
+	// An empty record table in the first schema: rebuilding from it would empty
+	// the index of the records in shared.
+	t.Run("records table in front", func(t *testing.T) {
+		app, shared, owner, later := setup(t)
+		_, err := owner.ExecContext(t.Context(), "CREATE TABLE "+app+".capsule_store_capsules (LIKE "+shared+".capsule_store_capsules INCLUDING ALL)")
+		require.NoError(t, err)
+		require.ErrorIs(t, anySigner(t, later).Reindex(t.Context(), []string{"operator"}), artifact.ErrInvalid)
+		page, err := anySigner(t, owner).Find(t.Context(), byOperator)
+		require.NoError(t, err)
+		assert.Equal(t, []string{record.CapsuleID}, page.IDs)
+	})
 
 	// A temporary table stands in front of the stored one: rebuilding from it
 	// would empty the index of the records in shared.
@@ -183,4 +197,37 @@ func TestInitAddsTheIndexTablesBesideTheRecords(t *testing.T) {
 	}
 	require.NoError(t, store.InitIndex(t.Context(), []string{"operator"}))
 	assert.Equal(t, 5, tablesIn(t, db, shared))
+}
+
+// The declaration runs in a transaction of its own, on whatever connection the
+// pool gives it, so it checks the tables again.
+func TestReindexChecksTheTablesWhereItRebuilds(t *testing.T) {
+	app, shared, open := twoSchemas(t)
+	v, err := artifacttest.Load()
+	require.NoError(t, err)
+	record := v.Records["index.a"]
+	owner := open(shared)
+	require.NoError(t, anySigner(t, owner).InitIndex(t.Context(), []string{"operator"}))
+	require.NoError(t, anySigner(t, owner).Put(t.Context(), record))
+	holder, err := owner.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = holder.Rollback() }()
+	_, err = holder.ExecContext(t.Context(), "SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_index:conformance',0))")
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	store := anySigner(t, open(app+","+shared))
+	go func() { done <- store.Reindex(t.Context(), []string{"operator"}) }()
+	require.Eventually(t, func() bool {
+		var n int
+		err := owner.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted"+
+			" AND database=(SELECT oid FROM pg_database WHERE datname=current_database())").Scan(&n)
+		return err == nil && n > 0
+	}, 30*time.Second, 20*time.Millisecond)
+	_, err = owner.ExecContext(t.Context(), "CREATE TABLE "+app+".capsule_store_capsules (LIKE "+shared+".capsule_store_capsules INCLUDING ALL)")
+	require.NoError(t, err)
+	require.NoError(t, holder.Commit())
+	require.ErrorIs(t, <-done, artifact.ErrInvalid)
+	page, err := anySigner(t, owner).Find(t.Context(), artifact.Query{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{record.CapsuleID}, page.IDs)
 }

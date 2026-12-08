@@ -304,6 +304,7 @@ def declared_in_shared(shared, connect):
     store = store_on(owner)
     store.init_index(["operator"])
     store.put(record("index.a"))
+    store.put(record("basic"))
     return owner, store
 
 
@@ -315,7 +316,8 @@ def test_provisioning_leaves_a_whole_set_in_a_later_schema_in_use(two_schemas):
         provision()
         assert tables_in(admin, app) == 0
     capsule_id = record("index.a").capsule_id
-    assert store.get(capsule_id).capsule_id == capsule_id
+    stored = store.get(record("basic").capsule_id).artifacts
+    assert sorted(stored, key=lambda a: a.name) == sorted(record("basic.stored").artifacts, key=lambda a: a.name)
     assert store.find({"operator": "op-a"}).ids == [capsule_id]
 
 
@@ -336,11 +338,13 @@ def test_provisioning_refuses_a_partial_set_in_a_later_schema(two_schemas, missi
     assert tables_in(admin, shared) == 5 - len(missing)
 
 
-def test_reindex_refuses_a_temporary_table_in_front_of_the_records(two_schemas):
+@pytest.mark.parametrize("front", ["TEMPORARY TABLE capsule_store_capsules", "TABLE {app}.capsule_store_capsules"])
+def test_reindex_refuses_a_records_table_in_front_of_the_records(two_schemas, front):
     app, shared, connect, _ = two_schemas
     _, owner_store = declared_in_shared(shared, connect)
     later = connect(app, shared)
-    later.execute("CREATE TEMPORARY TABLE capsule_store_capsules (LIKE capsule_store_capsules INCLUDING ALL)")
+    like = f"(LIKE {shared}.capsule_store_capsules INCLUDING ALL)"
+    later.execute(f"CREATE {front.format(app=app)} {like}")
     later.commit()
     with pytest.raises(InvalidError):
         store_on(later).reindex(["operator"])

@@ -8,7 +8,7 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ### Fixed (go, python, ts, rust): PostgreSQL provisioning no longer hides tables in a later `search_path` schema
 
-`Init`, which `InitIndex` and `Reindex` run, created its tables in the first `search_path` schema even when they already existed in a later one, so the new empty tables hid the stored records. It now creates nothing when `search_path` resolves all five tables. It creates all five when it resolves none, and the three index tables when it resolves only the two record tables, in the first schema. Any other state, or a temporary table among them, is now refused as `invalid`, including a partly provisioned database that `Init` used to complete ([artifact store contract](docs/artifact-store.md#built-in-backends-and-shared-formats)).
+`Init`, which `InitIndex` and `Reindex` run, created its tables in the first `search_path` schema even when they already existed in a later one, so the new empty tables hid the stored records. It now creates nothing when `search_path` resolves all five tables in one schema. It creates all five when it resolves none, and the three index tables when it resolves only the two record tables, in the first schema. Any other state, tables split across schemas included, is now refused as `invalid`, including a partly provisioned database that `Init` used to complete ([artifact store contract](docs/artifact-store.md#built-in-backends-and-shared-formats)).
 Empty tables an earlier version created in front of the stored ones are not removed.
 ([#694](https://github.com/action-state-group/capsule-evidence/issues/694))
 

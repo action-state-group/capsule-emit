@@ -525,12 +525,13 @@ Data written by any language opens in the others:
   schema of `search_path`, where the new table would hide one of the same name in
   a later schema. So `init` (and `init_index` and `reindex`, which run it) looks
   for the five tables first. When `search_path` resolves none, it creates all of
-  them; when it resolves all five, none; when it resolves only the two record
-  tables and both are in the first schema, the three index tables. Anything
-  else, or a temporary table among them, is `invalid` and nothing is created:
-  provision the missing tables explicitly, with `schema.sql`, in the schema that
-  holds the others. A recreated index table is empty, so run `reindex` for every
-  namespace that had declared paths. Concurrent calls are serialized by a
+  them; when it resolves all five in one schema, none; when it resolves only the
+  two record tables and both are in the first schema, the three index tables.
+  Anything else is `invalid` and nothing is created. Put the tables right by
+  hand, all in one schema; `schema.sql` creates empty tables only. A lost record
+  or originals table comes back from a backup. The index tables are derived:
+  drop what is left of all three, then run `init_index` for every namespace with
+  the paths it had declared. Concurrent calls are serialized by a
   transaction-scoped advisory lock.
 - **`memory`** has no persisted format.
 

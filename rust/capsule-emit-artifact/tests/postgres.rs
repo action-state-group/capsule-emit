@@ -449,6 +449,7 @@ impl TwoSchemas {
         let owner = self.owner();
         owner.init_index(&["operator"]).unwrap();
         owner.put(&record("index.a")).unwrap();
+        owner.put(&record("basic")).unwrap();
         owner
     }
 
@@ -510,7 +511,8 @@ fn provisioning_leaves_a_whole_set_in_a_later_schema_in_use() {
     }
     assert_eq!(s.tables_in(&s.app.clone()), 0);
     let id = record("index.a").capsule_id;
-    assert_eq!(store.get(&id).unwrap().capsule_id, id);
+    let basic = store.get(&record("basic").capsule_id).unwrap();
+    assert_eq!(diff(&record("basic.stored"), &basic), None);
     assert_eq!(by_operator(&store), vec![id]);
 }
 
@@ -538,20 +540,28 @@ fn provisioning_refuses_a_partial_set_in_a_later_schema() {
 }
 
 #[test]
-fn reindex_refuses_a_temporary_table_in_front_of_the_records() {
-    let Some(s) = TwoSchemas::open("temporary") else {
-        return;
-    };
-    let owner = s.declared();
-    let mut client = s.client(&format!("{}, {}", s.app, s.shared));
-    client
-        .batch_execute(
-            "CREATE TEMPORARY TABLE capsule_store_capsules (LIKE capsule_store_capsules INCLUDING ALL)",
-        )
-        .unwrap();
-    let later = PostgresStore::new(client, NAMESPACE, trusted()).unwrap();
-    assert_eq!(code(later.reindex(&["operator"])), "invalid");
-    assert_eq!(by_operator(&owner), vec![record("index.a").capsule_id]);
+fn reindex_refuses_a_records_table_in_front_of_the_records() {
+    for temporary in [true, false] {
+        let Some(s) = TwoSchemas::open("front") else {
+            return;
+        };
+        let owner = s.declared();
+        let front = if temporary {
+            "TEMPORARY TABLE capsule_store_capsules".to_string()
+        } else {
+            format!("TABLE {}.capsule_store_capsules", s.app)
+        };
+        let mut client = s.client(&format!("{}, {}", s.app, s.shared));
+        client
+            .batch_execute(&format!(
+                "CREATE {front} (LIKE {}.capsule_store_capsules INCLUDING ALL)",
+                s.shared
+            ))
+            .unwrap();
+        let later = PostgresStore::new(client, NAMESPACE, trusted()).unwrap();
+        assert_eq!(code(later.reindex(&["operator"])), "invalid", "{front}");
+        assert_eq!(by_operator(&owner), vec![record("index.a").capsule_id]);
+    }
 }
 
 #[test]
