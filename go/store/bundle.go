@@ -16,9 +16,9 @@ import (
 	"strings"
 
 	aacbundle "github.com/action-state-group/agent-action-capsule/go/bundle"
-	emit "github.com/action-state-group/capsule-emit/go"
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
 	"github.com/action-state-group/agent-action-capsule/go/disclosure"
+	emit "github.com/action-state-group/capsule-emit/go"
 
 	"github.com/action-state-group/capsule-emit/go/artifact"
 )

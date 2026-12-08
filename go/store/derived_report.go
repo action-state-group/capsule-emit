@@ -267,10 +267,11 @@ func checkDerivedResult(result []byte, inputs DerivedInputs) (string, error) {
 	return contract, nil
 }
 
-// refuseReport refuses, before the evaluator runs or a Result is sealed, a
-// report whose bundle could not be exported.
+// refuseReport refuses an ML-DSA book's report before the evaluator runs or a
+// Result is sealed. Older ML-DSA records are judged by the report's own
+// bundle, which carries only its interval.
 func (b *Book) refuseReport(ctx context.Context) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.refuseBundleExport(ctx, b.recordIDsLocked(uint64(len(b.log))))
+	return b.refuseBundleExport(ctx, nil)
 }

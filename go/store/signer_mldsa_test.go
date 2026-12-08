@@ -367,7 +367,7 @@ func TestAnMLDSAShelfSealsBothSentEnvelopesAndKeepsEd25519Checkpoints(t *testing
 
 func TestAWindowChainKeepsOneRecordKey(t *testing.T) {
 	ctx := context.Background()
-	identity := mldsaIdentity(t, 1)
+	identity, other := mldsaIdentity(t, 1), mldsaIdentity(t, 2)
 	policy := &WindowPolicy{Period: WindowMonth, Base: "acme", Since: utc(2026, 10, 1)}
 
 	t.Run("an ML-DSA chain rolls and verifies", func(t *testing.T) {
@@ -389,8 +389,9 @@ func TestAWindowChainKeepsOneRecordKey(t *testing.T) {
 	})
 
 	for name, change := range map[string]struct{ from, to *emit.SigningIdentity }{
-		"turned on":  {nil, &identity},
-		"turned off": {&identity, nil},
+		"turned on":   {nil, &identity},
+		"turned off":  {&identity, nil},
+		"another key": {&identity, &other},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newShelfFixture(t)
@@ -432,4 +433,46 @@ func TestAnMLDSAShelfHandsNoBundleSet(t *testing.T) {
 	_, err = c.StandardHistoryBundles(ctx, anchor, StandardHistoryBundleRequest{})
 	assert.ErrorIs(t, err, ErrUnsupported)
 	assert.Equal(t, before, a.Size())
+}
+
+func TestAWindowChainFollowsTheKeyNotTheKid(t *testing.T) {
+	ctx := context.Background()
+	plain, cnsa := mldsa87Identity(t, 1, false), mldsa87Identity(t, 1, true)
+	f := newShelfFixture(t)
+	f.cfg.Window = &WindowPolicy{Period: WindowMonth, Base: "acme", Since: utc(2026, 10, 1)}
+	shelf := mldsaShelf(t, f, plain)
+	_, _, err := shelf.Current(ctx)
+	require.NoError(t, err)
+	require.NoError(t, shelf.Release())
+	f.cfg.RecordIdentity = &cnsa
+	shelf = f.open(t)
+	f.clock.t = utc(2026, 11, 2)
+	_, _, err = shelf.Current(ctx)
+	assert.NoError(t, err)
+}
+
+func TestABatchWithOlderMLDSAHistoryDisclosesNothing(t *testing.T) {
+	ctx := context.Background()
+	f := newShelfFixture(t)
+	shelf := mldsaShelf(t, f, mldsaIdentity(t, 1))
+	mustAppend(t, mustOpenBook(t, shelf, "deal/b"), observation("b", "1"))
+	require.NoError(t, shelf.Release())
+	f.cfg.RecordIdentity = nil
+	shelf = f.open(t)
+	c, _ := newCadence(t, shelf)
+	a, b := mustOpenBook(t, shelf, "deal/a"), mustOpenBook(t, shelf, "deal/b")
+	mustAppend(t, a, observation("a", "1"))
+	first := mustTick(t, c, tickTime)
+	mustAppend(t, a, observation("a", "2"))
+	mustTick(t, c, first.DueNext)
+	anchor, err := c.StandardHistoryAnchor(ctx, 0)
+	require.NoError(t, err)
+	require.Len(t, anchor.Extents, 2)
+	_, err = c.StandardHistoryBundles(ctx, anchor, StandardHistoryBundleRequest{})
+	assert.ErrorIs(t, err, ErrUnsupported)
+	for _, book := range []*Book{a, b} {
+		for _, r := range book.log {
+			assert.NotEqual(t, RecordTypeDisclosure, r.Header.RecordType)
+		}
+	}
 }

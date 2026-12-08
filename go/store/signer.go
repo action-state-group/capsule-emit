@@ -100,6 +100,25 @@ func (b *Book) sealingIdentity(ctx context.Context) (emit.SigningIdentity, error
 // signedByRecordKey reports, as an error, a Producer Envelope the book's record
 // key did not sign.
 func (b *Book) signedByRecordKey(capsuleID string, data []byte) error {
+	if err := b.signedByRecordPublicKey(capsuleID, data); err != nil {
+		return err
+	}
+	// One ML-DSA-87 key has two kids; a CNSA 2.0 identity takes only its own.
+	if b.recordIdentity != nil {
+		_, kid, err := envelopeHeader(data)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(kid, b.recordIdentity.KeyID()) {
+			return fmt.Errorf("its kid is not the book's record identity's")
+		}
+	}
+	return nil
+}
+
+// signedByRecordPublicKey is signedByRecordKey without the kid rule, as a
+// window chain is verified: by the public key.
+func (b *Book) signedByRecordPublicKey(capsuleID string, data []byte) error {
 	var keys [][]byte
 	want := []byte(b.signer.PublicKey())
 	if b.recordIdentity != nil {
@@ -112,16 +131,6 @@ func (b *Book) signedByRecordKey(capsuleID string, data []byte) error {
 	}
 	if !bytes.Equal(verified.PublicKey, want) {
 		return fmt.Errorf("it is not signed by the book's record key")
-	}
-	// One ML-DSA-87 key has two kids; a CNSA 2.0 identity takes only its own.
-	if b.recordIdentity != nil {
-		_, kid, err := envelopeHeader(data)
-		if err != nil {
-			return err
-		}
-		if !bytes.Equal(kid, b.recordIdentity.KeyID()) {
-			return fmt.Errorf("its kid is not the book's record identity's")
-		}
 	}
 	return nil
 }
@@ -150,7 +159,7 @@ func (b *Book) recordKeyContinues(ctx context.Context, first Record) error {
 		return err
 	}
 	if b.recordIdentity != nil {
-		err = b.signedByRecordKey(stored.RecordID, stored.Envelope)
+		err = b.signedByRecordPublicKey(stored.RecordID, stored.Envelope)
 	} else {
 		// An Ed25519 envelope carries its key; an ML-DSA one does not.
 		_, err = emit.VerifyEnvelope(stored.RecordID, stored.Envelope)

@@ -8,13 +8,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	emit "github.com/action-state-group/capsule-emit/go"
 	"io"
 	"net/url"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	emit "github.com/action-state-group/capsule-emit/go"
 )
 
 // ShelfConfig assembles a Shelf: one profile's books in one SQLite file.
