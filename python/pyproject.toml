@@ -110,6 +110,11 @@ checkpoint = ["scitt-cose>=0.2.0"]
 # OpenTelemetry dependency at all; see that module's docstring.
 otel = ["opentelemetry-sdk>=1.20"]
 
+# agent-action-capsule's `verify --store` reads a ledger.db directory with this
+# (agent-action-capsule#816).
+[project.entry-points."agent_action_capsule.ledger_loaders"]
+sql = "capsule_emit.sql_ledger_read:ledger_loader"
+
 [project.scripts]
 capsule-emit = "capsule_emit.cli:main"
 capsule-emit-server = "capsule_emit.server:main"

@@ -149,6 +149,7 @@ class Appended:
 class Position:
     seq: int
     record: Record
+    appended_at: datetime
 
 
 class _Nodes:
@@ -696,7 +697,7 @@ class SqlLedger:
                     record = store.get(entry.value.hex())
                 except NotFoundError as exc:
                     raise CorruptLedgerError(f"position {entry.seq} has no record") from exc
-                positions.append(Position(entry.seq, record))
+                positions.append(Position(entry.seq, record, entry.appended_at))
             return positions
 
     def get(self, capsule_id: str) -> Record:

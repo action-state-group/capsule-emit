@@ -1,0 +1,238 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Every ledger reader over a SQL ledger (docs/ledger.md), next to the same
+read over a ledger store holding the same entries."""
+
+from __future__ import annotations
+
+import json
+import os
+import uuid
+from importlib.metadata import distribution
+from pathlib import Path
+
+import pytest
+from agent_action_capsule.canonical import jcs
+from test_disclose import _start_stub_ts
+
+from capsule_emit import ledger, ledger_io, log, push, seal, witness
+from capsule_emit.artifact.record import ENTRY, UNSIGNED_CAPSULE, Record
+from capsule_emit.cli import main
+from capsule_emit.disclose import disclose
+from capsule_emit.ledger_store import LedgerLayoutError
+from capsule_emit.record_proof import record_proof, verify_record_proof
+from capsule_emit.signing import LocalKeypairSigner
+from capsule_emit.sql_ledger import SqlLedger, SqlLedgerError
+from capsule_emit.sql_ledger_read import ledger_loader
+from capsule_emit.status import compute_status as status
+
+
+@pytest.fixture(autouse=True)
+def _local_witness(monkeypatch):
+    base_url, _received, stop = _start_stub_ts()
+    monkeypatch.setenv("CAPSULE_WITNESS_URL", base_url)
+    for name in ("CAPSULE_WITNESS", "CAPSULE_LEDGER", "CAPSULE_ENV"):
+        monkeypatch.delenv(name, raising=False)
+
+    def reset():
+        for state in (witness._counts, witness._armed_at, witness._states, witness._dispatch_locks):
+            state.clear()
+
+    reset()
+    yield
+    reset()
+    stop()
+
+
+def _record(line: dict) -> Record:
+    """The record class the design gives a line (capsule-emit#633 section 3)."""
+    capsule_id = line["capsule_id"]
+    compact = lambda value: json.dumps(value, separators=(",", ":")).encode("ascii")  # noqa: E731
+    if line.get("kind"):
+        return Record(capsule_id, compact(line), b"", record_class=ENTRY)
+    if "signature" not in line:
+        return Record(capsule_id, compact(line), b"", record_class=UNSIGNED_CAPSULE)
+    body = {k: v for k, v in line.items() if k not in ("signature", "key_id")}
+    return Record(capsule_id, compact(body), bytes.fromhex(line["signature"]))
+
+
+def _copy(source: Path, target: Path) -> Path:
+    with SqlLedger.open(target) as sql:
+        for line in ledger.read_ledger_entries(source):
+            sql.append(_record(line))
+    return target
+
+
+def _seal(path, n):
+    return seal({"n": n}, action=f"act-{n}", operator="acme", developer="agent@v1", anchor=False, ledger=path)
+
+
+@pytest.fixture
+def pair(tmp_path):
+    source = tmp_path / "old" / "capsule-ledger"
+    first = _seal(source, 1)
+    unsigned = log(b"raw bytes", ledger=source, operator="acme", developer="agent@v1")
+    _seal(source, 2)
+    push(source)
+    disclose(source, first.capsule_id, audience="auditor", payloads="selected")
+    _seal(source, 3)
+    push(source)
+    last = _seal(source, 4)  # past the last checkpoint
+    return source, _copy(source, tmp_path / "sql"), first.capsule_id, unsigned.capsule_id, last.capsule_id
+
+
+def test_the_line_readers_see_the_same_entries(pair):
+    source, sql, *_ = pair
+    for read in (ledger.read_ledger_entries, ledger.read_positioned_entries, ledger.read_ledger):
+        assert read(sql) == read(source)
+    assert witness.checkpoint_witness_states(str(sql)) == witness.checkpoint_witness_states(str(source))
+
+
+def test_the_scan_verbs_see_the_same_records(pair):
+    source, sql, *_ = pair
+    seen = []
+    for path in (source, sql):
+        with ledger_io.open_ledger(path) as store:
+            seen.append([(r.capsule_id, r.consequential) for r in store.scan(ledger_io.ScanQuery())])
+    assert seen[0] == seen[1] and seen[0]
+
+
+def test_status_and_record_proof_agree(pair):
+    source, sql, first, *_ = pair
+    old, new = status(source, offline=True), status(sql, offline=True)
+    strip = lambda value: json.dumps(value, sort_keys=True, default=str).replace(str(sql), "L").replace(str(source), "L")  # noqa: E731
+    assert strip(new) == strip(old)
+    proof = record_proof(sql, first)
+    assert proof == record_proof(source, first)
+    assert verify_record_proof(proof)[0]
+
+
+@pytest.mark.parametrize("scope", ["--all", "first", "unsigned", "last"])
+def test_bundles_are_identical(pair, tmp_path, capsys, scope):
+    source, sql, first, unsigned, last = pair
+    args = ["--all"] if scope == "--all" else ["--record", {"first": first, "unsigned": unsigned, "last": last}[scope]]
+    results = []
+    for n, path in enumerate((source, sql)):
+        out = tmp_path / f"bundle-{n}.json"
+        code = main(["bundle", str(path), *args, "--out", str(out)])
+        text = capsys.readouterr()
+        body = jcs(json.loads(out.read_bytes())) if code == 0 else None
+        results.append((code, body, text.err.replace(str(path), "L"), text.out.replace(str(out), "OUT")))
+    assert results[0] == results[1]
+    assert results[0][0] == (1 if scope == "last" else 0)
+
+
+def test_a_published_checkpoint_covers_later_entries(pair, tmp_path):
+    _, sql, *_, last = pair
+    key = tmp_path / "checkpoint-key.pem"
+    with SqlLedger.open(sql) as opened:
+        assert opened.publish_checkpoint(LocalKeypairSigner(key), force=True) is not None
+    assert main(["bundle", str(sql), "--record", last, "--out", str(tmp_path / "b.json")]) == 0
+
+
+def test_view_show_and_verify(pair, capsys):
+    source, sql, first, *_ = pair
+    for command in (["ledger", "view", "--json"], ["ledger", "show"], ["verify", "--store"]):
+        outputs = []
+        for path in (source, sql):
+            argv = [*command, str(path)] + ([first] if command[-1] == "show" else [])
+            code = main(argv)
+            outputs.append((code, capsys.readouterr().out.replace(str(path), "L")))
+        assert outputs[0] == outputs[1], command
+
+
+def test_a_bad_entry_holds_its_position_and_is_never_a_capsule(tmp_path, caplog):
+    with SqlLedger.open(tmp_path / "sql") as sql:
+        sql.append(Record("11" * 32, b"not json", b"", record_class=ENTRY))
+        sql.append(Record("22" * 32, json.dumps({"capsule_id": "33" * 32}).encode(), b"", record_class=ENTRY))
+        stamp = {"capsule_id": "44" * 32, "kind": ledger.CHECKPOINT_STAMP_KIND}
+        sql.append(Record("44" * 32, json.dumps(stamp).encode(), b"", record_class=ENTRY))
+    path = tmp_path / "sql"
+    entries = ledger.read_positioned_entries(path)
+    assert [e["kind"] for e in entries] == [ledger.UNREADABLE_ENTRY_KIND] * 3
+    assert ledger.read_ledger(path) == []
+    assert witness.checkpoint_witness_states(str(path)) == []
+    assert "position 2" in caplog.text
+
+
+def test_export_refuses_what_is_not_one_json_line(tmp_path, capsysbinary):
+    path = tmp_path / "sql"
+    with SqlLedger.open(path) as sql:
+        sql.append(Record("11" * 32, b'{"a":1}', b"", record_class=ENTRY))
+        sql.append(Record("22" * 32, b"\xff\n", b"", record_class=ENTRY))
+    out = tmp_path / "out.jsonl"
+    assert main(["ledger", "export", "--jsonl", str(path), "-o", str(out)]) == 1
+    assert b"position 2" in capsysbinary.readouterr().err
+    assert not out.exists() and sorted(p.name for p in tmp_path.iterdir()) == ["sql"]
+    assert main(["ledger", "export", "--raw", str(path), "-o", str(out)]) == 0
+    assert out.read_bytes() == b'{"a":1}\n\xff\n\n'
+
+
+def test_the_aac_loader_refuses_by_position_and_goes_on(pair, tmp_path):
+    _, sql, *_ = pair
+    stamp = next(e for e in ledger.read_ledger_entries(sql) if e.get("kind") == ledger.CHECKPOINT_STAMP_KIND)
+    forged_stamp = {**stamp, "capsule_id": "55" * 32}  # not its checkpoint's digest
+    backfill = {"capsule_id": "66" * 32, "kind": ledger.WITNESS_BACKFILL_KIND,
+                "checkpoint_entry_digest": stamp["capsule_id"],
+                "witness": {"ts_url": "u", "entry_hash": "e", "receipt_b64": "r", "leaf_index": 0, "tree_size": 1}}
+    with SqlLedger.open(sql) as opened:
+        count = opened.count()
+        for line in (forged_stamp, backfill):
+            opened.append(_record(line))
+        opened.append(Record("77" * 32, json.dumps({"capsule_id": "77" * 32}).encode(), b"", record_class=ENTRY))
+    found = list(ledger_loader(str(sql)))
+    assert [f["position"] for f in found] == list(range(1, count + 4))
+    assert ["refusal" in f for f in found] == [False] * count + [True, True, False]
+    assert found[0]["class"] == "capsule" and json.loads(found[0]["line"])["signature"]
+    with pytest.raises(SqlLedgerError):
+        list(ledger_loader(str(tmp_path / "nowhere")))
+    (entry_point,) = [e for e in distribution("capsule-emit").entry_points if e.group == "agent_action_capsule.ledger_loaders"]
+    assert entry_point.load() is ledger_loader
+
+
+@pytest.mark.parametrize("how", ["argument", "environment", "url", "append", "push", "disclose"])
+def test_writes_are_refused_without_echoing_a_url(tmp_path, monkeypatch, how):
+    path = tmp_path / "sql"
+    with SqlLedger.open(path):
+        pass
+    monkeypatch.chdir(tmp_path)
+    url = "mysql://user:hunter2@127.0.0.1:1/db#orders"
+    target = url if how in ("url", "environment") else path
+    with pytest.raises(LedgerLayoutError) as refused:
+        if how == "environment":
+            monkeypatch.setenv("CAPSULE_LEDGER", target)
+            _seal(None, 1)
+        elif how == "push":
+            push(path)
+        elif how == "disclose":
+            disclose(path, "11" * 32, audience="auditor")
+        elif how == "append":
+            ledger.append_to_ledger({"capsule_id": "11" * 32}, path)
+        else:
+            _seal(target, 1)
+    assert "hunter2" not in str(refused.value)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["sql"]
+    assert ledger.read_ledger_entries(path) == []
+
+
+@pytest.mark.skipif(not os.environ.get("CAPSULE_STORAGE_TEST_MYSQL"), reason="set CAPSULE_STORAGE_TEST_MYSQL")
+def test_a_mysql_ledger_reads_as_the_ledger_store_does(pair, tmp_path):
+    source, _, first, *_ = pair
+    name = f"t{uuid.uuid4().hex}"
+    url = f"mysql://root@{os.environ['CAPSULE_STORAGE_TEST_MYSQL']}/capsule_storage_test"
+    with SqlLedger.open(url, name) as sql:
+        for line in ledger.read_ledger_entries(source):
+            sql.append(_record(line))
+    locator = f"{url}#{name}"
+    assert ledger.read_positioned_entries(locator) == ledger.read_positioned_entries(source)
+    bundles = []
+    for n, path in enumerate((source, locator)):
+        out = tmp_path / f"mysql-bundle-{n}.json"
+        assert main(["bundle", str(path), "--record", first, "--out", str(out)]) == 0
+        bundles.append(out.read_bytes())
+    assert bundles[0] == bundles[1]
+
+
+def test_an_unreachable_url_is_not_echoed(capsys, tmp_path):
+    url = "mysql://user:hunter2@127.0.0.1:1/db#orders"
+    assert main(["bundle", url, "--all", "--out", str(tmp_path / "b.json")]) == 1
+    assert "hunter2" not in "".join(capsys.readouterr())

@@ -1,6 +1,7 @@
 # The SQL ledger
 
-`seal()` does not write this ledger yet.
+`seal()` does not write this ledger yet. The read commands and functions take
+one ([Reading](#reading)).
 
 An **SQL ledger**, called "the ledger" on this page, is two components on one
 SQL database:
@@ -101,6 +102,38 @@ Publishing needs a signer with `key_id`, `sign` and `sign_cose_statement`
 | `checkpoint_state()` | the log's CLL state |
 
 An entry whose record is missing is an error, not a gap.
+
+## Reading
+
+A directory holding `ledger.db`, or a `mysql://…#name` URL (the ledger name
+after `#`), is accepted wherever a ledger is read: `ledger view`, `ledger show`,
+`verify --store`, `status`, `bundle`, `disclose`'s selection, `ledger export`
+and the functions behind them. Each read takes the entry count first and reads
+up to it. A URL is never echoed.
+
+A record reads as the ledger line it was written from: a capsule with its
+`signature` and `key_id` restored from the envelope, an `entry` as its stored
+bytes. A position that is not a JSON object naming its own id, or a checkpoint
+stamp or witness backfill that is malformed or does not bind its content, is
+reported by position and stands as an `unreadable_entry`: it keeps its position
+and is never a capsule. No `consequential` flag is stored; the scan commands
+report `true`.
+
+`bundle` proves against the log's checkpoint. When the chain has published
+none, it uses the latest stamp the ledger holds, after the entries rebuild that
+stamp's signed root.
+
+`ledger export --jsonl` writes each line as stored and refuses, naming the
+position, one that is not a single JSON line; `--raw` writes the bytes as they
+are.
+
+`agent-action-capsule verify --store` reads a directory ledger through this
+package's ledger loader (entry point `agent_action_capsule.ledger_loaders`): a
+position that does not read is refused by position and the rest go on; a ledger
+that cannot be read is an error.
+
+Every writer (`seal()`, `log()`, `push()`, holds, disclosures) refuses a SQL
+ledger.
 
 ## Append
 
