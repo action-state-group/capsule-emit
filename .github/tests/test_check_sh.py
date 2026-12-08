@@ -774,7 +774,7 @@ go() {{ echo "go $* $CAPSULE_STORAGE_TEST_DSN $CAPSULE_STORAGE_TEST_POSTGRES_DSN
             servers[name].bind(("127.0.0.1", 0))
             servers[name].listen(8)
         ports = {name: s.getsockname()[1] for name, s in servers.items()}
-        funcs = "".join(_function(script, f) for f in ("db", "start_db", "start_mysql", "start_postgres", "start_shared_postgres", "db_port", "wait_db", "go_env"))
+        funcs = "".join(_function(script, f) for f in ("db", "start_db", "start_mysql", "start_interlock_mysql", "start_postgres", "start_shared_postgres", "db_port", "wait_db", "go_env"))
         small = re.search(r"(?ms)^MYSQL_SMALL=\(.*?\)\n", script).group(0)
         harness = f"""set -euo pipefail
 export CALLS="{self.log}"
@@ -796,6 +796,7 @@ dk() {{
 {small}{funcs}
 {setup}
 go_env
+start_interlock_mysql
 echo "dsn $CAPSULE_STORAGE_TEST_DSN"
 """
         p = subprocess.run([BASH, "-c", harness], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
@@ -803,12 +804,15 @@ echo "dsn $CAPSULE_STORAGE_TEST_DSN"
         self.assertIn(f"127.0.0.1:{ports['go-mysql']})", p.stdout.splitlines()[-1])
         for verb in ("run", "exec"):
             self.assertTrue(any(c.startswith(f"dk {verb} ") and "-go-mysql" in c for c in self._calls()), verb)
-        caps = {}
+        caps, malloc = {}, {}
         for c in self._calls():
             if c.startswith("dk run ") and "mysql:8.4" in c:
                 name = re.search(r"--name capsule-emit-check-\d+-(\S+)", c).group(1)
                 caps[name] = re.search(r"--memory=(\S+)", c).group(1)
-        self.assertEqual(caps, {"mysql": "600m", "go-mysql": "400m"})
+                malloc[name] = re.findall(r"-e (MALLOC_\S+)", c)
+        self.assertEqual(caps, {"mysql": "600m", "go-mysql": "400m", "interlock": "400m"})
+        tuned = ["MALLOC_ARENA_MAX=2", "MALLOC_MMAP_THRESHOLD_=131072", "MALLOC_TRIM_THRESHOLD_=131072"]
+        self.assertEqual(malloc, {"mysql": tuned, "go-mysql": tuned, "interlock": []})
 
     def _assert_waits_for_the_shared_lock(self, funcs: tuple, body: str, test_command: str):
         """The real step body resets and tests the shared server only once it has db.lock."""
