@@ -133,10 +133,13 @@ the entry cadence, or the oldest of them reaches the age cadence; both are
 counted from the ledger, so writers in many processes share them. `push()`
 publishes at once. The checkpoint and its stamp entry are committed together.
 
-A SQL ledger sends a checkpoint only to a witness whose key is in the
-`witnesses.json` that `CAPSULE_WITNESS_DIRECTORY` names, and stores a receipt
-only when it verifies under that key. A configured witness without one gets
-nothing, with a warning. A stored receipt that does not verify is ignored.
+Unlike a file ledger, a SQL ledger sends a checkpoint only to a witness whose
+key is in the witness directory: set `CAPSULE_WITNESS_DIRECTORY` to the path of a
+`witnesses.json` file (the repository's own [`witnesses.json`](../witnesses.json),
+or yours in the same format). It stores a receipt only when it verifies under
+that key. A configured witness without one gets nothing, with a warning.
+Delivery and `require_witness=True` ignore a stored receipt that does not verify;
+`status` and `bundle` do so when `CAPSULE_WITNESS_DIRECTORY` is set.
 
 Delivery is at least once, each witness in checkpoint order, and the stamp and
 backfill entries are its only state. If a process stops after a witness accepted
