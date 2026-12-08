@@ -30,3 +30,4 @@ jobs:
 
       - name: Every code block matches its pinned source
         run: python scripts/check_otel_docs.py
+# ci-cut baseline marker (removed before review)

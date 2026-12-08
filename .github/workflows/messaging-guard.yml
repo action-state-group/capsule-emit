@@ -24,3 +24,4 @@ jobs:
 
       - name: scan public materials for forbidden repositioning phrases
         run: python .github/messaging_guard.py .
+# ci-cut baseline marker (removed before review)

@@ -214,3 +214,4 @@ jobs:
           DEPS_ROOT: ${{ github.event_name == 'pull_request' && 'pr' || 'base' }}
           DEPS_PERMISSION: ${{ github.event_name == 'pull_request' && 'base' || 'head' }}
         run: python base/.github/neutrality_scan.py --deps "$DEPS_ROOT" --base-allowlist "$DEPS_BASE" --permission "$DEPS_PERMISSION"
+# ci-cut baseline marker (removed before review)

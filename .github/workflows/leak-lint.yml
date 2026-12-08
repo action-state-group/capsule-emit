@@ -91,3 +91,4 @@ jobs:
           # candidate text matches any configured term.
           LEAK_LINT_REVEAL: "false"
         run: python base/.github/leak_lint.py "$SCAN_ROOT"
+# ci-cut baseline marker (removed before review)
