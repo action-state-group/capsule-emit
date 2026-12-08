@@ -406,11 +406,14 @@ MYSQL_SMALL=(--performance-schema=OFF --innodb-buffer-pool-size=32M
 # start_mysql NAME: "mysql" (shared) or "go-mysql". The shared server's cap is
 # higher: it was OOM-killed at 400m while the Python artifact store tests ran
 # their 16 MiB record.
+# Both also get glibc allocator settings that lower mysqld's anonymous memory:
+# at most two arenas, and large freed blocks go back to the kernel.
 start_mysql() {
   local memory=400m
   if [[ "$1" == mysql ]]; then memory=600m; fi
   start_db "$1" mysql:8.4 -p 127.0.0.1::3306 --memory="$memory" \
     -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=capsule_storage_test \
+    -e MALLOC_ARENA_MAX=2 -e MALLOC_MMAP_THRESHOLD_=131072 -e MALLOC_TRIM_THRESHOLD_=131072 \
     -- "${MYSQL_SMALL[@]}"
 }
 # The interlock's server is not on UTC, as in artifact-interlock.yml; it is
