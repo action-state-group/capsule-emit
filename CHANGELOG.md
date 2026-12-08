@@ -8,7 +8,7 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ### Added (go): a store book can seal its records with ML-DSA, opt-in
 
-`store.Config.RecordIdentity` and `store.ShelfConfig.RecordIdentity` take an ML-DSA-65 or ML-DSA-87 signing identity for Producer Envelopes only. Everything else the book signs stays under `Signer`, and checkpoints stay Ed25519. Such a book cannot export Evidence Bundles yet.
+`store.Config.RecordIdentity` and `store.ShelfConfig.RecordIdentity` take an ML-DSA-65 or ML-DSA-87 signing identity for Producer Envelopes only. Everything else the book signs stays under `Signer`, and checkpoints stay Ed25519. Such a book cannot export Evidence Bundles or build reports, or be closed for windows, yet; records already sealed with ML-DSA stay unexportable if it is turned off.
 ([evidencebook#1355](https://github.com/action-state-group/evidencebook/issues/1355))
 
 ### Added (go, python): readers verify ML-DSA records with caller-supplied public keys
