@@ -53,7 +53,9 @@ refused.
 operator's responsibility. The ledger checks the server and its tables when it
 opens, not on each write. It does not detect a URL that can reach two diverged
 copies (each then takes its own appends, so the log forks), or a table altered
-under an open ledger.
+under an open ledger. A multi-host URL should set
+`target_session_attrs=read-write`, so that it connects to a server that accepts
+writes.
 
 The artifact store admits every record class (`capsule`, `unsigned_capsule`,
 `entry`) with a 256 MiB record ceiling. `SqlLedger.open(..., trusted=[...])`
@@ -129,10 +131,10 @@ to the bound is complete. A scan of several pages uses one bound.
 
 | | SQLite | MySQL 8 | PostgreSQL |
 |---|---|---|---|
-| Writers | serialized per file; a bounded busy wait | serialized per log; different logs in parallel | same |
+| Writers | serialized per file; a bounded busy wait | serialized per log; different logs in parallel | as MySQL |
 | Readers | do not block writers (WAL) | take no locks | take no row locks |
-| Hosts | processes on one host | any number of hosts, no local disk | same |
-| Required for durability | `synchronous=FULL` (set by the ledger) | `innodb_flush_log_at_trx_commit=1`, and `sync_binlog=1` with replication (server settings) | `synchronous_commit=on` and `fsync=on` (a session or role must not turn `synchronous_commit` off) |
+| Hosts | processes on one host | any number of hosts, no local disk | as MySQL |
+| Required for durability | `synchronous=FULL` (set by the ledger) | `innodb_flush_log_at_trx_commit=1`, and `sync_binlog=1` with replication (server settings) | `synchronous_commit=on` and `fsync=on` (a session or role must not turn `synchronous_commit` off); with a standby you fail over to, synchronous replication (`synchronous_standby_names`), or a failover can lose committed appends |
 
 The transaction gives atomicity. Surviving a database or host crash is the
 engine's, under the settings above.
