@@ -12,8 +12,6 @@ on:
     paths: ["rust/**", ".github/workflows/rust.yml", "scripts/check.sh", ".github/scripts/check_crate_metadata.py", "python/**", "test-vectors/artifact-store/**", "go/artifact/*/schema.sql", "go/testdata/capsule-emit/format4-interop-v05/**", "go/testdata/produce-cross-check/**", "go/store/testdata/**", "test-vectors/settlement-records/**", "test-vectors/store-backed-ledger/**"]
   pull_request:
     paths: ["rust/**", ".github/workflows/rust.yml", "scripts/check.sh", ".github/scripts/check_crate_metadata.py", "python/**", "test-vectors/artifact-store/**", "go/artifact/*/schema.sql", "go/testdata/capsule-emit/format4-interop-v05/**", "go/testdata/produce-cross-check/**", "go/store/testdata/**", "test-vectors/settlement-records/**", "test-vectors/store-backed-ledger/**"]
-  # The macOS test leg runs on main (when the inputs above change), nightly
-  # and on dispatch, not on pull requests; the Linux leg runs on both.
   schedule:
     - cron: "50 7 * * *"
   workflow_dispatch:
@@ -48,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-15"]') }}
+        os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

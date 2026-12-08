@@ -12,6 +12,7 @@ on:
       - "test-vectors/artifact-store/**"
       - "test-vectors/number-canonicalization/**"
       - ".github/workflows/go.yml"
+      - "scripts/check.sh"
 
 permissions:
   contents: read

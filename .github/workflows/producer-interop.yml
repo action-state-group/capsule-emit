@@ -1,7 +1,7 @@
 name: Producer interoperability
 
-# Not on pull requests: scripts/check.sh runs this before push (CONTRIBUTING.md).
-# On main when an input changes, nightly and on dispatch.
+# On pull requests and main when an input changes (the light scripts/check.sh
+# leaves it to CI), nightly and on dispatch.
 on:
   push:
     branches: [main]
@@ -10,6 +10,13 @@ on:
       - "ts/**"
       - "python/**"
       - ".github/workflows/producer-interop.yml"
+  pull_request:
+    paths:
+      - "go/**"
+      - "ts/**"
+      - "python/**"
+      - ".github/workflows/producer-interop.yml"
+      - "scripts/check.sh"
   schedule:
     - cron: "45 7 * * *"
   workflow_dispatch:

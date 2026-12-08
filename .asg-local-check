@@ -1,2 +1,17 @@
+# scripts/check.sh is the light run: repository lints plus the lint, vet, format
+# and tests of what the diff against origin/main touches. What it leaves out runs
+# in these pull_request jobs, path filtered to their inputs:
+#   Go coverage and full race      go.yml: test, race
+#   Python 3.9, store 3.10,
+#   inspect-ai, optional SDKs      python.yml: test, store, inspect-ai, extras
+#   TypeScript Node 22 and 24      ts.yml: test
+#   Rust on Linux and macOS,
+#   conformance, package           rust.yml: test, artifact-store, conformance, package
+#   shelf interlock                store-interlock.yml: shelf-interlock
+#   artifact store interlock       artifact-interlock.yml: interlock
+#   producer interoperability      producer-interop.yml: interoperability
+#   clean-room install             clean-room-install.yml: from-nothing
+#   examples                       examples.yml: run
+#   OTel Collector, A2A controls   otel-collector.yml: collector; a2a-controls.yml: check
 scripts/check.sh
 scripts/check.sh --full

@@ -21,8 +21,8 @@ on:
       - "go/testdata/**"
       - "go/artifact/*/schema.sql"
       - ".github/workflows/python.yml"
-  # The optional-SDK tests (the extras job) run on main, nightly and on
-  # dispatch, not on pull requests.
+      - ".github/scripts/python_extras_tests.sh"
+      - "scripts/check.sh"
   schedule:
     - cron: "20 7 * * *"
   workflow_dispatch:
@@ -198,7 +198,6 @@ jobs:
   # (.github/tests/test_python_extras_matrix.py checks that).
   extras:
     name: extras (${{ matrix.entry }})
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

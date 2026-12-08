@@ -15,6 +15,7 @@ on:
       - "python/tests/fixtures/go_collector_record.json"
       - "examples/otel-collector/**"
       - ".github/workflows/otel-collector.yml"
+      - "scripts/check.sh"
 
 permissions:
   contents: read

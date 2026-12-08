@@ -4,9 +4,9 @@
 # installs, which previously masked a missing transitive module + an interop mismatch.
 name: Clean-room install
 
-# Not on pull requests: scripts/check.sh runs this before push (CONTRIBUTING.md).
-# On main when an input changes, nightly (which also catches a PyPI
-# dependency that broke the published extras) and on dispatch.
+# On pull requests and main when an input changes (the light scripts/check.sh
+# leaves it to CI), nightly (which also
+# catches a PyPI dependency that broke the published extras) and on dispatch.
 on:
   push:
     branches: [main]
@@ -14,6 +14,12 @@ on:
       - "python/**"
       - ".github/scripts/check_python_package.py"
       - ".github/workflows/clean-room-install.yml"
+  pull_request:
+    paths:
+      - "python/**"
+      - ".github/scripts/check_python_package.py"
+      - ".github/workflows/clean-room-install.yml"
+      - "scripts/check.sh"
   schedule:
     - cron: "45 7 * * *"
   workflow_dispatch:

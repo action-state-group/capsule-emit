@@ -1,7 +1,6 @@
 name: TypeScript CI
-# Pull requests run Node 24 only, and only when the package or an input its
-# tests read changes. Node 22 runs on main (when those inputs change), nightly
-# and on dispatch; run scripts/check.sh before push (CONTRIBUTING.md).
+# Node 22 and 24, on pull requests and main when the package or an input its
+# tests read changes, nightly and on dispatch.
 on:
   push:
     branches: [main]
@@ -34,7 +33,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       matrix:
-        node: ${{ fromJSON(github.event_name == 'pull_request' && '[24]' || '[22, 24]') }}
+        node: [22, 24]
     defaults:
       run:
         working-directory: emit/ts

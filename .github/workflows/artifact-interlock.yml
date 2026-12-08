@@ -6,8 +6,8 @@
 # LANGUAGES below is the one list of languages that take part: a language's
 # backend joins it, with its adapter and toolchain, in the pull request that
 # adds the backend (see .github/scripts/artifact-store-interlock.sh).
-# Not on pull requests: scripts/check.sh runs it before push (CONTRIBUTING.md). On
-# main when an input changes, nightly and on dispatch.
+# On pull requests and main when an input changes (the light scripts/check.sh
+# leaves it to CI), nightly and on dispatch.
 name: Artifact store interlock
 
 on:
@@ -23,6 +23,18 @@ on:
       - ".github/scripts/artifact-store-interlock.sh"
       - ".github/scripts/artifact_store_rows.py"
       - ".github/workflows/artifact-interlock.yml"
+  pull_request:
+    paths:
+      - "go/**"
+      - "ts/**"
+      - "python/**"
+      - "rust/**"
+      - "test-vectors/artifact-store/**"
+      - "docs/artifact-store.md"
+      - ".github/scripts/artifact-store-interlock.sh"
+      - ".github/scripts/artifact_store_rows.py"
+      - ".github/workflows/artifact-interlock.yml"
+      - "scripts/check.sh"
   schedule:
     - cron: "45 7 * * *"
   workflow_dispatch:

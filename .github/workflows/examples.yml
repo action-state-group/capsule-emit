@@ -4,9 +4,9 @@
 # (.github/tests/test_examples_matrix.py checks that).
 name: Examples
 
-# Not on pull requests: scripts/check.sh runs this before push (CONTRIBUTING.md).
-# On main when an input changes, nightly (which also catches a framework
-# release that broke a demo) and on dispatch.
+# On pull requests and main when an input changes (the light scripts/check.sh
+# leaves it to CI), nightly (which also
+# catches a framework release that broke a demo) and on dispatch.
 on:
   push:
     branches: [main]
@@ -15,6 +15,13 @@ on:
       - "examples/**"
       - ".github/scripts/examples.sh"
       - ".github/workflows/examples.yml"
+  pull_request:
+    paths:
+      - "python/**"
+      - "examples/**"
+      - ".github/scripts/examples.sh"
+      - ".github/workflows/examples.yml"
+      - "scripts/check.sh"
   schedule:
     - cron: "41 6 * * *"
   workflow_dispatch:
@@ -23,10 +30,10 @@ permissions:
   contents: read
 
 concurrency:
-  # A run on main, a nightly or a dispatch gets its own group and is never
-  # cancelled or replaced.
-  group: ${{ github.workflow }}-${{ github.run_id }}
-  cancel-in-progress: false
+  # Pull request runs of one ref replace each other; a run on main, a nightly
+  # or a dispatch gets its own group and is never cancelled or replaced.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   run:
