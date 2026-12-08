@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The ledger conformance cases of ``test-vectors/ledger/cases.json`` and the
 rest of ``docs/ledger.md``, on SQLite and, when
-``CAPSULE_STORAGE_TEST_MYSQL`` names a server, MySQL."""
+``CAPSULE_STORAGE_TEST_MYSQL`` or ``CAPSULE_STORAGE_TEST_POSTGRES`` names a
+server, MySQL or PostgreSQL."""
 
 from __future__ import annotations
 
@@ -38,7 +39,11 @@ REPO = Path(__file__).resolve().parents[2]
 VECTORS = json.loads((REPO / "test-vectors" / "ledger" / "cases.json").read_text())
 MYSQL = os.environ.get("CAPSULE_STORAGE_TEST_MYSQL", "")
 MYSQL_URL = f"mysql://root@{MYSQL}/capsule_storage_test"
-BACKENDS = ["sqlite", "mysql"]
+POSTGRES = os.environ.get("CAPSULE_STORAGE_TEST_POSTGRES", "")
+POSTGRES_URL = f"postgres://postgres@{POSTGRES}/capsule_storage_test"
+SERVERS = {"mysql": (MYSQL, MYSQL_URL), "postgres": (POSTGRES, POSTGRES_URL)}
+BACKENDS = ["sqlite", "mysql", "postgres"]
+needs_postgres = pytest.mark.skipif(not POSTGRES, reason="set CAPSULE_STORAGE_TEST_POSTGRES for PostgreSQL tests")
 
 
 def entry(label: str, body: bytes | None = None) -> Record:
@@ -52,7 +57,7 @@ class Place:
 
     def __init__(self, backend: str, tmp_path: Path) -> None:
         self.backend = backend
-        self.locator = str(tmp_path / "ledger") if backend == "sqlite" else MYSQL_URL
+        self.locator = str(tmp_path / "ledger") if backend == "sqlite" else SERVERS[backend][1]
         self.name = None if backend == "sqlite" else f"t{uuid.uuid4().hex}"
         self.opened: list = []
         self.signer = signing.LocalKeypairSigner(tmp_path / "key.pem")
@@ -87,8 +92,8 @@ def finish(process: subprocess.Popen, code: int = 0) -> str:
 
 @pytest.fixture(params=BACKENDS)
 def place(request, tmp_path):
-    if request.param == "mysql" and not MYSQL:
-        pytest.skip("set CAPSULE_STORAGE_TEST_MYSQL for MySQL integration tests")
+    if request.param in SERVERS and not SERVERS[request.param][0]:
+        pytest.skip(f"set CAPSULE_STORAGE_TEST_{request.param.upper()} for these integration tests")
     value = Place(request.param, tmp_path)
     yield value
     for ledger in value.opened:
@@ -604,7 +609,9 @@ def test_a_moved_directory_starts_a_new_chain(tmp_path):
 @pytest.mark.parametrize(
     ("locator", "name"),
     [
-        ("postgres://localhost/db", "a"),
+        ("redis://localhost/db", "a"),
+        ("postgres://localhost/db", None),
+        ("postgresql://localhost/db", "Upper"),
         ("mysql://localhost/db", None),
         ("mysql://localhost/db", "Upper"),
         ("mysql://localhost/db", "a" * 65),
@@ -646,6 +653,21 @@ def test_an_open_error_never_carries_the_url(url):
         assert "hunter2secret" not in traceback.format_exc()
     else:
         pytest.fail("opened")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgres://user:hunter2secret@127.0.0.1:1/db",
+        "postgresql://user:hunter2secret@127.0.0.1:notaport/db",
+        "postgres://user:hunter2secret@127.0.0.1/db?nosuchoption=1",
+    ],
+)
+def test_a_postgres_open_error_never_carries_the_url(url):
+    pytest.importorskip("psycopg")
+    with pytest.raises(sql_ledger.OpenError) as failed:
+        SqlLedger.open(url, "a")
+    assert "hunter2secret" not in "".join(traceback.format_exception(type(failed.value), failed.value, failed.tb))
 
 
 @pytest.mark.skipif(not MYSQL, reason="set CAPSULE_STORAGE_TEST_MYSQL for MySQL integration tests")
@@ -774,8 +796,8 @@ def test_a_closed_ledger_does_not_reconnect(place):
         ledger.entries(0, 1)
 
 
-def test_reads_check_the_database_a_mysql_log_is_on(place, monkeypatch):
-    if place.backend != "mysql":
+def test_reads_check_the_database_a_server_log_is_on(place, monkeypatch):
+    if place.backend == "sqlite":
         pytest.skip("a SQLite connection does not reconnect")
     ledger = place.open()
     ledger.append(entry("a"))
@@ -814,7 +836,10 @@ def test_an_older_ledger_beside_a_ledger_is_refused(tmp_path):
         SqlLedger.open(tmp_path)
 
 
-@pytest.mark.parametrize("url", [" mysql://u:hunter2secret@h/db", "mysql:u:hunter2secret@h/db"])
+@pytest.mark.parametrize(
+    "url",
+    [" mysql://u:hunter2secret@h/db", "mysql:u:hunter2secret@h/db", "postgres:u:hunter2secret@h/db"],
+)
 def test_a_mistyped_url_is_not_a_directory(tmp_path, monkeypatch, url):
     monkeypatch.chdir(tmp_path)
     with pytest.raises(sql_ledger.RefusedError) as refused:
@@ -824,7 +849,7 @@ def test_a_mistyped_url_is_not_a_directory(tmp_path, monkeypatch, url):
 
 
 def test_each_page_of_the_checkpoint_scan_is_checked(place, monkeypatch):
-    if place.backend != "mysql":
+    if place.backend == "sqlite":
         pytest.skip("a SQLite connection does not reconnect")
     ledger = place.open()
     for label in ("a", "b"):
@@ -870,3 +895,187 @@ def test_reopening_a_ledger_does_not_replay_the_log(place, monkeypatch):
     monkeypatch.setattr(log_sqlite.sql, "validate_entries", lambda *a: pytest.fail("the log was replayed"))
     with place.open() as ledger:
         assert ledger.count() == 1
+
+
+# ---- PostgreSQL ----------------------------------------------------------------
+
+
+def server_aborts(tx) -> None:
+    """A serialization failure the server raises inside the open transaction."""
+    tx.execute("DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '40001'; END $$")
+
+
+@needs_postgres
+def test_serialization_failure_is_retried(tmp_path, monkeypatch):
+    ledger = Place("postgres", tmp_path).open()
+    signer = signing.LocalKeypairSigner(tmp_path / "key.pem")
+    put_tx = ledger._records.put_tx
+    attempts: list = []
+
+    def failing(times):
+        attempts.clear()
+
+        def put(tx, record):
+            put_tx(tx, record)
+            attempts.append(record.capsule_id)
+            if len(attempts) <= times:
+                server_aborts(tx)
+
+        monkeypatch.setattr(ledger._records, "put_tx", put)
+
+    with ledger:
+        failing(1)
+        assert ledger.append(entry("a")) == sql_ledger.Appended(1, True)
+        assert len(attempts) == 2
+
+        failing(100)
+        with pytest.raises(sql_ledger.ContendedError):
+            ledger.append(entry("b"))
+        assert len(attempts) == sql_ledger.MAX_RETRIES + 1
+        assert ledger.count() == 1
+        with pytest.raises(NotFoundError):
+            ledger._records.get(entry("b").capsule_id)
+
+        failing(100)
+        with pytest.raises(sql_ledger.ContendedError):
+            ledger.publish_checkpoint(signer, force=True)
+        assert len(attempts) == sql_ledger.MAX_RETRIES + 1
+        assert ledger.checkpoint_state().checkpoint is None
+        assert ledger.count() == 1
+        for stamp in attempts:
+            with pytest.raises(NotFoundError):
+                ledger._records.get(stamp)
+
+        failing(1)
+        assert ledger.publish_checkpoint(signer, force=True) is not None
+        assert len(attempts) == 2
+        assert len(stamps(ledger)) == 1
+
+
+@pytest.fixture
+def database():
+    """An empty database of the test server, dropped afterwards."""
+    if not POSTGRES:
+        pytest.skip("set CAPSULE_STORAGE_TEST_POSTGRES for PostgreSQL tests")
+    import psycopg
+
+    name = f"ledger_{uuid.uuid4().hex[:12]}"
+    with psycopg.connect(POSTGRES_URL, autocommit=True) as admin:
+        admin.execute(f"CREATE DATABASE {name}")
+        try:
+            yield f"postgres://postgres@{POSTGRES}/{name}"
+        finally:
+            admin.execute(f"DROP DATABASE {name} WITH (FORCE)")
+            admin.execute(f"DROP ROLE IF EXISTS {name}")
+
+
+def sql(url: str, *statements: str) -> None:
+    import psycopg
+
+    with psycopg.connect(url, autocommit=True) as connection:
+        for statement in statements:
+            connection.execute(statement)
+
+
+def test_first_opens_at_once_on_an_empty_database(database):
+    script = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(Path(__file__).parent)!r})\n"
+        "from test_sql_ledger import SqlLedger, entry\n"
+        "with SqlLedger.open(sys.argv[1], sys.argv[2]) as ledger:\n"
+        "    ledger.append(entry('a'))\n"
+    )
+    processes = [
+        subprocess.Popen([sys.executable, "-c", script, database, f"l{i}"], stderr=subprocess.PIPE, stdout=subprocess.PIPE)
+        for i in range(6)
+    ]
+    for process in processes:
+        finish(process)
+    for i in range(6):
+        with SqlLedger.open(database, f"l{i}", create=False) as ledger:
+            assert ledger.count() == 1
+
+
+def test_a_reopen_neither_replays_the_log_nor_creates(database, monkeypatch):
+    from cll.log import postgres as log_postgres
+
+    with SqlLedger.open(database, "a") as ledger:
+        ledger.append(entry("a"))
+    monkeypatch.setattr(log_postgres, "init", lambda *args: pytest.fail("init replays the log"))
+    with SqlLedger.open(database, "a") as ledger:
+        assert ledger.count() == 1
+
+
+def test_a_role_that_only_reads_and_writes(database):
+    role = database.rsplit("/", 1)[1]
+    with SqlLedger.open(database, "a"):
+        pass
+    sql(
+        database,
+        f"CREATE ROLE {role} LOGIN",
+        f"GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO {role}",
+        f"GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {role}",
+    )
+    try:
+        with SqlLedger.open(database.replace("//postgres@", f"//{role}@"), "a") as ledger:
+            ledger.append(entry("a"))
+            assert ledger.get(entry("a").capsule_id).capsule == b"a"
+    finally:
+        sql(database, f"DROP OWNED BY {role}")
+
+
+def test_opening_without_create_needs_the_tables(database):
+    with pytest.raises(sql_ledger.OpenError):
+        SqlLedger.open(database, "a", create=False)
+
+
+def test_a_store_in_another_schema_is_refused(database):
+    from cll.log import postgres as log_postgres
+
+    from capsule_emit.artifact.postgres import PostgresArtifactStore
+
+    import psycopg
+
+    with SqlLedger.open(database, "a"):
+        pass
+    sql(database, "CREATE SCHEMA other")
+    connection = psycopg.connect(database, autocommit=True, options="-c search_path=other,public")
+    log = log_postgres.open(database, "a", validate=False)
+    try:
+        sql(
+            database,
+            "CREATE TABLE other.capsule_store_capsules (LIKE public.capsule_store_capsules INCLUDING ALL)",
+        )
+        records = PostgresArtifactStore(connection, "a", any_signer=True)
+        with pytest.raises(sql_ledger.RefusedError, match="different databases"):
+            SqlLedger._compose(
+                "a",
+                log,
+                records,
+                checkpoint_log_id="a",
+                identity=sql_ledger._postgres_identity,
+                records_connection=connection,
+            )
+    finally:
+        log.close()
+        connection.close()
+
+
+def test_an_unlogged_table_is_refused(database):
+    with SqlLedger.open(database, "a"):
+        pass
+    sql(database, "ALTER TABLE capsule_store_artifacts SET UNLOGGED")
+    with pytest.raises(sql_ledger.RefusedError, match="logged"):
+        SqlLedger.open(database, "a")
+
+
+def test_a_dropped_connection_is_replaced(database):
+    with SqlLedger.open(database, "a") as ledger:
+        ledger.append(entry("a"))
+        sql(
+            database,
+            "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity"
+            " WHERE datname=current_database() AND pid<>pg_backend_pid()",
+        )
+        assert ledger.append(entry("b")).inserted
+        assert [p.record.capsule for p in ledger.entries(0, 10)] == [b"a", b"b"]

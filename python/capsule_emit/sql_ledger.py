@@ -87,6 +87,11 @@ MAX_RETRIES = 4
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 #: MySQL lock wait timeout and deadlock.
 _MYSQL_ABORTED = frozenset({1205, 1213})
+#: PostgreSQL serialization failure, deadlock and lock timeout.
+_POSTGRES_ABORTED = frozenset({"40001", "40P01", "55P03"})
+_POSTGRES_URLS = ("postgres://", "postgresql://")
+#: Orders the processes that create the artifact store's tables.
+_POSTGRES_SCHEMA_LOCK = "SELECT {}(hashtextextended('capsule_store_schema', 0))"
 _SQLITE_BUSY_SECONDS = 5.0
 #: Files of an older ledger; a directory holding one is not written to.
 _OLD_LEDGER_FILES = ("ledger.jsonl", "manifest.json")
@@ -170,6 +175,12 @@ def _mysql_errno(exc: BaseException) -> Any:
     return None
 
 
+def _postgres_sqlstate(exc: BaseException) -> Any:
+    if type(exc).__module__.startswith("psycopg"):
+        return getattr(exc, "sqlstate", None)
+    return None
+
+
 def _aborted(exc: BaseException) -> bool:
     """Whether the database ended the transaction without committing it. A
     lost connection is not here: its commit may have happened."""
@@ -177,7 +188,7 @@ def _aborted(exc: BaseException) -> bool:
         return True
     if isinstance(exc, sqlite3.OperationalError):
         return "locked" in str(exc) or "busy" in str(exc)
-    return _mysql_errno(exc) in _MYSQL_ABORTED
+    return _mysql_errno(exc) in _MYSQL_ABORTED or _postgres_sqlstate(exc) in _POSTGRES_ABORTED
 
 
 def _retry(run: Callable[[], T]) -> T:
@@ -204,6 +215,52 @@ def _mysql_identity(connection: Any) -> tuple:
     with connection.cursor() as cursor:
         cursor.execute("SELECT @@server_uuid, DATABASE()")
         return ("mysql", *cursor.fetchone())
+
+
+def _postgres_store_tables() -> list:
+    from .artifact.postgres import SCHEMA
+
+    return re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", SCHEMA)
+
+
+def _postgres_identity(connection: Any) -> tuple:
+    """The server, database and tables a connection writes: two search paths
+    on one database can reach different tables, and a standby is not the
+    primary it copies."""
+    tables = ["cll_meta", *_postgres_store_tables()]
+    return (
+        "postgres",
+        *connection.execute(
+            "SELECT (SELECT system_identifier FROM pg_control_system()),"
+            " (SELECT oid::bigint FROM pg_database WHERE datname=current_database()),"
+            " pg_is_in_recovery(),"
+            " ARRAY(SELECT to_regclass(name)::oid::bigint FROM unnest(%s::text[]) AS name)::text",
+            (tables,),
+        ).fetchone(),
+    )
+
+
+def _postgres_store_ready(connection: Any) -> bool:
+    """Whether every artifact store table and the class column exist, so that
+    opening runs no DDL, which needs more than read and write rights."""
+    return connection.execute(
+        "SELECT bool_and(to_regclass(name) IS NOT NULL) AND EXISTS (SELECT 1 FROM pg_attribute"
+        " WHERE attrelid=to_regclass('capsule_store_capsules') AND attname='record_class' AND NOT attisdropped)"
+        " FROM unnest(%s::text[]) AS name",
+        (_postgres_store_tables(),),
+    ).fetchone()[0]
+
+
+def _require_logged_tables(connection: Any) -> None:
+    """PostgreSQL empties an unlogged table after a crash, which would leave
+    entries without their records."""
+    row = connection.execute(
+        "SELECT name FROM unnest(%s::text[]) AS name JOIN pg_class c ON c.oid=to_regclass(name)"
+        " WHERE c.relkind<>'r' OR c.relpersistence<>'p' LIMIT 1",
+        (_postgres_store_tables(),),
+    ).fetchone()
+    if row is not None:
+        raise RefusedError(f"table {row[0]} is not an ordinary logged table")
 
 
 def _require_innodb(connection: Any) -> None:
@@ -322,6 +379,7 @@ class SqlLedger:
         identity: Callable[[Any], tuple],
         records_connection: Any,
         reconnect: Callable[[], Any] | None = None,
+        alive: Callable[[Any], Any] | None = None,
     ) -> SqlLedger:
         """Composes a CLL backend with an artifact store, refusing a pair that
         cannot share a transaction. Internal: CLL's interface does not tell a
@@ -341,6 +399,7 @@ class SqlLedger:
         self._identity_of = identity
         self._records_connection = records_connection
         self._reconnect = reconnect
+        self._alive = alive
         self._closed = False
         self._lock = threading.RLock()
         try:
@@ -373,7 +432,8 @@ class SqlLedger:
         create: bool = True,
     ) -> SqlLedger:
         """A directory is the SQLite ledger in ``<directory>/ledger.db``. A
-        ``mysql://`` URL needs the ledger ``name``. ``trusted`` pins the
+        ``mysql://`` or ``postgres://`` (``postgresql://``) URL needs the
+        ledger ``name``. ``trusted`` pins the
         producer keys; without it any verifying signer is admitted. ``create``
         provisions what is missing; ``False`` writes no schema. The log is not
         replayed."""
@@ -382,8 +442,8 @@ class SqlLedger:
         # password and must not become a directory name.
         is_url = "://" in text or text.lstrip().lower().startswith(("mysql:", "postgres:", "postgresql:"))
         if is_url:
-            if not text.startswith("mysql://"):
-                raise RefusedError("only a directory or a mysql:// URL holds a ledger")
+            if not text.startswith(("mysql://", *_POSTGRES_URLS)):
+                raise RefusedError("only a directory, a mysql:// URL or a postgres:// URL holds a ledger")
             if name is None:
                 raise RefusedError("a database URL needs a ledger name")
         elif name is not None:
@@ -398,6 +458,8 @@ class SqlLedger:
             "any_signer": trusted is None,
             "max_record_bytes": MAX_RECORD_BYTES_CEILING,
         }
+        if text.startswith(_POSTGRES_URLS):
+            return cls._open_postgres(text, name, options, create)
         if is_url:
             return cls._open_mysql(text, name, options, create)
         return _retry(lambda: cls._open_sqlite(Path(text), name, options, create))
@@ -469,6 +531,7 @@ class SqlLedger:
                 identity=_mysql_identity,
                 records_connection=connection,
                 reconnect=connect,
+                alive=lambda c: c.ping(reconnect=False),
             )
         except BaseException as exc:
             if log is not None:
@@ -481,6 +544,63 @@ class SqlLedger:
             code = _mysql_errno(exc)
             detail = type(exc).__name__ + (f" {code}" if isinstance(code, int) else "")
             raise OpenError(f"cannot open the MySQL ledger {name!r}: {detail}") from None
+
+    @classmethod
+    def _open_postgres(cls, url: str, name: str, options: dict, create: bool) -> SqlLedger:
+        log = connection = None
+        try:
+            import psycopg
+            from cll.log import CorruptError
+            from cll.log import postgres as log_postgres
+
+            from .artifact.postgres import PostgresArtifactStore
+
+            def connect() -> Any:
+                return psycopg.connect(url, autocommit=True)
+
+            connection = connect()
+            if connection.execute("SELECT pg_is_in_recovery()").fetchone()[0]:
+                raise RefusedError("a standby server cannot hold a ledger")
+            # init() replays the whole log, so only a missing one is initialized.
+            try:
+                log = log_postgres.open(url, name, validate=False)
+            except CorruptError:
+                if not create:
+                    raise
+                log_postgres.init(url, name)
+                log = log_postgres.open(url, name, validate=False)
+            records = PostgresArtifactStore(connection, name, **options)
+            if not _postgres_store_ready(connection):
+                if not create:
+                    raise OpenError(f"the PostgreSQL ledger {name!r} has no artifact store")
+                connection.execute(_POSTGRES_SCHEMA_LOCK.format("pg_advisory_lock"))
+                try:
+                    records.init()
+                    records.migrate()
+                finally:
+                    connection.execute(_POSTGRES_SCHEMA_LOCK.format("pg_advisory_unlock"))
+            _require_logged_tables(connection)
+            return cls._compose(
+                name,
+                log,
+                records,
+                checkpoint_log_id=name,
+                identity=_postgres_identity,
+                records_connection=connection,
+                reconnect=connect,
+                alive=lambda c: c.execute("SELECT 1"),
+            )
+        except BaseException as exc:
+            if log is not None:
+                log.close()
+            if connection is not None:
+                connection.close()
+            if isinstance(exc, SqlLedgerError) or not isinstance(exc, Exception):
+                raise
+            # Driver errors can quote the URL and its password.
+            code = _postgres_sqlstate(exc)
+            detail = type(exc).__name__ + (f" {code}" if code else "")
+            raise OpenError(f"cannot open the PostgreSQL ledger {name!r}: {detail}") from None
 
     def close(self) -> None:
         with self._lock:
@@ -514,7 +634,7 @@ class SqlLedger:
             raise SqlLedgerError("the ledger is closed")
         if self._reconnect is not None:
             try:
-                self._records_connection.ping(reconnect=False)
+                self._alive(self._records_connection)
             except Exception:
                 connection = self._reconnect()
                 try:
@@ -526,7 +646,7 @@ class SqlLedger:
         return self._records
 
     def _read_log(self, read: Callable[[], T]) -> T:
-        """One read of the log. A MySQL log reconnects by itself, so check
+        """One read of the log. A server log reconnects by itself, so check
         where it read from before using the answer, an absence included. Any
         other failure propagates as it is: its connection may be gone."""
         try:
