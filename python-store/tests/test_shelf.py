@@ -690,7 +690,11 @@ def past_busy_wait(op):
         try:
             return op()
         except (sqlite3.OperationalError, ContentionError, BusyError) as exc:
-            busy = "locked" in str(exc) or "busy" in str(exc)
+            cause = exc
+            while cause.__cause__ is not None:
+                cause = cause.__cause__
+            snapshot = getattr(cause, "sqlite_errorname", "") == "SQLITE_BUSY_SNAPSHOT"  # 3.11+
+            busy = not snapshot and ("locked" in str(exc) or "busy" in str(exc))
             if attempt == 5 or not busy or time.monotonic() - start < BUSY_WAIT:
                 raise
 
@@ -709,10 +713,16 @@ def test_an_append_waits_for_the_write_lock_up_to_the_busy_timeout(fx, monkeypat
         book = shelf.open("deal/a")
 
         other = lock_shelf_file(fx.path)
-        release = threading.Timer(0.5, other.close)
+        released = []
+        release = threading.Timer(0.5, lambda: (released.append(time.monotonic()), other.close()))
         release.start()
-        book.append(obs("released in time"))
-        release.join()
+        start = time.monotonic()
+        try:
+            first_stored = book.append(obs("released in time"))
+            done = time.monotonic()
+        finally:
+            release.join()
+        assert start < released[0] < done, "the append waited for the release"
 
         other = lock_shelf_file(fx.path)
         start = time.monotonic()
@@ -723,12 +733,16 @@ def test_an_append_waits_for_the_write_lock_up_to_the_busy_timeout(fx, monkeypat
 
         # The lock is taken between the record's row and its log leaf, and
         # held through the next append's retry of that leaf.
-        real, held = book._substrate.append, []
+        real, held, waited = book._substrate.append, [], []
 
         def locking(record_id, at=None):
             if not held:
                 held.append(lock_shelf_file(fx.path))
-            return real(record_id, at)
+            began = time.monotonic()
+            try:
+                return real(record_id, at)
+            finally:
+                waited.append(time.monotonic() - began)
 
         book._substrate.append = locking
         with pytest.raises(BusyError, match="stored but not yet committed; it keeps seq 2") as first:
@@ -737,11 +751,17 @@ def test_an_append_waits_for_the_write_lock_up_to_the_busy_timeout(fx, monkeypat
             book.append(obs("while still locked"))
         assert isinstance(first.value.__cause__, ContentionError)
         assert isinstance(again.value.__cause__, ContentionError)
+        assert min(waited) >= 0.2, "the log's handle waited"
         held[0].close()
 
-        assert book.append(obs("after")).seq == 3
-        ids = [r.record_id for r in book.records()]
-        assert len(ids) == len(set(ids)) == 3
+        last = book.append(obs("after"))
+        # The append that failed on the shelf's handle left nothing behind,
+        # and the pending record is there once.
+        stored = book._store.records()
+        assert [r.seq for r in stored] == [1, 2, 3]
+        ids = [r.record_id for r in stored]
+        assert (ids[0], ids[2]) == (first_stored.record_id, last.record_id) and len(set(ids)) == 3
+        assert str(first.value).split()[1] == ids[1]
         assert book._substrate.entry_ids() == ids
 
 

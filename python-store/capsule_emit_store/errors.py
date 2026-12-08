@@ -55,6 +55,10 @@ class DeletedError(BookError):
 
 
 class BusyError(BookError):
-    """A received offer refused because the holder's books kept changing
-    while room was made for it (``Shelf.receive``): sending it again later
-    may succeed (Go ``ErrBusy``)."""
+    """Contention that may pass. ``Shelf.receive`` refuses an offer because
+    the holder's books kept changing while room was made for it: sending it
+    again later may succeed (Go ``ErrBusy``). ``Book.append_at`` refuses a
+    place that is not the book's next. ``Book.append`` and ``append_at``
+    raise it when the record is stored but the book's log is busy: the next
+    append commits that record first, so appending the same entry again adds
+    a second record."""

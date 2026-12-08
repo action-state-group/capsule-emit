@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,14 +26,15 @@ func pastBusyWait(op func() error) error {
 	for attempt := 0; ; attempt++ {
 		start := time.Now()
 		err := op()
-		if err == nil || attempt == 5 || time.Since(start) < shelfBusyWait || !strings.Contains(err.Error(), "SQLITE_BUSY") {
+		if err == nil || attempt == 5 || time.Since(start) < shelfBusyWait || !strings.Contains(err.Error(), "(5) (SQLITE_BUSY)") {
 			return err
 		}
 	}
 }
 
 // lockShelfFile takes the shelf file's write lock on a connection of its own,
-// as another process would, and returns the release.
+// as another process would, and returns the release. The release may be
+// called again, and runs at cleanup if the test has not.
 func lockShelfFile(t *testing.T, path string) func() {
 	t.Helper()
 	ctx := context.Background()
@@ -40,24 +42,29 @@ func lockShelfFile(t *testing.T, path string) func() {
 	require.NoError(t, err)
 	_, err = conn.ExecContext(ctx, "BEGIN IMMEDIATE")
 	require.NoError(t, err)
-	return func() {
+	release := sync.OnceFunc(func() {
 		_, err := conn.ExecContext(ctx, "ROLLBACK")
 		assert.NoError(t, err)
 		assert.NoError(t, conn.Close())
-	}
+	})
+	t.Cleanup(release)
+	return release
 }
 
 // lockingSubstrate takes the write lock just before the book's log append,
-// after the record's row is stored.
+// after the record's row is stored, and times that append.
 type lockingSubstrate struct {
 	Substrate
-	lock func()
+	lock   func()
+	waited time.Duration
 }
 
 func (l *lockingSubstrate) Append(ctx context.Context, recordID string, at time.Time) (uint64, error) {
 	if l.lock != nil {
 		l.lock()
 		l.lock = nil
+		start := time.Now()
+		defer func() { l.waited = time.Since(start) }()
 	}
 	return l.Substrate.Append(ctx, recordID, at)
 }
@@ -70,13 +77,19 @@ func TestAnAppendWaitsForTheWriteLockUpToTheBusyTimeout(t *testing.T) {
 	book := mustOpenBook(t, f.open(t), "deal/a")
 
 	release := lockShelfFile(t, f.path)
-	timer := time.AfterFunc(500*time.Millisecond, release)
-	defer timer.Stop()
-	_, err := book.Append(ctx, observation("a", "released in time"))
+	released := make(chan time.Time, 1)
+	time.AfterFunc(500*time.Millisecond, func() {
+		released <- time.Now()
+		release()
+	})
+	start := time.Now()
+	first, err := book.Append(ctx, observation("a", "released in time"))
 	require.NoError(t, err)
+	releasedAt := <-released
+	assert.True(t, start.Before(releasedAt) && time.Now().After(releasedAt), "the append waited for the release")
 
 	release = lockShelfFile(t, f.path)
-	start := time.Now()
+	start = time.Now()
 	_, err = book.Append(ctx, observation("a", "never stored"))
 	require.ErrorContains(t, err, "SQLITE_BUSY")
 	assert.GreaterOrEqual(t, time.Since(start), shelfBusyWait)
@@ -88,6 +101,7 @@ func TestAnAppendWaitsForTheWriteLockUpToTheBusyTimeout(t *testing.T) {
 	_, err = book.Append(ctx, observation("a", "stored, not committed"))
 	require.ErrorContains(t, err, "stored but not yet committed")
 	require.ErrorContains(t, err, "SQLITE_BUSY")
+	assert.GreaterOrEqual(t, locking.waited, shelfBusyWait, "the log's handle waited")
 	require.NotNil(t, book.pending)
 	pending := book.pending.RecordID
 	release()
@@ -97,6 +111,15 @@ func TestAnAppendWaitsForTheWriteLockUpToTheBusyTimeout(t *testing.T) {
 	assert.Equal(t, uint64(3), last.Seq)
 	entries, err := book.commitments.Entries(ctx, 0, 10)
 	require.NoError(t, err)
+	stored, err := book.store.Records(ctx)
+	require.NoError(t, err)
+	require.Len(t, stored, 3)
 	require.Len(t, entries, 3)
-	assert.Equal(t, pending, entries[1].RecordID)
+	// The append that failed on the shelf's handle left nothing behind, and
+	// the pending record is there once.
+	for i, want := range []string{first.RecordID, pending, last.RecordID} {
+		assert.Equal(t, uint64(i+1), stored[i].Seq)
+		assert.Equal(t, want, stored[i].RecordID)
+		assert.Equal(t, want, entries[i].RecordID)
+	}
 }
