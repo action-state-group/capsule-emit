@@ -31,7 +31,9 @@ python3 generate.py          # produces sample_ledger.jsonl
 capsule-emit verify --store sample_ledger.jsonl
 ```
 
-Expected output: `4/4 VALID` (Class-1 verification — structure, digest, and
+Expected output: `2/2 VALID` and `2 record(s) not held as capsule, none verified
+evidence (2 unsigned_capsule)`: the two records without a producer signature
+pass their checks (`checks_ok`) but are not counted (Class-1 verification — structure, digest, and
 disposition invariants; substrate receipt verification is Class 2).
 
 ## Reproduce from scratch
