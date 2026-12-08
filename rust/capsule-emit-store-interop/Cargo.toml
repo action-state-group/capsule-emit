@@ -20,5 +20,5 @@ tempfile = "3"
 agent-action-capsule = { version = "0.15.0", default-features = false, features = ["strict"] }
 base64 = "0.22"
 capsule-emit-artifact = { version = "0.0.4", path = "../capsule-emit-artifact", features = ["sqlite"] }
-cll = { package = "checkpointed-local-log", version = "0.6.0" }
+checkpointed-local-log = "0.6.0"
 rusqlite = { version = "0.40", features = ["bundled"] }

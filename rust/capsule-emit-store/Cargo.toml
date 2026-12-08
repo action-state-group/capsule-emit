@@ -19,7 +19,7 @@ name = "capsule_emit_store"
 path = "src/lib.rs"
 
 [dependencies]
-cll = { package = "checkpointed-local-log", version = "0.6.1" }
+checkpointed-local-log = "0.6.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
@@ -55,7 +55,7 @@ default = []
 # The shelf (evidencebook#254 §2, module `shelf`): one subject key's books in
 # one SQLite file, its writer lock or a host-held one, host logs, the heartbeat
 # cadence and its witnessed chain, the same file Go and Python write.
-shelf = ["cll/sqlite", "dep:rusqlite", "dep:capsule-emit-artifact", "dep:base64", "dep:libc"]
+shelf = ["checkpointed-local-log/sqlite", "dep:rusqlite", "dep:capsule-emit-artifact", "dep:base64", "dep:libc"]
 
 [package.metadata.docs.rs]
 all-features = true

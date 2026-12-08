@@ -53,3 +53,18 @@ updates:
       - "agent-action-capsule"
     allow:
       - dependency-name: "agent-action-capsule"
+  # The Rust workspace's ASG library requirements (rust/*/Cargo.toml). Declare
+  # each under its package name: Dependabot skips a renamed dependency.
+  - package-ecosystem: "cargo"
+    directory: "/rust"
+    multi-ecosystem-group: "asg-libraries"
+    # Raise the declared floor even when the new release is already in range.
+    versioning-strategy: "increase"
+    patterns:
+      - "agent-action-capsule"
+      - "checkpointed-local-log"
+      - "evidence-request"
+    allow:
+      - dependency-name: "agent-action-capsule"
+      - dependency-name: "checkpointed-local-log"
+      - dependency-name: "evidence-request"
