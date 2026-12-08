@@ -63,6 +63,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ._locator import display as _shown
+
 if os.name == "posix":
     import fcntl
 else:  # pragma: no cover - CI is Linux-only; documented as a POSIX mechanism.
@@ -412,7 +414,7 @@ def read_positioned_entries(path: str | os.PathLike) -> list[dict]:
         from .ledger_store import LedgerArchivedError
 
         raise LedgerArchivedError(
-            f"{path}: segment {archived[0]} is archived; mount it (cll segments mount) to read positions and proofs"
+            f"{_shown(path)}: segment {archived[0]} is archived; mount it (cll segments mount) to read positions and proofs"
         )
     return entries
 
@@ -453,7 +455,7 @@ def view(path: str | os.PathLike, *, out: Any = None) -> None:
 
     records = read_ledger(path)
     if not records:
-        print(f"ledger: {path} — empty or not found", file=out)
+        print(f"ledger: {_shown(path)} — empty or not found", file=out)
         return
 
     col_id = 14
@@ -470,7 +472,7 @@ def view(path: str | os.PathLike, *, out: Any = None) -> None:
         f"{'verdict':<{col_verdict}}  "
         f"{'chain'}"
     )
-    print(f"\ncapsule-emit ledger: {path}  ({len(records)} record(s))\n", file=out)
+    print(f"\ncapsule-emit ledger: {_shown(path)}  ({len(records)} record(s))\n", file=out)
     print(header, file=out)
     print("-" * len(header), file=out)
 
@@ -531,7 +533,7 @@ def view_chains(path: str | os.PathLike, *, out: Any = None) -> None:
 
     records = read_ledger(path)
     if not records:
-        print(f"ledger: {path} — empty or not found", file=out)
+        print(f"ledger: {_shown(path)} — empty or not found", file=out)
         return
 
     by_id: dict[str, dict] = {c["capsule_id"]: c for c in records if "capsule_id" in c}
@@ -581,7 +583,7 @@ def view_chains(path: str | os.PathLike, *, out: Any = None) -> None:
         for child_id in children.get(cid, []):
             _print_node(child_id, depth + 1)
 
-    print(f"\ncapsule-emit ledger (chains): {path}  ({len(records)} record(s))\n", file=out)
+    print(f"\ncapsule-emit ledger (chains): {_shown(path)}  ({len(records)} record(s))\n", file=out)
 
     roots = [c["capsule_id"] for c in records if not (c.get("chain") or {}).get("parent_capsule_id") and "capsule_id" in c]
     for root_id in roots:
@@ -633,13 +635,13 @@ def show(
         archived = [r for r in read_ledger_entries(path) if r.get("kind") == ARCHIVED_SEGMENT_KIND]
         if archived:
             print(
-                f"capsule {capsule_id!r} not found in {path} -- "
+                f"capsule {capsule_id!r} not found in {_shown(path)} -- "
                 f"{len(archived)} archived segment(s) not mounted, it may be among them "
                 "(archived -- mount to view)",
                 file=out,
             )
         else:
-            print(f"capsule {capsule_id!r} not found in {path}", file=out)
+            print(f"capsule {capsule_id!r} not found in {_shown(path)}", file=out)
         return False
 
     cid = cap.get("capsule_id", "?")

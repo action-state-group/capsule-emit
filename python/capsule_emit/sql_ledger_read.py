@@ -15,11 +15,20 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from cll.log import MAX_SCAN_LIMIT, CllState, Entry
+from cll.log import MAX_SCAN_LIMIT, CllState
 
-from .artifact.record import ENTRY, NotFoundError, Record, _StrictJSONError, decode_strict_json, valid_id
+from ._locator import display, is_url
+from .artifact.record import (
+    ENTRY,
+    ArtifactError,
+    NotFoundError,
+    Record,
+    _StrictJSONError,
+    decode_strict_json,
+    valid_id,
+)
 from .ledger import CHECKPOINT_STAMP_KIND, NON_CAPSULE_KINDS, UNREADABLE_ENTRY_KIND, WITNESS_BACKFILL_KIND
-from .sql_ledger import DATABASE_FILE, RefusedError, SqlLedger, _is_bookkeeping
+from .sql_ledger import DATABASE_FILE, CorruptLedgerError, RefusedError, SqlLedger, _is_bookkeeping
 
 __all__ = [
     "ProofLog",
@@ -47,10 +56,6 @@ class Row:
     raw: bytes
 
 
-def is_url(locator: str | os.PathLike) -> bool:
-    return os.fspath(locator).startswith("mysql://")
-
-
 def is_sql_ledger(locator: str | os.PathLike) -> bool:
     """A directory with an older ledger's manifest is that ledger, not this one."""
     text = os.fspath(locator)
@@ -58,15 +63,6 @@ def is_sql_ledger(locator: str | os.PathLike) -> bool:
         return True
     directory = Path(text)
     return (directory / DATABASE_FILE).is_file() and not (directory / "manifest.json").exists()
-
-
-def display(locator: str | os.PathLike) -> str:
-    """The locator as a message may show it: a URL only by its ledger name."""
-    text = os.fspath(locator)
-    if not is_url(text):
-        return text
-    name = text.partition("#")[2]
-    return f"the MySQL ledger {name!r}"
 
 
 @contextlib.contextmanager
@@ -163,17 +159,33 @@ def ledger_loader(directory: str) -> Iterator[dict]:
     for a position :func:`decode_row` does not take. A ledger that cannot be
     read raises."""
     with open_for_read(directory) as ledger:
-        for row in read_rows(ledger):
-            found = {"position": row.seq, "id": row.capsule_id}
-            if decode_row(row) is None:
-                found["refusal"] = (
-                    "not an entry naming this id, or a checkpoint stamp or witness backfill "
-                    "that is malformed or does not bind its content"
-                )
-            else:
-                found["class"] = row.record.record_class
-                found["line"] = row.raw
-            yield found
+        bound, after = ledger.count(), 0
+        while after < bound:
+            page = ledger.scan_entries(after, min(MAX_SCAN_LIMIT, bound - after))
+            if not page:
+                raise CorruptLedgerError(f"no entry after position {after}")
+            for entry in page:
+                after = entry.seq
+                yield _loaded(ledger, entry.seq, entry.value.hex())
+
+
+def _loaded(ledger: SqlLedger, seq: int, capsule_id: str) -> dict:
+    found = {"position": seq, "id": capsule_id}
+    try:
+        record = ledger.get(capsule_id)
+        row = Row(seq, capsule_id, record, line_of(record.record_class, record.capsule, record.producer_envelope))
+    except (ArtifactError, ValueError, KeyError, TypeError) as exc:  # this record only
+        found["refusal"] = f"the stored record does not read: {type(exc).__name__}"
+        return found
+    if decode_row(row) is None:
+        found["refusal"] = (
+            "not an entry naming this id, or a checkpoint stamp or witness backfill "
+            "that is malformed or does not bind its content"
+        )
+    else:
+        found["class"] = record.record_class
+        found["line"] = row.raw
+    return found
 
 
 def refuse_write(locator: str | os.PathLike) -> None:
@@ -201,28 +213,29 @@ class ProofLog:
         self._context.__exit__(None, None, None)
 
     def scan_entries(self, after_seq: int, limit: int) -> list:
-        return [
-            Entry(p.seq, bytes.fromhex(p.record.capsule_id), p.appended_at)
-            for p in self._ledger.entries(after_seq, limit)
-        ]
+        return self._ledger.scan_entries(after_seq, limit)
 
     def load_cll(self) -> CllState:
         """The log's checkpoint state; when this chain has published none, the
-        latest stamp it holds, rebuilt and checked against its signed root."""
+        latest stamp the entries reach, rebuilt and checked against its signed
+        root."""
         state = self._ledger.checkpoint_state()
         if state.checkpoint is not None:
             return state
-        values, cose = [], None
+        values, statements = [], []
         for row in read_rows(self._ledger):
             values.append(bytes.fromhex(row.capsule_id))
             value = decode_row(row)
-            if value is not None and value.get("kind") == CHECKPOINT_STAMP_KIND:
-                cose = value.get("checkpoint_cose") or cose
-        if cose is None:
-            return state
+            if value is not None and value.get("kind") == CHECKPOINT_STAMP_KIND and value.get("checkpoint_cose"):
+                statements.append(bytes.fromhex(value["checkpoint_cose"]))
         from .legacy_ledger import _cll_state_at
 
-        return _cll_state_at(values, bytes.fromhex(cose))
+        for cose in reversed(statements):
+            try:
+                return _cll_state_at(values, cose)
+            except ValueError:  # covers more than the entries hold
+                continue
+        return state
 
     def get(self, capsule_id: str) -> Record:
         from .legacy_ledger import _is_record, checked_record
@@ -230,7 +243,10 @@ class ProofLog:
         if not valid_id(capsule_id):
             raise ValueError("capsule id")
         record = self._ledger.get(capsule_id)
-        value = decode_strict_json(line_of(record.record_class, record.capsule, record.producer_envelope))
-        if not isinstance(value, dict) or not _is_record(value):
+        try:
+            value = decode_strict_json(line_of(record.record_class, record.capsule, record.producer_envelope))
+        except _StrictJSONError:
+            value = None
+        if not isinstance(value, dict) or value.get("capsule_id") != capsule_id or not _is_record(value):
             raise NotFoundError("capsule not found")
         return checked_record(capsule_id, value)

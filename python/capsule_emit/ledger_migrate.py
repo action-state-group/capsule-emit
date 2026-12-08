@@ -285,11 +285,15 @@ class ExportReport:
     skipped_repeats: int = 0
 
 
+def _not_json(token: str) -> None:
+    raise ValueError(f"{token} is not JSON")
+
+
 def _one_json_line(raw: bytes) -> bool:
     if b"\n" in raw or b"\r" in raw:
         return False
     try:
-        json.loads(raw.decode("utf-8"))
+        json.loads(raw.decode("utf-8"), parse_constant=_not_json)
     except (UnicodeDecodeError, ValueError, RecursionError):
         return False
     return True

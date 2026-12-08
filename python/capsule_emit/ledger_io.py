@@ -152,7 +152,13 @@ def open_ledger(path: str | os.PathLike) -> Iterator[LedgerStore]:
             store = LedgerStore(Path(tmp))
             try:
                 # No consequential flag is kept: every record reports true.
-                _admit(read_entries(path), {}, store)
+                for position, entry in enumerate(read_entries(path), start=1):
+                    try:
+                        _admit([entry], {}, store)
+                    except Exception as exc:  # written under no rule of this index
+                        logging.getLogger(__name__).warning(
+                            "ledger scan: position %d is not indexed: %s", position, type(exc).__name__
+                        )
                 yield store
             finally:
                 store.close()

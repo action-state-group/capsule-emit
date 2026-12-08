@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import uuid
 from importlib.metadata import distribution
 from pathlib import Path
@@ -14,10 +15,12 @@ import pytest
 from agent_action_capsule.canonical import jcs
 from test_disclose import _start_stub_ts
 
-from capsule_emit import ledger, ledger_io, log, push, seal, witness
+from capsule_emit import ledger, ledger_io, log, push, seal, server, sql_ledger_read, witness
 from capsule_emit.artifact.record import ENTRY, UNSIGNED_CAPSULE, Record
+from capsule_emit.checkpoint import CheckpointRecord
 from capsule_emit.cli import main
 from capsule_emit.disclose import disclose
+from capsule_emit.holds import HoldEngine, HoldStatus
 from capsule_emit.ledger_store import LedgerLayoutError
 from capsule_emit.record_proof import record_proof, verify_record_proof
 from capsule_emit.signing import LocalKeypairSigner
@@ -159,12 +162,13 @@ def test_export_refuses_what_is_not_one_json_line(tmp_path, capsysbinary):
     with SqlLedger.open(path) as sql:
         sql.append(Record("11" * 32, b'{"a":1}', b"", record_class=ENTRY))
         sql.append(Record("22" * 32, b"\xff\n", b"", record_class=ENTRY))
+        sql.append(Record("33" * 32, b"[NaN]", b"", record_class=ENTRY))
     out = tmp_path / "out.jsonl"
     assert main(["ledger", "export", "--jsonl", str(path), "-o", str(out)]) == 1
     assert b"position 2" in capsysbinary.readouterr().err
     assert not out.exists() and sorted(p.name for p in tmp_path.iterdir()) == ["sql"]
     assert main(["ledger", "export", "--raw", str(path), "-o", str(out)]) == 0
-    assert out.read_bytes() == b'{"a":1}\n\xff\n\n'
+    assert out.read_bytes() == b'{"a":1}\n\xff\n\n[NaN]\n'
 
 
 def test_the_aac_loader_refuses_by_position_and_goes_on(pair, tmp_path):
@@ -236,3 +240,77 @@ def test_an_unreachable_url_is_not_echoed(capsys, tmp_path):
     url = "mysql://user:hunter2@127.0.0.1:1/db#orders"
     assert main(["bundle", url, "--all", "--out", str(tmp_path / "b.json")]) == 1
     assert "hunter2" not in "".join(capsys.readouterr())
+
+def _bad_entries(sql: Path) -> None:
+    stamp = next(e for e in ledger.read_ledger_entries(sql) if e.get("kind") == ledger.CHECKPOINT_STAMP_KIND)
+    listed = {**stamp["checkpoint"], "witnesses": [{**stamp["checkpoint"]["witnesses"][0], "ts_url": []}]}
+    with SqlLedger.open(sql) as opened:
+        opened.append(Record("88" * 32, b"not json", b"", record_class=ENTRY))
+        forged = {**stamp, "checkpoint": listed, "capsule_id": CheckpointRecord.from_dict(listed).entry_digest()}
+        forged.pop("checkpoint_cose")
+        opened.append(_record(forged))
+
+
+def test_bad_entries_stop_no_reader(pair, tmp_path):
+    source, sql, first, *_ = pair
+    _bad_entries(sql)
+    assert witness.checkpoint_witness_states(str(sql)) == witness.checkpoint_witness_states(str(source))
+    assert main(["bundle", str(sql), "--record", first, "--out", str(tmp_path / "b.json")]) == 0
+    with ledger_io.open_ledger(sql) as store:
+        assert first in [r.capsule_id for r in store.scan(ledger_io.ScanQuery())]
+    with SqlLedger.open(sql) as opened:  # reads, but the scan index will not take it
+        chained = json.dumps({"capsule_id": "99" * 32, "chain": "no"}).encode()
+        opened.append(Record("99" * 32, chained, b"", record_class=ENTRY))
+        opened.append(Record("aa" * 32, json.dumps({"capsule_id": "aa" * 32}).encode(), b"", record_class=ENTRY))
+    with ledger_io.open_ledger(sql) as store:
+        assert "aa" * 32 in [r.capsule_id for r in store.scan(ledger_io.ScanQuery())]
+
+
+def test_the_loader_refuses_a_corrupt_stored_record_and_goes_on(pair):
+    _, sql, first, *_ = pair
+    count = len(ledger.read_ledger_entries(sql))
+    with sqlite3.connect(sql / "ledger.db") as db:
+        table = next(n for (n,) in db.execute("SELECT name FROM sqlite_master WHERE name = 'capsule_store_capsules'"))
+        db.execute(f"UPDATE {table} SET capsule_bytes = X'00' WHERE capsule_id = ?", (first,))
+    found = list(ledger_loader(str(sql)))
+    assert len(found) == count and [f["position"] for f in found if "refusal" in f] == [1]
+
+
+def test_holds_read_a_sql_ledger_and_refuse_to_write(pair):
+    _, sql, first, *_ = pair
+    engine = HoldEngine(ledger_path=sql)
+    assert engine.hold_status(first)[0] is HoldStatus.ACTIVE
+    with pytest.raises(LedgerLayoutError):
+        engine.release(first)
+
+
+def test_no_output_shows_a_database_url(pair, monkeypatch, capsys, tmp_path):
+    _, sql, first, *_ = pair
+    url = "mysql://user:hunter2@host/db#orders"
+    empty = "mysql://user:hunter2@host/db#empty"
+    with SqlLedger.open(tmp_path / "empty"):
+        pass
+    real = sql_ledger_read.SqlLedger.open
+
+    def opened(locator, name=None, **options):
+        return real({"orders": sql, "empty": tmp_path / "empty"}[name], **options)
+
+    monkeypatch.setattr(sql_ledger_read.SqlLedger, "open", opened)
+    for target in (url, empty):
+        for argv in (
+            ["ledger", "view", target],
+            ["ledger", "view", "--chains", target],
+            ["ledger", "view", "--json", target],
+            ["ledger", "show", target, "00" * 32],
+            ["verify", "--store", target],
+            ["status", "--offline", target],
+            ["status", "--offline", "--json", target],
+            ["disclose", target, "00" * 32, "--audience", "a", "--out", str(tmp_path / "d.json")],
+        ):
+            try:
+                main(argv)
+            except (SystemExit, OSError) as exc:
+                assert "hunter2" not in str(exc), argv
+            assert "hunter2" not in "".join(capsys.readouterr()), argv
+        for text in (server.capsule_ledger(ledger=target), server.capsule_verify("00" * 32, ledger=target)):
+            assert "hunter2" not in str(text)

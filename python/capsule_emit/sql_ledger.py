@@ -149,7 +149,6 @@ class Appended:
 class Position:
     seq: int
     record: Record
-    appended_at: datetime
 
 
 class _Nodes:
@@ -328,6 +327,8 @@ def _is_bookkeeping(record: Record) -> bool:
             encoded = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
             return hashlib.sha256(encoded).hexdigest() == record.capsule_id
         if line["kind"] != CHECKPOINT_STAMP_KIND:
+            return False
+        if not all(_is_witness_record(w) for w in line["checkpoint"].get("witnesses", [])):
             return False
         checkpoint = CheckpointRecord.from_dict(line["checkpoint"])
         statement = bytes.fromhex(line["checkpoint_cose"]) if "checkpoint_cose" in line else None
@@ -697,8 +698,13 @@ class SqlLedger:
                     record = store.get(entry.value.hex())
                 except NotFoundError as exc:
                     raise CorruptLedgerError(f"position {entry.seq} has no record") from exc
-                positions.append(Position(entry.seq, record, entry.appended_at))
+                positions.append(Position(entry.seq, record))
             return positions
+
+    def scan_entries(self, after_seq: int, limit: int) -> list:
+        """Up to ``limit`` log entries after ``after_seq``, without records."""
+        with self._lock:
+            return list(self._read_log(lambda: self._log.scan_entries(after_seq, limit)))
 
     def get(self, capsule_id: str) -> Record:
         """The record of an entry. A record no entry names is ``NotFoundError``."""

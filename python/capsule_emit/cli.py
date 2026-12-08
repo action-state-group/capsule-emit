@@ -69,6 +69,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ._locator import display as _shown
+
 
 def _cmd_ledger_view(args: argparse.Namespace) -> int:
     from .ledger import read_ledger
@@ -95,7 +97,7 @@ def _cmd_ledger_view(args: argparse.Namespace) -> int:
         except Exception:
             pass  # viewer degrades gracefully if verify unavailable
 
-    render_table(records, verify_results=verify_results, path=args.path)
+    render_table(records, verify_results=verify_results, path=_shown(args.path))
     return 0
 
 
@@ -775,7 +777,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     path = args.store_path
     records = read_ledger(path)
     if not records:
-        print(f"verify: {path} — empty or not found")
+        print(f"verify: {_shown(path)} — empty or not found")
         return 1
     results = verify_store_signed(records, require_signature=args.require_signature)
     ok_count = sum(1 for r in results if r.ok)
@@ -854,7 +856,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         return 0
 
     if result["capsule_count"] == 0 and result["checkpoint_count"] == 0:
-        print(f"status: {args.path} — empty or not found")
+        print(f"status: {_shown(args.path)} — empty or not found")
         return 0
 
     render_status(result, verbose=args.verbose)
@@ -1300,7 +1302,7 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
 
     capsules = read_ledger(args.path)
     if not capsules:
-        print(f"disclose: {args.path} — empty or not found", file=sys.stderr)
+        print(f"disclose: {_shown(args.path)} — empty or not found", file=sys.stderr)
         return 1
 
     policy_text = None

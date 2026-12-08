@@ -71,6 +71,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from ._locator import display as _shown
 from .numbers import CANONICALIZATION_ID
 
 if TYPE_CHECKING:
@@ -415,7 +416,7 @@ def disclose(
 
     records = read_ledger(path)
     if not records:
-        raise DiscloseError(f"{path}: empty or not found")
+        raise DiscloseError(f"{_shown(path)}: empty or not found")
 
     selected, records_mode = _resolve_selector(records, selector)
     if policy_mode and not selected:
