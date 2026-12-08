@@ -472,11 +472,13 @@ def view(path: str | os.PathLike, *, out: Any = None) -> None:
         f"{'verdict':<{col_verdict}}  "
         f"{'chain'}"
     )
-    print(f"\ncapsule-emit ledger: {_shown(path)}  ({len(records)} record(s))\n", file=out)
+    classes = _classes(records, path)
+    print(f"\ncapsule-emit ledger: {_shown(path)}  ({classes.count(None)} record(s))", file=out)
+    _print_apart(classes, out)
     print(header, file=out)
     print("-" * len(header), file=out)
 
-    for cap in records:
+    for cap, apart in zip(records, classes):
         cid = cap.get("capsule_id", "?")[:col_id]
         action_id = cap.get("action_id", "?")
         action = action_id.split("/")[0] if "/" in action_id else action_id
@@ -505,10 +507,32 @@ def view(path: str | os.PathLike, *, out: Any = None) -> None:
             f"{operator:<{col_op}}  "
             f"{eff_str:<{col_effect}}  "
             f"{verdict:<{col_verdict}}  "
-            f"{chain_str}",
+            f"{chain_str}"
+            f"{_marked(apart)}",
             file=out,
         )
     print(file=out)
+
+
+def _classes(records: list, path: str | os.PathLike) -> list:
+    from ._record_class import apart_classes
+
+    return apart_classes(records, path)
+
+
+def _print_apart(classes: list, out: Any) -> None:
+    from ._record_class import apart_summary
+
+    held = apart_summary(classes)
+    if held:
+        print(held, file=out)
+    print(file=out)
+
+
+def _marked(apart: str | None) -> str:
+    from ._record_class import mark_of
+
+    return f"  {mark_of(apart)}" if apart else ""
 
 
 # ---------------------------------------------------------------------------
@@ -545,6 +569,7 @@ def view_chains(path: str | os.PathLike, *, out: Any = None) -> None:
             children.setdefault(parent, []).append(cap["capsule_id"])
 
     printed: set[str] = set()
+    apart_by_id: dict = {}
 
     def _action(cap: dict) -> str:
         aid = cap.get("action_id", "?")
@@ -577,13 +602,16 @@ def view_chains(path: str | os.PathLike, *, out: Any = None) -> None:
         rel_tag = f"[{rel}] " if rel and depth else ""
         model_tag = f"  model={model_str}" if model_str else ""
         print(
-            f"{indent}{connector}{short_id}…  {action}  {rel_tag}{verdict}{model_tag}",
+            f"{indent}{connector}{short_id}…  {action}  {rel_tag}{verdict}{model_tag}{_marked(apart_by_id.get(cid))}",
             file=out,
         )
         for child_id in children.get(cid, []):
             _print_node(child_id, depth + 1)
 
-    print(f"\ncapsule-emit ledger (chains): {_shown(path)}  ({len(records)} record(s))\n", file=out)
+    classes = _classes(records, path)
+    apart_by_id.update({c.get("capsule_id"): apart for c, apart in zip(records, classes)})
+    print(f"\ncapsule-emit ledger (chains): {_shown(path)}  ({classes.count(None)} record(s))", file=out)
+    _print_apart(classes, out)
 
     roots = [c["capsule_id"] for c in records if not (c.get("chain") or {}).get("parent_capsule_id") and "capsule_id" in c]
     for root_id in roots:

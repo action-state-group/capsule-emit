@@ -381,3 +381,37 @@ def test_a_refused_write_shows_no_part_of_a_url(tmp_path, monkeypatch):
 def test_an_open_error_names_no_part_of_a_url(capsys):
     assert main(["verify", "--store", "mysql://u:pa#hunter2"]) == 1
     assert "hunter2" not in "".join(capsys.readouterr())
+
+
+@pytest.mark.parametrize("layout", ["store", "sql"])
+def test_only_a_capsule_is_counted_as_valid(pair, capsys, layout):
+    source, sql, first, unsigned, _ = pair
+    path = str(source if layout == "store" else sql)
+    assert main(["verify", "--store", path]) == 0
+    out = capsys.readouterr().out
+    assert "checks_ok  [contemporaneous; provenance not declared]  unsigned_capsule, not verified evidence" in out
+    assert "1 record(s) not held as capsule, none verified evidence (1 unsigned_capsule)" in out
+    total = len(ledger.read_ledger(path))
+    assert f"{total - 1}/{total - 1} VALID" in out
+    for argv in (["ledger", "view", path], ["ledger", "view", "--chains", path]):
+        assert main(argv) == 0
+        out = capsys.readouterr().out
+        assert f"({total - 1} record(s))" in out and out.count("unsigned_capsule, not verified evidence") == 1
+    assert main(["ledger", "view", "--json", path]) == 0
+    listed = {r["capsule_id"]: r for r in json.loads(capsys.readouterr().out)}
+    assert listed[unsigned]["not_verified_evidence"] == "unsigned_capsule"
+    assert "not_verified_evidence" not in listed[first]
+
+
+def test_a_stored_class_and_a_failed_claim_are_held_apart(pair, capsys, tmp_path):
+    source, *_ = pair
+    lines = [e for e in ledger.read_ledger(source) if "signature" in e]
+    as_entry = tmp_path / "as-entry"
+    with SqlLedger.open(as_entry) as opened:
+        record = _record(lines[0])  # verifies, but was stored as an entry
+        opened.append(Record(record.capsule_id, record.capsule, b"", record_class=ENTRY))
+        forged = {**lines[1], "signature": "00" * 8}
+        opened.append(Record(forged["capsule_id"], json.dumps(forged).encode(), b"", record_class=ENTRY))
+    assert main(["verify", "--store", str(as_entry)]) == 1
+    out = capsys.readouterr().out
+    assert "0/1 VALID  — 1 INVALID" in out and "(2 entry)" in out

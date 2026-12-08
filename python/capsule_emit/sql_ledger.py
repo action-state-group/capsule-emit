@@ -554,6 +554,8 @@ class SqlLedger:
             if isinstance(exc, SqlLedgerError) or not isinstance(exc, Exception):
                 raise
             # Driver and URL-parsing errors can quote the URL and its password.
+            if isinstance(exc, ModuleNotFoundError):
+                raise OpenError("a MySQL ledger needs capsule-emit[mysql]") from None
             code = _mysql_errno(exc)
             detail = type(exc).__name__ + (f" {code}" if isinstance(code, int) else "")
             # No ledger name: from a mistyped URL it can be part of the password.

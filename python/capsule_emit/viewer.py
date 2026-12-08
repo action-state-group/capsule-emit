@@ -17,6 +17,8 @@ from __future__ import annotations
 import sys
 from typing import Any
 
+from ._record_class import apart_summary, mark_of
+
 __all__ = ["render_table"]
 
 # ---------------------------------------------------------------------------
@@ -160,6 +162,7 @@ def render_table(
     verify_results: list | None = None,
     out: Any = None,
     path: str = "",
+    classes: list | None = None,
 ) -> None:
     """Render enhanced L1 table: actor lineage labels, refusal flags, verify status."""
     if out is None:
@@ -174,7 +177,12 @@ def render_table(
     rows = [_row(cap, vmap.get(cap.get("capsule_id", ""))) for cap in capsules]
 
     label = path or "<ledger>"
-    print(f"\ncapsule ledger: {label}  ({len(rows)} record(s))\n", file=out)
+    classes = classes or [None] * len(rows)
+    held = apart_summary(classes)
+    print(f"\ncapsule ledger: {label}  ({classes.count(None)} record(s))", file=out)
+    if held:
+        print(held, file=out)
+    print(file=out)
 
     header = (
         f"  {'capsule_id':<{_COL_ID}}  "
@@ -188,7 +196,7 @@ def render_table(
     print(header, file=out)
     print(sep, file=out)
 
-    for row in rows:
+    for row, apart in zip(rows, classes):
         cid = row["capsule_id"][:_COL_ID]
         actor = row["actor"][:_COL_ACTOR]
         verdict = row["verdict"][:_COL_VERDICT]
@@ -201,6 +209,8 @@ def render_table(
         chain = row["chain_label"]
         vok = row["verify_ok"]
         v_str = "✓" if vok is True else ("✗" if vok is False else "—")
+        if apart:
+            v_str = f"{'checks_ok' if vok is True else v_str}  {mark_of(apart)}"
         marker = "⊛" if row["is_refusal"] else " "
         print(
             f"{marker} {cid:<{_COL_ID}}  "

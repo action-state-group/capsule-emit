@@ -73,6 +73,7 @@ from ._locator import display as _shown
 
 
 def _cmd_ledger_view(args: argparse.Namespace) -> int:
+    from ._record_class import apart_classes
     from .ledger import read_ledger
     from .ledger import view_chains as _view_chains
     from .viewer import render_table
@@ -80,7 +81,11 @@ def _cmd_ledger_view(args: argparse.Namespace) -> int:
     records = read_ledger(args.path)
 
     if args.as_json:
-        print(json.dumps(records, indent=2, default=str))
+        marked = [
+            {**record, "record_class": apart, "not_verified_evidence": apart} if apart else record
+            for record, apart in zip(records, apart_classes(records, args.path))
+        ]
+        print(json.dumps(marked, indent=2, default=str))
         return 0
 
     if args.chains:
@@ -97,7 +102,12 @@ def _cmd_ledger_view(args: argparse.Namespace) -> int:
         except Exception:
             pass  # viewer degrades gracefully if verify unavailable
 
-    render_table(records, verify_results=verify_results, path=_shown(args.path))
+    render_table(
+        records,
+        verify_results=verify_results,
+        path=_shown(args.path),
+        classes=apart_classes(records, args.path),
+    )
     return 0
 
 
@@ -769,6 +779,7 @@ def _record_name(record: dict, index: int) -> str:
 def _cmd_verify(args: argparse.Namespace) -> int:
     if args.bundle_path:
         return _cmd_verify_bundle(args)
+    from ._record_class import apart_classes, apart_summary, mark_of
     from .ledger import read_ledger
     from .otel.block import OTEL_BLOCK_KEY, block_problems
     from .signing import verify_store_signed
@@ -780,25 +791,29 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         print(f"verify: {_shown(path)} — empty or not found")
         return 1
     results = verify_store_signed(records, require_signature=args.require_signature)
-    ok_count = sum(1 for r in results if r.ok)
-    fail_count = len(results) - ok_count
+    fail_count = sum(1 for r in results if not r.ok)
+    # A record held apart is never counted as VALID: one that passes its checks
+    # is left out of the totals; one that fails stays in them as INVALID.
+    classes = apart_classes(records, path)
     # verify_store_signed returns one result per record, in order. Each record
     # is grouped by its provenance mode and by the provenance it declares.
     by_mode: dict[str, list[bool]] = {}
     by_provenance: dict[str, list[bool]] = {}
-    for index, (record, r) in enumerate(zip(records, results), 1):
-        status = "VALID" if r.ok else "INVALID"
+    for index, (record, r, apart) in enumerate(zip(records, results, classes), 1):
+        status = ("checks_ok" if apart else "VALID") if r.ok else "INVALID"
         mode = mode_group(record)
         provenance = provenance_label(record)
-        by_mode.setdefault(mode, []).append(r.ok)
-        by_provenance.setdefault(provenance, []).append(r.ok)
+        if not (apart and r.ok):
+            by_mode.setdefault(mode, []).append(r.ok)
+            by_provenance.setdefault(provenance, []).append(r.ok)
         findings = [
             f"{f.detail}" if f.check is None else f"{f.check}: {f.detail}"
             for f in r.findings
             if f.severity == "error"
         ]
         group = "unrecognized mode" if mode == "unrecognized" else mode
-        print(f"  {status}  [{group}; provenance {provenance}]  {findings[0] if findings else ''}".rstrip())
+        notes = ([mark_of(apart)] if apart else []) + findings[:1]
+        print(f"  {status}  [{group}; provenance {provenance}]  {'  '.join(notes)}".rstrip())
         # A malformed trace context block is not used; it never changes the
         # verdict above (capsule-emit#582). Only the problem codes are
         # printed, never the block's values.
@@ -816,7 +831,10 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         bad = oks.count(False)
         return f"{len(oks) - bad}/{len(oks)} VALID" + (f"  — {bad} INVALID" if bad else "")
 
-    print(f"\n{_tally([r.ok for r in results])}")
+    print(f"\n{_tally([r.ok for r, apart in zip(results, classes) if not (apart and r.ok)])}")
+    summary = apart_summary(classes)
+    if summary:
+        print(summary)
     print("by provenance mode:")
     for mode in MODE_GROUPS:
         if mode in by_mode:
@@ -1231,6 +1249,7 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
     from agent_action_capsule.canonical import jcs
     from cll.log import CllError
 
+    from ._record_class import apart_classes, apart_summary
     from .artifact.record import ArtifactError
     from .evidence_bundle import checkpoint_witnesses
 
@@ -1286,6 +1305,9 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
     Path(args.out).write_bytes(jcs(bundle))
     verdict = verify_bundle(bundle, strict=True).verdict
     print(f"bundle: {len(bundle['records'])} record(s), {verdict} under strict verification -- wrote {args.out}")
+    held = apart_summary(apart_classes(selected, args.ledger))
+    if held:
+        print(f"bundle: {held}")
     if args.all and non_record:
         seq, what, until = non_record
         print(f"bundle: no range: seq {seq} {what}; each record is proven alone ({until})")

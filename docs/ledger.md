@@ -123,6 +123,21 @@ report `true`.
 none, it uses the latest stamp the ledger holds, after the entries rebuild that
 stamp's signed root.
 
+**Only a `capsule` is verified evidence.** A record is one of three classes: a
+`capsule` (it carries a producer signature that verifies), an
+`unsigned_capsule` (it claims none, such as a `log()` entry) or an `entry`
+(opaque bytes, or a signature claim that does not verify). A SQL ledger stores
+the class; for other ledger forms it is read from the line. `verify` and
+`ledger view`, over every ledger form, mark each `unsigned_capsule` and `entry`
+"not verified evidence" and count them on a line of their own. One that passes
+its checks reports `checks_ok` where another record says `VALID` or `✓` and is
+left out of the totals; one that fails stays `INVALID`, in the totals.
+`ledger view --json` adds `record_class` and `not_verified_evidence`. An older
+ledger therefore reports fewer `VALID` records than before when it holds such
+entries; the exit code does not change. A bundle's bytes do not carry the class,
+so a bundle reader cannot tell them apart from the bundle alone: its verifier
+reports them as unsigned. `bundle` says how many it wrote.
+
 `ledger export --jsonl` writes each line as stored and refuses, naming the
 position, one that is not a single JSON line; `--raw` writes the bytes as they
 are.

@@ -188,6 +188,12 @@ def _loaded(ledger: SqlLedger, seq: int, capsule_id: str) -> dict:
     return found
 
 
+def record_classes(locator: str | os.PathLike) -> dict[str, str]:
+    """Each entry's stored record class, by id."""
+    with open_for_read(locator) as ledger:
+        return {row.capsule_id: row.record.record_class for row in read_rows(ledger)}
+
+
 def refuse_write(locator: str | os.PathLike) -> None:
     """This release writes no SQL ledger from ``seal()`` and the other ledger
     writers; refuse before a path or file is made from the locator."""
