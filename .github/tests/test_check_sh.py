@@ -809,7 +809,7 @@ echo "dsn $CAPSULE_STORAGE_TEST_DSN"
             if c.startswith("dk run ") and "mysql:8.4" in c:
                 name = re.search(r"--name capsule-emit-check-\d+-(\S+)", c).group(1)
                 caps[name] = re.search(r"--memory=(\S+)", c).group(1)
-                malloc[name] = re.findall(r"-e (MALLOC_\S+)", c)
+                malloc[name] = re.findall(r"(?:-e|--env)[ =](MALLOC_\S+)", c)
         self.assertEqual(caps, {"mysql": "600m", "go-mysql": "400m", "interlock": "400m"})
         tuned = ["MALLOC_ARENA_MAX=2", "MALLOC_MMAP_THRESHOLD_=131072", "MALLOC_TRIM_THRESHOLD_=131072"]
         self.assertEqual(malloc, {"mysql": tuned, "go-mysql": tuned, "interlock": []})
