@@ -112,6 +112,24 @@ _RESOLVED_TABLES = (
 )
 
 
+def _missing_tables(cursor: Any) -> list[str]:
+    """The schema statements ``init`` has to run, or ``InvalidError`` for a
+    layout it must not add to."""
+    cursor.execute(_RESOLVED_TABLES)
+    records, indexes, schemas, current = cursor.fetchone()
+    statements = SCHEMA.split(";")
+    if not records and not indexes:
+        return statements
+    if records == 2 and indexes == 3 and schemas == 1:
+        return []
+    if records == 2 and indexes == 0 and current == 2:
+        return statements[2:]  # after the two record tables
+    raise InvalidError(
+        "search_path resolves only some of the artifact tables, finds them in more than one schema, "
+        "or finds the record tables behind another schema; provision them explicitly"
+    )
+
+
 class PostgresArtifactStore(SqlArtifactStore):
     """Implements the store contract, its transactional extension
     (:meth:`put_tx`, :meth:`get_tx`) and the index extension
@@ -235,19 +253,7 @@ class PostgresArtifactStore(SqlArtifactStore):
         def create(cursor: Any) -> None:
             # Held to commit, so that no other init is halfway through creating.
             cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_init',0))")
-            cursor.execute(_RESOLVED_TABLES)
-            records, indexes, schemas, current = cursor.fetchone()
-            statements = SCHEMA.split(";")
-            if records == 2 and indexes == 3 and schemas == 1:
-                return
-            if records == 2 and indexes == 0 and current == 2:
-                statements = statements[2:]  # after the two record tables
-            elif records or indexes:
-                raise InvalidError(
-                    "search_path resolves only some of the artifact tables, finds them in more than one schema, "
-                    "or finds the record tables behind another schema; provision them explicitly"
-                )
-            for statement in statements:
+            for statement in _missing_tables(cursor):
                 cursor.execute(statement)
 
         self._transaction(lambda: self._with_cursor(create))
@@ -289,8 +295,14 @@ class PostgresArtifactStore(SqlArtifactStore):
         self._declare(lambda: self._reindex_tx(self._conn, paths))
 
     def _declare(self, run: Callable[[], None]) -> None:
+        def check(cursor: Any) -> None:
+            self._lock_index(cursor, shared=False)
+            # The tables may have changed since init committed.
+            if _missing_tables(cursor):
+                raise InvalidError("the artifact tables changed during provisioning; provision them explicitly")
+
         def locked() -> None:
-            self._with_cursor(lambda cursor: self._lock_index(cursor, shared=False))
+            self._with_cursor(check)
             run()
 
         self._retry(lambda: self._transaction(locked))

@@ -249,15 +249,19 @@ export class PostgresArtifactStore implements TxStore<PoolClient>, IndexStore {
     });
   }
 
-  // An index declaration under the namespace's exclusive lock. The pool may
-  // hand it another client than init had, with another view of the tables, so
-  // it checks the layout again.
+  // An index declaration under the namespace's exclusive lock. The tables may
+  // have changed since init committed, and the pool may hand it another client,
+  // so it runs only if all five still resolve in one schema.
   private async declaring(
     run: (client: PoolClient) => Promise<void>,
   ): Promise<void> {
     await this.retrying(async (client) => {
       await this.lockIndex(client, false);
-      await missingTables(client);
+      if ((await missingTables(client)) !== "")
+        throw new ArtifactError(
+          "invalid",
+          "the artifact tables changed during provisioning; provision them explicitly",
+        );
       await run(client);
     });
   }

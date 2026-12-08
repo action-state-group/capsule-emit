@@ -51,6 +51,22 @@ const ADD_CLASS_COLUMN: &str = "ALTER TABLE capsule_store_capsules ADD COLUMN IF
 // the schema that CREATE TABLE writes to.
 const RESOLVED_TABLES: &str = "SELECT COUNT(*) FILTER (WHERE t.i<=2), COUNT(*) FILTER (WHERE t.i>2), COUNT(DISTINCT c.relnamespace), COUNT(*) FILTER (WHERE n.nspname=pg_catalog.current_schema()) FROM pg_catalog.unnest(ARRAY['capsule_store_capsules','capsule_store_artifacts','capsule_store_index_paths','capsule_store_index_records','capsule_store_index']) WITH ORDINALITY AS t(name,i) JOIN pg_catalog.pg_class c ON c.oid=pg_catalog.to_regclass(t.name::text) JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace";
 
+/// The schema text `init` has to run, `None` for none; a layout it must not add
+/// to is `invalid`.
+fn missing_tables(client: &mut Client) -> Result<Option<String>> {
+    let row = client.query_one(RESOLVED_TABLES, &[]).map_err(storage)?;
+    let [records, indexes, schemas, current] = [0, 1, 2, 3].map(|i| row.get::<_, i64>(i));
+    match (records, indexes) {
+        (0, 0) => Ok(Some(SCHEMA.to_string())),
+        (2, 3) if schemas == 1 => Ok(None),
+        // After the two record tables.
+        (2, 0) if current == 2 => Ok(Some(SCHEMA.split(';').skip(2).collect::<Vec<_>>().join(";"))),
+        _ => Err(ArtifactError::Invalid(
+            "search_path resolves only some of the artifact tables, finds them in more than one schema, or finds the record tables behind another schema; provision them explicitly".into(),
+        )),
+    }
+}
+
 const READ_COMMITTED: &str = "BEGIN ISOLATION LEVEL READ COMMITTED";
 const SNAPSHOT: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
 const MAX_RETRIES: u32 = 4;
@@ -300,6 +316,19 @@ impl PostgresStore {
         Ok(value)
     }
 
+    /// The exclusive lock of an index declaration. The tables may have changed
+    /// since `init` committed, so it goes on only if all five still resolve in
+    /// one schema.
+    fn lock_declaration(&self, client: &mut Client) -> Result<()> {
+        self.lock_index(client, false)?;
+        match missing_tables(client)? {
+            None => Ok(()),
+            Some(_) => Err(ArtifactError::Invalid(
+                "the artifact tables changed during provisioning; provision them explicitly".into(),
+            )),
+        }
+    }
+
     /// Orders writes against index declaration for the namespace until the
     /// transaction ends: a PostgreSQL locking read does not see, or wait for,
     /// another transaction's uncommitted row.
@@ -384,22 +413,10 @@ impl Store for PostgresStore {
                     "SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_init',0))",
                 )
                 .map_err(storage)?;
-            let row = client.query_one(RESOLVED_TABLES, &[]).map_err(storage)?;
-            let [records, indexes, schemas, current] = [0, 1, 2, 3].map(|i| row.get::<_, i64>(i));
-            let statements = match (records, indexes) {
-                (0, 0) => SCHEMA.to_string(),
-                (2, 3) if schemas == 1 => return Ok(()),
-                // After the two record tables.
-                (2, 0) if current == 2 => {
-                    SCHEMA.split(';').skip(2).collect::<Vec<_>>().join(";")
-                }
-                _ => {
-                    return Err(ArtifactError::Invalid(
-                        "search_path resolves only some of the artifact tables, finds them in more than one schema, or finds the record tables behind another schema; provision them explicitly".into(),
-                    ))
-                }
-            };
-            client.batch_execute(&statements).map_err(storage)
+            match missing_tables(client)? {
+                Some(statements) => client.batch_execute(&statements).map_err(storage),
+                None => Ok(()),
+            }
         })
     }
 
@@ -456,7 +473,7 @@ impl IndexStore for PostgresStore {
         self.init()?;
         retry(|| {
             self.with_tx(READ_COMMITTED, |client| {
-                self.lock_index(client, false)?;
+                self.lock_declaration(client)?;
                 self.lookup.declare(&mut Tx(client), paths)
             })
         })
@@ -467,7 +484,7 @@ impl IndexStore for PostgresStore {
         self.init()?;
         retry(|| {
             self.with_tx(READ_COMMITTED, |client| {
-                self.lock_index(client, false)?;
+                self.lock_declaration(client)?;
                 self.lookup.reindex(&mut Tx(client), paths)
             })
         })

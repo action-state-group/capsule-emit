@@ -176,16 +176,20 @@ func (s *Store) Init(ctx context.Context) error {
 }
 
 // declare runs an index declaration under the namespace's exclusive lock. The
-// pool may give it another connection than Init had, with another view of the
-// tables, so it checks the layout again.
+// tables may have changed since Init committed, and the pool may give it another
+// connection, so it runs only if all five still resolve in one schema.
 func (s *Store) declare(ctx context.Context, run func(*sql.Tx) error) error {
 	return retryConflict(ctx, func() error {
 		return s.inTx(ctx, func(tx *sql.Tx) error {
 			if err := s.lockIndex(ctx, tx, false); err != nil {
 				return err
 			}
-			if _, err := missingTables(ctx, tx); err != nil {
+			missing, err := missingTables(ctx, tx)
+			if err != nil {
 				return err
+			}
+			if len(missing) > 0 {
+				return fmt.Errorf("%w: the artifact tables changed during provisioning; provision them explicitly", artifact.ErrInvalid)
 			}
 			return run(tx)
 		})

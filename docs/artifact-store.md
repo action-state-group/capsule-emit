@@ -529,9 +529,11 @@ Data written by any language opens in the others:
   two record tables and both are in the first schema, the three index tables.
   Anything else is `invalid` and nothing is created. Put the tables right by
   hand, all in one schema; `schema.sql` creates empty tables only. A lost record
-  or originals table comes back from a backup. The index tables are derived:
-  drop what is left of all three, then run `init_index` for every namespace with
-  the paths it had declared. Concurrent calls are serialized by a
+  or originals table comes back from a backup. The index tables are derived.
+  First save every namespace's declared paths from `capsule_store_index_paths`
+  (if that table is lost, take them from a backup or your configuration), drop
+  what is left of all three, then run `init_index` for each namespace with a
+  `search_path` that starts with the schema of the record tables. Concurrent calls are serialized by a
   transaction-scoped advisory lock.
 - **`memory`** has no persisted format.
 

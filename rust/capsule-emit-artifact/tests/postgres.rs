@@ -596,3 +596,29 @@ fn init_adds_the_index_tables_beside_the_records() {
     store.init_index(&["operator"]).unwrap();
     assert_eq!(s.tables_in(&s.shared.clone()), 5);
 }
+
+#[test]
+fn reindex_checks_the_tables_again_once_it_holds_the_lock() {
+    let Some(mut s) = TwoSchemas::open("recheck") else {
+        return;
+    };
+    let owner = s.declared();
+    let mut holder = s.client(&s.shared);
+    holder
+        .batch_execute(&format!(
+            "BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_index:{NAMESPACE}',0))"
+        ))
+        .unwrap();
+    let later = s.later();
+    let waiter = std::thread::spawn(move || later.reindex(&["operator"]));
+    s.db.wait_for_lock_waiter();
+    s.db.admin
+        .batch_execute(&format!(
+            "CREATE TABLE {}.capsule_store_capsules (LIKE {}.capsule_store_capsules)",
+            s.app, s.shared
+        ))
+        .unwrap();
+    holder.batch_execute("COMMIT").unwrap();
+    assert_eq!(code(waiter.join().unwrap()), "invalid");
+    assert_eq!(by_operator(&owner), vec![record("index.a").capsule_id]);
+}

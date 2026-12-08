@@ -375,3 +375,19 @@ def test_init_adds_the_index_tables_beside_the_records(two_schemas):
         admin.execute(f"DROP TABLE {shared}.{table}")
     store.init_index(["operator"])
     assert tables_in(admin, shared) == 5
+
+
+def test_reindex_checks_the_tables_again_once_it_holds_the_lock(two_schemas):
+    app, shared, connect, admin = two_schemas
+    _, owner_store = declared_in_shared(shared, connect)
+    holder = connect(shared)
+    store = store_on(connect(app, shared))
+    with ThreadPoolExecutor(1) as pool:
+        with holder.transaction():
+            holder.execute(f"SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_index:{NAMESPACE}',0))")
+            waiting = pool.submit(store.reindex, ["operator"])
+            wait_for_lock_waiter(admin)
+            admin.execute(f"CREATE TABLE {app}.capsule_store_capsules (LIKE {shared}.capsule_store_capsules)")
+        with pytest.raises(InvalidError, match="provision them explicitly"):
+            waiting.result(timeout=30)
+    assert owner_store.find({"operator": "op-a"}).ids == [record("index.a").capsule_id]
