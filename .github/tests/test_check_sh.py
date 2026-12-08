@@ -1124,7 +1124,7 @@ step "producer interoperability" producer_interop
         (bin_dir / "npm").write_text("""#!/bin/sh
 echo "npm $*" >> "$LOG"
 case "$*" in
-  "--prefix $TMP_RUN/cll/ts ci")
+  "--prefix $(cd "$TMP_RUN" && pwd -P)/cll/ts ci")
     mkdir "$TMP_RUN/cll/ts/node_modules" && touch "$DIR/in-ci-$RUN"
     i=0
     while [ ! -e "$DIR/in-ci-1" ] || [ ! -e "$DIR/in-ci-2" ]; do
@@ -1152,7 +1152,10 @@ producer_interop
         before = sorted(str(f.relative_to(cached)) for f in cached.rglob("*") if ".git" not in f.parts)
         runs = []
         for run in ("1", "2"):
+            # The run's temp directory is reached through a symlink, as macOS's is.
+            (self.dir / f"real{run}").mkdir()
             tmp = self.dir / f"run{run}"
+            tmp.symlink_to(self.dir / f"real{run}")
             for name in repo_files:
                 f = tmp / "repo" / name
                 f.parent.mkdir(parents=True, exist_ok=True)
@@ -1167,7 +1170,7 @@ producer_interop
             _, err = p.communicate(timeout=60)
             self.assertEqual(p.returncode, 0, err)
             calls = log.read_text()
-            own = f"{tmp}/cll"
+            own = f"{tmp.resolve()}/cll"
             for call in (f"python -m pip install -q -e {own}/python", f"npm --prefix {own}/ts ci",
                          f"npm --prefix {own}/ts run build", f"interop {own}/go {own}/ts"):
                 self.assertIn(call + "\n", calls)

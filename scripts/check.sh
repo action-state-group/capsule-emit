@@ -737,6 +737,8 @@ rust_package() {
 producer_interop() {
   local py node24_home cll_run="$tmp/cll"
   export_checkout "$cll" "$cll_run"
+  # npm ci --prefix fails through a symlink, and macOS's mktemp path has one.
+  cll_run=$(cd "$cll_run" && pwd -P)
   py=$(venv interop 3.12)
   node24_home=$(node_home 24)
   cd "$repo"
