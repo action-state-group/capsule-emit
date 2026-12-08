@@ -105,6 +105,19 @@ const ADD_CLASS_COLUMN =
   "ALTER TABLE capsule_store_capsules ADD COLUMN IF NOT EXISTS record_class " +
   `VARCHAR(32) COLLATE "C" NOT NULL DEFAULT 'capsule'`;
 
+// The five tables, in schema order: the two record tables, then the three index
+// tables. For those search_path resolves, wherever that is: how many are record
+// tables, how many index tables, how many record tables are in the schema that
+// CREATE TABLE writes to, and how many are temporary.
+const RESOLVED_TABLES =
+  "SELECT COUNT(*) FILTER (WHERE t.i<=2) AS records, COUNT(*) FILTER (WHERE t.i>2) AS indexes," +
+  " COUNT(*) FILTER (WHERE t.i<=2 AND n.nspname=current_schema()) AS current," +
+  " COUNT(*) FILTER (WHERE c.relpersistence='t') AS temporary" +
+  " FROM unnest(ARRAY['capsule_store_capsules','capsule_store_artifacts'," +
+  "'capsule_store_index_paths','capsule_store_index_records','capsule_store_index'])" +
+  " WITH ORDINALITY AS t(name,i)" +
+  " JOIN pg_class c ON c.oid=to_regclass(t.name::text) JOIN pg_namespace n ON n.oid=c.relnamespace";
+
 const READ_COMMITTED = "BEGIN ISOLATION LEVEL READ COMMITTED";
 const SNAPSHOT = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
 const MAX_RETRIES = 4;
@@ -190,10 +203,48 @@ export class PostgresArtifactStore implements TxStore<PoolClient>, IndexStore {
     return Number(row?.n) > 0;
   }
 
-  /** Creates the v1 tables, all or none. Run during provisioning. */
+  /**
+   * Creates the tables that do not exist yet, all or none. Run during
+   * provisioning.
+   *
+   * A new table goes to the first schema of `search_path`, where it would hide
+   * one of the same name in a later schema. So this creates all five tables
+   * when `search_path` resolves none, the three index tables when it resolves
+   * only the two record tables and both are in the first schema, and nothing
+   * when it resolves all five. Anything else, or a temporary table among them,
+   * is `invalid`: provision those tables explicitly.
+   */
   public async init(): Promise<void> {
     await this.transaction(READ_COMMITTED, async (client) => {
-      await client.query(POSTGRES_SCHEMA);
+      // Held to commit, so that no other init is halfway through creating.
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_init',0))",
+      );
+      const { rows } = await client.query<{
+        records: string;
+        indexes: string;
+        current: string;
+        temporary: string;
+      }>(RESOLVED_TABLES);
+      const records = Number(rows[0]?.records);
+      const indexes = Number(rows[0]?.indexes);
+      const temporary = Number(rows[0]?.temporary);
+      if (temporary === 0 && records === 0 && indexes === 0)
+        await client.query(POSTGRES_SCHEMA);
+      else if (temporary === 0 && records === 2 && indexes === 3) return;
+      else if (
+        temporary === 0 &&
+        records === 2 &&
+        indexes === 0 &&
+        Number(rows[0]?.current) === 2
+      )
+        // After the two record tables.
+        await client.query(POSTGRES_SCHEMA.split(";").slice(2).join(";"));
+      else
+        throw new ArtifactError(
+          "invalid",
+          "search_path resolves only some of the artifact tables, or finds them behind another schema or a temporary table; provision them explicitly (apply POSTGRES_SCHEMA in the schema that holds them)",
+        );
     });
   }
 

@@ -97,6 +97,20 @@ def _status(connection: Any) -> str:
     return connection.info.transaction_status.name
 
 
+# The five tables, in schema order: the two record tables, then the three index
+# tables. For those search_path resolves, wherever that is: how many are record
+# tables, how many index tables, how many record tables are in the schema that
+# CREATE TABLE writes to, and how many are temporary.
+_RESOLVED_TABLES = (
+    "SELECT COUNT(*) FILTER (WHERE t.i<=2), COUNT(*) FILTER (WHERE t.i>2),"
+    " COUNT(*) FILTER (WHERE t.i<=2 AND n.nspname=current_schema()), COUNT(*) FILTER (WHERE c.relpersistence='t')"
+    " FROM unnest(ARRAY['capsule_store_capsules','capsule_store_artifacts',"
+    "'capsule_store_index_paths','capsule_store_index_records','capsule_store_index'])"
+    " WITH ORDINALITY AS t(name,i)"
+    " JOIN pg_class c ON c.oid=to_regclass(t.name::text) JOIN pg_namespace n ON n.oid=c.relnamespace"
+)
+
+
 class PostgresArtifactStore(SqlArtifactStore):
     """Implements the store contract, its transactional extension
     (:meth:`put_tx`, :meth:`get_tx`) and the index extension
@@ -208,12 +222,33 @@ class PostgresArtifactStore(SqlArtifactStore):
             run(cursor)
 
     def init(self) -> None:
-        """Creates the tables if absent. Run during provisioning."""
+        """Creates the tables that do not exist yet. Run during provisioning.
+
+        A new table goes to the first schema of ``search_path``, where it would
+        hide one of the same name in a later schema. So this creates all five
+        tables when ``search_path`` resolves none, the three index tables when
+        it resolves only the two record tables and both are in the first
+        schema, and nothing when it resolves all five. Anything else, or a
+        temporary table among them, raises ``InvalidError``: provision those
+        tables explicitly."""
 
         def create(cursor: Any) -> None:
-            for statement in SCHEMA.split(";"):
-                if statement.strip():
-                    cursor.execute(statement)
+            # Held to commit, so that no other init is halfway through creating.
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_init',0))")
+            cursor.execute(_RESOLVED_TABLES)
+            records, indexes, current, temporary = cursor.fetchone()
+            statements = SCHEMA.split(";")
+            if not temporary and records == 2 and indexes == 3:
+                return
+            if not temporary and records == 2 and indexes == 0 and current == 2:
+                statements = statements[2:]  # after the two record tables
+            elif temporary or records or indexes:
+                raise InvalidError(
+                    "search_path resolves only some of the artifact tables, or finds them behind another schema "
+                    "or a temporary table; provision them explicitly (apply SCHEMA in the schema that holds them)"
+                )
+            for statement in statements:
+                cursor.execute(statement)
 
         self._transaction(lambda: self._with_cursor(create))
 

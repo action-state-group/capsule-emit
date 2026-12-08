@@ -6,6 +6,12 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Fixed (go, python, ts, rust): PostgreSQL provisioning no longer hides tables in a later `search_path` schema
+
+`Init`, which `InitIndex` and `Reindex` run, created its tables in the first `search_path` schema even when they already existed in a later one, so the new empty tables hid the stored records. It now creates nothing when `search_path` resolves all five tables. It creates all five when it resolves none, and the three index tables when it resolves only the two record tables, in the first schema. Any other state, or a temporary table among them, is now refused as `invalid`, including a partly provisioned database that `Init` used to complete ([artifact store contract](docs/artifact-store.md#built-in-backends-and-shared-formats)).
+Empty tables an earlier version created in front of the stored ones are not removed.
+([#694](https://github.com/action-state-group/capsule-evidence/issues/694))
+
 ### Added (python, ts, rust): PostgreSQL artifact stores
 
 The artifact store has a PostgreSQL backend in Python (`capsule_emit.artifact.postgres`, the `postgres` extra), TypeScript (`./artifact/postgres`, optional `pg` and `@types/pg` peers) and Rust (the `capsule-emit-artifact` `postgres` feature), beside Go's. Each reads and writes the same tables and rows as the others. Each joins a caller's `READ COMMITTED` transaction ([artifact store contract](docs/artifact-store.md#optional-transactional-extension)).
@@ -14,7 +20,7 @@ The artifact store has a PostgreSQL backend in Python (`capsule_emit.artifact.po
 ### Fixed (go): PostgreSQL index tables in a later `search_path` schema
 
 `artifact/postgres` looked for the index tables only in the first schema, so it admitted records without indexing them. It now looks for the tables `search_path` resolves, as the other three languages do.
-Records admitted that way stay unindexed. To index them, run `Reindex` on a connection whose `search_path` lists the tables' schema first: with another schema ahead of it, `Reindex` creates empty tables there that hide the existing ones ([#694](https://github.com/action-state-group/capsule-evidence/issues/694)).
+Records admitted that way stay unindexed. To index them, run `Reindex`.
 ([#667](https://github.com/action-state-group/capsule-evidence/issues/667))
 
 ### Fixed (go, python, ts): concurrent identical MySQL puts no longer deadlock

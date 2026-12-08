@@ -400,3 +400,189 @@ fn index_tables_are_found_where_search_path_resolves_them() {
     put.unwrap();
     assert_eq!(found.unwrap().ids, vec![record("index.a").capsule_id]);
 }
+
+const INDEX_TABLES: [&str; 3] = [
+    "capsule_store_index_paths",
+    "capsule_store_index_records",
+    "capsule_store_index",
+];
+
+/// Two empty schemas, `{tag}_app_*` and `{tag}_shared_*`, dropped at the end.
+struct TwoSchemas {
+    db: Database,
+    app: String,
+    shared: String,
+}
+
+impl TwoSchemas {
+    fn open(tag: &str) -> Option<Self> {
+        let mut db = Database::open()?;
+        let app = format!("{tag}_app_{}", std::process::id());
+        let shared = format!("{tag}_shared_{}", std::process::id());
+        db.admin
+            .batch_execute(&format!(
+                "DROP SCHEMA IF EXISTS {app}, {shared} CASCADE; CREATE SCHEMA {app}; CREATE SCHEMA {shared}"
+            ))
+            .unwrap();
+        Some(TwoSchemas { db, app, shared })
+    }
+
+    fn client(&self, search_path: &str) -> Client {
+        let mut client = self.db.client();
+        client
+            .batch_execute(&format!("SET search_path TO {search_path}"))
+            .unwrap();
+        client
+    }
+
+    fn owner(&self) -> PostgresStore {
+        PostgresStore::new(self.client(&self.shared), NAMESPACE, trusted()).unwrap()
+    }
+
+    fn later(&self) -> PostgresStore {
+        let path = format!("{}, {}", self.app, self.shared);
+        PostgresStore::new(self.client(&path), NAMESPACE, trusted()).unwrap()
+    }
+
+    /// An index declared in the shared schema, holding `index.a`.
+    fn declared(&self) -> PostgresStore {
+        let owner = self.owner();
+        owner.init_index(&["operator"]).unwrap();
+        owner.put(&record("index.a")).unwrap();
+        owner
+    }
+
+    fn tables_in(&mut self, schema: &str) -> i64 {
+        self.db
+            .admin
+            .query_one(
+                "SELECT COUNT(*) FROM pg_tables WHERE schemaname=$1",
+                &[&schema],
+            )
+            .unwrap()
+            .get(0)
+    }
+
+    fn drop_tables(&mut self, tables: &[&str]) {
+        for table in tables {
+            self.db
+                .admin
+                .batch_execute(&format!("DROP TABLE {}.{table}", self.shared))
+                .unwrap();
+        }
+    }
+}
+
+impl Drop for TwoSchemas {
+    fn drop(&mut self) {
+        let _ = self.db.admin.batch_execute(&format!(
+            "DROP SCHEMA IF EXISTS {}, {} CASCADE",
+            self.app, self.shared
+        ));
+    }
+}
+
+fn provision(store: &PostgresStore) -> [capsule_emit_artifact::Result<()>; 3] {
+    [
+        store.init(),
+        store.init_index(&["operator"]),
+        store.reindex(&["operator"]),
+    ]
+}
+
+fn by_operator(store: &PostgresStore) -> Vec<String> {
+    let query = Query {
+        r#where: [("operator".to_string(), "op-a".to_string())].into(),
+        ..Query::default()
+    };
+    store.find(&query).unwrap().ids
+}
+
+#[test]
+fn provisioning_leaves_a_whole_set_in_a_later_schema_in_use() {
+    let Some(mut s) = TwoSchemas::open("whole") else {
+        return;
+    };
+    s.declared();
+    let store = s.later();
+    for result in provision(&store) {
+        result.unwrap();
+    }
+    assert_eq!(s.tables_in(&s.app.clone()), 0);
+    let id = record("index.a").capsule_id;
+    assert_eq!(store.get(&id).unwrap().capsule_id, id);
+    assert_eq!(by_operator(&store), vec![id]);
+}
+
+#[test]
+fn provisioning_refuses_a_partial_set_in_a_later_schema() {
+    let cases: [&[&str]; 3] = [
+        &INDEX_TABLES,
+        &["capsule_store_artifacts"],
+        &["capsule_store_index"],
+    ];
+    for missing in cases {
+        let Some(mut s) = TwoSchemas::open("partial") else {
+            return;
+        };
+        s.declared();
+        s.drop_tables(missing);
+        for result in provision(&s.later()) {
+            let refused = result.unwrap_err();
+            assert_eq!(refused.code(), Some("invalid"), "{missing:?}: {refused}");
+            assert!(refused.to_string().contains("provision them explicitly"));
+        }
+        assert_eq!(s.tables_in(&s.app.clone()), 0, "{missing:?}");
+        assert_eq!(s.tables_in(&s.shared.clone()), 5 - missing.len() as i64);
+    }
+}
+
+#[test]
+fn reindex_refuses_a_temporary_table_in_front_of_the_records() {
+    let Some(s) = TwoSchemas::open("temporary") else {
+        return;
+    };
+    let owner = s.declared();
+    let mut client = s.client(&format!("{}, {}", s.app, s.shared));
+    client
+        .batch_execute(
+            "CREATE TEMPORARY TABLE capsule_store_capsules (LIKE capsule_store_capsules INCLUDING ALL)",
+        )
+        .unwrap();
+    let later = PostgresStore::new(client, NAMESPACE, trusted()).unwrap();
+    assert_eq!(code(later.reindex(&["operator"])), "invalid");
+    assert_eq!(by_operator(&owner), vec![record("index.a").capsule_id]);
+}
+
+#[test]
+fn init_looks_for_the_tables_once_it_holds_the_lock() {
+    let Some(mut s) = TwoSchemas::open("locked") else {
+        return;
+    };
+    let mut holder = s.client(&s.shared);
+    holder
+        .batch_execute(
+            "BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_init',0))",
+        )
+        .unwrap();
+    holder.batch_execute(SCHEMA).unwrap();
+    let later = s.later();
+    let waiter = std::thread::spawn(move || later.init());
+    s.db.wait_for_lock_waiter();
+    holder.batch_execute("COMMIT").unwrap();
+    waiter.join().unwrap().unwrap();
+    assert_eq!(s.tables_in(&s.app.clone()), 0);
+}
+
+/// Compatibility: a database provisioned before the index tables existed.
+#[test]
+fn init_adds_the_index_tables_beside_the_records() {
+    let Some(mut s) = TwoSchemas::open("legacy") else {
+        return;
+    };
+    let store = s.owner();
+    store.init().unwrap();
+    s.drop_tables(&INDEX_TABLES);
+    store.init_index(&["operator"]).unwrap();
+    assert_eq!(s.tables_in(&s.shared.clone()), 5);
+}

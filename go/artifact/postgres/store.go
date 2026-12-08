@@ -110,19 +110,56 @@ func (s *Store) Migrate(ctx context.Context) error {
 // Namespace returns the explicit storage scope, independent of CLL coordinates.
 func (s *Store) Namespace() string { return s.namespace }
 
-// Init creates v1 tables. Run explicitly during provisioning, not within an
-// application transaction. No existing table or
-// application data is altered. Future schema upgrades require versioned migrations.
+// The five tables, in schema order: the two record tables, then the three index
+// tables. For those search_path resolves, wherever that is: how many are record
+// tables, how many index tables, how many record tables are in the schema that
+// CREATE TABLE writes to, and how many are temporary.
+const resolvedTables = `SELECT COUNT(*) FILTER (WHERE t.i<=2), COUNT(*) FILTER (WHERE t.i>2),
+ COUNT(*) FILTER (WHERE t.i<=2 AND n.nspname=current_schema()), COUNT(*) FILTER (WHERE c.relpersistence='t')
+ FROM unnest(ARRAY['capsule_store_capsules','capsule_store_artifacts',
+ 'capsule_store_index_paths','capsule_store_index_records','capsule_store_index']) WITH ORDINALITY AS t(name,i)
+ JOIN pg_class c ON c.oid=to_regclass(t.name::text) JOIN pg_namespace n ON n.oid=c.relnamespace`
+
+// Init creates the v1 tables that do not exist yet. Run explicitly during
+// provisioning, not within an application transaction. No existing table or
+// application data is altered. Future schema upgrades require versioned
+// migrations.
+//
+// A new table goes to the first schema of search_path, where it would hide one
+// of the same name in a later schema. So Init creates all five tables when
+// search_path resolves none, the three index tables when it resolves only the
+// two record tables and both are in the first schema, and nothing when it
+// resolves all five. Anything else, or a temporary table among them, is
+// artifact.ErrInvalid: provision those tables explicitly.
 func (s *Store) Init(ctx context.Context) error {
-	for _, statement := range strings.Split(schema, ";") {
-		if strings.TrimSpace(statement) == "" {
-			continue
-		}
-		if _, err := s.db.ExecContext(ctx, statement); err != nil {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		// Held to commit, so that no other Init is halfway through creating.
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('capsule_store_init',0))`); err != nil {
 			return fmt.Errorf("initialize artifact store: %w", err)
 		}
-	}
-	return nil
+		var records, indexes, current, temporary int
+		if err := tx.QueryRowContext(ctx, resolvedTables).Scan(&records, &indexes, &current, &temporary); err != nil {
+			return fmt.Errorf("initialize artifact store: %w", err)
+		}
+		statements := strings.Split(schema, ";")
+		switch {
+		case temporary == 0 && records == 0 && indexes == 0:
+		case temporary == 0 && records == 2 && indexes == 3:
+			return nil
+		case temporary == 0 && records == 2 && indexes == 0 && current == 2:
+			statements = statements[2:] // after the two record tables
+		default:
+			return fmt.Errorf("initialize artifact store: %w: search_path resolves only some of the artifact tables, "+
+				"or finds them behind another schema or a temporary table; provision them explicitly "+
+				"(apply schema.sql in the schema that holds them)", artifact.ErrInvalid)
+		}
+		for _, statement := range statements {
+			if _, err := tx.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("initialize artifact store: %w", err)
+			}
+		}
+		return nil
+	})
 }
 
 // Put persists an immutable record atomically, accepting byte-identical retries.

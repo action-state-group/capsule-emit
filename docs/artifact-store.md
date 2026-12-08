@@ -521,6 +521,17 @@ Data written by any language opens in the others:
   `init()` creates `record_class` with a new table; `migrate()` adds it to an
   existing one. A store over a database without it reads and writes `capsule`
   records as before, and refuses to write another class with a backend error.
+- **`postgres` provisioning**: an unqualified `CREATE TABLE` writes to the first
+  schema of `search_path`, where the new table would hide one of the same name in
+  a later schema. So `init` (and `init_index` and `reindex`, which run it) looks
+  for the five tables first. When `search_path` resolves none, it creates all of
+  them; when it resolves all five, none; when it resolves only the two record
+  tables and both are in the first schema, the three index tables. Anything
+  else, or a temporary table among them, is `invalid` and nothing is created:
+  provision the missing tables explicitly, with `schema.sql`, in the schema that
+  holds the others. A recreated index table is empty, so run `reindex` for every
+  namespace that had declared paths. Concurrent calls are serialized by a
+  transaction-scoped advisory lock.
 - **`memory`** has no persisted format.
 
 ### Libraries that predate record classes
