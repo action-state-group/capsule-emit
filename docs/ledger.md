@@ -16,9 +16,9 @@ signer configuration, not ledger content. Each component is used through its
 interface; a reader opens the two backends and never reads tables itself.
 
 The Python implementation is `capsule_emit.sql_ledger.SqlLedger`, on SQLite
-(the default) and MySQL. It does not contact a witness. It is separate from the
-[store-backed ledger](store-backed-ledger.md), which keeps its record-first
-order over any two backends.
+(the default), MySQL and PostgreSQL. It does not contact a witness. It is
+separate from the [store-backed ledger](store-backed-ledger.md), which keeps its
+record-first order over any two backends.
 
 It needs checkpointed-local-log 0.10 or later.
 
@@ -31,9 +31,9 @@ A ledger has one name, used as both the CLL log ID and the artifact store
 namespace, so a log is never read against another log's records. A name is 1 to
 64 characters of `a-z 0-9 . _ -`, starting with a letter or digit.
 
-| | Directory ledger (SQLite) | Server ledger (MySQL) |
+| | Directory ledger (SQLite) | Server ledger (MySQL, PostgreSQL) |
 |---|---|---|
-| Opened with | a directory; the file is `ledger.db` in it | a `mysql://` URL and the name |
+| Opened with | a directory; the file is `ledger.db` in it | a `mysql://` or `postgres://` (`postgresql://`) URL and the name |
 | Stored name | the fixed name `seal` (not the `seal()` call), so a moved directory still opens and reads; its next checkpoint starts a new chain ([Checkpoints](#checkpoints)) | the given name |
 | Checkpoint `log_id` | SHA-256 of the directory's resolved path | the name |
 
@@ -44,16 +44,27 @@ record. A directory that holds an older ledger (`ledger.jsonl` or
 The two components must be able to share one transaction. A log without a
 transaction capability, a store without `put_tx`, a store under another
 namespace, a store on another database and a MySQL `capsule_store_*` table that
-is not InnoDB are refused. Every write checks again that the log's connection is
-on the database the store reads.
+is not InnoDB are refused. Every MySQL write checks again that the log's
+connection is on the database the store reads. On PostgreSQL the log and the
+store use one connection, and a standby server or an `UNLOGGED` table is
+refused.
+
+**A PostgreSQL URL must reach one logical primary.** Keeping it so is the
+operator's responsibility. The ledger checks the server and its tables when it
+opens, not on each write. It does not detect a URL that can reach two diverged
+copies (each then takes its own appends, so the log forks), or a table altered
+under an open ledger. A multi-host URL should set
+`target_session_attrs=read-write`, so that it connects to a server that accepts
+writes.
 
 The artifact store admits every record class (`capsule`, `unsigned_capsule`,
 `entry`) with a 256 MiB record ceiling. `SqlLedger.open(..., trusted=[...])`
 admits `capsule` records only from those producer keys (Ed25519 public keys);
 without it, any signer whose signature verifies is admitted. The other two
 classes carry no signature, so pinned keys do not restrict them. The caller
-chooses each record's class. A MySQL deployment sets `max_allowed_packet` to at
-least twice its largest record.
+chooses each record's class. A server ledger needs the driver's extra (`mysql`
+or `postgres`). A MySQL deployment sets `max_allowed_packet` to at least twice
+its largest record.
 
 Being in the ledger is not verification. An `entry` carries no authenticity and
 no binding between its id and its bytes, and an `unsigned_capsule` has no
@@ -69,7 +80,8 @@ from capsule_emit.sql_ledger import SqlLedger
 # An `entry` record: opaque bytes under the id the caller names.
 record = Record("ab" * 32, b"hello", b"", record_class="entry")
 
-with SqlLedger.open("./sql-ledger") as ledger:  # or open("mysql://…", "orders")
+# A server ledger takes a name: open("mysql://…", "orders"), open("postgres://…", "orders")
+with SqlLedger.open("./sql-ledger") as ledger:
     ledger.append(record)
     ledger.publish_checkpoint(LocalKeypairSigner("checkpoint-key.pem"), force=True)
 ```
@@ -95,7 +107,7 @@ An entry whose record is missing is an error, not a gap.
 An append is one database transaction on one connection, which the ledger opens
 itself:
 
-1. begin: `BEGIN IMMEDIATE` (SQLite), `READ COMMITTED` (MySQL);
+1. begin: `BEGIN IMMEDIATE` (SQLite), `READ COMMITTED` (MySQL, PostgreSQL);
 2. take the log's write lock before any read, and append the id;
 3. put the record (`put_tx`);
 4. commit.
@@ -105,7 +117,8 @@ changes; a different record is `conflict` and everything rolls back. A record
 whose originals have since been purged is `purged` instead, and nothing changes.
 
 **Retry.** A transaction the database aborted (SQLite busy; MySQL deadlock or
-lock wait timeout) is rerun as a whole, at most four times, and then fails with
+lock wait timeout; PostgreSQL serialization failure, deadlock or lock
+timeout) is rerun as a whole, at most four times, and then fails with
 nothing written. A lost connection is not retried: whether the commit happened
 is unknown, so the caller appends the same record again, which yields one entry
 either way.
@@ -116,12 +129,12 @@ it. Positions are assigned under the log lock and commit in order, an entry and
 its record commit together, and neither changes afterwards, so every position up
 to the bound is complete. A scan of several pages uses one bound.
 
-| | SQLite | MySQL 8 |
-|---|---|---|
-| Writers | serialized per file; a bounded busy wait | serialized per log; different logs in parallel |
-| Readers | do not block writers (WAL) | take no locks |
-| Hosts | processes on one host | any number of hosts, no local disk |
-| Required for durability | `synchronous=FULL` (set by the ledger) | `innodb_flush_log_at_trx_commit=1`, and `sync_binlog=1` with replication (server settings) |
+| | SQLite | MySQL 8 | PostgreSQL |
+|---|---|---|---|
+| Writers | serialized per file; a bounded busy wait | serialized per log; different logs in parallel | as MySQL |
+| Readers | do not block writers (WAL) | take no locks | take no row locks |
+| Hosts | processes on one host | any number of hosts, no local disk | as MySQL |
+| Required for durability | `synchronous=FULL` (set by the ledger) | `innodb_flush_log_at_trx_commit=1`, and `sync_binlog=1` with replication (server settings) | `synchronous_commit=on` and `fsync=on` (a session or role must not turn `synchronous_commit` off); with a standby you fail over to, synchronous replication (`synchronous_standby_names`), or a failover can lose committed appends |
 
 The transaction gives atomicity. Surviving a database or host crash is the
 engine's, under the settings above.

@@ -5,7 +5,8 @@
       "id": "injected_failure_leaves_neither",
       "backends": [
         "sqlite",
-        "mysql"
+        "mysql",
+        "postgres"
       ],
       "expect": "A failure after the log append and before commit leaves no entry and no record."
     },
@@ -13,7 +14,8 @@
       "id": "killed_client_leaves_neither",
       "backends": [
         "sqlite",
-        "mysql"
+        "mysql",
+        "postgres"
       ],
       "expect": "A writer process killed before commit leaves no entry and no record."
     },
@@ -21,7 +23,8 @@
       "id": "lost_commit_repeat_is_one_entry",
       "backends": [
         "sqlite",
-        "mysql"
+        "mysql",
+        "postgres"
       ],
       "expect": "A commit whose answer is lost is not rerun by the ledger; the same record appended again is one entry."
     },
@@ -29,7 +32,8 @@
       "id": "concurrent_processes_stay_dense",
       "backends": [
         "sqlite",
-        "mysql"
+        "mysql",
+        "postgres"
       ],
       "expect": "N processes on separate connections: positions dense, one entry per id, every entry has its record."
     },
@@ -37,7 +41,8 @@
       "id": "same_id_different_records",
       "backends": [
         "sqlite",
-        "mysql"
+        "mysql",
+        "postgres"
       ],
       "expect": "Two writers, one id, different records: one succeeds, one gets conflict, nothing is orphaned."
     },
@@ -45,7 +50,8 @@
       "id": "same_id_identical_records",
       "backends": [
         "sqlite",
-        "mysql"
+        "mysql",
+        "postgres"
       ],
       "expect": "Two writers, one identical record: both succeed, one entry."
     },
@@ -53,7 +59,8 @@
       "id": "reader_bound_is_complete",
       "backends": [
         "sqlite",
-        "mysql"
+        "mysql",
+        "postgres"
       ],
       "expect": "A reader paging up to a fixed bound during continuous writes sees every position complete."
     },
@@ -61,7 +68,8 @@
       "id": "two_checkpointers_one_checkpoint",
       "backends": [
         "sqlite",
-        "mysql"
+        "mysql",
+        "postgres"
       ],
       "expect": "Two checkpointers at once: one checkpoint and one stamp."
     },
@@ -69,7 +77,8 @@
       "id": "failed_stamp_leaves_state",
       "backends": [
         "sqlite",
-        "mysql"
+        "mysql",
+        "postgres"
       ],
       "expect": "A failed stamp put leaves the checkpoint state and the log unmoved."
     },
@@ -77,7 +86,8 @@
       "id": "loser_publishes_next",
       "backends": [
         "sqlite",
-        "mysql"
+        "mysql",
+        "postgres"
       ],
       "expect": "A checkpointer that loses and whose entry is uncovered publishes the next checkpoint."
     },
@@ -85,7 +95,8 @@
       "id": "short_lived_writers_cross_cadence",
       "backends": [
         "sqlite",
-        "mysql"
+        "mysql",
+        "postgres"
       ],
       "expect": "Short-lived writers together cross the cadence and one checkpoint appears."
     },
@@ -93,7 +104,8 @@
       "id": "idle_ledger_publishes_none",
       "backends": [
         "sqlite",
-        "mysql"
+        "mysql",
+        "postgres"
       ],
       "expect": "A ledger with only stamps past its checkpoint publishes none."
     },
@@ -105,10 +117,18 @@
       "expect": "An aborted transaction (a real InnoDB deadlock) is rerun, at most four times."
     },
     {
+      "id": "serialization_failure_is_retried",
+      "backends": [
+        "postgres"
+      ],
+      "expect": "A transaction PostgreSQL aborts with a serialization failure is rerun, at most four times, and then nothing is written."
+    },
+    {
       "id": "unshareable_pair_is_refused",
       "backends": [
         "sqlite",
-        "mysql"
+        "mysql",
+        "postgres"
       ],
       "expect": "A log and store that cannot share a transaction are refused."
     }
