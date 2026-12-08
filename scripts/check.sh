@@ -312,6 +312,16 @@ export_checkout() {
   git -C "$1" archive HEAD | tar -xf - -C "$2"
 }
 
+# aac_export: agent-action-capsule's Python package, in an export of $aac_main
+# of its own for one pip install -e: lanes install at the same time, and an
+# editable install writes build metadata and bytecode into its source.
+aac_export() {
+  local dir
+  dir=$(mktemp -d "$tmp/aac.XXXXXX") || return 1
+  export_checkout "$aac_main" "$dir/src" || return
+  echo "$dir/src/python"
+}
+
 # node_home MAJOR: the latest Node MAJOR.x, as actions/setup-node resolves it,
 # checked against nodejs.org's SHASUMS256.txt. There is no fallback to the
 # Node on PATH: if the pinned major cannot be installed, the step fails.
@@ -568,7 +578,7 @@ ruff_only() {
 
 # python.yml test, for one Python version.
 python_test() {
-  local v=$1 py
+  local v=$1 py aac
   py=$(venv "py$v" "$v")
   export PATH="$py/bin:$PATH" # the tests run the package's console scripts
   export CAPSULE_STORAGE_TEST_MYSQL="127.0.0.1:$mysql_port"
@@ -578,7 +588,8 @@ python_test() {
     "$py/bin/pip" install -q "git+https://github.com/action-state-group/capsule-anchor.git"
   fi
   "$py/bin/pip" install -q -e ".[dev,agentgateway,langchain,agno,otel]"
-  "$py/bin/pip" install -q --upgrade -e "$aac_main/python[anchor,envelope]"
+  aac=$(aac_export)
+  "$py/bin/pip" install -q --upgrade -e "$aac[anchor,envelope]"
   echo "used  python: action-state-group/agent-action-capsule main $(git -C "$aac_main" rev-parse HEAD)" >> "$tmp/results/$lane"
   "$py/bin/python" -c "import agent_action_capsule as a;
 assert a.DEFAULT_SPEC_VERSION == 'draft-mih-scitt-agent-action-capsule-05', a.DEFAULT_SPEC_VERSION;
@@ -597,12 +608,13 @@ python_pytest() {
 
 # python.yml inspect-ai.
 python_inspect_ai() {
-  local py
+  local py aac
   py=$(venv inspect 3.12)
   export PATH="$py/bin:$PATH"
   cd "$repo/python"
   "$py/bin/pip" install -q -e ".[dev,inspect-ai]"
-  "$py/bin/pip" install -q --upgrade -e "$aac_main/python[anchor,envelope]"
+  aac=$(aac_export)
+  "$py/bin/pip" install -q --upgrade -e "$aac[anchor,envelope]"
   echo "used  python: action-state-group/agent-action-capsule main $(git -C "$aac_main" rev-parse HEAD)" >> "$tmp/results/$lane"
   "$py/bin/python" -c "import agent_action_capsule as a;
 assert a.DEFAULT_SPEC_VERSION == 'draft-mih-scitt-agent-action-capsule-05', a.DEFAULT_SPEC_VERSION;
@@ -613,11 +625,12 @@ print(a.__file__, a.DEFAULT_SPEC_VERSION)"
 
 # python.yml extras, one entry (--full only).
 python_extras() {
-  local py
+  local py aac
   py=$(venv "extras-$1" 3.12)
   export PATH="$py/bin:$PATH"
   cd "$repo/python"
-  "$py/bin/pip" install -q --upgrade -e "$aac_main/python[anchor,envelope]"
+  aac=$(aac_export)
+  "$py/bin/pip" install -q --upgrade -e "$aac[anchor,envelope]"
   echo "used  python: action-state-group/agent-action-capsule main $(git -C "$aac_main" rev-parse HEAD)" >> "$tmp/results/$lane"
   bash ../.github/scripts/python_extras_tests.sh "$1" "$py/bin/python"
 }
@@ -646,11 +659,12 @@ ts_test() {
 
 # python.yml store, for one Python version.
 python_store() {
-  local py
+  local py aac
   py=$(venv "store$1" "$1")
   cd "$repo"
   "$py/bin/pip" install -q -e ./python -e "./python-store[test]" ruff
-  "$py/bin/pip" install -q --upgrade -e "$aac_main/python[anchor,envelope]"
+  aac=$(aac_export)
+  "$py/bin/pip" install -q --upgrade -e "$aac[anchor,envelope]"
   echo "used  python: action-state-group/agent-action-capsule main $(git -C "$aac_main" rev-parse HEAD)" >> "$tmp/results/$lane"
   "$py/bin/python" -m ruff check --config python-store/pyproject.toml python-store
   (cd python-store && "$py/bin/python" -m pytest -q)
@@ -735,7 +749,7 @@ rust_package() {
 # producer-interop.yml (main and nightly in CI). The vector generator rewrites
 # committed vectors under go/testdata, so it runs in its lane's own tree.
 producer_interop() {
-  local py node24_home cll_run="$tmp/cll"
+  local py aac node24_home cll_run="$tmp/cll"
   export_checkout "$cll" "$cll_run"
   # npm ci --prefix fails through a symlink, and macOS's mktemp path has one.
   cll_run=$(cd "$cll_run" && pwd -P)
@@ -745,7 +759,8 @@ producer_interop() {
   export PATH="$py/bin:$node24_home/bin:$PATH"
   export AAC_REPO=$aac_main CAPSULE_EMIT_TS_ROOT="$repo/ts" CAPSULE_EMIT_GO_ROOT="$repo/go"
   export CLL_GO_ROOT="$cll_run/go" CLL_TS_ROOT="$cll_run/ts"
-  python -m pip install -q -e "$aac_main/python"
+  aac=$(aac_export)
+  python -m pip install -q -e "$aac"
   python -m pip install -q -e ./python
   python -m pip install -q -e "$cll_run/python"
   python go/testdata/capsule-emit/format4-interop/scripts/generate_vectors.py
