@@ -159,6 +159,25 @@ def test_a_mistyped_ml_dsa_algorithm_is_not_exempt(sql, tmp_path, protected):
     assert _classes(sql) == []
 
 
+def test_a_non_minimal_ml_dsa_envelope_is_held_on_a_verifier_that_cannot_judge_it(sql, tmp_path):
+    """Pins the known gap: where the installed verifier does not call an ML-DSA
+    envelope malformed (an AAC that cannot verify ML-DSA reports an algorithm
+    mismatch for a minimally encoded float -49.0), it is held as an entry with a
+    warning, not refused. Refusing it waits for the ML-DSA read paths."""
+    from agent_action_capsule.producer_envelope import CONTENT_TYPE, verify_producer_envelope
+
+    source = _seal(tmp_path / "source").capsule
+    protected = cbor2.dumps({1: -49.0, 3: CONTENT_TYPE, 4: b"k" * 32}, canonical=True)
+    sign1 = cbor2.CBORTag(18, [protected, {}, bytes.fromhex(source["capsule_id"]), b"s" * 3309])
+    written = {**source, "signature": cbor2.dumps(sign1).hex()}
+    codes = {f.code for f in verify_producer_envelope(source["capsule_id"], bytes.fromhex(written["signature"])).findings}
+    if "envelope_malformed" in codes:
+        pytest.skip("this verifier calls the envelope malformed, so the writer refuses it")
+    with pytest.warns(UserWarning, match="held as an entry"):
+        append_to_ledger(written, sql)
+    assert _classes(sql) == ["entry"]
+
+
 def test_a_cose_sign1_with_an_empty_protected_header_is_refused(sql, tmp_path):
 
     source = _seal(tmp_path / "source").capsule

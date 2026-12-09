@@ -108,10 +108,6 @@ def _envelope(line: dict) -> bytes | None:
     if codes and not (header.get(1) in _ML_DSA and "envelope_malformed" not in codes):
         raise ArtifactError("the producer signature does not verify: " + ",".join(codes))
     return envelope
-    codes = sorted({f.code for f in verify_producer_envelope(line["capsule_id"], envelope).findings})
-    if codes:
-        raise ArtifactError("the producer signature does not verify: " + ",".join(codes))
-    return envelope
 
 
 def _held_as_entry(whole: Record, why: str) -> Record:
