@@ -6,6 +6,8 @@ Entries before the move into capsule-emit (#537) are the distribution's history 
 
 ## 0.0.1 — 2026-12-09
 
+First release on PyPI. The entries below are the history of the code as it grew, including its time as `capsule-evidencebook` and the `evidencebook` import name; the package ships `capsule_emit_store` only, and a statement here about what is not yet implemented describes that earlier point in time.
+
 - The package joins the repository's release flow (#727): `capsule-emit-store` has its own tag prefix, publisher workflow and a Release · Prepare choice, so a merged version change publishes it to PyPI.
 - A stored record whose log append finds the log busy raises `BusyError`, not `CorruptError` (#685): the book keeps the record and retries it first, as before.
 - The x-deal-v1 status value carries the first act (#575): `start["first_act"]` is `{"time": <status time>}` or `None`, as Go's `StatusStart.FirstAct`; every status value's commitment changes.

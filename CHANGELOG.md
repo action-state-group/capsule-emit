@@ -35,7 +35,7 @@ For every ledger form, a record with no producer signature (such as a `log()` en
 
 ### Added (python): a ledger that writes a CLL log and an artifact store in one transaction
 
-`capsule_emit.sql_ledger.SqlLedger` keeps a ledger in one SQLite, MySQL or PostgreSQL database (PostgreSQL needs the `postgres` extra): each append writes the CLL entry and its artifact record together, and a checkpoint commits together with its stamp. The contract is [docs/ledger.md](docs/ledger.md), with its conformance cases in `test-vectors/ledger/`. `seal()` does not write it yet. It needs checkpointed-local-log 0.10 or later.
+`capsule_emit.sql_ledger.SqlLedger` keeps a ledger in one SQLite, MySQL or PostgreSQL database (PostgreSQL needs the `postgres` extra): each append writes the CLL entry and its artifact record together, and a checkpoint commits together with its stamp. The contract is [docs/ledger.md](docs/ledger.md), with its conformance cases in `test-vectors/ledger/`. `seal()` and the other ledger writers write it (see the writers entry above). It needs checkpointed-local-log `>=0.10,<0.11`.
 ([#636](https://github.com/action-state-group/capsule-evidence/issues/636), PostgreSQL [#687](https://github.com/action-state-group/capsule-evidence/issues/687))
 
 ### Fixed (go, python, ts, rust): PostgreSQL provisioning no longer hides tables in a later `search_path` schema
