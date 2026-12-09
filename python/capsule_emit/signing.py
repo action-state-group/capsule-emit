@@ -551,7 +551,11 @@ def sign_producer_envelope_with_key(signer: Signer, capsule_id: str) -> tuple[st
         return envelope, key_id, (public_key,)
     envelope, key_id = sign_producer_envelope(signer, capsule_id)
     # ``algorithm`` is optional on a Signer, so ask the envelope.
-    if verify_producer(capsule_id, bytes.fromhex(envelope)).ok:
+    try:
+        needs_key = not verify_producer(capsule_id, bytes.fromhex(envelope)).ok
+    except ValueError:  # not hex, so not an envelope any key could resolve
+        needs_key = False
+    if not needs_key:
         return envelope, key_id, ()
     public_key = getattr(signer, "public_key", None)
     return envelope, key_id, (public_key,) if isinstance(public_key, bytes) else ()
