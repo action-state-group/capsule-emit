@@ -40,6 +40,7 @@ __all__ = [
     "ledger_loader",
     "line_of",
     "open_for_read",
+    "read_classified",
     "read_entries",
     "read_rows",
 ]
@@ -137,9 +138,16 @@ def read_entries(locator: str | os.PathLike) -> list[dict]:
     """Every position's entry, in order. One that does not decode is reported
     with its position and stands as an ``unreadable_entry``, so later entries
     keep their positions."""
+    return [entry for entry, _ in read_classified(locator)]
+
+
+def read_classified(locator: str | os.PathLike) -> list[tuple[dict, str]]:
+    """:func:`read_entries`, each entry with its stored record class, from one
+    read bounded by one count: the entries and their classes describe the same
+    prefix of the ledger, however it is written meanwhile."""
     import logging
 
-    entries = []
+    found = []
     with open_for_read(locator) as ledger:
         for row in read_rows(ledger):
             value = decode_row(row)
@@ -148,8 +156,8 @@ def read_entries(locator: str | os.PathLike) -> list[dict]:
                     "position %d of %s is not a readable entry", row.seq, display(locator)
                 )
                 value = {"capsule_id": row.capsule_id, "kind": UNREADABLE_ENTRY_KIND}
-            entries.append(value)
-    return entries
+            found.append((value, row.record.record_class))
+    return found
 
 
 def ledger_loader(directory: str) -> Iterator[dict]:
@@ -186,12 +194,6 @@ def _loaded(ledger: SqlLedger, seq: int, capsule_id: str) -> dict:
         found["class"] = record.record_class
         found["line"] = row.raw
     return found
-
-
-def record_classes(locator: str | os.PathLike) -> dict[str, str]:
-    """Each entry's stored record class, by id."""
-    with open_for_read(locator) as ledger:
-        return {row.capsule_id: row.record.record_class for row in read_rows(ledger)}
 
 
 class ProofLog:

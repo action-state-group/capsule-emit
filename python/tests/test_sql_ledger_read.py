@@ -4,6 +4,7 @@ read over a ledger store holding the same entries."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sqlite3
@@ -491,3 +492,69 @@ def test_each_row_shows_its_own_result_when_an_id_repeats(tmp_path, capsys):
     assert main(["ledger", "view", "--chains", str(path)]) == 0
     node = [line for line in capsys.readouterr().out.splitlines() if line.startswith(record["capsule_id"][:12])]
     assert len(node) == 1 and "not verified evidence" in node[0]
+
+
+def _held(found):
+    return [(p.capsule_id, p.apart, p.record is None) for p in found]
+
+
+def test_a_listing_describes_one_prefix_of_a_sql_ledger_written_meanwhile(tmp_path, monkeypatch):
+    """capsule-emit#715: a record and then an unreadable position are appended
+    after the listing's first read of the ledger; the answer is the ledger as
+    that read saw it, not a mixture of two lengths."""
+    from capsule_emit._record_class import listed
+
+    source = tmp_path / "old" / "capsule-ledger"
+    _seal(source, 1)
+    log(b"a note", ledger=source, operator="acme", developer="agent@v1")
+    path = _copy(source, tmp_path / "sql")
+    before = _held(listed(path))
+    assert [a for _, a, _ in before] == [None, "unsigned_capsule"]
+    _seal(source, 2)
+    later = _record(ledger.read_ledger_entries(source)[-1])
+
+    opened, real = [], sql_ledger_read.open_for_read
+
+    @contextlib.contextmanager
+    def writing_after_the_first_read(locator):
+        opened.append(locator)
+        with real(locator) as reader:
+            yield reader
+        if len(opened) == 1:
+            with SqlLedger.open(path) as sql:
+                sql.append(later)
+                sql.append(Record("88" * 32, b"not json", b"", record_class=ENTRY))
+
+    monkeypatch.setattr(sql_ledger_read, "open_for_read", writing_after_the_first_read)
+    assert _held(listed(path)) == before
+    monkeypatch.undo()
+    assert [a for _, a, _ in _held(listed(path))] == [None, "unsigned_capsule", None, "entry"]
+
+
+def test_a_listing_describes_one_prefix_of_a_file_ledger_written_meanwhile(tmp_path, monkeypatch):
+    from capsule_emit._record_class import listed
+
+    source = tmp_path / "old" / "capsule-ledger"
+    _seal(source, 1)
+    _seal(source, 2)
+    first, second = ledger.read_ledger_entries(source)
+    path = tmp_path / "flat.jsonl"
+    path.write_text(json.dumps(first) + "\n", encoding="utf-8")
+    before = _held(listed(path))
+    assert [a for _, a, _ in before] == [None]
+
+    real, calls = ledger.read_ledger_entries, []
+
+    def writing_after_the_first_read(locator):
+        entries = real(locator)
+        calls.append(locator)
+        if len(calls) == 1:
+            marker = {"capsule_id": "88" * 32, "kind": ledger.UNREADABLE_ENTRY_KIND}
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(second) + "\n" + json.dumps(marker) + "\n")
+        return entries
+
+    monkeypatch.setattr(ledger, "read_ledger_entries", writing_after_the_first_read)
+    assert _held(listed(path)) == before
+    monkeypatch.undo()
+    assert [a for _, a, _ in _held(listed(path))] == [None, None, "entry"]
