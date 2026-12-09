@@ -102,10 +102,11 @@ def _line(ledger: SqlLedger, record: Record) -> bytes:
     return line_of(record.record_class, record.capsule, record.producer_envelope, keys)
 
 
-def stored_producer_keys(locator: str | os.PathLike) -> tuple[bytes, ...]:
+def stored_producer_keys(locator: str | os.PathLike, *, keys: Iterable[bytes] = ()) -> tuple[bytes, ...]:
     """The producer keys the ledger's records carry, for a reader that
-    re-verifies the lines it returns."""
-    with open_for_read(locator) as ledger:
+    re-verifies the lines it returns. ``keys`` resolve a record whose stored
+    key was purged, which would otherwise stop the scan."""
+    with open_for_read(locator, keys=keys) as ledger:
         found: dict[bytes, None] = {}
         for row in read_rows(ledger):
             found.update(dict.fromkeys(producer_keys(row.record)))

@@ -434,8 +434,10 @@ class SqlLedger:
 
     @property
     def keys(self) -> tuple:
-        """The resolution keys the ledger was opened with."""
-        return self._records.config.keys
+        """The keys the ledger was opened with that resolve a signature:
+        ``keys`` and ``trusted``."""
+        config = self._records.config
+        return (*config.keys, *config.trusted)
 
     def _log_connection(self) -> Any:
         # CLL gives the connection only inside transaction(), which takes the
@@ -717,7 +719,11 @@ class SqlLedger:
                 raise InvalidError(f"{PRODUCER_KEY} is reserved for an ML-DSA capsule record")
             return record
         if named:
-            return record  # the store's check holds it to the envelope
+            # Written present and unbound; only a later purge may empty it. The
+            # store's check then holds its content to the envelope.
+            if len(named) != 1 or named[0].state != PRESENT or named[0].binding or not named[0].content:
+                raise InvalidError(f"{PRODUCER_KEY} must be present, unbound and not empty")
+            return record
         config = self._records.config
         checked = verify_producer(record.capsule_id, bytes(record.producer_envelope), [*config.trusted, *config.keys])
         if not checked.ok or getattr(checked, "alg", -8) == -8:

@@ -8,7 +8,7 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ### Added (python): a SQL ledger takes ML-DSA records
 
-`seal()`, holds, disclosure records and `append_result` accept an ML-DSA signer on a SQL ledger. The record keeps the producer's public key beside it, so readers need no key; the key resolves the signature and authorizes nothing. A signed line you append yourself needs the key (`append_to_ledger(..., keys=)`). Such a ledger is not checkpointed or witnessed by an ML-DSA key.
+`seal()`, holds, disclosure records and `append_result` accept an ML-DSA signer on a SQL ledger. A `capsule` record keeps the producer's public key beside it, so reading it needs no key; the key resolves the signature and authorizes nothing. A disclosure record keeps none: its recipient needs the producer's public key, as before. A signed line you append yourself needs the key (`append_to_ledger(..., keys=)`). Such a ledger is not checkpointed or witnessed by an ML-DSA key.
 
 **Breaking for readers:** reading a SQL ledger that holds an ML-DSA record needs a capsule-emit newer than 0.20.0.
 ([#745](https://github.com/action-state-group/capsule-evidence/issues/745))

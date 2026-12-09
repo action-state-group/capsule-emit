@@ -1081,7 +1081,8 @@ def _emit_capsule_at(
         # stub mode never makes -- see maybe_checkpoint()'s own stub-specific
         # scream instead.
         witness_active=_witness.witness_mode(witness) == "on"
-        and bool(_witness.resolved_witness_urls(witness_endpoint)),
+        and bool(_witness.resolved_witness_urls(witness_endpoint))
+        and not _cannot_checkpoint(signer_obj, ledger),
         anchor_endpoint=anchor_endpoint,
         witness_endpoint=witness_endpoint,
     )

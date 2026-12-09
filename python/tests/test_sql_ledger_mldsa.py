@@ -28,7 +28,7 @@ from capsule_emit.ledger import DISCLOSURE_RECORD_KIND, append_to_ledger, read_l
 from capsule_emit.ledger_store import LedgerWriteError
 from capsule_emit.result import append_result
 from capsule_emit.sql_ledger import SqlLedger
-from capsule_emit.sql_ledger_read import ledger_loader, open_for_read, stored_producer_keys
+from capsule_emit.sql_ledger_read import ledger_loader, open_for_read, read_rows, stored_producer_keys
 from capsule_emit.surface import log
 
 ALGORITHMS = ["ML-DSA-65", "ML-DSA-87"]
@@ -119,6 +119,16 @@ def test_a_rotation_after_signing_still_stores_the_key_that_signed(sql, tmp_path
     sealed = _seal(sql, signer)
     assert sealed.capsule["key_id"] != signer.key_id
     assert read_ledger_entries(sql) == [sealed.capsule]
+
+
+def test_no_network_notice_for_a_checkpoint_that_is_never_attempted(sql, tmp_path, monkeypatch, capsys):
+    from capsule_emit import core
+
+    monkeypatch.setenv("CAPSULE_WITNESS", "on")
+    monkeypatch.setenv("CAPSULE_WITNESS_URL", "http://127.0.0.1:1")
+    monkeypatch.setattr(core, "_disclosure_printed", False)
+    _seal(sql, _signer(tmp_path))
+    assert "before this process's first network attempt" not in capsys.readouterr().err
 
 
 def test_log_holds_and_a_checkpointless_seal(sql, tmp_path, monkeypatch):
@@ -247,6 +257,28 @@ def test_the_reserved_name_is_only_for_the_signature_s_own_key(sql, tmp_path):
         with pytest.raises(InvalidError, match="reserved"):
             ledger.append(dataclasses.replace(entry, artifacts=[wrong]))
         assert ledger.count() == 0
+
+
+@pytest.mark.parametrize("algorithm", ["EdDSA", "ML-DSA-65"])
+def test_the_reserved_name_cannot_be_written_empty(sql, tmp_path, algorithm):
+    line, signer = _line(tmp_path, algorithm)
+    empty = Artifact(name=PRODUCER_KEY, state="never_retained")
+    with SqlLedger.open(sql, keys=[signer.public_key]) as ledger:
+        with pytest.raises(InvalidError):
+            ledger.append(dataclasses.replace(_bare(line), artifacts=[empty]))
+        assert ledger.count() == 0
+
+
+def test_after_a_purge_a_pinned_ledger_and_key_discovery_still_read(sql, tmp_path):
+    first = _signer(tmp_path, name="first")
+    second = _signer(tmp_path, name="second")
+    purged = _seal(sql, first, 0)
+    kept = _seal(sql, second, 1)
+    with SqlLedger.open(sql, create=False) as ledger:
+        ledger._records.purge(purged.capsule_id)
+    with SqlLedger.open(sql, create=False, trusted=[first.public_key, second.public_key]) as ledger:
+        assert [json.loads(r.raw) for r in read_rows(ledger)] == [purged.capsule, kept.capsule]
+    assert stored_producer_keys(sql, keys=[first.public_key]) == (second.public_key,)
 
 
 def test_after_a_purge_the_record_reads_with_the_key_supplied(sql, tmp_path):
