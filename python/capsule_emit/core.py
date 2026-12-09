@@ -1317,19 +1317,26 @@ def _emit_log_entry_at(
     checkpoints = require_witness or _witness.witness_mode(witness) == "stub" or (
         _witness.witness_mode(witness) == "on" and bool(_witness.resolved_witness_urls(witness_endpoint))
     )
-    if sql and checkpoints:
-        signer = _signing.resolve_signer(os.fspath(ledger), signer=signer, key_path=signing_key_path)
-
-    seq = _append_capsule(entry, ledger, _resolution)
-    if sql and not checkpoints:
-        return LogEntry(capsule_id=entry["capsule_id"], capsule=entry, seq=seq, witness_outcome="local_sealed")
 
     # The checkpoint/witness layer needs a real Signer regardless -- it
     # signs the COVERING CHECKPOINT, never this entry's own content (see
-    # this function's docstring).
-    signer_obj = _signing.resolve_signer(
-        os.fspath(ledger), signer=signer, key_path=signing_key_path
-    )
+    # this function's docstring). A required witness resolves and checks it
+    # before the append, as does a SQL ledger that will cut a checkpoint;
+    # otherwise the entry is written first, so an unreadable key does not
+    # lose it. Either way it is resolved once.
+    def resolve() -> Signer:
+        return _signing.resolve_signer(os.fspath(ledger), signer=signer, key_path=signing_key_path)
+
+    signer_obj = None
+    if require_witness or (sql and checkpoints):
+        signer_obj = resolve()
+        if require_witness:
+            _refuse_unwitnessable_signer(signer_obj)
+    seq = _append_capsule(entry, ledger, _resolution)
+    if sql and not checkpoints:
+        return LogEntry(capsule_id=entry["capsule_id"], capsule=entry, seq=seq, witness_outcome="local_sealed")
+    if signer_obj is None:
+        signer_obj = resolve()
 
     if require_witness:
         _witness.require_witness_receipt(
