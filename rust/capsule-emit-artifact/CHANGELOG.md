@@ -6,6 +6,8 @@ this crate uses [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ## Unreleased
 
+## 0.0.5
+
 ### Fixed
 
 - Concurrent identical `MysqlStore::put`s could return MySQL deadlock error 1213: each held a shared lock from its failed `INSERT` and then read the record `FOR UPDATE`. The duplicate check now reads `FOR SHARE`, so a duplicate `put_tx` takes a shared, not exclusive, lock on the record in the caller's transaction (a lock the transaction already holds stays) ([#670](https://github.com/action-state-group/capsule-evidence/issues/670)).
