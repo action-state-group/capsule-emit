@@ -527,6 +527,7 @@ def test_a_listing_describes_one_prefix_of_a_sql_ledger_written_meanwhile(tmp_pa
 
     monkeypatch.setattr(sql_ledger_read, "open_for_read", writing_after_the_first_read)
     assert _held(listed(path)) == before
+    assert len(opened) == 1  # the entries and their stored classes come from one scan
     monkeypatch.undo()
     assert [a for _, a, _ in _held(listed(path))] == [None, "unsigned_capsule", None, "entry"]
 
