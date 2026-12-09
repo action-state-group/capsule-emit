@@ -101,11 +101,13 @@ def _envelope(line: dict) -> bytes | None:
     header = _sign1_header(envelope)
     if header is None:
         return None
-    # Python equates -49.0 with -49 and True with 1, so the label and the value
-    # must be CBOR integers themselves before the ML-DSA exception applies.
-    alg = next((v for k, v in header.items() if type(k) is int and k == 1), None)
-    if type(alg) is int and alg in _ML_DSA:
-        return envelope
+    codes = sorted({f.code for f in verify_producer_envelope(line["capsule_id"], envelope).findings})
+    # The verifier decides what is malformed, so a mistyped, tagged or
+    # non-minimal algorithm is never exempt; it only says an ML-DSA algorithm
+    # it cannot check, or a value too large for its limit, is not malformed.
+    if codes and not (header.get(1) in _ML_DSA and "envelope_malformed" not in codes):
+        raise ArtifactError("the producer signature does not verify: " + ",".join(codes))
+    return envelope
     codes = sorted({f.code for f in verify_producer_envelope(line["capsule_id"], envelope).findings})
     if codes:
         raise ArtifactError("the producer signature does not verify: " + ",".join(codes))

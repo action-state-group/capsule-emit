@@ -2,6 +2,7 @@
 back as the same line."""
 import json
 
+import cbor2
 import pytest
 from test_holds_expiry import _action
 from test_result_append import _record
@@ -111,7 +112,6 @@ def test_bookkeeping_is_an_entry_without_a_warning(sql, tmp_path, recwarn):
 
 def _resigned(written, *, unprotected=None, protected=None):
     """``written`` with its COSE_Sign1 rebuilt around the same signature bytes."""
-    import cbor2
 
     tag = cbor2.loads(bytes.fromhex(written["signature"]))
     head, unprot, payload, sig = tag.value
@@ -138,7 +138,6 @@ def test_a_long_custom_signature_is_an_entry_not_a_failed_envelope(sql, tmp_path
 
 @pytest.mark.parametrize("alg,size", [(-49, 3309), (-50, 4627)])
 def test_an_ml_dsa_envelope_is_left_to_the_content_checks(sql, tmp_path, alg, size):
-    import cbor2
     from agent_action_capsule.producer_envelope import CONTENT_TYPE
 
     source = _seal(tmp_path / "source").capsule
@@ -150,9 +149,8 @@ def test_an_ml_dsa_envelope_is_left_to_the_content_checks(sql, tmp_path, alg, si
     assert _classes(sql) == ["entry"]
 
 
-@pytest.mark.parametrize("protected", [{1: -49.0}, {True: -49}])
+@pytest.mark.parametrize("protected", [{1: -49.0}, {True: -49}, {1: cbor2.CBORTag(55799, -49)}])
 def test_a_mistyped_ml_dsa_algorithm_is_not_exempt(sql, tmp_path, protected):
-    import cbor2
 
     source = _seal(tmp_path / "source").capsule
     sign1 = cbor2.CBORTag(18, [cbor2.dumps(protected), {}, bytes.fromhex(source["capsule_id"]), b"s" * 64])
@@ -162,7 +160,6 @@ def test_a_mistyped_ml_dsa_algorithm_is_not_exempt(sql, tmp_path, protected):
 
 
 def test_a_cose_sign1_with_an_empty_protected_header_is_refused(sql, tmp_path):
-    import cbor2
 
     source = _seal(tmp_path / "source").capsule
     sign1 = cbor2.CBORTag(18, [b"", {}, bytes.fromhex(source["capsule_id"]), b"s" * 64])
