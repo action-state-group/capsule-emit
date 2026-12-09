@@ -552,6 +552,11 @@ def test_status_counts_only_capsules_as_receipts(tmp_path, stub_ts, capsys, monk
 
     _seal("action-0")
     log("before", ledger=ledger_path, witness=False)
+    # Content changed under its signed id: held as ``entry``.
+    _seal("tampered")
+    lines = ledger_path.read_text().splitlines()
+    lines[-1] = json.dumps({**json.loads(lines[-1]), "operator": "someone else"})
+    ledger_path.write_text("\n".join(lines) + "\n")
     _append_line(ledger_path, _unsigned("unsigned-before"))
     assert push(ledger_path, ts_url=ts_url, witness=True) is not None
     _seal("action-1")
@@ -562,7 +567,8 @@ def test_status_counts_only_capsules_as_receipts(tmp_path, stub_ts, capsys, monk
     assert result["checkpoint_count"] == 1
     assert result["capsule_count"] == 2
     assert result["records_awaiting_checkpoint"] == 1
-    assert sum(result["held_apart"].values()) == 3
+    assert cli.main(["status", str(ledger_path), "--offline", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["held_apart"] == {"entry": 1, "unsigned_capsule": 3}
     assert sum(result["capsule_count_by_mode"].values()) == 2
     assert sum(g["count"] for g in result["capsule_count_by_provenance"]) == 2
 
@@ -609,3 +615,14 @@ def test_status_on_a_sql_ledger_holds_an_unreadable_entry_apart(tmp_path, capsys
     out = capsys.readouterr().out
     assert "receipts sealed               0\n" in out
     assert "1 record(s) not held as capsule, none verified evidence (1 entry)" in out
+
+
+def test_status_holds_a_record_with_a_malformed_id_apart(tmp_path, capsys):
+    ledger_path = tmp_path / "ledger.jsonl"
+    seal(None, action="action-0", operator="acme", anchor=False, ledger=ledger_path, witness=False)
+    _append_line(ledger_path, {"capsule_id": []})
+
+    assert cli.main(["status", str(ledger_path), "--offline", "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["capsule_count"] == 1
+    assert sum(result["held_apart"].values()) == 1

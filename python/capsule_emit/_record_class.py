@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from collections import Counter
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .signing import AuthorshipVerdict, verify_capsule_signature_tristate, verify_store_signed
@@ -39,7 +39,11 @@ def listed(path: str | os.PathLike, *, require_signature: bool = False, keys: It
     and every record of another layout, is classed from the line itself."""
     # One read: every answer below describes the same prefix of the ledger.
     entries, stored = read(path)
-    return classify(entries, stored, require_signature=require_signature, keys=keys)
+    found = classify(entries, stored, keys=keys)
+    records = [position.record for position in found if position.record is not None]
+    results = verify_store_signed(records, require_signature=require_signature, keys=keys) if records else []
+    # The records come first in ``found``, one result each.
+    return [replace(p, result=r) for p, r in zip(found, results)] + found[len(results) :]
 
 
 def read(path: str | os.PathLike, reader: Callable | None = None) -> tuple[list[dict], dict[str, str]]:
@@ -56,19 +60,19 @@ def read(path: str | os.PathLike, reader: Callable | None = None) -> tuple[list[
     return (reader or read_ledger_entries)(path), {}
 
 
-def classify(
-    entries: list[dict], stored: dict[str, str], *, require_signature: bool = False, keys: Iterable[bytes] = ()
-) -> list[Listed]:
-    """:func:`listed` for entries already read. A record's ``Listed.record`` is
-    the entry itself, so a caller can tell which positions are held apart."""
+def classify(entries: list[dict], stored: dict[str, str], *, keys: Iterable[bytes] = ()) -> list[Listed]:
+    """:func:`listed` for entries already read, without the check results
+    (each ``result`` is ``None``): classing a record needs no chain check. A
+    ``Listed.record`` is the entry itself, so a caller can tell which positions
+    are held apart."""
     from .ledger import UNREADABLE_ENTRY_KIND, capsule_records
 
-    records = capsule_records(entries)
-    results = verify_store_signed(records, require_signature=require_signature, keys=keys) if records else []
-    found = [
-        Listed(r.get("capsule_id"), r, _apart(r, stored.get(r.get("capsule_id")), keys), result)
-        for r, result in zip(records, results)
-    ]
+    found = []
+    for r in capsule_records(entries):
+        capsule_id = r.get("capsule_id")
+        # A hand-written id that is not a string names no stored class.
+        record_class = stored.get(capsule_id) if isinstance(capsule_id, str) else None
+        found.append(Listed(capsule_id, r, _apart(r, record_class, keys), None))
     found += [
         Listed(e.get("capsule_id"), None, "entry", None) for e in entries if e.get("kind") == UNREADABLE_ENTRY_KIND
     ]
