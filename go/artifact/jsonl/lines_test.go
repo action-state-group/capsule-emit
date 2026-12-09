@@ -26,7 +26,8 @@ func TestJSONLLinesLongerThanReadBuffer(t *testing.T) {
 	long := func(c string, size int) string {
 		return fmt.Sprintf(`{"capsule_id":%q,"capsule":%q}`, strings.Repeat(c, 64), strings.Repeat("A", size)) + "\n"
 	}
-	torn := `{"capsule_id":"` + strings.Repeat("c", 64) + `","capsule":"` + strings.Repeat("A", 200<<10)
+	// Complete JSON but for its newline: only the missing '\n' keeps it out.
+	torn := strings.TrimSuffix(long("c", 200<<10), "\n")
 	require.NoError(t, os.WriteFile(path, []byte(long("a", 300<<10)+long("b", 12)+long("d", 150<<10)), 0o600))
 
 	keys := []ed25519.PublicKey{pub}
@@ -65,10 +66,12 @@ func TestJSONLLinesLongerThanReadBuffer(t *testing.T) {
 	}
 	_, err = reopened.Get(t.Context(), record.CapsuleID)
 	require.NoError(t, err)
+	_, err = reopened.Get(t.Context(), strings.Repeat("c", 64))
+	require.ErrorIs(t, err, artifact.ErrNotFound)
 }
 
-// BenchmarkNew measures what each process pays to open a store and read one
-// record, by store size.
+// BenchmarkNew measures what each process pays to open a store and build its
+// index, by store size.
 func BenchmarkNew(b *testing.B) {
 	pub, _, err := ed25519.GenerateKey(nil)
 	require.NoError(b, err)

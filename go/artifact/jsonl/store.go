@@ -81,10 +81,10 @@ func New(path string, namespace string, trusted []ed25519.PublicKey, opts ...art
 // will return ErrCorrupt for lines that parse enough to be indexed but whose
 // full record unmarshal fails. Last-occurrence-wins for duplicate capsule_ids.
 func (s *Store) scanIndex(r io.Reader) error {
-	lines := newLineReader(r)
+	br := bufio.NewReaderSize(r, lineBufferSize)
 	var offset int64
 	for {
-		token, err := lines.next()
+		token, err := readRawLine(br)
 		if err != nil {
 			return err
 		}
@@ -109,36 +109,24 @@ func (s *Store) scanIndex(r io.Reader) error {
 	}
 }
 
-// lineBufferSize is the read buffer of a lineReader. Lines up to this size are
-// returned without a copy.
+// lineBufferSize is the scan's read buffer. Lines that fit it are returned
+// without a copy or an allocation.
 const lineBufferSize = 64 << 10
 
-// lineReader reads the file's lines reusing its buffers, so a scan of the whole
-// file does not allocate per line.
-type lineReader struct {
-	br   *bufio.Reader
-	long []byte // accumulates a line longer than br's buffer
-}
-
-func newLineReader(r io.Reader) *lineReader {
-	return &lineReader{br: bufio.NewReaderSize(r, lineBufferSize)}
-}
-
-// next returns the next line with its '\n', an unterminated final fragment as
-// it is (so callers can tell a torn last line, from a crash mid-append, from a
-// complete one), or nil at the end. A line has no length limit of its own: a
-// store may hold records larger than this one admits. The returned slice is
-// valid only until the following call.
-func (l *lineReader) next() ([]byte, error) {
-	line, err := l.br.ReadSlice('\n')
+// readRawLine returns the next line with its '\n', an unterminated final
+// fragment as it is (so callers can tell a torn last line, from a crash
+// mid-append, from a complete one), or nil at the end. A line has no length
+// limit of its own: a store may hold records larger than this one admits. The
+// returned slice may point into r's buffer: it is valid only until the next
+// read from r.
+func readRawLine(r *bufio.Reader) ([]byte, error) {
+	line, err := r.ReadSlice('\n')
 	if errors.Is(err, bufio.ErrBufferFull) {
-		l.long = l.long[:0]
-		for errors.Is(err, bufio.ErrBufferFull) {
-			l.long = append(l.long, line...)
-			line, err = l.br.ReadSlice('\n')
-		}
-		l.long = append(l.long, line...)
-		line = l.long
+		// A longer line gets its own copy, freed with the line.
+		head := bytes.Clone(line)
+		var rest []byte
+		rest, err = r.ReadBytes('\n')
+		line = append(head, rest...)
 	}
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
@@ -441,14 +429,14 @@ func (s *Store) rewrite(targetID string, replacement artifact.Record) (err error
 		return err
 	}
 
-	lines := newLineReader(src)
+	br := bufio.NewReaderSize(src, lineBufferSize)
 	w := bufio.NewWriter(tmp)
 	newIndex := make(map[string]indexEntry, len(s.index))
 	var offset int64
 	found := false
 
 	for {
-		token, readErr := lines.next()
+		token, readErr := readRawLine(br)
 		if readErr != nil {
 			return readErr
 		}
