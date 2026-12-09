@@ -3,7 +3,7 @@ module github.com/action-state-group/capsule-emit/go
 go 1.27.0
 
 require (
-	github.com/action-state-group/agent-action-capsule/go v0.25.0
+	github.com/action-state-group/agent-action-capsule/go v0.27.0
 	github.com/action-state-group/checkpointed-local-log/go v0.4.0
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 	github.com/fxamacker/cbor/v2 v2.9.0

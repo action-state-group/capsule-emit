@@ -2,11 +2,16 @@
 """Signing identities, ``sign`` and ``seal``, mirroring Go ``sign.go``.
 
 The Producer Envelope is a COSE_Sign1 over the raw 32-byte Capsule ID with
-exactly these protected headers, in this order: content type, the raw
-Ed25519 public key as ``kid``, then EdDSA ``alg``; the unprotected map is
-empty. COSE encoding is ``scitt_cose``'s, as in :mod:`capsule_emit.signing`.
-Ed25519 is deterministic, so one key and one Capsule give the same envelope
-bytes in Go, TypeScript and Python.
+exactly these protected headers, in this order: content type, ``kid``, then
+``alg``; the unprotected map is empty. ``alg`` is EdDSA (-8), ML-DSA-65 (-49)
+or ML-DSA-87 (-50). ``kid`` is the raw public key for EdDSA and the RFC 9679
+COSE Key Thumbprint of the key for ML-DSA. COSE encoding is ``scitt_cose``'s,
+as in :mod:`capsule_emit.signing`. Ed25519 is deterministic, so one key and one
+Capsule give the same envelope bytes in Go, TypeScript and Python. ML-DSA
+signatures are randomized: only the signed bytes match across runtimes.
+
+ML-DSA needs releases of ``agent-action-capsule``, ``scitt-cose`` and
+``cryptography`` that support it; Ed25519 does not.
 """
 from __future__ import annotations
 
@@ -17,6 +22,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from scitt_cose.cose_sign1 import sign_sign1
 
+from ..signing import _COSE_ALGORITHMS, _key_algorithm, _key_id, _private_key_class, _self_check_mldsa
 from .build import _is_hex64, build
 from .constants import CONTENT_TYPE
 from .construction import build_composition
@@ -27,6 +33,8 @@ from .verify import verify_capsule, verify_envelope
 __all__ = [
     "SigningIdentity",
     "new_ed25519_signing_identity",
+    "new_mldsa65_signing_identity",
+    "new_mldsa87_signing_identity",
     "generate_signing_identity",
     "sign",
     "seal",
@@ -37,32 +45,50 @@ _GO_PRIVATE_KEY_SIZE = 64
 
 
 class SigningIdentity:
-    """An immutable Ed25519 signer and its matching raw public key. Keeping
-    the pair together prevents rotation between header construction and
-    signature creation."""
+    """An immutable signer, its COSE algorithm, public key and envelope
+    ``kid``. Keeping them together prevents rotation between header
+    construction and signature creation.
 
-    __slots__ = ("_private_key", "_public_key")
+    ``private_key`` is an ``Ed25519PrivateKey``, ``MLDSA65PrivateKey`` or
+    ``MLDSA87PrivateKey``. ``cnsa2`` selects the CNSA 2.0 profile, ML-DSA-87
+    only: ``kid`` is then the SHA-384 thumbprint."""
 
-    def __init__(self, private_key: Ed25519PrivateKey) -> None:
-        if not isinstance(private_key, Ed25519PrivateKey):
-            raise TypeError("SigningIdentity needs an Ed25519PrivateKey")
-        object.__setattr__(self, "_private_key", private_key)
-        object.__setattr__(
-            self,
-            "_public_key",
-            private_key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw),
+    __slots__ = ("_private_key", "_alg", "_public_key", "_key_id")
+
+    def __init__(self, private_key: Any, *, cnsa2: bool = False) -> None:
+        alg = _key_algorithm(private_key)
+        if alg is None:
+            raise TypeError("SigningIdentity needs an Ed25519, ML-DSA-65 or ML-DSA-87 private key")
+        public_key = private_key.public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw
         )
+        object.__setattr__(self, "_private_key", private_key)
+        object.__setattr__(self, "_alg", alg)
+        object.__setattr__(self, "_public_key", public_key)
+        object.__setattr__(self, "_key_id", _key_id(alg, public_key, cnsa2=cnsa2))
 
     def __setattr__(self, name: str, value: Any) -> None:
         raise AttributeError("SigningIdentity is immutable")
 
     @property
+    def alg(self) -> int:
+        """The COSE algorithm: -8, -49 or -50."""
+        return _COSE_ALGORITHMS[self._alg]
+
+    @property
     def public_key(self) -> bytes:
-        """The raw 32-byte Ed25519 public key, carried as the envelope ``kid``."""
+        """The raw public key: the 32-byte Ed25519 key, or the ML-DSA key's
+        encoding (the AKP ``pub`` parameter)."""
         return self._public_key
 
+    @property
+    def key_id(self) -> bytes:
+        """The envelope ``kid``: the public key for EdDSA, its COSE Key
+        Thumbprint for ML-DSA."""
+        return self._key_id
+
     def __repr__(self) -> str:
-        return f"SigningIdentity(public_key={self._public_key.hex()})"
+        return f"SigningIdentity(alg={self._alg}, key_id={self._key_id.hex()})"
 
     def _private_key_pem(self) -> bytes:
         return self._private_key.private_bytes(
@@ -90,6 +116,34 @@ def new_ed25519_signing_identity(private_key: bytes | Ed25519PrivateKey) -> Sign
     return SigningIdentity(Ed25519PrivateKey.from_private_bytes(raw))
 
 
+def new_mldsa65_signing_identity(private_key: bytes | Any) -> SigningIdentity:
+    """Construct an ML-DSA-65 signing identity from an ``MLDSA65PrivateKey`` or
+    its 32-byte seed.
+
+    :func:`~capsule_emit.produce.verify_envelope` cannot resolve its envelopes,
+    which name the key by thumbprint: verify them with agent-action-capsule's
+    ``verify_producer_envelope``, passing the key as a candidate."""
+    return SigningIdentity(_mldsa_private_key("ML-DSA-65", private_key))
+
+
+def new_mldsa87_signing_identity(private_key: bytes | Any, *, cnsa2: bool = False) -> SigningIdentity:
+    """Construct an ML-DSA-87 signing identity from an ``MLDSA87PrivateKey`` or
+    its 32-byte seed; ``cnsa2`` selects the CNSA 2.0 profile, so one key can
+    appear under two ``key_id`` values. See
+    :func:`new_mldsa65_signing_identity` for verification."""
+    return SigningIdentity(_mldsa_private_key("ML-DSA-87", private_key), cnsa2=cnsa2)
+
+
+def _mldsa_private_key(name: str, private_key: Any) -> Any:
+    if isinstance(private_key, (bytes, bytearray)):
+        if len(private_key) != _SEED_SIZE:
+            raise ValueError(f"{name} private key seed must be 32 bytes")
+        return _private_key_class(name).from_seed_bytes(bytes(private_key))
+    if _key_algorithm(private_key) != name:
+        raise TypeError(f"{name} private key must be a 32-byte seed or an {name} private key")
+    return private_key
+
+
 def generate_signing_identity() -> SigningIdentity:
     """Generate a fresh random Ed25519 signing identity."""
     return SigningIdentity(Ed25519PrivateKey.generate())
@@ -99,7 +153,7 @@ def sign(built: BuiltPayload, identity: SigningIdentity) -> bytes:
     """Create one Producer Envelope over an already-built Capsule's ID. The
     Capsule bytes are verified first and must match the ID."""
     if not isinstance(identity, SigningIdentity):
-        raise ValueError("valid Ed25519 signing identity is required")
+        raise ValueError("valid signing identity is required")
     if not isinstance(built, BuiltPayload):
         raise TypeError("sign takes a BuiltPayload")
     if not _is_hex64(built.capsule_id):
@@ -110,17 +164,19 @@ def sign(built: BuiltPayload, identity: SigningIdentity) -> bytes:
         verified = None
     if verified is None or verified.capsule_id != built.capsule_id:
         raise ValueError("built Capsule does not match Capsule ID")
-    protected = {3: CONTENT_TYPE, 4: identity.public_key}
     envelope = sign_sign1(
         bytes.fromhex(built.capsule_id),
-        alg="EdDSA",
+        alg=identity._alg,
         private_key_pem=identity._private_key_pem(),
-        protected=protected,
+        protected={3: CONTENT_TYPE, 4: identity.key_id},
         unprotected={},
     )
     # The exact profile is agent-action-capsule's to check; a mismatch here is
     # a library defect, never a caller error.
-    verify_envelope(built.capsule_id, envelope)
+    if identity._alg == "EdDSA":
+        verify_envelope(built.capsule_id, envelope)
+    else:
+        _self_check_mldsa(built.capsule_id, envelope, identity._alg, identity.public_key)
     return envelope
 
 

@@ -1,22 +1,42 @@
 package emit
 
 import (
+	"bytes"
+	"crypto"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"reflect"
 
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
+	upstreamenvelope "github.com/action-state-group/agent-action-capsule/go/envelope"
+	"github.com/fxamacker/cbor/v2"
 	"github.com/veraison/go-cose"
 )
 
-// SigningIdentity is an immutable signer and matching raw Ed25519 public key.
-// Keeping the pair together prevents rotation between header construction and
-// signature creation.
+// SigningIdentity is an immutable signer, its COSE algorithm, its public key
+// and the envelope kid that names the key. Keeping them together prevents
+// rotation between header construction and signature creation.
 type SigningIdentity struct {
 	signer    cose.Signer
-	publicKey ed25519.PublicKey
+	algorithm cose.Algorithm
+	publicKey []byte
+	keyID     []byte
 }
+
+// Algorithm is the COSE algorithm the identity signs with: EdDSA (-8),
+// ML-DSA-65 (-49) or ML-DSA-87 (-50).
+func (i SigningIdentity) Algorithm() cose.Algorithm { return i.algorithm }
+
+// PublicKey is a copy of the raw public key: the Ed25519 key, or the ML-DSA
+// key's encoding (the AKP pub parameter).
+func (i SigningIdentity) PublicKey() []byte { return bytes.Clone(i.publicKey) }
+
+// KeyID is a copy of the envelope kid: the raw public key for EdDSA, and the
+// RFC 9679 COSE Key Thumbprint of the key for ML-DSA.
+func (i SigningIdentity) KeyID() []byte { return bytes.Clone(i.keyID) }
 
 // NewEd25519SigningIdentity constructs a local Ed25519 signing identity.
 func NewEd25519SigningIdentity(privateKey ed25519.PrivateKey) (SigningIdentity, error) {
@@ -34,22 +54,45 @@ func NewEd25519SigningIdentity(privateKey ed25519.PrivateKey) (SigningIdentity, 
 	return NewSigningIdentity(signer, publicKey)
 }
 
-// NewSigningIdentity binds an EdDSA signer from a KMS or HSM to its raw
-// Ed25519 public key for one immutable Producer Envelope identity.
-func NewSigningIdentity(signer cose.Signer, publicKey ed25519.PublicKey) (SigningIdentity, error) {
-	if signer == nil || signer.Algorithm() != cose.AlgorithmEdDSA {
-		return SigningIdentity{}, fmt.Errorf("Producer Envelope signer must use EdDSA")
+// NewSigningIdentity binds a signer, for example one backed by a KMS or HSM, to
+// its raw public key for one immutable Producer Envelope identity. The signer's
+// algorithm must be EdDSA, AlgorithmMLDSA65 or AlgorithmMLDSA87, and publicKey
+// must be a key of that algorithm. An ML-DSA signer signs the bytes it is given
+// with pure ML-DSA and an empty context.
+func NewSigningIdentity(signer cose.Signer, publicKey []byte) (SigningIdentity, error) {
+	if signer == nil {
+		return SigningIdentity{}, fmt.Errorf("Producer Envelope signer is required")
 	}
-	if len(publicKey) != ed25519.PublicKeySize {
-		return SigningIdentity{}, fmt.Errorf("Ed25519 public key has wrong size")
+	identity := SigningIdentity{signer: signer, algorithm: signer.Algorithm(), publicKey: bytes.Clone(publicKey)}
+	switch identity.algorithm {
+	case cose.AlgorithmEdDSA:
+		if len(publicKey) != ed25519.PublicKeySize {
+			return SigningIdentity{}, fmt.Errorf("Ed25519 public key has wrong size")
+		}
+		identity.keyID = identity.publicKey
+	case AlgorithmMLDSA65, AlgorithmMLDSA87:
+		if _, err := mldsa.NewPublicKey(mldsaParameters(identity.algorithm), publicKey); err != nil {
+			return SigningIdentity{}, fmt.Errorf("ML-DSA public key does not fit COSE algorithm %d: %w", identity.algorithm, err)
+		}
+		identity.keyID = cosekey.Thumbprint(identity.coseKey(), crypto.SHA256)
+	default:
+		return SigningIdentity{}, fmt.Errorf("Producer Envelope signer must use EdDSA (-8), ML-DSA-65 (-49) or ML-DSA-87 (-50)")
 	}
-	return SigningIdentity{signer: signer, publicKey: append(ed25519.PublicKey(nil), publicKey...)}, nil
+	return identity, nil
+}
+
+// coseKey is the identity's public key as the AAC verifier reads it.
+func (i SigningIdentity) coseKey() cosekey.Key {
+	if i.algorithm == cose.AlgorithmEdDSA {
+		return cosekey.Key{Kty: cosekey.KtyOKP, Crv: cosekey.CrvEd25519, Pub: i.publicKey}
+	}
+	return cosekey.Key{Kty: cosekey.KtyAKP, Alg: int64(i.algorithm), Pub: i.publicKey}
 }
 
 // Sign creates one Producer Envelope over an already-built Capsule ID.
 func Sign(built BuiltPayload, identity SigningIdentity) ([]byte, error) {
-	if identity.signer == nil || len(identity.publicKey) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("valid Ed25519 signing identity is required")
+	if identity.signer == nil {
+		return nil, fmt.Errorf("valid signing identity is required")
 	}
 	if !hexDigestPattern.MatchString(built.CapsuleID) {
 		return nil, fmt.Errorf("Capsule ID must be 64 lowercase hexadecimal characters")
@@ -66,40 +109,43 @@ func Sign(built BuiltPayload, identity SigningIdentity) ([]byte, error) {
 }
 
 func signCapsuleID(payload []byte, identity SigningIdentity) ([]byte, error) {
-	protected := producerProtectedHeaders(identity.publicKey)
+	protected, err := producerProtectedHeaders(identity.algorithm, identity.keyID)
+	if err != nil {
+		return nil, fmt.Errorf("encode Producer Envelope header: %w", err)
+	}
 	message := cose.NewSign1Message()
-	message.Headers.RawProtected = append([]byte{0x58, byte(len(protected))}, protected...)
-	message.Headers.Protected.SetAlgorithm(cose.AlgorithmEdDSA)
+	message.Headers.RawProtected = protected
+	message.Headers.Protected.SetAlgorithm(identity.algorithm)
 	message.Payload = payload
 	if err := message.Sign(rand.Reader, nil, identity.signer); err != nil {
 		return nil, fmt.Errorf("sign Producer Envelope: %w", err)
-	}
-	verifier, err := cose.NewVerifier(cose.AlgorithmEdDSA, identity.publicKey)
-	if err != nil {
-		return nil, fmt.Errorf("create Producer Envelope verifier: %w", err)
-	}
-	if err := message.Verify(nil, verifier); err != nil {
-		return nil, fmt.Errorf("Producer Envelope signer does not match public key")
 	}
 	envelope, err := message.MarshalCBOR()
 	if err != nil {
 		return nil, fmt.Errorf("encode Producer Envelope: %w", err)
 	}
+	// The self-check is the agent-action-capsule verifier, with the identity's
+	// own key as the one candidate.
+	result := upstreamenvelope.VerifyWithKeys(hex.EncodeToString(payload), envelope, []cosekey.Key{identity.coseKey()})
+	if !result.OK {
+		return nil, fmt.Errorf("Producer Envelope signer does not match public key: %v", result.Findings)
+	}
 	return envelope, nil
 }
 
-// producerProtectedHeaders preserves the byte order frozen by the upstream
-// cross-runtime corpus: content type, raw-public-key kid, then EdDSA alg.
-func producerProtectedHeaders(publicKey ed25519.PublicKey) []byte {
-	// The 0x78 length prefix encodes ContentType as a one-byte-length CBOR text
-	// string, valid only while len(ContentType) is in 24..255. ContentType is a
-	// 35-byte constant, so this hand-rolled prefix stays within that range.
-	protected := []byte{0xa3, 0x03, 0x78, byte(len(ContentType))}
-	protected = append(protected, ContentType...)
-	protected = append(protected, 0x04, 0x58, ed25519.PublicKeySize)
-	protected = append(protected, publicKey...)
-	protected = append(protected, 0x01, 0x27)
-	return protected
+// producerProtectedHeaders returns the protected header byte string, as encoded
+// in the envelope. It preserves the order frozen by the upstream cross-runtime
+// corpus: content type, kid, then alg. Every item is in its shortest form.
+func producerProtectedHeaders(algorithm cose.Algorithm, keyID []byte) ([]byte, error) {
+	header := []byte{0xa3}
+	for _, item := range []any{3, ContentType, 4, keyID, 1, int64(algorithm)} {
+		encoded, err := cbor.Marshal(item)
+		if err != nil {
+			return nil, err
+		}
+		header = append(header, encoded...)
+	}
+	return cbor.Marshal(header)
 }
 
 // Seal digest-commits caller-owned JSON, builds one signature-free Capsule,

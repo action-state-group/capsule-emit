@@ -819,6 +819,8 @@ def _emit_capsule_at(
             local-only — the whole point of this profile is that a required
             witness's absence must remain explicit, never silent. On success
             ``EmitResult.witness_outcome`` is ``"witness_receipt_obtained"``.
+            An ML-DSA signer is refused with ``ValueError`` before anything
+            is appended, because its checkpoints cannot be witnessed.
         human_disposed: Whether a human made the disposition decision. When True,
             ``approver`` MUST be ``"human"`` — raises ``ValueError`` otherwise.
         approver: Who approved the disposition: ``"human"`` or ``"policy"`` (default).
@@ -1042,6 +1044,9 @@ def _emit_capsule_at(
     signer_obj = _signing.resolve_signer(
         os.fspath(ledger), signer=signer, key_path=signing_key_path
     )
+    if require_witness:
+        _refuse_unwitnessable_signer(signer_obj)
+    _signing.refuse_mldsa_on_sql_ledger(signer_obj, ledger)
     capsule["signature"], capsule["key_id"] = _signing.sign_producer_envelope(
         signer_obj, capsule["capsule_id"]
     )
@@ -1189,6 +1194,17 @@ def _cite_foreign(
     return (*references, cite)
 
 
+def _refuse_unwitnessable_signer(signer: Signer) -> None:
+    """Refuse, before anything is appended, a required witness that cannot
+    happen: an ML-DSA key signs no checkpoint statement (capsule-emit#630)."""
+    algorithm = getattr(signer, "algorithm", None)
+    if algorithm in ("ML-DSA-65", "ML-DSA-87"):
+        raise ValueError(
+            f"require_witness=True cannot be met by an {algorithm} signer: its checkpoints are not "
+            "registered with a witness (capsule-emit#630). Nothing was appended."
+        )
+
+
 def _append_capsule(capsule: dict[str, Any], ledger: str | os.PathLike, resolution: Any = None) -> int:
     """Write ``capsule`` through the legacy ledger backend (the append path
     its artifact ``put`` uses) and return its sequence position. A
@@ -1302,19 +1318,29 @@ def _emit_log_entry_at(
     checkpoints = require_witness or _witness.witness_mode(witness) == "stub" or (
         _witness.witness_mode(witness) == "on" and bool(_witness.resolved_witness_urls(witness_endpoint))
     )
-    if sql and checkpoints:
-        signer = _signing.resolve_signer(os.fspath(ledger), signer=signer, key_path=signing_key_path)
-
-    seq = _append_capsule(entry, ledger, _resolution)
-    if sql and not checkpoints:
-        return LogEntry(capsule_id=entry["capsule_id"], capsule=entry, seq=seq, witness_outcome="local_sealed")
 
     # The checkpoint/witness layer needs a real Signer regardless -- it
     # signs the COVERING CHECKPOINT, never this entry's own content (see
-    # this function's docstring).
-    signer_obj = _signing.resolve_signer(
-        os.fspath(ledger), signer=signer, key_path=signing_key_path
-    )
+    # this function's docstring). A required witness resolves and checks it
+    # before the append, as does a SQL ledger that will cut a checkpoint;
+    # otherwise the entry is written first, so an unreadable key does not
+    # lose it. Either way it is resolved once.
+    def resolve() -> Signer:
+        return _signing.resolve_signer(os.fspath(ledger), signer=signer, key_path=signing_key_path)
+
+    if sql:
+        _signing.refuse_mldsa_on_sql_ledger(signer, ledger)
+    signer_obj = None
+    if require_witness or (sql and checkpoints):
+        signer_obj = resolve()
+        if require_witness:
+            _refuse_unwitnessable_signer(signer_obj)
+        _signing.refuse_mldsa_on_sql_ledger(signer_obj, ledger)
+    seq = _append_capsule(entry, ledger, _resolution)
+    if sql and not checkpoints:
+        return LogEntry(capsule_id=entry["capsule_id"], capsule=entry, seq=seq, witness_outcome="local_sealed")
+    if signer_obj is None:
+        signer_obj = resolve()
 
     if require_witness:
         _witness.require_witness_receipt(

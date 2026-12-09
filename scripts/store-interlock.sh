@@ -19,7 +19,7 @@ cp rust/target/debug/shelf "$RUNNER_TEMP/shelf-rs"
 echo "==> Build the Go side and install the Python side"
 (
 go -C go/store build -o "$RUNNER_TEMP/shelf-go" ./interop/shelf
-python -m pip install ./python ./python-store "agent-action-capsule==0.17.0" "checkpointed-local-log==0.10.0" "cbor2==6.1.5"
+python -m pip install ./python ./python-store "agent-action-capsule==0.20.0" "checkpointed-local-log==0.10.0" "cbor2==6.1.5"
 printf '#!/bin/sh\nexec python "%s/python-store/interop/shelf.py" "$@"\n' "$PWD" > "$RUNNER_TEMP/shelf-py"
 chmod +x "$RUNNER_TEMP/shelf-py"
 )

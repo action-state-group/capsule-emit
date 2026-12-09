@@ -140,6 +140,32 @@ AAC drafts -04 and -05 define only `fyi` and `decide` as conformant `action_type
 values. The package rejects other values so every `Build` result continues to
 pass the current AAC Class 1 verifier.
 
+### ML-DSA signing (opt-in)
+
+Ed25519 is what the examples use. `NewMLDSA65SigningIdentity` and
+`NewMLDSA87SigningIdentity` take a `*mldsa.PrivateKey` and sign with ML-DSA-65
+(-49) or ML-DSA-87 (-50) instead. `NewSigningIdentity` takes an external signer
+of any of the three algorithms. For the CNSA 2.0 profile, sign with the identity
+`WithCNSA2` returns (it leaves the original unchanged):
+
+```go
+identity, err = identity.WithCNSA2() // ML-DSA-87 only
+```
+
+An ML-DSA envelope names its key by thumbprint, so the verifier needs the
+public key from you. `emit.VerifyEnvelope` takes none and refuses these
+envelopes: call agent-action-capsule's `envelope.VerifyWithKeys` with the key
+as a candidate:
+
+```go
+key := cosekey.Key{Kty: cosekey.KtyAKP, Alg: int64(identity.Algorithm()), Pub: identity.PublicKey()}
+result := envelope.VerifyWithKeys(capsuleID, producerEnvelope, []cosekey.Key{key})
+```
+
+This package's artifact store, store core and Collector record verifier do not
+accept ML-DSA records yet
+([#630](https://github.com/action-state-group/capsule-emit/issues/630)).
+
 ## Optional artifact storage
 
 `artifact` defines originals, digest bindings, verification, and the
