@@ -91,6 +91,10 @@ Donation is a commitment, not just an intention. The intended sequence:
 | A foundation home is selected (with the community) | the code, schemas and test vectors, the `agentactioncapsule.org` domain and the "Agent Action Capsule" name transfer to the neutral home; the hosted reference services (public transparency log, hosted verifier) are not part of the transfer and stay operated by Action State Group for now |
 | Spec adoption | change control of the profile follows the IETF process on WG adoption / RFC publication |
 
+The hosted services, including the public witness, are one operator's
+instance, run by Action State Group. They are not part of that transfer, they
+come with no service-level agreement, and anyone may run their own.
+
 Candidate homes are neutral, foundation-style bodies in the open-source and
 standards world. The specific home will be chosen **with the community**, not
 announced unilaterally.
