@@ -81,10 +81,10 @@ func New(path string, namespace string, trusted []ed25519.PublicKey, opts ...art
 // will return ErrCorrupt for lines that parse enough to be indexed but whose
 // full record unmarshal fails. Last-occurrence-wins for duplicate capsule_ids.
 func (s *Store) scanIndex(r io.Reader) error {
-	br := bufio.NewReader(r)
+	lines := newLineReader(r)
 	var offset int64
 	for {
-		token, err := readRawLine(br)
+		token, err := lines.next()
 		if err != nil {
 			return err
 		}
@@ -109,12 +109,37 @@ func (s *Store) scanIndex(r io.Reader) error {
 	}
 }
 
-// readRawLine returns the next line with its '\n', an unterminated final
-// fragment as it is (so callers can tell a torn last line, from a crash
-// mid-append, from a complete one), or nil at the end. A line has no length
-// limit of its own: a store may hold records larger than this one admits.
-func readRawLine(r *bufio.Reader) ([]byte, error) {
-	line, err := r.ReadBytes('\n')
+// lineBufferSize is the read buffer of a lineReader. Lines up to this size are
+// returned without a copy.
+const lineBufferSize = 64 << 10
+
+// lineReader reads the file's lines reusing its buffers, so a scan of the whole
+// file does not allocate per line.
+type lineReader struct {
+	br   *bufio.Reader
+	long []byte // accumulates a line longer than br's buffer
+}
+
+func newLineReader(r io.Reader) *lineReader {
+	return &lineReader{br: bufio.NewReaderSize(r, lineBufferSize)}
+}
+
+// next returns the next line with its '\n', an unterminated final fragment as
+// it is (so callers can tell a torn last line, from a crash mid-append, from a
+// complete one), or nil at the end. A line has no length limit of its own: a
+// store may hold records larger than this one admits. The returned slice is
+// valid only until the following call.
+func (l *lineReader) next() ([]byte, error) {
+	line, err := l.br.ReadSlice('\n')
+	if errors.Is(err, bufio.ErrBufferFull) {
+		l.long = l.long[:0]
+		for errors.Is(err, bufio.ErrBufferFull) {
+			l.long = append(l.long, line...)
+			line, err = l.br.ReadSlice('\n')
+		}
+		l.long = append(l.long, line...)
+		line = l.long
+	}
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
@@ -416,14 +441,14 @@ func (s *Store) rewrite(targetID string, replacement artifact.Record) (err error
 		return err
 	}
 
-	br := bufio.NewReader(src)
+	lines := newLineReader(src)
 	w := bufio.NewWriter(tmp)
 	newIndex := make(map[string]indexEntry, len(s.index))
 	var offset int64
 	found := false
 
 	for {
-		token, readErr := readRawLine(br)
+		token, readErr := lines.next()
 		if readErr != nil {
 			return readErr
 		}
@@ -443,15 +468,13 @@ func (s *Store) rewrite(targetID string, replacement artifact.Record) (err error
 		}
 		_ = jsonv2.Unmarshal(line, &peek)
 
-		var outLine []byte
+		// Every other line is written back verbatim.
+		outLine := line
 		if peek.CapsuleID == targetID {
 			found = true
 			if outLine, err = jsonv2.Marshal(replacement); err != nil {
 				return err
 			}
-		} else {
-			// Copy the original line bytes verbatim.
-			outLine = append([]byte(nil), line...)
 		}
 
 		if _, err = w.Write(outLine); err != nil {
