@@ -542,10 +542,11 @@ def sign_producer_envelope(signer: Signer, capsule_id: str) -> tuple[str, str]:
 
 def sign_producer_envelope_with_key(signer: Signer, capsule_id: str) -> tuple[str, str, tuple[bytes, ...]]:
     """:func:`sign_producer_envelope` plus the public key(s) a writer needs to
-    verify it: the signing snapshot's for a signer that has
-    ``sign_envelope_with_key``, else the signer's ``public_key`` if it has one."""
+    verify it. An Ed25519 envelope carries its own key; for ML-DSA it is the
+    signing snapshot's for a signer that has ``sign_envelope_with_key``, else
+    the signer's ``public_key`` if it has one."""
     with_key = getattr(signer, "sign_envelope_with_key", None)
-    if callable(with_key):
+    if callable(with_key) and getattr(signer, "algorithm", None) in ("ML-DSA-65", "ML-DSA-87"):
         envelope, key_id, public_key = with_key(bytes.fromhex(capsule_id))
     else:
         envelope, key_id = sign_producer_envelope(signer, capsule_id)

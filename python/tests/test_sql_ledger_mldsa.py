@@ -106,6 +106,21 @@ def test_records_from_both_sides_of_a_rotation_read_back(sql, tmp_path):
     assert read_ledger_entries(sql) == [first.capsule, second.capsule]
 
 
+def test_a_rotation_after_signing_still_stores_the_key_that_signed(sql, tmp_path, monkeypatch):
+    signer = _signer(tmp_path)
+    real = signing.LocalKeypairSigner.sign_envelope_with_key
+
+    def sign_then_rotate(self, payload):
+        signed = real(self, payload)
+        self.rotate()
+        return signed
+
+    monkeypatch.setattr(signing.LocalKeypairSigner, "sign_envelope_with_key", sign_then_rotate)
+    sealed = _seal(sql, signer)
+    assert sealed.capsule["key_id"] != signer.key_id
+    assert read_ledger_entries(sql) == [sealed.capsule]
+
+
 def test_log_holds_and_a_checkpointless_seal(sql, tmp_path, monkeypatch):
     signer = _signer(tmp_path)
     monkeypatch.setenv("CAPSULE_WITNESS", "stub")
