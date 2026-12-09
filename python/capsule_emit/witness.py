@@ -1127,10 +1127,17 @@ def _under_directory(
             return effective
 
     def verifies(receipt: Any) -> bool:
-        try:
-            return sql_ledger_witness._verified_for(checkpoint, cose_hex, receipt, directory)
-        except (ValueError, TypeError, KeyError, AttributeError):
-            return False
+        # A stored COSE that is not hex (or not a string) fails the check before any receipt is
+        # read; a receipt that does not bind to it (a ``cll`` one does not) can
+        # still stand without it.
+        for cose in (cose_hex, None) if cose_hex else (None,):
+            try:
+                return sql_ledger_witness._verified_for(checkpoint, cose, receipt, directory)
+            except (ValueError, TypeError):
+                continue
+            except (KeyError, AttributeError):
+                return False
+        return False
 
     for url in trusted:
         found = next((r for r in receipts if r.ts_url == url and verifies(r)), None)
@@ -1151,10 +1158,12 @@ def verified_witnesses(state: CheckpointWitnessState, directory: Any = None) -> 
     a parsed ``witnesses.json``; without it ``CAPSULE_WITNESS_DIRECTORY``
     applies, and with neither a URL has no key to check against and its last
     receipt stands."""
+    # A receipt whose URL is not a string (a hand-written line) is no receipt.
+    receipts = tuple(w for w in state.receipts if isinstance(w.ts_url, str))
     return _under_directory(
         state.checkpoint,
-        {w.ts_url: w for w in state.receipts},
-        state.receipts,
+        {w.ts_url: w for w in receipts},
+        receipts,
         state.checkpoint_cose_hex,
         directory,
     )

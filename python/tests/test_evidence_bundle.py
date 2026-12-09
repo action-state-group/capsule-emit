@@ -771,14 +771,21 @@ def test_a_later_bad_receipt_does_not_change_what_the_drain_resends(witnessed_le
     assert checkpoint_witness_backlog(str(path), [url]) == {url: []}
 
 
-def test_the_verified_view_survives_a_stored_cose_that_is_not_hex(witnessed_ledger, tmp_path, monkeypatch):
+def test_the_verified_view_keeps_a_receipt_that_needs_no_stored_cose_when_it_is_not_hex(witnessed_ledger, tmp_path, monkeypatch):
     from capsule_emit.witness import checkpoint_witness_states, verified_witnesses
 
     path, _ = witnessed_ledger
     url = __import__("os").environ["CAPSULE_WITNESS_URL"]
     _with_later_bad_receipt(path, url, monkeypatch, tmp_path)
-    state = dataclasses.replace(checkpoint_witness_states(str(path))[-1], checkpoint_cose_hex="not hex")
-    assert verified_witnesses(state) == {}  # a key is held and nothing verifies; no raise
+    latest = checkpoint_witness_states(str(path))[-1]
+    for bad in ("not hex", 42):
+        state = dataclasses.replace(latest, checkpoint_cose_hex=bad)
+        assert [w.receipt_b64 for w in verified_witnesses(state).values()] != ["AAAA"]
+        assert len(verified_witnesses(state)) == 1
+    state = dataclasses.replace(latest, checkpoint_cose_hex="not hex")
+    # A key is held; the stub receipt binds to the checkpoint, not its COSE, so it stands.
+    assert [w.receipt_b64 for w in verified_witnesses(state).values()] != ["AAAA"]
+    assert len(verified_witnesses(state)) == 1
 
 
 def test_without_a_key_the_last_receipt_stands(witnessed_ledger, tmp_path, monkeypatch):
@@ -790,3 +797,60 @@ def test_without_a_key_the_last_receipt_stands(witnessed_ledger, tmp_path, monke
     monkeypatch.delenv("CAPSULE_WITNESS_DIRECTORY")
     [w] = verified_witnesses(checkpoint_witness_states(str(path))[-1]).values()
     assert w.receipt_b64 == "AAAA"
+
+
+def test_a_malformed_url_in_a_backfill_does_not_stop_the_filter(witnessed_ledger, tmp_path, monkeypatch):
+    from capsule_emit.checkpoint import WitnessRecord
+    from capsule_emit.witness import checkpoint_witness_states, verified_witnesses
+
+    path, _ = witnessed_ledger
+    url = __import__("os").environ["CAPSULE_WITNESS_URL"]
+    real, _ = _with_later_bad_receipt(path, url, monkeypatch, tmp_path)
+    state = checkpoint_witness_states(str(path))[-1]
+    odd = WitnessRecord(ts_url=None, entry_hash="0" * 64, receipt_b64="AAAA", leaf_index=0, tree_size=1)
+    state = dataclasses.replace(state, receipts=(*state.receipts, odd))
+    assert {u: w.receipt_b64 for u, w in verified_witnesses(state).items()} == {url: real}
+
+
+def test_status_directory_precedence_and_grade_are_independent(witnessed_ledger, tmp_path, monkeypatch):
+    """The explicit directory wins the listing over the environment's; the
+    grade reads only the explicit one."""
+    from capsule_emit import checkpoint as checkpoint_mod
+    from capsule_emit import status as status_mod
+
+    path, _ = witnessed_ledger
+    url = __import__("os").environ["CAPSULE_WITNESS_URL"]
+    real, directory = _with_later_bad_receipt(path, url, monkeypatch, tmp_path)
+    wrong = tmp_path / "other.json"  # a directory that holds another key for this URL
+    wrong.write_text(json.dumps(_directory_for(url) | {"witnesses": [dict(_directory_for(url)["witnesses"][0], key_ids=["00" * 32])]}))
+    monkeypatch.setenv("CAPSULE_WITNESS_DIRECTORY", str(wrong))
+    seen = []
+    monkeypatch.setattr(
+        checkpoint_mod, "verify_receipt_offline", lambda w, **_: (seen.append(w.receipt_b64) or True, [])
+    )
+    monkeypatch.setattr(status_mod, "_fetch_witness_identity", lambda _url: {})
+
+    explicit = status_mod.compute_status(str(path), offline=False, witness_directory=directory)
+    assert seen == [real]
+    assert explicit["latest_checkpoint"]["grade_keys"] == "witness directory"
+    # The environment's directory alone holds no matching key: no receipt shows, the grade names no keys.
+    seen.clear()
+    env_only = status_mod.compute_status(str(path), offline=False)
+    assert seen == [] and env_only["witness_backlog"] == {url: 2}
+    assert env_only["latest_checkpoint"]["grade_keys"] == "none supplied"
+
+
+def test_a_directory_in_the_environment_never_grades(witnessed_ledger, tmp_path, monkeypatch):
+    from capsule_emit import checkpoint as checkpoint_mod
+    from capsule_emit import status as status_mod
+
+    path, _ = witnessed_ledger
+    url = __import__("os").environ["CAPSULE_WITNESS_URL"]
+    _, directory = _with_later_bad_receipt(path, url, monkeypatch, tmp_path)  # the environment holds the right key
+    monkeypatch.setattr(checkpoint_mod, "verify_receipt_offline", lambda w, **_: (True, []))
+    monkeypatch.setattr(status_mod, "_fetch_witness_identity", lambda _url: {})
+    env_only = status_mod.compute_status(str(path), offline=False)
+    assert env_only["witness_backlog"] == {url: 0}  # the real receipt is listed ...
+    assert env_only["latest_checkpoint"]["grade"] == "self-attested"  # ... and not graded
+    explicit = status_mod.compute_status(str(path), offline=False, witness_directory=directory)
+    assert explicit["latest_checkpoint"]["grade"] == "witnessed"
