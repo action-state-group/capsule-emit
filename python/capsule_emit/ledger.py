@@ -438,10 +438,14 @@ def read_ledger(path: str | os.PathLike) -> list[dict]:
     capsule-only view every existing consumer expects. Use
     ``read_ledger_entries`` to see the raw file, every kind included.
     """
+    return capsule_records(read_ledger_entries(path))
+
+
+def capsule_records(entries: list[dict]) -> list[dict]:
+    """The capsule records among ``entries``: :func:`read_ledger`'s filter, for
+    a caller that read the entries once and needs more than the records."""
     return [
-        r
-        for r in read_ledger_entries(path)
-        if r.get("kind") not in NON_CAPSULE_KINDS and r.get("record_type") != PADDING_RECORD_TYPE
+        r for r in entries if r.get("kind") not in NON_CAPSULE_KINDS and r.get("record_type") != PADDING_RECORD_TYPE
     ]
 
 

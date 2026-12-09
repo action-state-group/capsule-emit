@@ -37,21 +37,24 @@ def listed(path: str | os.PathLike, *, require_signature: bool = False) -> list[
     SQL ledger states each record's class; a record it holds as ``capsule``,
     and every record of another layout, is classed from the line itself."""
     from . import sql_ledger_read
-    from .ledger import UNREADABLE_ENTRY_KIND, read_ledger, read_ledger_entries
+    from .ledger import UNREADABLE_ENTRY_KIND, capsule_records, read_ledger_entries
 
-    records = read_ledger(path)
-    results = verify_store_signed(records, require_signature=require_signature) if records else []
+    # One read: every answer below describes the same prefix of the ledger.
     stored: dict[str, str] = {}
     if sql_ledger_read.is_sql_ledger(path):
-        stored = sql_ledger_read.record_classes(path)
+        classified = sql_ledger_read.read_classified(path)
+        entries = [entry for entry, _ in classified]
+        stored = {entry.get("capsule_id"): record_class for entry, record_class in classified}
+    else:
+        entries = read_ledger_entries(path)
+    records = capsule_records(entries)
+    results = verify_store_signed(records, require_signature=require_signature) if records else []
     found = [
         Listed(r.get("capsule_id"), r, _apart(r, stored.get(r.get("capsule_id"))), result)
         for r, result in zip(records, results)
     ]
     found += [
-        Listed(e.get("capsule_id"), None, "entry", None)
-        for e in read_ledger_entries(path)
-        if e.get("kind") == UNREADABLE_ENTRY_KIND
+        Listed(e.get("capsule_id"), None, "entry", None) for e in entries if e.get("kind") == UNREADABLE_ENTRY_KIND
     ]
     return found
 
