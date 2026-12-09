@@ -1238,6 +1238,8 @@ class _PinnedLog:
     def __init__(self, log) -> None:
         self._log = log
         self._state = log.load_cll()
+        #: Set once scoping is done: from then on a record fetched goes in the bundle.
+        self.producing = False
 
     @property
     def inner(self):
@@ -1250,7 +1252,16 @@ class _PinnedLog:
         return self._log.scan_entries(after_seq, limit)
 
     def get(self, capsule_id: str):
-        return self._log.get(capsule_id)
+        record = self._log.get(capsule_id)
+        if self.producing:
+            from .artifact.record import InvalidError
+            from .signing import needs_public_key
+
+            if needs_public_key(capsule_id, record.producer_envelope.hex()):
+                raise InvalidError(
+                    f"record {capsule_id} is signed with ML-DSA, which an Evidence Bundle cannot carry yet"
+                )
+        return record
 
 
 def _cmd_bundle(args: argparse.Namespace) -> int:
@@ -1300,6 +1311,7 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         interval_from = args.interval_from
         if args.all:
             interval_from = None if non_record else 1
+        log.producing = True
         bundle = build_evidence_bundle(
             proof_source_from_cll(log, log),
             root=ids[-1],

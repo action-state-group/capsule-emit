@@ -21,7 +21,6 @@ from ._locator import display, is_url
 from .artifact.record import (
     ENTRY,
     ArtifactError,
-    InvalidError,
     NotFoundError,
     Record,
     _StrictJSONError,
@@ -246,14 +245,10 @@ class ProofLog:
         if not valid_id(capsule_id):
             raise ValueError("capsule id")
         record = self._ledger.get(capsule_id)
-        if producer_keys(record):  # only an ML-DSA record keeps one
-            raise InvalidError(
-                f"record {capsule_id} is signed with ML-DSA, which an Evidence Bundle cannot carry yet"
-            )
         try:
-            value = decode_strict_json(line_of(record.record_class, record.capsule, record.producer_envelope))
+            value = decode_strict_json(_line(self._ledger, record))
         except _StrictJSONError:
             value = None
         if not isinstance(value, dict) or value.get("capsule_id") != capsule_id or not _is_record(value):
             raise NotFoundError("capsule not found")
-        return checked_record(capsule_id, value)
+        return checked_record(capsule_id, value, keys=(*self._ledger.keys, *producer_keys(record)))

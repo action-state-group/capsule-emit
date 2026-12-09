@@ -40,6 +40,7 @@ from .permalink import (
     check_capsules,
     summarize,
 )
+from .signing import needs_public_key
 
 __all__ = ["VerificationCommentError", "build_verification_comment"]
 
@@ -117,6 +118,11 @@ def _proof_note(bundle: Any, capsules: list[dict[str, Any]]) -> str:
     )
 
 
+def _ml_dsa_signed(capsule: dict) -> bool:
+    capsule_id, envelope = capsule.get("capsule_id"), capsule.get("signature")
+    return isinstance(capsule_id, str) and isinstance(envelope, str) and needs_public_key(capsule_id, envelope)
+
+
 def build_verification_comment(
     capsules: list[dict[str, Any]],
     *,
@@ -156,8 +162,7 @@ def build_verification_comment(
     if not capsules:
         raise VerificationCommentError("no capsules — an empty ledger has no evidence to show")
 
-    keys = tuple(keys)
-    if keys and viewer_link and bundle is None:
+    if viewer_link and bundle is None and any(_ml_dsa_signed(c) for c in capsules):
         raise VerificationCommentError(
             "a viewer link cannot carry an ML-DSA record yet -- pass viewer_link=False (--no-viewer-link)"
         )

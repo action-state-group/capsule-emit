@@ -540,6 +540,16 @@ def sign_producer_envelope(signer: Signer, capsule_id: str) -> tuple[str, str]:
     return signer.sign(payload)
 
 
+def needs_public_key(capsule_id: str, envelope: str) -> bool:
+    """Whether the hex ``envelope`` can only be verified with a public key from
+    outside it, as an ML-DSA one."""
+    try:
+        checked = verify_producer(capsule_id, bytes.fromhex(envelope))
+    except ValueError:  # not hex, so not an envelope
+        return False
+    return "envelope_key_unresolved" in [f.code for f in checked.findings]
+
+
 def sign_producer_envelope_with_key(signer: Signer, capsule_id: str) -> tuple[str, str, tuple[bytes, ...]]:
     """:func:`sign_producer_envelope` plus the public key a writer needs to
     verify it, which only an ML-DSA envelope does. The envelope says so, not
@@ -552,11 +562,7 @@ def sign_producer_envelope_with_key(signer: Signer, capsule_id: str) -> tuple[st
         envelope, key_id, public_key = with_key(bytes.fromhex(capsule_id))
     else:
         envelope, key_id = sign_producer_envelope(signer, capsule_id)
-    try:
-        checked = verify_producer(capsule_id, bytes.fromhex(envelope))
-    except ValueError:  # not hex, so not an envelope
-        return envelope, key_id, ()
-    if "envelope_key_unresolved" not in [f.code for f in checked.findings]:
+    if not needs_public_key(capsule_id, envelope):
         return envelope, key_id, ()
     public_key = public_key or getattr(signer, "public_key", None)
     return envelope, key_id, (public_key,) if isinstance(public_key, bytes) else ()

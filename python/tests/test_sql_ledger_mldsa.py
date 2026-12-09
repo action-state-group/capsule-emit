@@ -31,6 +31,7 @@ from capsule_emit.result import append_result
 from capsule_emit.sql_ledger import SqlLedger
 from capsule_emit.sql_ledger_read import ledger_loader, open_for_read, read_classified, read_rows
 from capsule_emit.surface import log
+from capsule_emit.verification_comment import VerificationCommentError, build_verification_comment
 
 ALGORITHMS = ["ML-DSA-65", "ML-DSA-87"]
 
@@ -208,6 +209,27 @@ def test_a_bundle_says_it_cannot_carry_ml_dsa_yet(sql, tmp_path, capsys):
     assert "ML-DSA, which an Evidence Bundle cannot carry yet" in capsys.readouterr().err
     assert main(["evidence", "--ledger", str(sql), "--base-url", "https://example.test/v"]) == 1
     assert "--no-viewer-link" in capsys.readouterr().err
+
+
+def test_a_bundle_of_ed25519_records_ignores_ml_dsa_ones_outside_its_scope(sql, tmp_path, capsys):
+    wanted = _seal(sql, _signer(tmp_path, "EdDSA", name="ed"), 0)
+    _seal(sql, _signer(tmp_path), 1)
+    with SqlLedger.open(sql, create=False) as ledger:
+        ledger.publish_checkpoint(_signer(tmp_path, "EdDSA", name="cp"), force=True)
+    out = tmp_path / "b.json"
+    assert main(["bundle", str(sql), "--record", wanted.capsule_id, "-o", str(out)]) == 0, capsys.readouterr().err
+    assert out.is_file()
+
+
+def test_the_viewer_link_decides_by_the_records_not_the_keys(sql, tmp_path):
+    ed25519 = _seal(sql, _signer(tmp_path, "EdDSA", name="ed"))
+    comment = build_verification_comment(
+        [ed25519.capsule], base_url="https://example.test/v", keys=[_signer(tmp_path).public_key]
+    )
+    assert "https://example.test/v" in comment
+    line, _ = _line(tmp_path)
+    with pytest.raises(VerificationCommentError, match="--no-viewer-link"):
+        build_verification_comment([line], base_url="https://example.test/v")
 
 
 def test_verify_reads_a_purged_record_with_the_key_file(sql, tmp_path, capsys):
