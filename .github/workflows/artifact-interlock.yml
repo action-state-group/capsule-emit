@@ -106,7 +106,6 @@ jobs:
       - name: Runner image for the Rust cache key
         id: image
         run: |
-          : "${ImageOS:?}" "${ImageVersion:?}"
           echo "id=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
       - name: Restore the Rust build
         id: rust-cache
@@ -114,7 +113,6 @@ jobs:
         with:
           path: |
             ~/.cargo/registry
-            ~/.cargo/git
             rust/target
           key: interlock-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.id }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('rust/Cargo.lock') }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -143,7 +141,6 @@ jobs:
         with:
           path: |
             ~/.cargo/registry
-            ~/.cargo/git
             rust/target
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
 
