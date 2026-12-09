@@ -101,7 +101,10 @@ def _envelope(line: dict) -> bytes | None:
     header = _sign1_header(envelope)
     if header is None:
         return None
-    if header.get(1) in _ML_DSA:
+    # Python equates -49.0 with -49 and True with 1, so the label and the value
+    # must be CBOR integers themselves before the ML-DSA exception applies.
+    alg = next((v for k, v in header.items() if type(k) is int and k == 1), None)
+    if type(alg) is int and alg in _ML_DSA:
         return envelope
     codes = sorted({f.code for f in verify_producer_envelope(line["capsule_id"], envelope).findings})
     if codes:

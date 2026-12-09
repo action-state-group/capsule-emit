@@ -150,6 +150,17 @@ def test_an_ml_dsa_envelope_is_left_to_the_content_checks(sql, tmp_path, alg, si
     assert _classes(sql) == ["entry"]
 
 
+@pytest.mark.parametrize("protected", [{1: -49.0}, {True: -49}])
+def test_a_mistyped_ml_dsa_algorithm_is_not_exempt(sql, tmp_path, protected):
+    import cbor2
+
+    source = _seal(tmp_path / "source").capsule
+    sign1 = cbor2.CBORTag(18, [cbor2.dumps(protected), {}, bytes.fromhex(source["capsule_id"]), b"s" * 64])
+    with pytest.raises(LedgerWriteError, match="does not verify"):
+        append_to_ledger({**source, "signature": cbor2.dumps(sign1).hex()}, sql)
+    assert _classes(sql) == []
+
+
 def test_a_cose_sign1_with_an_empty_protected_header_is_refused(sql, tmp_path):
     import cbor2
 
