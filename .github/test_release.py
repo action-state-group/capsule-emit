@@ -413,13 +413,17 @@ def test_python_store_release_tags_follow_the_repository_config(repo: Path) -> N
 def test_python_store_and_python_release_independently(repo: Path) -> None:
     config = json.loads((Path(__file__).parent / "releases.json").read_text())
     config = {name: config[name] for name in ("python", "python-store")}
-    del config["python"]["dependents"]  # the demo manifest here has no dependent to widen
     (repo / "python-store").mkdir()
-    (repo / "python-store/pyproject.toml").write_text(PYPROJECT.replace("0.7.0", "0.0.1.dev0"))
+    (repo / "python-store/pyproject.toml").write_text(
+        PYPROJECT.replace("0.7.0", "0.0.1.dev0").replace('"dep>=1.0"', '"demo>=0.6.0,<0.8"'))
     git(repo, "add", ".")
     git(repo, "commit", "-q", "-m", "store")
     before = git(repo, "rev-parse", "HEAD")
+    # Registering the entry alone releases nothing.
+    assert release.changed(repo, config, before, before) == []
     release.bump(repo, config["python"], "minor")
+    # The python release widens the store's capsule-emit ceiling, not its version.
+    assert '"demo>=0.6.0,<0.9"' in (repo / "python-store/pyproject.toml").read_text()
     git(repo, "add", ".")
     git(repo, "commit", "-q", "-m", "python")
     after = git(repo, "rev-parse", "HEAD")
