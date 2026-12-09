@@ -6,6 +6,12 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  # Pull request runs of one ref replace each other; any other run gets its own
+  # group and is never cancelled or replaced.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   guard:
     runs-on: ubuntu-latest
