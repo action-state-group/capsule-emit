@@ -192,6 +192,7 @@ __all__ = [
     "verify_witness_stamp_tristate_keyed",
     "stamp_verdict",
     "checkpoint_witness_states",
+    "verified_witnesses",
     "checkpoint_witness_backlog",
     "retry_pending_witness_stamps",
 ]
@@ -1102,30 +1103,70 @@ def checkpoint_witness_states(ledger_path: str) -> list[CheckpointWitnessState]:
     return states
 
 
-def _under_directory(checkpoint: Any, effective: dict, receipts: tuple, cose_hex: str | None) -> dict:
-    """``effective`` as the caller's ``CAPSULE_WITNESS_DIRECTORY`` allows: for a
-    URL whose key it holds, the first receipt that verifies, or none, so one
-    that does not verify neither stands in front of one that does nor counts as
-    delivered, in ``status`` or a bundle. Other URLs are unchanged."""
+def _under_directory(
+    checkpoint: Any, effective: dict, receipts: tuple, cose_hex: str | None, directory: Any = None
+) -> dict:
+    """``effective`` as a witness directory allows: for a URL whose key it
+    holds, the first receipt that verifies, or none, so one that does not
+    verify neither stands in front of one that does nor counts as delivered.
+    Other URLs are unchanged. ``directory`` is the caller's parsed
+    ``witnesses.json``; without it, the one ``CAPSULE_WITNESS_DIRECTORY``
+    names. A receipt whose check errors counts as not verifying."""
     from . import sql_ledger_witness
 
-    if not effective or not os.environ.get(sql_ledger_witness.DIRECTORY_ENV):
+    if not effective:
         return effective
-    directory, trusted = sql_ledger_witness._trusted(list(effective))
+    if directory is None:
+        if not os.environ.get(sql_ledger_witness.DIRECTORY_ENV):
+            return effective
+        directory, trusted = sql_ledger_witness._trusted(list(effective))
+    else:
+        try:
+            trusted = sql_ledger_witness._keyed(directory, list(effective))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return effective
+
+    def verifies(receipt: Any) -> bool:
+        # A stored COSE that is not hex (or not a string) fails the check before any receipt is
+        # read; a receipt that does not bind to it (a ``cll`` one does not) can
+        # still stand without it.
+        for cose in (cose_hex, None) if cose_hex else (None,):
+            try:
+                return sql_ledger_witness._verified_for(checkpoint, cose, receipt, directory)
+            except (ValueError, TypeError):
+                continue
+            except (KeyError, AttributeError):
+                return False
+        return False
+
     for url in trusted:
-        found = next(
-            (
-                r
-                for r in receipts
-                if r.ts_url == url and sql_ledger_witness._verified_for(checkpoint, cose_hex, r, directory)
-            ),
-            None,
-        )
+        found = next((r for r in receipts if r.ts_url == url and verifies(r)), None)
         if found is None:
             del effective[url]
         else:
             effective[url] = found
     return effective
+
+
+def verified_witnesses(state: CheckpointWitnessState, directory: Any = None) -> dict:
+    """The receipts ``status`` lists and a bundle carries for ``state``:
+    ``ts_url -> WitnessRecord``, one per URL, as :func:`_under_directory`
+    reads them from every receipt the ledger holds (so on a file ledger a
+    later backfill that does not verify cannot stand in front of a real one).
+    A copy: ``effective_witnesses`` is untouched, and the file ledger's drain,
+    which resends what it does not hold, keeps reading that. ``directory`` is
+    a parsed ``witnesses.json``; without it ``CAPSULE_WITNESS_DIRECTORY``
+    applies, and with neither a URL has no key to check against and its last
+    receipt stands."""
+    # A receipt whose URL is not a string (a hand-written line) is no receipt.
+    receipts = tuple(w for w in state.receipts if isinstance(w.ts_url, str))
+    return _under_directory(
+        state.checkpoint,
+        {w.ts_url: w for w in receipts},
+        receipts,
+        state.checkpoint_cose_hex,
+        directory,
+    )
 
 
 def checkpoint_witness_backlog(ledger_path: str, ts_urls: list[str]) -> dict[str, list]:

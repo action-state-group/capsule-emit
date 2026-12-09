@@ -282,10 +282,10 @@ def checkpoint_witnesses(ledger: str | Path, log: Any, signed: Mapping[str, Any]
     """
     if isinstance(log, MeshLedgerLog):
         return log.checkpoint_witnesses(signed)
-    from .witness import checkpoint_witness_states
+    from .witness import checkpoint_witness_states, verified_witnesses
 
     return _merge_witnesses(
-        state.effective_witnesses.values()
+        verified_witnesses(state).values()
         for state in checkpoint_witness_states(str(ledger))
         if _is_checkpoint(state.checkpoint, signed)
     )

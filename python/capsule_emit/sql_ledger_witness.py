@@ -28,21 +28,27 @@ REQUIRE_DEADLINE_SECONDS = 30.0
 _REQUEST_TIMEOUT = 30.0
 
 
-def _trusted(urls: list[str]) -> tuple[Any, list[str]]:
-    """The caller's witness directory and those of ``urls`` it has a key for."""
+def _keyed(directory: Any, urls: list[str]) -> list[str]:
+    """Those of ``urls`` the witness ``directory`` has a key for."""
     from .witness_directory import row_for, row_public_keys_pem
 
+    keyed = []
+    for url in urls:
+        row = row_for(directory, url)
+        if row is not None and row_public_keys_pem(row):
+            keyed.append(url)
+    return keyed
+
+
+def _trusted(urls: list[str]) -> tuple[Any, list[str]]:
+    """The caller's witness directory and those of ``urls`` it has a key for."""
     path = os.environ.get(DIRECTORY_ENV)
     if not path:
         return None, []
     try:
         with open(path, encoding="utf-8") as handle:
             directory = json.load(handle)
-        trusted = []
-        for url in urls:
-            row = row_for(directory, url)
-            if row is not None and row_public_keys_pem(row):
-                trusted.append(url)
+        trusted = _keyed(directory, urls)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         warnings.warn(
             f"capsule-emit: {DIRECTORY_ENV} does not read as a witness directory: {type(exc).__name__}",

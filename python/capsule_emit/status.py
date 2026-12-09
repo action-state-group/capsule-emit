@@ -220,12 +220,22 @@ def compute_status(
     # Effective grade -- original registration plus any later backfill --
     # not CheckpointRecord.grade() (original registration only). See the
     # module docstring's "Witness outage" section.
-    checkpoints_awaiting_stamp = sum(1 for s in states if not s.effective_witnesses)
+    # The receipts shown are those that verify under the witness directory
+    # (the explicit one, else CAPSULE_WITNESS_DIRECTORY, as a SQL ledger's
+    # are): a later receipt that does not verify hides no real one.
+    if witness_directory is None:
+        from .sql_ledger_witness import _trusted
+
+        listing_directory = _trusted([])[0]
+    else:
+        listing_directory = witness_directory
+    shown = {id(s): witness.verified_witnesses(s, listing_directory) for s in states}
+    checkpoints_awaiting_stamp = sum(1 for s in states if not shown[id(s)])
     witnessing_enabled_now = witness.witness_enabled(None)
 
     configured_urls = witness.resolved_witness_urls(ts_url)
     witness_backlog = {
-        url: sum(1 for s in states if url not in s.effective_witnesses) for url in configured_urls
+        url: sum(1 for s in states if url not in shown[id(s)]) for url in configured_urls
     }
 
     result: dict[str, Any] = {
@@ -251,7 +261,7 @@ def compute_status(
         # re-check even when --offline was NOT passed -- it is the one
         # switch that zeroes all egress, not just an alias for --offline.
         skip_network_recheck = offline or not witnessing_enabled_now
-        for w in last_state.effective_witnesses.values():
+        for w in shown[id(last_state)].values():
             from urllib.parse import urlsplit
 
             host = urlsplit(w.ts_url).netloc or w.ts_url
