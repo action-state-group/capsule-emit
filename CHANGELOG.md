@@ -6,6 +6,11 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Fixed (python): `status` counts only signed capsules as receipts
+
+"receipts sealed", the provenance breakdowns, "witnessed", "awaiting witness", "records awaiting checkpoint" and `--json` `capsule_count*` no longer count unsigned records or `log()` entries. Those are shown on the `record(s) not held as capsule, none verified evidence` line that `verify` and `ledger view` print, and in the new `--json` field `held_apart`.
+([#716](https://github.com/action-state-group/capsule-evidence/issues/716))
+
 ### Added (go): a store book can seal its records with ML-DSA, opt-in
 
 `store.Config.RecordIdentity` and `store.ShelfConfig.RecordIdentity` take an ML-DSA-65 or ML-DSA-87 signing identity for Producer Envelopes only. Everything else the book signs stays under `Signer`, and checkpoints stay Ed25519. Such a book cannot export Evidence Bundles or build reports, or be closed for windows, yet; records already sealed with ML-DSA stay unexportable if it is turned off.

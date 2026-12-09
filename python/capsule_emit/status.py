@@ -7,7 +7,8 @@ detail is in ``--json`` and ``--verbose``.
 Before this module there was no
 ``status`` verb and no separate ``fetch`` verb to fold into it -- this module
 is the net-new implementation of both in one. ``status`` answers, from a
-ledger alone: how many capsules are sealed, how many checkpoints exist and
+ledger alone: how many capsules are sealed (only records ``verify`` and
+``ledger view`` hold as capsule; the rest are counted apart), how many checkpoints exist and
 what ladder rung each is on (``self-attested``/``witnessed`` -- see
 ``capsule_emit.checkpoint.Grade``), and the two honest lag numbers the
 the public API names: records awaiting the next checkpoint, and checkpoints
@@ -45,6 +46,7 @@ one witness being down never hides that the others have already advanced.
 """
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 from ._locator import display as _shown
@@ -88,18 +90,6 @@ def _fetch_witness_identity(ts_url: str, *, timeout: float = 15.0) -> dict:
 #: an absent block meaning ``contemporaneous``, and ``mode`` a closed
 #: two-value enum; any other value or shape is counted apart, never folded in.
 MODE_GROUPS = ("contemporaneous", "backfilled", "unrecognized")
-
-
-def is_capsule_entry(entry: Any) -> bool:
-    """Whether a raw ledger entry is a capsule: not log bookkeeping and not a
-    padding leaf, the same test ``ledger.read_ledger`` applies."""
-    from .ledger import NON_CAPSULE_KINDS, PADDING_RECORD_TYPE
-
-    return (
-        isinstance(entry, dict)
-        and entry.get("kind") not in NON_CAPSULE_KINDS
-        and entry.get("record_type") != PADDING_RECORD_TYPE
-    )
 
 
 def mode_group(record: dict) -> str:
@@ -193,15 +183,21 @@ def compute_status(
     public key``). No witness has a built-in key. ``grade_keys`` says which
     was used, or ``"none supplied"`` (then no receipt was checked).
     """
-    from . import witness
+    from . import _record_class, witness
     from .checkpoint import core
     from .ledger import read_positioned_entries
 
-    entries = read_positioned_entries(path)
-    # Padding leaves and bookkeeping entries hold leaf positions but are not
-    # capsules, so they are in no count below.
-    capsules = [e for e in entries if is_capsule_entry(e)]
-    states = witness.checkpoint_witness_states(path)
+    # One read: the classes, the checkpoints and the leaf positions below all
+    # describe the same prefix of the ledger.
+    entries, stored = _record_class.read(path, read_positioned_entries)
+    found = _record_class.classify(entries, stored)
+    held_apart = Counter(p.apart for p in found if p.apart)
+    # Only a record held as capsule is counted below: padding leaves and
+    # bookkeeping entries are not records, and a record held apart is only
+    # reported in ``held_apart``.
+    held_as_capsule = {id(p.record) for p in found if p.apart is None}
+    capsules = [e for e in entries if id(e) in held_as_capsule]
+    states = witness.checkpoint_witness_states(path, entries=entries)
 
     last_state = states[-1] if states else None
     last_cp = last_state.checkpoint if last_state is not None else None
@@ -215,7 +211,7 @@ def compute_status(
         # backfill entries and padding leaves still take their positions,
         # but only capsules are counted; a checkpoint's own stamp backlog is
         # reported separately below.
-        records_awaiting_checkpoint = sum(1 for e in entries[covered_leaves:] if is_capsule_entry(e))
+        records_awaiting_checkpoint = sum(1 for e in entries[covered_leaves:] if id(e) in held_as_capsule)
 
     # Effective grade -- original registration plus any later backfill --
     # not CheckpointRecord.grade() (original registration only). See the
@@ -242,6 +238,8 @@ def compute_status(
         "path": _shown(path),
         "offline": offline,
         "capsule_count": len(capsules),
+        # Positions in no count above or below, by the class they are held as.
+        "held_apart": dict(sorted(held_apart.items())),
         # Each breakdown sums to capsule_count.
         "capsule_count_by_mode": {g: sum(1 for c in capsules if mode_group(c) == g) for g in MODE_GROUPS},
         "capsule_count_by_provenance": provenance_counts(capsules),
@@ -349,6 +347,8 @@ def render_status(status: dict, *, out: Any = None, verbose: bool = False) -> No
     """
     import sys
 
+    from ._record_class import apart_line
+
     if out is None:
         out = sys.stdout
 
@@ -366,6 +366,9 @@ def render_status(status: dict, *, out: Any = None, verbose: bool = False) -> No
     print(f"\ncapsule-emit status: {status['path']}\n", file=out)
     print(f"  {'receipts sealed':<30}{sealed}", file=out)
     _render_breakdown(status, out)
+    held_line = apart_line(status.get("held_apart", {}))
+    if held_line:
+        print(f"  {held_line}", file=out)
     print(f"  {'witnessed':<30}{witnessed if witnessed else 'none confirmed'}", file=out)
     if cp is not None and cp.get("grade_keys") == "none supplied" and cp["witnesses"]:
         print(

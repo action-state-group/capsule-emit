@@ -346,6 +346,16 @@ being down never hid the others having already advanced.
   such as `NaN` that strict JSON does not accept. Records that declare none are one entry with `"declared":
   false` and `"provenance": null`, listed last.
 
+**What these counts include.** A receipt is a record `verify` and `ledger
+view` hold as capsule. `capsule_count`, both breakdowns above,
+`records_awaiting_checkpoint` and the text view's "receipts sealed",
+"witnessed" and "awaiting witness" count only those. `held_apart` is an object
+giving the number of positions held in each other class (`entry`, such as a
+`log()` entry, and `unsigned_capsule`), `{}` when there is none; the text view
+prints them on one line under "receipts sealed", the same line `verify` and
+`ledger view` print. `status` takes no public keys, so, as in `ledger view`, an
+ML-DSA record is held as `entry`.
+
 The text view prints both splits under "receipts sealed", each under its own
 heading ("by provenance mode", "by declared provenance"), a declared value in
 quotes and an absent one as `not declared`. `capsule-emit verify --store`

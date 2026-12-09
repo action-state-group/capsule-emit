@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Every position of a ledger with its class and check result, the one thing
-``verify`` and ``ledger view`` render from. An ``unsigned_capsule`` or an
+``verify``, ``ledger view`` and ``status`` count from. An ``unsigned_capsule`` or an
 ``entry`` is not verified evidence (capsule-emit#633 door 2), in every ledger
 layout. The names and wording are those of ``agent-action-capsule verify
 --store``."""
@@ -8,13 +8,13 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
 from .signing import AuthorshipVerdict, verify_capsule_signature_tristate, verify_store_signed
 
-__all__ = ["Listed", "apart_summary", "listed", "mark_of", "view_json"]
+__all__ = ["Listed", "apart_line", "apart_summary", "classify", "listed", "mark_of", "read", "view_json"]
 
 
 @dataclass(frozen=True)
@@ -37,17 +37,32 @@ def listed(path: str | os.PathLike, *, require_signature: bool = False, keys: It
     """The records in ledger order, then the positions that are not records. A
     SQL ledger states each record's class; a record it holds as ``capsule``,
     and every record of another layout, is classed from the line itself."""
-    from . import sql_ledger_read
-    from .ledger import UNREADABLE_ENTRY_KIND, capsule_records, read_ledger_entries
-
     # One read: every answer below describes the same prefix of the ledger.
-    stored: dict[str, str] = {}
+    entries, stored = read(path)
+    return classify(entries, stored, require_signature=require_signature, keys=keys)
+
+
+def read(path: str | os.PathLike, reader: Callable | None = None) -> tuple[list[dict], dict[str, str]]:
+    """The ledger's entries in leaf order and, for a SQL ledger, the class it
+    stored for each id. ``reader`` reads any other layout, ``read_ledger_entries``
+    when not given."""
+    from . import sql_ledger_read
+    from .ledger import read_ledger_entries
+
     if sql_ledger_read.is_sql_ledger(path):
         classified = sql_ledger_read.read_classified(path)
         entries = [entry for entry, _ in classified]
-        stored = {entry.get("capsule_id"): record_class for entry, record_class in classified}
-    else:
-        entries = read_ledger_entries(path)
+        return entries, {entry.get("capsule_id"): record_class for entry, record_class in classified}
+    return (reader or read_ledger_entries)(path), {}
+
+
+def classify(
+    entries: list[dict], stored: dict[str, str], *, require_signature: bool = False, keys: Iterable[bytes] = ()
+) -> list[Listed]:
+    """:func:`listed` for entries already read. A record's ``Listed.record`` is
+    the entry itself, so a caller can tell which positions are held apart."""
+    from .ledger import UNREADABLE_ENTRY_KIND, capsule_records
+
     records = capsule_records(entries)
     results = verify_store_signed(records, require_signature=require_signature, keys=keys) if records else []
     found = [
@@ -93,7 +108,11 @@ def mark_of(record_class: str) -> str:
 
 def apart_summary(found: list[Listed]) -> str | None:
     """The count line for the positions held apart, or ``None`` when none is."""
-    held = Counter(p.apart for p in found if p.apart)
+    return apart_line(Counter(p.apart for p in found if p.apart))
+
+
+def apart_line(held: dict[str, int]) -> str | None:
+    """:func:`apart_summary` from the number held in each class."""
     if not held:
         return None
     parts = ", ".join(f"{n} {c}" for c, n in sorted(held.items()))
