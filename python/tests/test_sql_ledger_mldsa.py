@@ -121,6 +121,19 @@ def test_a_rotation_after_signing_still_stores_the_key_that_signed(sql, tmp_path
     assert read_ledger_entries(sql) == [sealed.capsule]
 
 
+def test_a_signer_without_an_algorithm_attribute_writes_its_ml_dsa_record(sql, tmp_path):
+    inner = _signer(tmp_path)
+
+    class Minimal:
+        key_id = property(lambda self: inner.key_id)
+        public_key = property(lambda self: inner.public_key)
+        sign = inner.sign
+        sign_envelope = inner.sign_envelope
+
+    sealed = _seal(sql, Minimal())
+    assert read_ledger_entries(sql) == [sealed.capsule]
+
+
 def test_no_network_notice_for_a_checkpoint_that_is_never_attempted(sql, tmp_path, monkeypatch, capsys):
     from capsule_emit import core
 

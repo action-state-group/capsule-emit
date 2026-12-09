@@ -91,7 +91,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Protocol
 
-from .keys import checked_keys, cose_keys
+from .keys import checked_keys, cose_keys, verify_producer
 
 __all__ = [
     "Signer",
@@ -542,17 +542,18 @@ def sign_producer_envelope(signer: Signer, capsule_id: str) -> tuple[str, str]:
 
 def sign_producer_envelope_with_key(signer: Signer, capsule_id: str) -> tuple[str, str, tuple[bytes, ...]]:
     """:func:`sign_producer_envelope` plus the public key(s) a writer needs to
-    verify it. An Ed25519 envelope carries its own key; for ML-DSA it is the
-    signing snapshot's for a signer that has ``sign_envelope_with_key``, else
-    the signer's ``public_key`` if it has one."""
-    if getattr(signer, "algorithm", None) not in ("ML-DSA-65", "ML-DSA-87"):
-        return (*sign_producer_envelope(signer, capsule_id), ())
+    verify it. An envelope that verifies by itself (Ed25519) needs none; for
+    ML-DSA it is the signing snapshot's for a signer that has
+    ``sign_envelope_with_key``, else the signer's ``public_key`` if it has one."""
     with_key = getattr(signer, "sign_envelope_with_key", None)
-    if callable(with_key):
+    if callable(with_key) and getattr(signer, "algorithm", None) in ("ML-DSA-65", "ML-DSA-87"):
         envelope, key_id, public_key = with_key(bytes.fromhex(capsule_id))
-    else:
-        envelope, key_id = sign_producer_envelope(signer, capsule_id)
-        public_key = getattr(signer, "public_key", None)
+        return envelope, key_id, (public_key,)
+    envelope, key_id = sign_producer_envelope(signer, capsule_id)
+    # ``algorithm`` is optional on a Signer, so ask the envelope.
+    if verify_producer(capsule_id, bytes.fromhex(envelope)).ok:
+        return envelope, key_id, ()
+    public_key = getattr(signer, "public_key", None)
     return envelope, key_id, (public_key,) if isinstance(public_key, bytes) else ()
 
 
