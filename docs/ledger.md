@@ -132,7 +132,8 @@ Ed25519 one, whose envelope carries its key. The key resolves the signature and
 authorizes nothing: `trusted=` still decides who is admitted, and a key is used
 only when its thumbprint is the envelope's `kid`.
 
-`seal()`, `log()`, holds and disclosure records take the key from the signer. A
+`seal()`, holds and disclosure records take the key from an ML-DSA signer;
+`log()` accepts one and signs nothing with it. A
 line that already carries an envelope needs it from the caller
 (`append_to_ledger(line, ledger, keys=[public_key])`, and `keys=` on
 `append_result`); without it, or with another key, the envelope does not verify
