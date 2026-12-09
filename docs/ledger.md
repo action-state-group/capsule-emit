@@ -115,19 +115,17 @@ capsule the store authenticates is `capsule`; one that claims no signature is
 `unsigned_capsule`; bookkeeping is `entry`, as written. Any other line the
 store cannot hold as either is also an `entry`, as written, with a warning: one
 whose signature members are not a COSE_Sign1 (a custom `Signer`), a signed or
-unsigned line that fails the Capsule checks, or one a reader would not rebuild
-as written. A line whose signature is a COSE_Sign1 that fails verification is
+unsigned line that fails the Capsule checks, or one a reader would not return
+exactly as written. A line whose signature is a COSE_Sign1 that fails verification is
 refused and nothing is written. A reader gets back the same line. The identical
 line again is not written; another line under its id is refused.
 
-An ML-DSA envelope is the exception to that refusal. The installed verifier
-does not check ML-DSA on every supported version, so the writer does not judge
-an ML-DSA envelope by its signature: today a failed one is held as an `entry`
-with a warning, on every version, unless the verifier calls the envelope
-malformed (a mistyped or tagged algorithm, for example), which is refused. An
-envelope the verifier does not call malformed is held even when its algorithm
-is not minimal CBOR, such as a float `-49.0`. Refusing a failed ML-DSA envelope
-needs a change to the writer once a verifier checks ML-DSA.
+An ML-DSA envelope is the exception. The supported verifier versions cannot
+check an ML-DSA signature, so the writer holds such a line as an `entry` with a
+warning instead of judging its signature, unless the verifier reports the
+envelope malformed (a mistyped or tagged algorithm, for example), which is
+refused. Once a verifier checks ML-DSA, an envelope that fails will be refused
+([#745](https://github.com/action-state-group/capsule-evidence/issues/745)).
 
 A line a reader would report as unreadable is refused. Hold reserve checks stay
 serialized inside one process only: two processes writing one ledger can both

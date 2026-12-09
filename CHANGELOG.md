@@ -8,7 +8,7 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ### Fixed (python): a SQL ledger refuses a signature that fails verification and warns when it holds a line as an entry
 
-A line whose producer signature is a COSE_Sign1 that does not verify is refused, where it was stored as an `entry`; an ML-DSA envelope is still held as an `entry` with a warning, because the verifier cannot check it yet (see `docs/ledger.md`). A custom signer's output, a line that fails the Capsule checks and one a reader would not rebuild as written are still stored as an `entry`, now with a warning.
+A line whose producer signature is a COSE_Sign1 that does not verify is now refused; it used to be stored as an `entry`. An ML-DSA envelope is still held as an `entry` with a warning, because the verifier cannot check ML-DSA yet (see `docs/ledger.md`). A custom signer's output, a line that fails the Capsule checks and one a reader would not return exactly as written are still stored as an `entry`, now with a warning.
 ([#635](https://github.com/action-state-group/capsule-evidence/issues/635))
 
 ## 0.20.0 — 2026-12-09
