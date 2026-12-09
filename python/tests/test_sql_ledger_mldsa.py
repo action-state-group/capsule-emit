@@ -134,7 +134,7 @@ def test_a_signer_without_an_algorithm_attribute_writes_its_ml_dsa_record(sql, t
 
     with monkeypatch.context() as required:
         _require_a_witness(tmp_path, required)
-        with pytest.raises(ValueError, match="capsule-anchor#163"):
+        with pytest.raises(ValueError, match="capsule-evidence#655"):
             _seal(sql, Minimal(), require_witness=True)
     assert _records(sql) == []
     sealed = _seal(sql, Minimal())
@@ -267,7 +267,7 @@ def _require_a_witness(tmp_path, monkeypatch):
 
 def test_a_required_witness_still_refuses_before_writing(sql, tmp_path, monkeypatch):
     _require_a_witness(tmp_path, monkeypatch)
-    with pytest.raises(ValueError, match="capsule-anchor#163"):
+    with pytest.raises(ValueError, match="capsule-evidence#655"):
         _seal(sql, _signer(tmp_path), require_witness=True)
     assert _records(sql) == []
 

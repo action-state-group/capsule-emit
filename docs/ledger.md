@@ -127,8 +127,8 @@ line again is not written; another line under its id is refused.
 An ML-DSA envelope names its key only by thumbprint, so verifying it needs the
 public key. The ledger keeps that key with the record, as the unbound artifact
 [`producer_public_key`](artifact-store.md#the-producer-key-artifact), and
-readers need no key of their own: `verify` reads such a record as it reads an
-Ed25519 one, whose envelope carries its key. The key resolves the signature and
+readers need no key of their own unless the stored key was purged: `verify` reads
+such a record as it reads an Ed25519 one, whose envelope carries its key. The key resolves the signature and
 authorizes nothing: `trusted=` still decides who is admitted, and a key is used
 only when its thumbprint is the envelope's `kid`.
 
@@ -143,10 +143,10 @@ such a record does not read.
 
 An ML-DSA key signs no checkpoint statement, so the write cuts none and reports
 `local_sealed`, and `require_witness=True` refuses an ML-DSA signer before
-anything is written. **A ledger whose only signer is ML-DSA gets no checkpoint
-and is never witnessed** until
-[capsule-anchor#163](https://github.com/action-state-group/capsule-anchor/issues/163);
-a checkpoint published with an Ed25519 signer covers its records.
+anything is written. **A ledger whose only signer is ML-DSA gets no checkpoint,
+and is not witnessed until capsule-emit can cut ML-DSA checkpoints**
+([#655](https://github.com/action-state-group/capsule-evidence/issues/655)); a checkpoint
+published with an Ed25519 signer covers its records.
 
 A disclosure record is bookkeeping, held as an `entry` with no stored key. Its
 signature is checked when it is written, and whoever receives the disclosure

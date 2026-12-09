@@ -264,7 +264,7 @@ def test_mldsa_records_need_the_key_to_verify(tmp_path, monkeypatch):
 @pytest.mark.parametrize("mode", [True, "stub"])
 @pytest.mark.parametrize("verb", ["seal", "log"])
 def test_required_witness_refuses_mldsa_before_appending(verb, mode, tmp_path, monkeypatch):
-    """No ML-DSA checkpoint can be witnessed (capsule-anchor#163), so a caller
+    """No ML-DSA checkpoint is witnessed yet (capsule-evidence#655), so a caller
     that requires a witness gets no record at all."""
     monkeypatch.chdir(tmp_path)
     if mode == "stub":

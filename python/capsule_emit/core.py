@@ -1200,7 +1200,7 @@ def _cite_foreign(
 
 def _cannot_checkpoint(signer: Signer, ledger: str | os.PathLike, keys: tuple[bytes, ...] = ()) -> bool:
     """On a SQL ledger an ML-DSA signer cuts no checkpoint: it cannot sign the
-    checkpoint statement (capsule-anchor#163), so none is attempted. ``keys``
+    checkpoint statement yet (capsule-evidence#655), so none is attempted. ``keys``
     holds a public key only for an ML-DSA envelope."""
     from .sql_ledger_read import is_sql_ledger
 
@@ -1210,12 +1210,12 @@ def _cannot_checkpoint(signer: Signer, ledger: str | os.PathLike, keys: tuple[by
 
 def _refuse_unwitnessable_signer(signer: Signer, keys: tuple[bytes, ...] = ()) -> None:
     """Refuse, before anything is appended, a required witness that cannot
-    happen: an ML-DSA key signs no checkpoint statement (capsule-anchor#163)."""
+    happen: an ML-DSA key signs no checkpoint statement yet (capsule-evidence#655)."""
     algorithm = getattr(signer, "algorithm", None)
     if keys or algorithm in ("ML-DSA-65", "ML-DSA-87"):
         raise ValueError(
             f"require_witness=True cannot be met by an {algorithm or 'ML-DSA'} signer: its checkpoints are not "
-            "registered with a witness (capsule-anchor#163). Nothing was appended."
+            "registered with a witness yet (capsule-evidence#655). Nothing was appended."
         )
 
 
