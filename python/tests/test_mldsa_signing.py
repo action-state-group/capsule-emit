@@ -371,20 +371,37 @@ def test_official_vectors():
     assert derived == 3
 
 
-def test_a_sql_ledger_stores_an_mldsa_record_as_an_unauthenticated_entry(tmp_path, monkeypatch):
-    """The store cannot verify ML-DSA yet (capsule-emit#630), so the line is kept as an
-    ``entry``, the class for anything it cannot authenticate; the changelog says so."""
+@pytest.mark.parametrize("algorithm", ["ML-DSA-65", "ML-DSA-87"])
+def test_a_sql_ledger_refuses_an_mldsa_signer_and_writes_nothing(tmp_path, monkeypatch, algorithm):
+    """The store cannot verify ML-DSA yet (capsule-emit#630) and would keep the line as an
+    unauthenticated ``entry`` for good, so seal() refuses before signing or appending."""
     from capsule_emit.sql_ledger import SqlLedger
 
     monkeypatch.setenv("CAPSULE_WITNESS", "off")
     path = tmp_path / "sql"
     with SqlLedger.open(path):
         pass
-    signer = LocalKeypairSigner(str(tmp_path / "key"), algorithm="ML-DSA-65")
-    sealed = ledger_seal(
-        {"n": 1}, action="a", operator="acme", developer="agent@v1", anchor=False, ledger=path, signer=signer
-    )
+    signer = LocalKeypairSigner(str(tmp_path / "key"), algorithm=algorithm)
+    with pytest.raises(ValueError, match=f"{algorithm} signer cannot write a SQL ledger"):
+        ledger_seal(
+            {"n": 1}, action="a", operator="acme", developer="agent@v1", anchor=False, ledger=path, signer=signer
+        )
     with SqlLedger.open(path, create=False) as ledger:
-        classes = [p.record.record_class for p in ledger.entries(0, 10)]
-    assert classes == ["entry"]
-    assert sealed.witness_outcome == "local_sealed"
+        assert list(ledger.entries(0, 10)) == []
+
+
+def test_an_ed25519_signer_and_a_flat_ledger_are_unaffected_by_the_sql_refusal(tmp_path, monkeypatch):
+    from capsule_emit.sql_ledger import SqlLedger
+
+    monkeypatch.setenv("CAPSULE_WITNESS", "off")
+    path = tmp_path / "sql"
+    with SqlLedger.open(path):
+        pass
+    ed = LocalKeypairSigner(str(tmp_path / "ed"))
+    ledger_seal({"n": 1}, action="a", operator="acme", developer="agent@v1", anchor=False, ledger=path, signer=ed)
+    with SqlLedger.open(path, create=False) as ledger:
+        assert [p.record.record_class for p in ledger.entries(0, 10)] == ["capsule"]
+    mldsa = LocalKeypairSigner(str(tmp_path / "pq"), algorithm="ML-DSA-65")
+    flat = tmp_path / "flat.jsonl"
+    ledger_seal({"n": 2}, action="a", operator="acme", developer="agent@v1", anchor=False, ledger=flat, signer=mldsa)
+    assert len(read_ledger(flat)) == 1

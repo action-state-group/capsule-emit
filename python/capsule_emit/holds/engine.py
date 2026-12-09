@@ -125,6 +125,7 @@ class HoldEngine:
         signer = signing.resolve_signer(
             os.fspath(self._ledger_path), signer=self._signer, key_path=self._signing_key_path
         )
+        signing.refuse_mldsa_on_sql_ledger(signer, self._ledger_path)
         capsule["signature"], capsule["key_id"] = signing.sign_producer_envelope(signer, capsule["capsule_id"])
         append_to_ledger(capsule, self._ledger_path)
 

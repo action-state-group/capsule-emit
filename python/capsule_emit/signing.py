@@ -96,6 +96,7 @@ __all__ = [
     "RotationRecord",
     "SIGNING_KEY_PATH_ENV_VAR",
     "resolve_signer",
+    "refuse_mldsa_on_sql_ledger",
     "sign_producer_envelope",
     "AuthorshipVerdict",
     "verify_capsule_signature",
@@ -509,6 +510,23 @@ def resolve_signer(
         if cached is None:
             cached = _cache[cache_key] = LocalKeypairSigner(resolved_path)
         return cached
+
+
+def refuse_mldsa_on_sql_ledger(signer: object, ledger: str | os.PathLike) -> None:
+    """Refuse, before anything is signed or appended, an ML-DSA signer on a SQL
+    ledger. The store cannot verify ML-DSA records yet (capsule-emit#630) and
+    would keep the line as an unauthenticated ``entry``, a class it never
+    leaves, so the write is refused until it can."""
+    algorithm = getattr(signer, "algorithm", None)
+    if algorithm not in ("ML-DSA-65", "ML-DSA-87"):
+        return
+    from .sql_ledger_read import is_sql_ledger
+
+    if is_sql_ledger(ledger):
+        raise ValueError(
+            f"an {algorithm} signer cannot write a SQL ledger: it cannot verify ML-DSA records yet "
+            "(capsule-emit#630). Nothing was appended."
+        )
 
 
 def sign_producer_envelope(signer: Signer, capsule_id: str) -> tuple[str, str]:

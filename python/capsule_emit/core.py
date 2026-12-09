@@ -1046,6 +1046,7 @@ def _emit_capsule_at(
     )
     if require_witness:
         _refuse_unwitnessable_signer(signer_obj)
+    _signing.refuse_mldsa_on_sql_ledger(signer_obj, ledger)
     capsule["signature"], capsule["key_id"] = _signing.sign_producer_envelope(
         signer_obj, capsule["capsule_id"]
     )

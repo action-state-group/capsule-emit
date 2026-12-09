@@ -603,6 +603,7 @@ def _seal_record(record: dict, ledger_path: str, *, signer: Any = None, signing_
 
     record["capsule_id"] = compute_capsule_id(record)
     signer_obj = _signing.resolve_signer(ledger_path, signer=signer, key_path=signing_key_path)
+    _signing.refuse_mldsa_on_sql_ledger(signer_obj, ledger_path)
     record["signature"], record["key_id"] = _signing.sign_producer_envelope(
         signer_obj, record["capsule_id"]
     )
