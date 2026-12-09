@@ -512,6 +512,9 @@ db_exclusive() { exclusive "$tmp/db.lock" "$@"; }
 # lane_tree NAME: a fresh copy of the snapshot for a lane that installs
 # packages, runs npm ci or regenerates committed files, so that no two lanes
 # write the same paths. Neither has a .git.
+# The reading tar can stop at the end-of-archive marker while the writing tar
+# still has the rest of its last record to write; the cat takes it, or the
+# writer fails with "tar: Write error" (#748).
 snapshot() {
   local f
   mkdir -p "$tmp/snapshot" || return 1
@@ -519,7 +522,7 @@ snapshot() {
     while IFS= read -r -d '' f; do
       if [[ -e "$repo/$f" || -L "$repo/$f" ]]; then printf '%s\0' "$f"; fi
     done |
-    (cd "$repo" && tar --null -T - -cf -) | tar -xf - -C "$tmp/snapshot"
+    (cd "$repo" && tar --null -T - -cf -) | { tar -xf - -C "$tmp/snapshot" && cat > /dev/null; }
 }
 lane_tree() {
   cp -Rp "$tmp/snapshot" "$tmp/tree-$1" || return 1

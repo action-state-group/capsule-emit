@@ -1244,6 +1244,67 @@ class LightRunTests(unittest.TestCase):
             self.assertIn("root@tcp(127.0.0.1:", c)
 
 
+@unittest.skipUnless(BASH and GIT and shutil.which("tar"), "needs bash, git and tar")
+class SnapshotTests(unittest.TestCase):
+    """check.sh's real snapshot(), with a `tar` on PATH that fixes the order of
+    the two ends of its pipe (#748)."""
+
+    # -x reads the one 10240-byte record of a small archive, which holds the
+    # end-of-archive marker, closes the pipe and only then lets -c write one
+    # more record, as a writer that is behind its reader does on a loaded machine.
+    SHIM = """#!/bin/sh
+case " $* " in
+  *" -xf "*)
+    if [ -n "$FAIL_EXTRACT" ]; then : > "$STATE/reader-done"; exit 3; fi
+    head -c 10240 > "$STATE/record" || exit 1
+    exec <&-
+    "$REAL_TAR" -xf "$STATE/record" -C "$4" || exit 1
+    : > "$STATE/reader-done" ;;
+  *)
+    "$REAL_TAR" "$@" || exit 1
+    n=0
+    while [ ! -e "$STATE/reader-done" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+    [ -e "$STATE/reader-done" ] || { echo "shim: no reader-done" >&2; exit 1; }
+    head -c 10240 /dev/zero ;;
+esac
+"""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.repo = self.dir / "repo"
+        (self.repo / "sub").mkdir(parents=True)
+        (self.repo / "tracked").write_text("committed\n")
+        _git("init", "-q", cwd=self.repo)
+        _git("add", ".", cwd=self.repo)
+        _git("commit", "-q", "-m", "base", cwd=self.repo)
+        (self.repo / "tracked").write_text("edited\n")
+        (self.repo / "sub/untracked").write_text("new\n")
+        stubs = self.dir / "bin"
+        stubs.mkdir()
+        (stubs / "tar").write_text(self.SHIM)
+        (stubs / "tar").chmod(0o755)
+        self.env = {**os.environ, "REAL_TAR": shutil.which("tar"), "STATE": str(self.dir), "FAIL_EXTRACT": "",
+                    "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}"}
+
+    def _snapshot(self):
+        script = f'set -euo pipefail\nrepo="$1" tmp="$2"\n{_function(CHECK_SH.read_text(), "snapshot")}snapshot\n'
+        return subprocess.run([BASH, "-c", script, "snapshot", str(self.repo), str(self.dir / "tmp")], env=self.env,
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+
+    def test_a_write_after_the_reader_reached_the_end_of_the_archive_passes(self):
+        p = self._snapshot()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        copy = self.dir / "tmp/snapshot"
+        self.assertEqual((copy / "tracked").read_text(), "edited\n")
+        self.assertEqual((copy / "sub/untracked").read_text(), "new\n")
+
+    def test_a_failed_extract_fails_the_snapshot(self):
+        self.env["FAIL_EXTRACT"] = "1"
+        p = self._snapshot()
+        self.assertEqual(p.returncode, 3, p.stderr)
+
+
 @unittest.skipUnless(BASH and GIT and shutil.which("perl") and shutil.which("tar"), "needs bash, git, perl and tar")
 class SharedCheckoutTests(unittest.TestCase):
     """Runs on one machine share the cached checkouts (#684): one run at a time
