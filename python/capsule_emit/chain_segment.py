@@ -245,7 +245,15 @@ def chain_segment(
         if not isinstance(to_size, int) or isinstance(to_size, bool) or to_size < from_size:
             raise ChainSegmentError(f"to_size must be an int >= from_size, got {to_size!r}")
 
-    stamp_entries = [e for e in entries if e.get(kind_field) == stamp_kind]
+    from .witness import _is_hex
+
+    # A stamp whose checkpoint_cose is present but not hex is hand-written (the
+    # writer omits the key when it has none): skip it, as `status` and `bundle` do.
+    stamp_entries = [
+        e
+        for e in entries
+        if e.get(kind_field) == stamp_kind and ("checkpoint_cose" not in e or _is_hex(e["checkpoint_cose"]))
+    ]
     checkpoints: list[CheckpointRecord] = [CheckpointRecord.from_dict(e["checkpoint"]) for e in stamp_entries]
     if not checkpoints:
         raise ChainSegmentError("no checkpoints recorded for this log yet")

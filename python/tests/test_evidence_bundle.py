@@ -854,3 +854,67 @@ def test_a_directory_in_the_environment_never_grades(witnessed_ledger, tmp_path,
     assert env_only["latest_checkpoint"]["grade"] == "self-attested"  # ... and not graded
     explicit = status_mod.compute_status(str(path), offline=False, witness_directory=directory)
     assert explicit["latest_checkpoint"]["grade"] == "witnessed"
+
+
+# A hand-written line must be skipped, never crash `status` or `bundle` (#728).
+
+
+def _status_cli(capsys, path, *extra) -> dict:
+    code = cli.main(["status", str(path), "--offline", "--json", *map(str, extra)])
+    out = capsys.readouterr()
+    assert code == 0, out.err
+    return json.loads(out.out)
+
+
+def _append_line(path, entry: dict) -> None:
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry) + "\n")
+
+
+@pytest.mark.parametrize("bad_url", [["https://a.example"], {"u": "https://a.example"}], ids=["array", "object"])
+def test_a_backfill_with_a_non_string_ts_url_is_skipped_by_status_and_bundle(witnessed_ledger, tmp_path, capsys, bad_url):
+    from capsule_emit.witness import checkpoint_witness_states
+
+    path, _ = witnessed_ledger
+    before = checkpoint_witness_states(str(path))[-1]
+    from _stub_receipt import build_stub_receipt_b64
+
+    from capsule_emit.checkpoint import WitnessRecord
+    from capsule_emit.witness import _backfill_entry
+
+    entry_hash = "ab" * 32
+    late = WitnessRecord(
+        ts_url="https://late.example", entry_hash=entry_hash, receipt_b64=build_stub_receipt_b64(entry_hash),
+        leaf_index=0, tree_size=1,
+    )
+    entry = _backfill_entry(before.checkpoint, late)
+    entry["witness"]["ts_url"] = bad_url  # the hand edit
+    _append_line(path, entry)
+
+    after = checkpoint_witness_states(str(path))[-1]
+    assert set(after.effective_witnesses) == set(before.effective_witnesses)
+    report = _status_cli(capsys, path)
+    assert report["latest_checkpoint"]["witnesses"], "the good receipts are still reported"
+    out = tmp_path / "b.json"
+    code, _, err = _cli(capsys, path, "--all", "-o", out)
+    assert code == 0, err
+    carried = json.loads(out.read_bytes())["checkpoint"]["witnesses"]
+    assert {w["ts_url"] for w in carried} == set(before.effective_witnesses)
+
+
+@pytest.mark.parametrize("bad_cose", [42, ["ab"], "not hex", "abc", None], ids=["int", "list", "text", "odd-hex", "null"])
+def test_a_stamp_with_a_bad_checkpoint_cose_does_not_break_status_or_bundle(witnessed_ledger, tmp_path, capsys, bad_cose):
+    from capsule_emit.ledger import CHECKPOINT_STAMP_KIND, read_ledger_entries
+
+    path, _ = witnessed_ledger
+    stamp = [e for e in read_ledger_entries(str(path)) if e.get("kind") == CHECKPOINT_STAMP_KIND][-1]
+    directory = tmp_path / "directory.json"
+    directory.write_text(json.dumps(_directory_for("https://witness.example")))
+    before = _status_cli(capsys, path, "--witness-directory", directory)
+    _append_line(path, {**stamp, "checkpoint_cose": bad_cose})
+
+    after = _status_cli(capsys, path, "--witness-directory", directory)
+    assert after == before, "a hand-written copy of a stamp changes nothing"
+    out = tmp_path / "b.json"
+    code, _, err = _cli(capsys, path, "--all", "-o", out)
+    assert code == 0, err

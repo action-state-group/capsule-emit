@@ -1058,6 +1058,18 @@ class CheckpointWitnessState:
         }
 
 
+def _is_hex(value: Any) -> bool:
+    """Whether ``value`` is a hex string (a hand-written stamp must not make a
+    reader raise in ``bytes.fromhex``)."""
+    if not isinstance(value, str):
+        return False
+    try:
+        bytes.fromhex(value)
+    except ValueError:
+        return False
+    return True
+
+
 def checkpoint_witness_states(ledger_path: str) -> list[CheckpointWitnessState]:
     """Every checkpoint stamp in ``ledger_path``, in ledger order, each with
     its EFFECTIVE witness set (original registration + any later backfill
@@ -1082,10 +1094,20 @@ def checkpoint_witness_states(ledger_path: str) -> list[CheckpointWitnessState]:
         kind = entry.get("kind")
         if kind == CHECKPOINT_STAMP_KIND:
             digest = entry["capsule_id"]
+            cose = entry.get("checkpoint_cose")
+            # The writer omits the key when it has no COSE, so a present value
+            # that is not hex (null included) is a hand-written stamp: skipped,
+            # never replacing the real one.
+            if "checkpoint_cose" in entry and not _is_hex(cose):
+                continue
             checkpoints[digest] = CheckpointRecord.from_dict(entry["checkpoint"])
-            cose_hexes[digest] = entry.get("checkpoint_cose")
+            cose_hexes[digest] = cose
             order.append(digest)
         elif kind == WITNESS_BACKFILL_KIND:
+            # A hand-written line whose URL is not a string cannot key the
+            # effective map: skip it, report the rest of the ledger.
+            if not isinstance(entry.get("witness"), dict) or not isinstance(entry["witness"].get("ts_url"), str):
+                continue
             wr = WitnessRecord.from_dict(entry["witness"])
             backfills.setdefault(entry["checkpoint_entry_digest"], []).append(wr)
 

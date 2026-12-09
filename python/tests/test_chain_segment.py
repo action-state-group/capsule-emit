@@ -103,6 +103,18 @@ def test_last_beyond_available_count_serves_everything_it_has(three_checkpoint_l
     assert [link.checkpoint.mmr_size for link in seg.links] == [cp.mmr_size for cp in checkpoints]
 
 
+@pytest.mark.parametrize("bad_cose", [42, ["ab"], "not hex", "abc", None], ids=["int", "list", "text", "odd-hex", "null"])
+def test_a_hand_written_stamp_with_a_bad_checkpoint_cose_is_skipped(three_checkpoint_ledger, bad_cose):
+    """#734: a stamp line whose checkpoint_cose is not hex neither raises nor
+    replaces the real stamp it copies."""
+    ledger_path, _ = three_checkpoint_ledger
+    entries = _entries(ledger_path)
+    before = chain_segment(entries, last=2)
+    stamp = [e for e in entries if e.get("kind") == "checkpoint_stamp"][-1]
+    after = chain_segment([*entries, {**stamp, "checkpoint_cose": bad_cose}], last=2)
+    assert after == before
+
+
 # ---------------------------------------------------------------------------
 # chain_segment() — refusing beyond the log's size / unknown boundaries
 # ---------------------------------------------------------------------------
