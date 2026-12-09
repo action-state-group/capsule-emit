@@ -93,6 +93,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # Pull request runs of one ref replace each other; any other run gets its own
+  # group and is never cancelled or replaced.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   neutrality:
     runs-on: ubuntu-latest
@@ -214,4 +220,3 @@ jobs:
           DEPS_ROOT: ${{ github.event_name == 'pull_request' && 'pr' || 'base' }}
           DEPS_PERMISSION: ${{ github.event_name == 'pull_request' && 'base' || 'head' }}
         run: python base/.github/neutrality_scan.py --deps "$DEPS_ROOT" --base-allowlist "$DEPS_BASE" --permission "$DEPS_PERMISSION"
-# ci-cut baseline marker (removed before review)

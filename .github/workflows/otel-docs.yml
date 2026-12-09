@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # Pull request runs of one ref replace each other; any other run gets its own
+  # group and is never cancelled or replaced.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -30,4 +36,3 @@ jobs:
 
       - name: Every code block matches its pinned source
         run: python scripts/check_otel_docs.py
-# ci-cut baseline marker (removed before review)
