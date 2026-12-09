@@ -8,9 +8,9 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ### Added (python): a SQL ledger takes ML-DSA records
 
-`seal()`, holds, disclosure records and `append_result` accept an ML-DSA signer on a SQL ledger. A `capsule` record keeps the producer's public key beside it, so reading it needs no key; the key resolves the signature and authorizes nothing. `verify`, `status`, `ledger view` and `evidence` read it; Evidence Bundles do not carry ML-DSA records yet. A disclosure record keeps none: its recipient needs the producer's public key, as before. A signed line you append yourself needs the key (`append_to_ledger(..., keys=)`). Such a ledger is not checkpointed or witnessed by an ML-DSA key.
+`seal()`, holds, disclosure records and `append_result` accept an ML-DSA signer on a SQL ledger, and `log()` accepts one and signs nothing with it. A `capsule` record keeps the producer's public key beside it, so reading it needs no key; the key resolves the signature and authorizes nothing. `verify`, `status`, `ledger view` and `evidence --no-viewer-link` read it; `bundle` and viewer links cannot carry ML-DSA records yet. A disclosure record keeps none: its recipient needs the producer's public key, as before. A signed line you append yourself needs the key (`append_to_ledger(..., keys=)`). A ledger whose only signer is ML-DSA gets no checkpoint and is never witnessed.
 
-**Breaking for readers:** reading a SQL ledger that holds an ML-DSA record needs a capsule-emit newer than 0.20.0.
+**Breaking for readers:** reading a SQL ledger that holds an ML-DSA `capsule` needs a capsule-emit newer than 0.20.0; an older one fails to read the record, with `envelope_key_unresolved`.
 ([#745](https://github.com/action-state-group/capsule-evidence/issues/745))
 
 ### Fixed (python): a SQL ledger refuses every producer signature that does not verify
