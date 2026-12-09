@@ -37,6 +37,7 @@ def listed(path: str | os.PathLike, *, require_signature: bool = False, keys: It
     """The records in ledger order, then the positions that are not records. A
     SQL ledger states each record's class; a record it holds as ``capsule``,
     and every record of another layout, is classed from the line itself."""
+    keys = tuple(keys)  # classing and checking both walk them
     # One read: every answer below describes the same prefix of the ledger.
     entries, stored = read(path)
     found = classify(entries, stored, keys=keys)

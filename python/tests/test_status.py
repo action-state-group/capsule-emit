@@ -41,8 +41,10 @@ from _stub_receipt import (
 )
 
 from capsule_emit import cli, ledger, log, push, seal, status, witness
+from capsule_emit._record_class import listed
 from capsule_emit.artifact.record import ENTRY, Record
 from capsule_emit.builder import build_capsule
+from capsule_emit.signing import LocalKeypairSigner
 from capsule_emit.sql_ledger import SqlLedger
 
 # ---------------------------------------------------------------------------
@@ -626,3 +628,14 @@ def test_status_holds_a_record_with_a_malformed_id_apart(tmp_path, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["capsule_count"] == 1
     assert sum(result["held_apart"].values()) == 1
+
+
+def test_listed_takes_public_keys_from_a_one_shot_iterator(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    signer = LocalKeypairSigner(tmp_path / "key.pem", algorithm="ML-DSA-65")
+    ledger_path = tmp_path / "ledger"
+    for n in range(2):
+        seal({"n": n}, signer=signer, ledger=ledger_path, anchor=False, witness=False)
+
+    found = listed(ledger_path, keys=iter([signer.public_key]))
+    assert [(position.apart, position.ok) for position in found] == [(None, True), (None, True)]
