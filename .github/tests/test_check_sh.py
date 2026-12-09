@@ -1255,7 +1255,7 @@ class SnapshotTests(unittest.TestCase):
     SHIM = """#!/bin/sh
 case " $* " in
   *" -xf "*)
-    [ -z "$FAIL_EXTRACT" ] || exit 3
+    if [ -n "$FAIL_EXTRACT" ]; then : > "$STATE/reader-done"; exit 3; fi
     head -c 10240 > "$STATE/record" || exit 1
     exec <&-
     "$REAL_TAR" -xf "$STATE/record" -C "$4" || exit 1
@@ -1264,6 +1264,7 @@ case " $* " in
     "$REAL_TAR" "$@" || exit 1
     n=0
     while [ ! -e "$STATE/reader-done" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+    [ -e "$STATE/reader-done" ] || { echo "shim: no reader-done" >&2; exit 1; }
     head -c 10240 /dev/zero ;;
 esac
 """
@@ -1300,7 +1301,8 @@ esac
 
     def test_a_failed_extract_fails_the_snapshot(self):
         self.env["FAIL_EXTRACT"] = "1"
-        self.assertNotEqual(self._snapshot().returncode, 0)
+        p = self._snapshot()
+        self.assertEqual(p.returncode, 3, p.stderr)
 
 
 @unittest.skipUnless(BASH and GIT and shutil.which("perl") and shutil.which("tar"), "needs bash, git, perl and tar")
