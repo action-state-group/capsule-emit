@@ -1328,11 +1328,14 @@ def _emit_log_entry_at(
     def resolve() -> Signer:
         return _signing.resolve_signer(os.fspath(ledger), signer=signer, key_path=signing_key_path)
 
+    if sql:
+        _signing.refuse_mldsa_on_sql_ledger(signer, ledger)
     signer_obj = None
     if require_witness or (sql and checkpoints):
         signer_obj = resolve()
         if require_witness:
             _refuse_unwitnessable_signer(signer_obj)
+        _signing.refuse_mldsa_on_sql_ledger(signer_obj, ledger)
     seq = _append_capsule(entry, ledger, _resolution)
     if sql and not checkpoints:
         return LogEntry(capsule_id=entry["capsule_id"], capsule=entry, seq=seq, witness_outcome="local_sealed")

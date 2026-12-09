@@ -382,10 +382,13 @@ def test_a_sql_ledger_refuses_an_mldsa_signer_and_writes_nothing(tmp_path, monke
     with SqlLedger.open(path):
         pass
     signer = LocalKeypairSigner(str(tmp_path / "key"), algorithm=algorithm)
-    with pytest.raises(ValueError, match=f"{algorithm} signer cannot write a SQL ledger"):
+    refused = f"{algorithm} signer cannot write a SQL ledger.*capsule-emit#630.*Sign with Ed25519"
+    with pytest.raises(ValueError, match=refused):
         ledger_seal(
             {"n": 1}, action="a", operator="acme", developer="agent@v1", anchor=False, ledger=path, signer=signer
         )
+    with pytest.raises(ValueError, match=refused):
+        ledger_log(b"note", ledger=path, operator="acme", developer="agent@v1", signer=signer)
     with SqlLedger.open(path, create=False) as ledger:
         assert list(ledger.entries(0, 10)) == []
 

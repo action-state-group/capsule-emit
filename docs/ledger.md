@@ -127,6 +127,12 @@ envelope malformed (a mistyped or tagged algorithm, for example), which is
 refused. Once a verifier checks ML-DSA, an envelope that fails will be refused
 ([#745](https://github.com/action-state-group/capsule-evidence/issues/745)).
 
+A signer is different from a line that already carries an envelope: `seal()`,
+`log()`, holds and disclosure records refuse an ML-DSA signer on a SQL ledger
+and write nothing, until the store can verify ML-DSA records
+([#630](https://github.com/action-state-group/capsule-evidence/issues/630)).
+Sign with Ed25519 there.
+
 A line a reader would report as unreadable is refused. Hold reserve checks stay
 serialized inside one process only: two processes writing one ledger can both
 reserve against the same balance. A disclosure needs a checkpoint covering the
