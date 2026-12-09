@@ -541,23 +541,24 @@ def sign_producer_envelope(signer: Signer, capsule_id: str) -> tuple[str, str]:
 
 
 def sign_producer_envelope_with_key(signer: Signer, capsule_id: str) -> tuple[str, str, tuple[bytes, ...]]:
-    """:func:`sign_producer_envelope` plus the public key(s) a writer needs to
-    verify it. An envelope that verifies by itself (Ed25519) needs none; for
-    ML-DSA it is the signing snapshot's for a signer that has
-    ``sign_envelope_with_key``, else the signer's ``public_key`` if it has one."""
+    """:func:`sign_producer_envelope` plus the public key a writer needs to
+    verify it, which only an ML-DSA envelope does. The envelope says so, not
+    the signer's optional attributes. A signer with ``sign_envelope_with_key``
+    gives the key that signed; any other gives its ``public_key``."""
     with_key = getattr(signer, "sign_envelope_with_key", None)
-    if callable(with_key) and getattr(signer, "algorithm", None) in ("ML-DSA-65", "ML-DSA-87"):
+    public_key = None
+    # Ed25519 keeps going through sign_envelope(), which wrappers hook.
+    if callable(with_key) and getattr(signer, "algorithm", None) != "EdDSA":
         envelope, key_id, public_key = with_key(bytes.fromhex(capsule_id))
-        return envelope, key_id, (public_key,)
-    envelope, key_id = sign_producer_envelope(signer, capsule_id)
-    # ``algorithm`` is optional on a Signer, so ask the envelope.
+    else:
+        envelope, key_id = sign_producer_envelope(signer, capsule_id)
     try:
-        needs_key = not verify_producer(capsule_id, bytes.fromhex(envelope)).ok
-    except ValueError:  # not hex, so not an envelope any key could resolve
-        needs_key = False
-    if not needs_key:
+        checked = verify_producer(capsule_id, bytes.fromhex(envelope))
+    except ValueError:  # not hex, so not an envelope
         return envelope, key_id, ()
-    public_key = getattr(signer, "public_key", None)
+    if "envelope_key_unresolved" not in [f.code for f in checked.findings]:
+        return envelope, key_id, ()
+    public_key = public_key or getattr(signer, "public_key", None)
     return envelope, key_id, (public_key,) if isinstance(public_key, bytes) else ()
 
 

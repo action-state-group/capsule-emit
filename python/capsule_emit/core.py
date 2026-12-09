@@ -1049,6 +1049,8 @@ def _emit_capsule_at(
     capsule["signature"], capsule["key_id"], keys = _signing.sign_producer_envelope_with_key(
         signer_obj, capsule["capsule_id"]
     )
+    if require_witness and keys:  # ML-DSA from a signer that names no algorithm
+        _refuse_unwitnessable_signer(signer_obj, keys)
 
     seq = _append_capsule(capsule, ledger, _resolution, keys)
 
@@ -1082,7 +1084,7 @@ def _emit_capsule_at(
         # scream instead.
         witness_active=_witness.witness_mode(witness) == "on"
         and bool(_witness.resolved_witness_urls(witness_endpoint))
-        and not _cannot_checkpoint(signer_obj, ledger),
+        and not _cannot_checkpoint(signer_obj, ledger, keys),
         anchor_endpoint=anchor_endpoint,
         witness_endpoint=witness_endpoint,
     )
@@ -1098,7 +1100,7 @@ def _emit_capsule_at(
             os.fspath(ledger), ts_url=witness_endpoint, witness=witness, signer=signer_obj, seq=seq
         )
         witness_outcome: WitnessOutcome = "witness_receipt_obtained"
-    elif _cannot_checkpoint(signer_obj, ledger):
+    elif _cannot_checkpoint(signer_obj, ledger, keys):
         witness_outcome = "local_sealed"
     else:
         _witness.maybe_checkpoint(
@@ -1196,21 +1198,23 @@ def _cite_foreign(
     return (*references, cite)
 
 
-def _cannot_checkpoint(signer: Signer, ledger: str | os.PathLike) -> bool:
+def _cannot_checkpoint(signer: Signer, ledger: str | os.PathLike, keys: tuple[bytes, ...] = ()) -> bool:
     """On a SQL ledger an ML-DSA signer cuts no checkpoint: it cannot sign the
-    checkpoint statement (capsule-anchor#163), so none is attempted."""
+    checkpoint statement (capsule-anchor#163), so none is attempted. ``keys``
+    holds a public key only for an ML-DSA envelope."""
     from .sql_ledger_read import is_sql_ledger
 
-    return getattr(signer, "algorithm", None) in ("ML-DSA-65", "ML-DSA-87") and is_sql_ledger(ledger)
+    ml_dsa = bool(keys) or getattr(signer, "algorithm", None) in ("ML-DSA-65", "ML-DSA-87")
+    return ml_dsa and is_sql_ledger(ledger)
 
 
-def _refuse_unwitnessable_signer(signer: Signer) -> None:
+def _refuse_unwitnessable_signer(signer: Signer, keys: tuple[bytes, ...] = ()) -> None:
     """Refuse, before anything is appended, a required witness that cannot
     happen: an ML-DSA key signs no checkpoint statement (capsule-anchor#163)."""
     algorithm = getattr(signer, "algorithm", None)
-    if algorithm in ("ML-DSA-65", "ML-DSA-87"):
+    if keys or algorithm in ("ML-DSA-65", "ML-DSA-87"):
         raise ValueError(
-            f"require_witness=True cannot be met by an {algorithm} signer: its checkpoints are not "
+            f"require_witness=True cannot be met by an {algorithm or 'ML-DSA'} signer: its checkpoints are not "
             "registered with a witness (capsule-anchor#163). Nothing was appended."
         )
 

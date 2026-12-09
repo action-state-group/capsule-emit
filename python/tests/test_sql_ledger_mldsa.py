@@ -121,7 +121,7 @@ def test_a_rotation_after_signing_still_stores_the_key_that_signed(sql, tmp_path
     assert read_ledger_entries(sql) == [sealed.capsule]
 
 
-def test_a_signer_without_an_algorithm_attribute_writes_its_ml_dsa_record(sql, tmp_path):
+def test_a_signer_without_an_algorithm_attribute_writes_its_ml_dsa_record(sql, tmp_path, monkeypatch):
     inner = _signer(tmp_path)
 
     class Minimal:
@@ -130,8 +130,28 @@ def test_a_signer_without_an_algorithm_attribute_writes_its_ml_dsa_record(sql, t
         sign = inner.sign
         sign_envelope = inner.sign_envelope
 
+    with monkeypatch.context() as required:
+        _require_a_witness(tmp_path, required)
+        with pytest.raises(ValueError, match="capsule-anchor#163"):
+            _seal(sql, Minimal(), require_witness=True)
+    assert _records(sql) == []
     sealed = _seal(sql, Minimal())
+    assert sealed.witness_outcome == "local_sealed"
     assert read_ledger_entries(sql) == [sealed.capsule]
+
+
+def test_a_signer_with_a_bare_signature_is_not_asked_for_a_public_key(tmp_path):
+    class Bare:
+        key_id = "ab" * 32
+
+        def sign(self, payload):
+            return "ab" * 64, self.key_id
+
+        @property
+        def public_key(self):
+            raise RuntimeError("not available")
+
+    assert signing.sign_producer_envelope_with_key(Bare(), "cd" * 32) == ("ab" * 64, "ab" * 32, ())
 
 
 def test_no_network_notice_for_a_checkpoint_that_is_never_attempted(sql, tmp_path, monkeypatch, capsys):
@@ -159,12 +179,16 @@ def test_log_holds_and_a_checkpointless_seal(sql, tmp_path, monkeypatch):
     assert checkpoint.mmr_size > 0
 
 
-def test_a_required_witness_still_refuses_before_writing(sql, tmp_path, monkeypatch):
+def _require_a_witness(tmp_path, monkeypatch):
     directory = tmp_path / "witnesses.json"
     directory.write_text(json.dumps(_dir(_row("w", "http://127.0.0.1:1", TEST_TS_PUBLIC_KEY_PEM))))
     monkeypatch.setenv(sql_ledger_witness.DIRECTORY_ENV, str(directory))
     monkeypatch.setenv("CAPSULE_WITNESS", "on")
     monkeypatch.setenv("CAPSULE_WITNESS_URL", "http://127.0.0.1:1")
+
+
+def test_a_required_witness_still_refuses_before_writing(sql, tmp_path, monkeypatch):
+    _require_a_witness(tmp_path, monkeypatch)
     with pytest.raises(ValueError, match="capsule-anchor#163"):
         _seal(sql, _signer(tmp_path), require_witness=True)
     assert _records(sql) == []
