@@ -68,6 +68,7 @@ it with a separate originals-capable store, or keeps passing ``reveal``.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -611,7 +612,7 @@ def _seal_record(record: dict, ledger_path: str, *, signer: Any = None, signing_
 
 
 def verify_disclosure(
-    d: Disclosure, *, trust_anchor: dict[str, bytes | str] | None = None
+    d: Disclosure, *, trust_anchor: dict[str, bytes | str] | None = None, keys: Iterable[bytes] = ()
 ) -> tuple[bool, list[str]]:
     """Pure, offline, total verification of a standalone :class:`Disclosure`
     — no reader, no network, never raises. ``trust_anchor``
@@ -631,13 +632,14 @@ def verify_disclosure(
     """
     errors: list[str] = []
     try:
+        keys = tuple(keys)
         from agent_action_capsule.canonical import FloatInDigestError, json_digest
 
         from .disclosure import DISCLOSURE_ELIGIBLE_FIELDS
         from .record_proof import verify_record_proof
         from .signing import verify_capsule_signature
 
-        if not verify_capsule_signature(d.disclosure_record):
+        if not verify_capsule_signature(d.disclosure_record, keys=keys):
             errors.append("disclosure record signature does not verify")
 
         if d.disclosure_record.get("audience") != d.audience:
@@ -656,7 +658,7 @@ def verify_disclosure(
             if b is None:
                 errors.append(f"{cid}: missing bundle")
                 continue
-            ok, berrors = verify_record_proof(b, trust_anchor=trust_anchor)
+            ok, berrors = verify_record_proof(b, trust_anchor=trust_anchor, keys=keys)
             if not ok:
                 errors.extend(f"{cid}: {e}" for e in berrors)
 

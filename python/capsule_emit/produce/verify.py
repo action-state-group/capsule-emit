@@ -7,13 +7,14 @@ Both checks are agent-action-capsule's: Class 1 is
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from agent_action_capsule.producer_envelope import VerificationResult as EnvelopeVerificationResult
-from agent_action_capsule.producer_envelope import verify_producer_envelope
 from agent_action_capsule.verify import VerificationResult
 from agent_action_capsule.verify import verify as _verify_class1
 
+from ..keys import checked_keys, verify_producer
 from .constants import CANONICALIZATION_ID, FORMAT_VERSION
 from .digest import decode_strict_json
 
@@ -82,11 +83,12 @@ def verify_capsule(data: Any) -> VerificationResult:
     return result
 
 
-def verify_envelope(capsule_id: str, data: bytes) -> EnvelopeVerificationResult:
+def verify_envelope(capsule_id: str, data: bytes, *, keys: Iterable[bytes] = ()) -> EnvelopeVerificationResult:
     """Authenticate one Producer Envelope against a Capsule ID, raising
     :class:`EnvelopeVerificationError` when it fails. The result's public key
-    is evidence, not an authorization decision."""
-    result = verify_producer_envelope(capsule_id, data)
+    is evidence, not an authorization decision. ``keys`` are raw public keys
+    that resolve an ML-DSA envelope."""
+    result = verify_producer(capsule_id, data, checked_keys(keys))
     if not result.ok:
         raise EnvelopeVerificationError(result)
     return result

@@ -19,9 +19,8 @@ const (
 
 // NewMLDSA65SigningIdentity constructs a local ML-DSA-65 signing identity.
 //
-// Its envelopes name the key by thumbprint, so VerifyEnvelope cannot resolve
-// them: verify with agent-action-capsule's envelope.VerifyWithKeys, passing the
-// AKP key made of Algorithm and PublicKey as a candidate.
+// Its envelopes name the key by thumbprint: verify them with
+// VerifyEnvelopeWithKeys and the identity's PublicKey.
 func NewMLDSA65SigningIdentity(privateKey *mldsa.PrivateKey) (SigningIdentity, error) {
 	return newMLDSASigningIdentity(AlgorithmMLDSA65, privateKey)
 }

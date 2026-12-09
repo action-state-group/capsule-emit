@@ -250,8 +250,8 @@ def test_concurrent_rotations_form_one_chain(tmp_path):
 
 
 def test_mldsa_records_need_the_key_to_verify(tmp_path, monkeypatch):
-    """The limitation of capsule-emit's own readers (capsule-emit#630): they
-    pass no candidate key. agent-action-capsule accepts the record with it."""
+    """With no candidate key supplied a reader cannot resolve the record
+    (tests/test_mldsa_readers.py supplies one)."""
     monkeypatch.chdir(tmp_path)
     signer = LocalKeypairSigner(tmp_path / "key.pem", algorithm="ML-DSA-65")
     capsule = ledger_seal({"amount": 1}, signer=signer, anchor=False, witness=False).capsule
@@ -264,7 +264,7 @@ def test_mldsa_records_need_the_key_to_verify(tmp_path, monkeypatch):
 @pytest.mark.parametrize("mode", [True, "stub"])
 @pytest.mark.parametrize("verb", ["seal", "log"])
 def test_required_witness_refuses_mldsa_before_appending(verb, mode, tmp_path, monkeypatch):
-    """capsule-emit#630: no ML-DSA checkpoint can be witnessed, so a caller
+    """No ML-DSA checkpoint can be witnessed (capsule-anchor#163), so a caller
     that requires a witness gets no record at all."""
     monkeypatch.chdir(tmp_path)
     if mode == "stub":
@@ -373,7 +373,7 @@ def test_official_vectors():
 
 @pytest.mark.parametrize("algorithm", ["ML-DSA-65", "ML-DSA-87"])
 def test_a_sql_ledger_refuses_an_mldsa_signer_and_writes_nothing(tmp_path, monkeypatch, algorithm):
-    """The store cannot verify ML-DSA yet (capsule-emit#630) and would keep the line as an
+    """The store cannot verify ML-DSA yet (capsule-evidence#745) and would keep the line as an
     unauthenticated ``entry`` for good, so seal() refuses before signing or appending."""
     from capsule_emit.sql_ledger import SqlLedger
 
@@ -382,7 +382,7 @@ def test_a_sql_ledger_refuses_an_mldsa_signer_and_writes_nothing(tmp_path, monke
     with SqlLedger.open(path):
         pass
     signer = LocalKeypairSigner(str(tmp_path / "key"), algorithm=algorithm)
-    refused = f"{algorithm} signer cannot write a SQL ledger.*capsule-emit#630.*Sign with Ed25519"
+    refused = f"{algorithm} signer cannot write a SQL ledger.*capsule-evidence#745.*Sign with Ed25519"
     with pytest.raises(ValueError, match=refused):
         ledger_seal(
             {"n": 1}, action="a", operator="acme", developer="agent@v1", anchor=False, ledger=path, signer=signer

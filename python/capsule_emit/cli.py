@@ -130,11 +130,13 @@ def _cmd_task_request(args: argparse.Namespace) -> int:
 
 
 def _cmd_ledger_append_result(args: argparse.Namespace) -> int:
+    from .keys import load_public_key
     from .result import ResultRefused, append_result_file
 
     try:
-        done = append_result_file(args.record, args.ledger)
-    except (ResultRefused, OSError) as exc:
+        keys = [load_public_key(path) for path in args.public_key_files]
+        done = append_result_file(args.record, args.ledger, keys=keys)
+    except (ResultRefused, OSError, ValueError) as exc:
         print(f"ledger append-result: {exc}", file=sys.stderr)
         return 1
     verb = "appended" if done.appended else "already in the ledger:"
@@ -271,6 +273,15 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     app.add_argument("record", help="the sealed Result's artifact record file")
     app.add_argument(
+        "--public-key-file",
+        dest="public_key_files",
+        action="append",
+        default=[],
+        metavar="KEY.pem",
+        help="a producer public key (PEM), needed to check an ML-DSA signature; repeat for several. "
+        "It only resolves the signature; the ledger's own trust settings still apply",
+    )
+    app.add_argument(
         "--ledger",
         help="the ledger store directory (default: as seal() resolves it); the records the Result cites must be in it",
     )
@@ -322,6 +333,15 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="treat a record with no producer signature (producer_signature_unclaimed)  — for ledgers whose producer always signs."
         "as INVALID instead of a non-gating warning",
+    )
+    verify_p.add_argument(
+        "--public-key-file",
+        dest="public_key_files",
+        action="append",
+        default=[],
+        metavar="KEY.pem",
+        help="with --store: a producer public key (PEM), needed to check an ML-DSA signature; repeat for "
+        "several. verify checks signatures, not whether a key is trusted",
     )
 
     # status
@@ -760,13 +780,22 @@ def _record_name(record: dict, index: int) -> str:
 
 def _cmd_verify(args: argparse.Namespace) -> int:
     if args.bundle_path:
+        if args.public_key_files:
+            print("verify: --public-key-file applies to --store, not --bundle", file=sys.stderr)
+            return 1
         return _cmd_verify_bundle(args)
     from ._record_class import apart_summary, listed, mark_of
+    from .keys import load_public_key
     from .otel.block import OTEL_BLOCK_KEY, block_problems
     from .status import MODE_GROUPS, mode_group, provenance_label
 
     path = args.store_path
-    found = listed(path, require_signature=args.require_signature)
+    try:
+        keys = [load_public_key(key_path) for key_path in args.public_key_files]
+    except (OSError, ValueError) as exc:
+        print(f"verify: --public-key-file: {exc}", file=sys.stderr)
+        return 1
+    found = listed(path, require_signature=args.require_signature, keys=keys)
     checked = [position for position in found if position.record is not None]
     summary = apart_summary(found)
     if not checked:

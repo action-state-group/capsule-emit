@@ -20,6 +20,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -47,7 +48,7 @@ func command(args []string, out, errOut io.Writer) int {
 	flags := flag.NewFlagSet("capsule-verify-records", flag.ContinueOnError)
 	flags.SetOutput(errOut)
 	var keyFiles []string
-	flags.Func("public-key-file", "PEM PKIX Ed25519 public key a record may be signed with (required; repeat for several)", func(path string) error {
+	flags.Func("public-key-file", "PEM PKIX Ed25519, ML-DSA-65 or ML-DSA-87 public key of a trusted producer: a record signed by any other key is refused (required; repeat for several)", func(path string) error {
 		keyFiles = append(keyFiles, path)
 		return nil
 	})
@@ -61,7 +62,7 @@ func command(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, usage)
 		return 2
 	}
-	trusted := make([]ed25519.PublicKey, 0, len(keyFiles))
+	trusted := make([][]byte, 0, len(keyFiles))
 	for _, path := range keyFiles {
 		key, err := loadPublicKey(path)
 		if err != nil {
@@ -76,7 +77,7 @@ func command(args []string, out, errOut io.Writer) int {
 // report is what accumulates across the input files.
 type report struct {
 	out     io.Writer
-	trusted []ed25519.PublicKey
+	trusted [][]byte
 	// several says there is more than one input, so a diagnostic names the
 	// file with its line.
 	several            bool
@@ -86,7 +87,7 @@ type report struct {
 	noBlock, malformed int
 }
 
-func run(paths []string, trusted []ed25519.PublicKey, out, errOut io.Writer) int {
+func run(paths []string, trusted [][]byte, out, errOut io.Writer) int {
 	// Every input is opened before the first verdict, so a mistyped path
 	// never leaves a partial report.
 	files := make([]*os.File, 0, len(paths))
@@ -204,7 +205,7 @@ func (r *report) record(path string, number int, record []byte) {
 	if r.several {
 		where = fmt.Sprintf("%s:%d", shown(path), number)
 	}
-	id, err := capsuleexporter.VerifyRecordTrusted(record, r.trusted)
+	id, err := capsuleexporter.VerifyRecordTrustedKeys(record, r.trusted)
 	if err != nil {
 		r.failed++
 		t.failed++
@@ -378,7 +379,7 @@ func sortedLabels(tallies map[string]*tally) []string {
 	return labels
 }
 
-func loadPublicKey(path string) (ed25519.PublicKey, error) {
+func loadPublicKey(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -391,9 +392,13 @@ func loadPublicKey(path string) (ed25519.PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, ok := parsed.(ed25519.PublicKey)
-	if !ok {
-		return nil, fmt.Errorf("%s: not an Ed25519 key", path)
+	switch key := parsed.(type) {
+	case ed25519.PublicKey:
+		return key, nil
+	case *mldsa.PublicKey:
+		if raw := key.Bytes(); len(raw) == mldsa.MLDSA65PublicKeySize || len(raw) == mldsa.MLDSA87PublicKeySize {
+			return raw, nil
+		}
 	}
-	return key, nil
+	return nil, fmt.Errorf("%s: not an Ed25519, ML-DSA-65 or ML-DSA-87 key", path)
 }

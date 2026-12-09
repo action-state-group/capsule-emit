@@ -20,6 +20,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..keys import checked_keys, verify_producer
+
 PAYLOAD_DIGEST = "model_attestation.compute_attestation.agent_input_digest"
 AGENT_OUTPUT_DIGEST = "model_attestation.compute_attestation.agent_output_digest"
 EFFECT_REQUEST_DIGEST = "effect.request_digest"
@@ -268,7 +270,12 @@ def check_class(record_class: object, admit: Iterable[str]) -> None:
 
 
 def verify(
-    record: Record, trusted: Sequence[bytes], *, admit: Iterable[str] = (), any_signer: bool = False
+    record: Record,
+    trusted: Sequence[bytes],
+    *,
+    admit: Iterable[str] = (),
+    any_signer: bool = False,
+    keys: Sequence[bytes] = (),
 ) -> dict:
     """Checks a record as its class requires and verifies every available bound
     original. Returns ``{name: ArtifactVerification}``.
@@ -282,10 +289,14 @@ def verify(
 
     The options are validated as a store's constructor validates them:
     ``admit`` lists class names, and ``any_signer`` takes no ``trusted``
-    keys."""
+    keys.
+
+    ``trusted`` may hold ML-DSA-65/-87 public keys as well as Ed25519 ones.
+    ``keys`` only resolve an ML-DSA envelope and authorize nothing."""
     admit = _admitted(admit)
     if not isinstance(any_signer, bool) or (any_signer and trusted):
         raise InvalidError("any_signer takes no trusted keys")
+    keys = tuple(_resolution_keys(keys))
     check_class(record.record_class, admit)
     if not valid_id(record.capsule_id):
         raise InvalidError("capsule id")
@@ -297,7 +308,7 @@ def verify(
         return {}
     capsule = _verify_content(record)
     if record.record_class == CAPSULE:
-        _verify_signer(record, trusted, any_signer)
+        _verify_signer(record, trusted, any_signer, keys)
     return _verify_artifacts(record, capsule)
 
 
@@ -328,13 +339,13 @@ def _verify_content(record: Record) -> dict:
     return capsule
 
 
-def _verify_signer(record: Record, trusted: Sequence[bytes], any_signer: bool) -> None:
-    from agent_action_capsule.producer_envelope import verify_producer_envelope
-
-    envelope = verify_producer_envelope(record.capsule_id, bytes(record.producer_envelope))
+def _verify_signer(
+    record: Record, trusted: Sequence[bytes], any_signer: bool, keys: Sequence[bytes] = ()
+) -> None:
+    envelope = verify_producer(record.capsule_id, bytes(record.producer_envelope), [*trusted, *keys])
     if not envelope.ok or envelope.public_key is None:
         raise InvalidError("envelope: " + ",".join(f.code for f in envelope.findings))
-    if not any_signer and not any(len(key) == 32 and bytes(key) == envelope.public_key for key in trusted):
+    if not any_signer and not any(bytes(key) == envelope.public_key for key in trusted):
         raise UntrustedSignerError("producer signer is not trusted")
 
 
@@ -450,13 +461,19 @@ def has_purged(record: Record) -> bool:
 
 
 def trusted_keys(keys: Iterable[bytes]) -> list:
-    """Validates and copies a store's trusted Ed25519 public keys."""
-    copied = [bytes(k) for k in keys]
+    """Validates and copies a store's trusted public keys (Ed25519, ML-DSA-65
+    or ML-DSA-87)."""
+    copied = _resolution_keys(keys)
     if not copied:
         raise InvalidError("store configuration")
-    if any(len(k) != 32 for k in copied):
-        raise InvalidError("public key size")
     return copied
+
+
+def _resolution_keys(keys: Iterable[bytes]) -> list:
+    try:
+        return list(checked_keys(keys))
+    except ValueError as exc:
+        raise InvalidError("public key size") from exc
 
 
 def check_store_config(namespace: str, trusted: Iterable[bytes]) -> list:
@@ -486,6 +503,7 @@ class StoreConfig:
     admit: frozenset
     any_signer: bool
     max_record_bytes: int
+    keys: tuple = ()  # resolve ML-DSA signatures; authorize nothing
 
     def prepare(self, record: Record) -> Record:
         """The admission steps up to verification (``put``)."""
@@ -496,7 +514,7 @@ class StoreConfig:
 
     def verify(self, record: Record) -> None:
         """The fail-closed checks of a read."""
-        verify(record, self.trusted, admit=self.admit, any_signer=self.any_signer)
+        verify(record, self.trusted, admit=self.admit, any_signer=self.any_signer, keys=self.keys)
 
 
 def store_config(
@@ -505,6 +523,7 @@ def store_config(
     admit: Iterable[str] = (),
     any_signer: bool = False,
     max_record_bytes: int = MAX_TOTAL,
+    keys: Iterable[bytes] = (),
 ) -> StoreConfig:
     """Validates a constructor's options. ``trusted`` is required unless
     ``any_signer``, and refused with it, so pinned keys are never ignored."""
@@ -513,11 +532,11 @@ def store_config(
     if any_signer:
         if trusted is not None and list(trusted):
             raise InvalidError("any_signer takes no trusted keys")
-        keys: list = []
+        authorized: list = []
     else:
         if trusted is None:
             raise InvalidError("store configuration")
-        keys = trusted_keys(trusted)
+        authorized = trusted_keys(trusted)
     admitted = _admitted(admit)
     if (
         isinstance(max_record_bytes, bool)
@@ -525,7 +544,8 @@ def store_config(
         or not 1 <= max_record_bytes <= MAX_RECORD_BYTES_CEILING
     ):
         raise InvalidError(f"max_record_bytes must be 1 to {MAX_RECORD_BYTES_CEILING}")
-    return StoreConfig(namespace, tuple(keys), admitted, any_signer, max_record_bytes)
+    resolution = tuple(_resolution_keys(keys))
+    return StoreConfig(namespace, tuple(authorized), admitted, any_signer, max_record_bytes, resolution)
 
 
 # ---- JSONL wire codec ------------------------------------------------------

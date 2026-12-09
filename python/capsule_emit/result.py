@@ -35,6 +35,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -49,6 +50,7 @@ from .artifact.record import (
     valid_id,
 )
 from .artifact.record import verify as verify_record
+from .keys import checked_keys, verify_producer
 
 if TYPE_CHECKING:
     from .store_backed_ledger import Ledger
@@ -116,13 +118,17 @@ def _acted_on(capsule: dict) -> list:
 def append_result(
     record: Record,
     ledger: str | os.PathLike | Ledger | None = None,
+    *,
+    keys: Iterable[bytes] = (),
 ) -> ResultAppend:
     """Append the sealed Result ``record`` to ``ledger``: a ledger store
     directory (the default ledger when ``None``, as :func:`capsule_emit.seal`
     resolves it; its own trust and lock settings apply; the original is not
     kept), or an open store-backed ``Ledger`` (the original is retained; see
     :meth:`Ledger.append_record` for the chain and statement rules the ledger
-    was opened with). Raises :class:`ResultRefused` for a record that is not a
+    was opened with; an open ``Ledger`` takes its keys at
+    :meth:`Ledger.open_stores`). ``keys`` are raw public keys that resolve an
+    ML-DSA envelope. Raises :class:`ResultRefused` for a record that is not a
     sealed Result or cites a record the ledger lacks; the ledger errors
     (``LedgerLockedError``, ...) propagate. Idempotent."""
     from . import ledger_layout as _layout
@@ -135,15 +141,18 @@ def append_result(
     if not isinstance(capsule, dict):
         raise ResultRefused("the capsule is not a JSON object")
 
-    from agent_action_capsule.producer_envelope import verify_producer_envelope
+    from .store_backed_ledger import Ledger
 
-    envelope = verify_producer_envelope(record.capsule_id, bytes(record.producer_envelope))
+    keys = checked_keys(keys)
+    if isinstance(ledger, Ledger):
+        keys += tuple(ledger._keys)
+    envelope = verify_producer(record.capsule_id, bytes(record.producer_envelope), keys)
     if not envelope.ok or envelope.public_key is None:
         raise ResultRefused("the Producer Envelope does not verify over the capsule id")
     try:
         # Trust is the ledger's own policy at write time (put_entry); here the
         # signer is only needed to run the record check that binds the document.
-        verify_record(record, [envelope.public_key])
+        verify_record(record, [envelope.public_key], keys=keys)
     except ArtifactError as exc:
         raise ResultRefused(f"the record does not verify: {exc}") from exc
     _payload(record)
@@ -155,7 +164,6 @@ def append_result(
         AlreadyInLogError,
         AppendChainMismatchError,
         EnvelopeError,
-        Ledger,
         MissingCapsuleIdError,
         PaddingMisroutedError,
         StatementInvalidError,
@@ -199,7 +207,7 @@ def append_result(
 
     stored = dataclasses.replace(record, artifacts=[], capsule=_line_form(capsule).encode("ascii"))
     try:
-        result = target.put_entry(stored)
+        result = target.put_entry(stored, keys=keys)
     except ArtifactError as exc:
         raise ResultRefused(f"the ledger refused the Result: {exc}") from exc
     return ResultAppend(record.capsule_id, result.entry.seq, result.outcome == "inserted")
@@ -245,11 +253,13 @@ def _load(path: str | os.PathLike) -> Record:
         return decode_record(fh.read())
 
 
-def append_result_file(path: str | os.PathLike, ledger: str | os.PathLike | None = None) -> ResultAppend:
+def append_result_file(
+    path: str | os.PathLike, ledger: str | os.PathLike | None = None, *, keys: Iterable[bytes] = ()
+) -> ResultAppend:
     """:func:`append_result` for the record file ``capsulectl result build
     --capsule-out`` writes."""
     try:
         record = _load(path)
     except (OSError, ArtifactError, ValueError, json.JSONDecodeError) as exc:
         raise ResultRefused(f"{path}: not an artifact record file: {exc}") from exc
-    return append_result(record, ledger)
+    return append_result(record, ledger, keys=keys)

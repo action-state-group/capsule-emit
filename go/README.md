@@ -153,18 +153,25 @@ identity, err = identity.WithCNSA2() // ML-DSA-87 only
 ```
 
 An ML-DSA envelope names its key by thumbprint, so the verifier needs the
-public key from you. `emit.VerifyEnvelope` takes none and refuses these
-envelopes: call agent-action-capsule's `envelope.VerifyWithKeys` with the key
-as a candidate:
+public key from you, as raw bytes:
 
 ```go
-key := cosekey.Key{Kty: cosekey.KtyAKP, Alg: int64(identity.Algorithm()), Pub: identity.PublicKey()}
-result := envelope.VerifyWithKeys(capsuleID, producerEnvelope, []cosekey.Key{key})
+result, err := emit.VerifyEnvelopeWithKeys(capsuleID, producerEnvelope, identity.PublicKey())
 ```
 
-This package's artifact store, store core and Collector record verifier do not
-accept ML-DSA records yet
-([#630](https://github.com/action-state-group/capsule-emit/issues/630)).
+A key given to `VerifyEnvelopeWithKeys`, `ResolveKeys` or `ProducerKeys` only
+resolves a signature. Keep the public key of every identity
+you have signed with, including rotated ones. Elsewhere:
+
+- artifact stores: `artifact.TrustMLDSA(keys...)` authorizes ML-DSA producers,
+  and `artifact.ResolveKeys(keys...)` only resolves them (with `AnySigner`);
+- window chains and report coverage: the `ProducerKeys` option;
+- the Collector record verifier: pass the key to `-public-key-file`, which also
+  trusts it.
+
+The store core's `Book` still signs, and admits caller-sealed records, with
+Ed25519 only. Evidence Bundles do not take ML-DSA keys yet
+([agent-action-capsule#821](https://github.com/action-state-group/agent-action-capsule/issues/821)).
 
 ## Optional artifact storage
 

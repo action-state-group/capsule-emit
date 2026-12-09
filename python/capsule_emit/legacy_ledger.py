@@ -65,7 +65,8 @@ Artifact store
 --------------
 
 A capsule line carries the Producer Envelope inline: ``signature`` (hex
-COSE_Sign1) and ``key_id`` (the signer's raw Ed25519 public key, hex). ``get``
+COSE_Sign1) and ``key_id`` (hex: the signer's raw Ed25519 public key, or an ML-DSA key's
+thumbprint, the envelope's ``kid``). ``get``
 returns the line minus those two members as compact JSON, and the envelope
 bytes. Lines with neither member (``log()`` entries, capsules sealed before
 producer envelopes) come back with an empty ``producer_envelope``. A padding
@@ -146,6 +147,7 @@ from .canonicalization import (
     UnsupportedCanonicalizationError,
     compute_capsule_id,
 )
+from .keys import checked_keys, failure_detail, producer_key_id, verify_producer
 from .verification import verify_capsule
 
 __all__ = ["CAPABILITIES", "DEFAULT_NAMESPACE", "LegacyLedger", "shared"]
@@ -262,7 +264,9 @@ def _line_form(value: dict) -> str:
     return json.dumps(value, separators=(",", ":"))
 
 
-def _verify_capsule(capsule_id: str, capsule: dict, envelope: bytes | None, trusted: list | None) -> str | None:
+def _verify_capsule(
+    capsule_id: str, capsule: dict, envelope: bytes | None, trusted: list | None, keys: tuple = ()
+) -> str | None:
     """capsule-emit's legacy check: the ``jcs`` content address, Class 1, and the envelope when one is claimed (``None``
     means none is). Returns the signer ``key_id`` (hex), or ``None`` for an
     unsigned capsule."""
@@ -286,17 +290,15 @@ def _verify_capsule(capsule_id: str, capsule: dict, envelope: bytes | None, trus
             raise InvalidError("capsule verification: " + ",".join(f.code for f in result.errors))
     if envelope is None:
         return None
-    from agent_action_capsule.producer_envelope import verify_producer_envelope
-
-    result = verify_producer_envelope(capsule_id, bytes(envelope))
+    result = verify_producer(capsule_id, bytes(envelope), [*(trusted or ()), *keys])
     if not result.ok or result.public_key is None:
-        raise InvalidError("envelope: " + ",".join(f.code for f in result.findings))
+        raise InvalidError("envelope: " + failure_detail(result))
     if trusted is not None and result.public_key not in trusted:
         raise UntrustedSignerError("producer signer is not trusted")
-    return result.public_key.hex()
+    return producer_key_id(result)
 
 
-def checked_record(capsule_id: str, obj: dict, trusted: list | None = None) -> Record:
+def checked_record(capsule_id: str, obj: dict, trusted: list | None = None, keys: tuple = ()) -> Record:
     """The verified record a capsule line holds: the capsule without its
     inline ``signature`` and ``key_id``, and the Producer Envelope they claim.
     A claim must be complete (both members, non-empty hex), verify over the
@@ -317,7 +319,7 @@ def checked_record(capsule_id: str, obj: dict, trusted: list | None = None) -> R
             raise InvalidError("envelope: signature is not hex") from exc
         if not envelope:
             raise InvalidError("envelope: signature is empty")
-    signer = _verify_capsule(capsule_id, obj, envelope, trusted)
+    signer = _verify_capsule(capsule_id, obj, envelope, trusted, keys)
     if signer is not None and signer != key_id.lower():
         raise InvalidError("envelope: key_id is not the envelope's signer")
     return Record(capsule_id, _line_form(obj).encode("ascii"), envelope or b"", [])
@@ -329,8 +331,9 @@ class LegacyLedger:
     defaults to the ledger ``seal()`` writes, resolved when it is constructed
     (``capsule_emit.ledger_layout.resolve_ledger``).
 
-    ``trusted`` (raw 32-byte Ed25519 public keys) turns on signer
-    authorization; ``None`` accepts any signer whose envelope verifies.
+    ``trusted`` (raw Ed25519, ML-DSA-65 or ML-DSA-87 public keys) turns on
+    signer authorization; ``None`` accepts any signer whose envelope verifies.
+    ``keys`` only resolve an ML-DSA envelope and authorize nothing.
     ``wait``/``timeout`` are passed to the writer lock, as for
     ``append_to_ledger``. Safe for concurrent use; a second writer process
     is excluded by the ledger's ``flock`` (``LedgerLockedError``).
@@ -350,7 +353,9 @@ class LegacyLedger:
         *,
         wait: bool = False,
         timeout: float | None = None,
+        keys: tuple = (),
     ) -> None:
+        self._keys = checked_keys(keys)
         if trusted is None:
             if not valid_name(namespace):
                 raise InvalidError("store configuration")
@@ -648,7 +653,7 @@ class LegacyLedger:
         except FlatLedgerWriteRefused as exc:  # the flat ledger's window has closed
             raise UnsupportedError(str(exc)) from exc
 
-    def put_entry(self, record: Record) -> AppendResult:
+    def put_entry(self, record: Record, *, keys: tuple = ()) -> AppendResult:
         """``put``, returning the capsule's log entry and whether this call
         wrote it (``inserted``) or found it already stored (``idempotent``)."""
         self._require_open()
@@ -667,7 +672,9 @@ class LegacyLedger:
         if _line_form(capsule).encode("ascii") != prepared.capsule:
             raise InvalidError("capsule bytes are not in the ledger's line form")
         envelope = bytes(prepared.producer_envelope) or None
-        key_id = _verify_capsule(prepared.capsule_id, capsule, envelope, self._trusted)
+        key_id = _verify_capsule(
+            prepared.capsule_id, capsule, envelope, self._trusted, (*self._keys, *checked_keys(keys))
+        )
         if prepared.artifacts:
             raise UnsupportedError("the legacy ledger keeps no originals")
         line = dict(capsule)
@@ -799,7 +806,7 @@ class LegacyLedger:
             raise InvalidError(f"capsule verification: {exc}") from exc
         if not isinstance(obj, dict):
             raise InvalidError("capsule verification: capsule is not an object")
-        return checked_record(line.entry.value.hex(), obj, self._trusted)
+        return checked_record(line.entry.value.hex(), obj, self._trusted, self._keys)
 
     def purge(self, capsule_id: str) -> None:
         if not valid_id(capsule_id):

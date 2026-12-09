@@ -1196,12 +1196,12 @@ def _cite_foreign(
 
 def _refuse_unwitnessable_signer(signer: Signer) -> None:
     """Refuse, before anything is appended, a required witness that cannot
-    happen: an ML-DSA key signs no checkpoint statement (capsule-emit#630)."""
+    happen: an ML-DSA key signs no checkpoint statement (capsule-anchor#163)."""
     algorithm = getattr(signer, "algorithm", None)
     if algorithm in ("ML-DSA-65", "ML-DSA-87"):
         raise ValueError(
             f"require_witness=True cannot be met by an {algorithm} signer: its checkpoints are not "
-            "registered with a witness (capsule-emit#630). Nothing was appended."
+            "registered with a witness (capsule-anchor#163). Nothing was appended."
         )
 
 

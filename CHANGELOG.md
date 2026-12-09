@@ -6,6 +6,13 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Added (go, python): readers verify ML-DSA records with caller-supplied public keys
+
+- Python: `keys=` on the verify calls, record proof, disclosure, `append_result`, the store-backed ledger and the artifact stores; `trusted` lists take ML-DSA keys; `capsule-emit verify --store ... --public-key-file`.
+- Go: `VerifyEnvelopeWithKeys`; `artifact.TrustMLDSA` and `artifact.ResolveKeys`; `ProducerKeys` on window-chain and report-coverage options; `capsule-verify-records -public-key-file` takes ML-DSA keys.
+- `keys`, `ResolveKeys` and `capsule-emit`'s `--public-key-file` only resolve a signature; `trusted`, `TrustMLDSA`, `VerifyRecordTrustedKeys` and `capsule-verify-records -public-key-file` also trust the key. The store `Book` still signs with Ed25519 only; Evidence Bundles, ML-DSA checkpoint verification and witnessing are not covered.
+([#630](https://github.com/action-state-group/capsule-evidence/issues/630))
+
 ### Fixed (python): a SQL ledger refuses a signature that fails verification and warns when it holds a line as an entry
 
 A line whose producer signature is a COSE_Sign1 that does not verify is now refused; it used to be stored as an `entry`. An ML-DSA envelope is still held as an `entry` with a warning, because the verifier cannot check ML-DSA yet (see `docs/ledger.md`). A custom signer's output, a line that fails the Capsule checks and one a reader would not return exactly as written are still stored as an `entry`, now with a warning.
@@ -67,7 +74,7 @@ When several identical `put`s found the record already stored, each held a share
 
 ### Added (go, python): opt-in ML-DSA-65 and ML-DSA-87 Producer Envelope signing
 
-Ed25519 stays the default, with unchanged bytes. Until [#630](https://github.com/action-state-group/capsule-emit/issues/630), capsule-emit's own readers refuse ML-DSA records (`verify`, the store-backed ledger, `verify_envelope`, Go `VerifyEnvelope`, the artifact store, the store core and the Collector record verifier). An ML-DSA signer cannot sign checkpoint statements, so its checkpoints are not registered with a witness, and `require_witness=True` refuses such a signer. A SQL ledger refuses an ML-DSA signer until it can verify ML-DSA records ([#630](https://github.com/action-state-group/capsule-emit/issues/630)); sign with Ed25519 there. To verify an ML-DSA envelope, use agent-action-capsule with the signer's public key as a candidate key.
+Ed25519 stays the default, with unchanged bytes. An ML-DSA signer cannot sign checkpoint statements, so its checkpoints are not registered with a witness, and `require_witness=True` refuses such a signer. A reader needs the signer's public key (see the readers entry above). A SQL ledger refuses an ML-DSA signer until it can verify ML-DSA records ([#745](https://github.com/action-state-group/capsule-evidence/issues/745)); sign with Ed25519 there.
 
 Both languages sign ML-DSA-65 (-49) and ML-DSA-87 (-50) following agent-action-capsule draft -07: the envelope `kid` of an ML-DSA key is its COSE Key Thumbprint (SHA-256, or SHA-384 for ML-DSA-87 under the CNSA 2.0 profile).
 

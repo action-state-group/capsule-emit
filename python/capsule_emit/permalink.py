@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -92,7 +93,7 @@ def load_capsules(
     return capsules
 
 
-def check_capsules(capsules: list[dict]) -> list[Any]:
+def check_capsules(capsules: list[dict], *, keys: Iterable[bytes] = ()) -> list[Any]:
     """Run the real, local ``agent_action_capsule.verify()`` (recompute+check) on every
     capsule, in ledger order, with store-level chain checks, plus the producer
     signature check ``verify_store`` itself never performs (see
@@ -100,7 +101,7 @@ def check_capsules(capsules: list[dict]) -> list[Any]:
     list of ``VerificationResult`` — callers decide what a failure means."""
     from .signing import verify_store_signed
 
-    return verify_store_signed(capsules)
+    return verify_store_signed(capsules, keys=keys)
 
 
 def _capsule_id_of(capsule: dict) -> str:

@@ -98,6 +98,11 @@ func Persist(ctx context.Context, dsn, namespace string,
 }
 ```
 
+Trusted Ed25519 keys are the constructor's list. For ML-DSA producers add
+`artifact.TrustMLDSA(publicKeys...)` (raw ML-DSA-65 or ML-DSA-87 public keys);
+the list may then be empty. `artifact.ResolveKeys` supplies keys that only
+resolve a signature under `artifact.AnySigner`.
+
 Construct each original as `artifact.Artifact{Name: "payload", Content: original,
 Binding: artifact.PayloadDigest, State: artifact.Present}`. An absent output needs
 no artifact. Use `NeverRetained` only when non-retention is known, not as a fallback

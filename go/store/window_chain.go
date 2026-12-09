@@ -380,6 +380,9 @@ type VerifyChainOptions struct {
 	// Witnesses, when non-empty, makes every window need at least one
 	// receipt, and every receipt carried must verify under it.
 	Witnesses []WitnessRow
+	// ProducerKeys resolve records an ML-DSA key signed (raw ML-DSA public
+	// keys); an Ed25519 record carries its key.
+	ProducerKeys [][]byte
 }
 
 // VerifiedWindow is one window a chain proved: its bounds and final tree.
@@ -540,12 +543,12 @@ func verifyChainWindow(chain WindowChain, cw ChainWindow, w Window, since time.T
 			return VerifiedWindow{}, false
 		}
 	}
-	open, openKey, err := windowChainRecord(cw.Open, cp, 1, cw.OpenProof)
+	open, openKey, err := windowChainRecord(cw.Open, cp, 1, cw.OpenProof, opts.ProducerKeys)
 	if err != nil {
 		fail(label, "window %s's open record: %v", label, err)
 		return VerifiedWindow{}, false
 	}
-	closing, closeKey, err := windowChainRecord(cw.Close, cp, cp.Entries, cw.CloseProof)
+	closing, closeKey, err := windowChainRecord(cw.Close, cp, cp.Entries, cw.CloseProof, opts.ProducerKeys)
 	if err != nil {
 		fail(label, "window %s's close record: %v", label, err)
 		return VerifiedWindow{}, false
@@ -678,7 +681,7 @@ func verifyPredecessor(chain WindowChain, named WindowTree, label, recordKey str
 			return nil, false
 		}
 	}
-	closing, key, err := windowChainRecord(p.Close, cp, cp.Entries, p.CloseProof)
+	closing, key, err := windowChainRecord(p.Close, cp, cp.Entries, p.CloseProof, opts.ProducerKeys)
 	if err != nil {
 		fail(label, "the predecessor book's close record: %v", err)
 		return nil, false
@@ -753,7 +756,7 @@ func verifyBoundary(cw ChainWindow, final signedCheckpoint, w Window, recordKey 
 	held := map[string]uint64{}
 	for i, t := range b.Tail {
 		seq := bcp.Entries + 1 + uint64(i)
-		h, key, err := windowChainRecord(t.Record, final, seq, t.Proof)
+		h, key, err := windowChainRecord(t.Record, final, seq, t.Proof, opts.ProducerKeys)
 		if err != nil {
 			fail(label, "window %s's late record at %d: %v", label, seq, err)
 			return nil, false
@@ -814,11 +817,11 @@ func consistencySizes(proof []byte, from, to uint64) bool {
 // windowChainRecord checks a sealed record of a chain: its capsule commits its
 // header and verifies as its id, its envelope is signed, its header names
 // its position, and its id is the leaf at that position under cp.
-func windowChainRecord(sr StoredRecord, cp signedCheckpoint, seq uint64, proof []byte) (Header, string, error) {
+func windowChainRecord(sr StoredRecord, cp signedCheckpoint, seq uint64, proof []byte, keys [][]byte) (Header, string, error) {
 	if err := checkCapsuleCommitsHeader(sr.RecordID, sr.Capsule, sr.Header); err != nil {
 		return Header{}, "", err
 	}
-	envelope, err := emit.VerifyEnvelope(sr.RecordID, sr.Envelope)
+	envelope, err := emit.VerifyEnvelopeWithKeys(sr.RecordID, sr.Envelope, keys...)
 	if err != nil {
 		return Header{}, "", fmt.Errorf("%w: envelope: %v", ErrInvalid, err)
 	}

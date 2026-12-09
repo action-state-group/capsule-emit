@@ -85,10 +85,13 @@ import contextlib
 import os
 import tempfile
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Protocol
+
+from .keys import checked_keys, cose_keys
 
 __all__ = [
     "Signer",
@@ -514,7 +517,7 @@ def resolve_signer(
 
 def refuse_mldsa_on_sql_ledger(signer: object, ledger: str | os.PathLike) -> None:
     """Refuse, before anything is signed or appended, an ML-DSA signer on a SQL
-    ledger. The store cannot verify ML-DSA records yet (capsule-emit#630) and
+    ledger. The store cannot verify ML-DSA records yet (capsule-evidence#745) and
     would keep the line as an unauthenticated ``entry``, a class it never
     leaves, so the write is refused until it can."""
     algorithm = getattr(signer, "algorithm", None)
@@ -525,7 +528,7 @@ def refuse_mldsa_on_sql_ledger(signer: object, ledger: str | os.PathLike) -> Non
     if is_sql_ledger(ledger):
         raise ValueError(
             f"an {algorithm} signer cannot write a SQL ledger: it cannot verify ML-DSA records yet "
-            "(capsule-emit#630). Nothing was appended. Sign with Ed25519 there."
+            "(capsule-evidence#745). Nothing was appended. Sign with Ed25519 there."
         )
 
 
@@ -584,9 +587,12 @@ class AuthorshipVerdict(str, Enum):
     content/signature/key_id tampered after signing."""
 
 
-def verify_capsule_signature_tristate(capsule: dict) -> tuple[AuthorshipVerdict, list[str]]:
+def verify_capsule_signature_tristate(
+    capsule: dict, *, keys: Iterable[bytes] = ()
+) -> tuple[AuthorshipVerdict, list[str]]:
     """Grade a capsule's self-attested producer-authorship claim as one of
-    THREE states -- never raises. See :class:`AuthorshipVerdict` for the
+    THREE states. It raises only for a ``keys`` entry that is not a public
+    key (``ValueError``); no capsule makes it raise. See :class:`AuthorshipVerdict` for the
     discipline this enforces: absence of a claim (``signature``/``key_id``
     both missing, e.g. a :func:`capsule_emit.surface.log` entry) is
     :attr:`AuthorshipVerdict.UNCLAIMED`, never :attr:`AuthorshipVerdict.INVALID`
@@ -611,6 +617,11 @@ def verify_capsule_signature_tristate(capsule: dict) -> tuple[AuthorshipVerdict,
     them, which is exactly what makes an absent-signature entry's
     ``capsule_id`` identical to what it would be once later signed).
 
+    ``keys`` are raw public keys that resolve an ML-DSA envelope, whose
+    ``key_id`` is the key's thumbprint (see :mod:`capsule_emit.keys`); they say
+    nothing about trust. Without its key an ML-DSA record is ``INVALID``, and so
+    is one this runtime cannot check.
+
     Returns ``(verdict, messages)`` -- ``messages`` is empty for
     :attr:`AuthorshipVerdict.AUTHORED` and :attr:`AuthorshipVerdict.UNCLAIMED`
     (nothing wrong to report), and carries a human-readable finding for
@@ -618,11 +629,23 @@ def verify_capsule_signature_tristate(capsule: dict) -> tuple[AuthorshipVerdict,
     """
     from agent_action_capsule.producer_envelope import verify_record_signature
 
-    verdict, messages = verify_record_signature(capsule)
+    candidates = cose_keys(checked_keys(keys))
+    verdict, messages = (
+        verify_record_signature(capsule, candidates) if candidates else verify_record_signature(capsule)
+    )
+    if verdict == "unchecked":  # no ML-DSA backend: not verified, so never a pass
+        return AuthorshipVerdict.INVALID, messages
+    messages = [
+        f"{m}. The record's public key was not supplied: pass it in keys= "
+        "(capsule-emit verify --public-key-file)"
+        if "envelope_key_unresolved" in m
+        else m
+        for m in messages
+    ]
     return AuthorshipVerdict(verdict), messages
 
 
-def verify_capsule_signature(capsule: dict) -> bool:
+def verify_capsule_signature(capsule: dict, *, keys: Iterable[bytes] = ()) -> bool:
     """Thin bool collapse of :func:`verify_capsule_signature_tristate` --
     ``True`` iff :attr:`AuthorshipVerdict.AUTHORED`. Every capsule minted by
     ``seal()``/``received()`` is always signed (0.5.0, no opt-out), so for
@@ -635,11 +658,13 @@ def verify_capsule_signature(capsule: dict) -> bool:
     conflation the tristate verdict fixes at those two
     call sites.
     """
-    verdict, _ = verify_capsule_signature_tristate(capsule)
+    verdict, _ = verify_capsule_signature_tristate(capsule, keys=keys)
     return verdict is AuthorshipVerdict.AUTHORED
 
 
-def verify_store_signed(records: list[dict], *, require_signature: bool = False) -> list:
+def verify_store_signed(
+    records: list[dict], *, require_signature: bool = False, keys: Iterable[bytes] = ()
+) -> list:
     """``agent_action_capsule.verify_store(records)``, plus the producer
     signature check that verifier deliberately never performs.
 
@@ -692,9 +717,10 @@ def verify_store_signed(records: list[dict], *, require_signature: bool = False)
 
     from .verification import verify_store
 
+    keys = checked_keys(keys)
     results = verify_store(records)
     for record, result in zip(records, results):
-        verdict, messages = verify_capsule_signature_tristate(record)
+        verdict, messages = verify_capsule_signature_tristate(record, keys=keys)
         cid = record.get("capsule_id", "<none>") if isinstance(record, dict) else "<none>"
         if verdict is AuthorshipVerdict.INVALID:
             result.findings.append(
