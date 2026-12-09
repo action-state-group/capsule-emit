@@ -116,7 +116,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             rust/target
-          key: tmp-interlock-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.id }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('rust/Cargo.lock') }}
+          key: interlock-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.id }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('rust/Cargo.lock') }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
@@ -135,9 +135,10 @@ jobs:
               exit 1
             fi
           done
-      # Every leg builds the same Rust binary, so one leg saves it.
+      # Saved on main only, so pull requests restore main's build. Every leg builds
+      # the same Rust binary, so one leg saves it.
       - name: Save the Rust build
-        if: matrix.format == 'jsonl' && steps.rust-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && matrix.format == 'jsonl' && steps.rust-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
