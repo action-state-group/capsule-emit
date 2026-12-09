@@ -16,14 +16,15 @@ this crate uses [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 - `postgres::PostgresStore` (feature `postgres`): the PostgreSQL backend, with the transaction and index extensions, over the same tables as the Go, TypeScript and Python stores; its `init` creates nothing that would hide a table in a later `search_path` schema ([#694](https://github.com/action-state-group/capsule-evidence/issues/694)) ([#645](https://github.com/action-state-group/capsule-evidence/issues/645)).
 - Record classes (`docs/artifact-store.md`, "Record classes"): `RecordClass` (`capsule`, `unsigned_capsule`, `entry`), checked by `check_class`; `StoreOptions` (`admit`, `any_signer`, `max_record_bytes`, 8 MiB by default and 256 MiB at most) through a `with_options` constructor on every backend; and `verify_with`, `prepare_with` and `check_config_with` for a backend of your own. Nothing authenticates an `entry`, an `unsigned_capsule` names no signer, and with `any_signer` the envelope is verified but trusting its signer is the consumer's decision ([#644](https://github.com/action-state-group/capsule-emit/issues/644)).
-- `SqliteStore::migrate` and `MysqlStore::migrate` add the `record_class` column to a database provisioned before it existed. Until then such a database keeps reading and writing `capsule` records, and writing another class is a storage error.
+- `SqliteStore::migrate`, `MysqlStore::migrate` and `PostgresStore::migrate` add the `record_class` column to a database provisioned before it existed. Until then such a database keeps reading and writing `capsule` records, and writing another class is a storage error.
 - `conformance::run_record_classes` runs the record class vectors, with `conformance::OpenWithOptions` to pass the construction options. `run`, `run_limited` and `run_with` skip them.
 
 ### Changed
 
 - **Breaking:** `Record` gains a `class` field, so a struct literal needs `class: RecordClass::CAPSULE`. A `capsule` record's checksum and JSONL line are unchanged.
 - `conformance::diff` compares the class.
-- A new SQLite or MySQL database gets a `record_class` column (default `capsule`) on `capsule_store_capsules`.
+- `init_index` and `reindex` in 0.0.4 do not know classes: over a namespace that holds `entry` records, they add the entries' values to the shared index. Upgrade index writers to 0.0.5 before admitting those records, and if an older writer has rebuilt the index, `reindex` with 0.0.5 (`docs/artifact-store.md`, "Libraries that predate record classes").
+- A new SQLite, MySQL or PostgreSQL database gets a `record_class` column (default `capsule`) on `capsule_store_capsules`.
 
 ## 0.0.4
 
