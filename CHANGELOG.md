@@ -8,7 +8,7 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ### Fixed (python): a later receipt that does not verify no longer hides a real one in `status` or `bundle` on a file ledger
 
-For a witness whose key is in the witness directory, `status` (`--witness-directory`, else `CAPSULE_WITNESS_DIRECTORY`) and `bundle` (`CAPSULE_WITNESS_DIRECTORY`) use the first receipt that verifies, not the last line for that URL. What the file ledger resends is unchanged
+For a witness whose key is in the witness directory, `status` (`--witness-directory`, else `CAPSULE_WITNESS_DIRECTORY`) and `bundle` (`CAPSULE_WITNESS_DIRECTORY`) use the first receipt that verifies, not the last line for that URL; a witness with no receipt that verifies counts as awaiting a stamp. What the file ledger resends is unchanged.
 ([#719](https://github.com/action-state-group/capsule-evidence/issues/719))
 
 ### Changed (python): `verify` and `ledger view` no longer count unsigned entries as valid capsules
