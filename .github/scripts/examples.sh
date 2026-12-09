@@ -23,7 +23,7 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 entries=(
   agno strands llamaindex litellm openai-agents adk langchain
   msft-agent-framework nemo-guardrails goose
-  aauth-capsule-interop nanda-tax-audit a2a-task-evidence
+  aauth-capsule-interop nanda-tax-audit a2a-task-evidence five-minute
 )
 
 
@@ -100,6 +100,10 @@ run() {
     a2a-task-evidence)
       install -e "$repo/python" -r "$repo/examples/a2a-task-evidence/requirements.txt" pytest
       suite examples/a2a-task-evidence
+      ;;
+    five-minute)
+      install -e "$repo/python" pytest
+      suite examples/five_minute test_run.py
       ;;
     *)
       echo "examples.sh: no entry $1 (examples.sh --list)" >&2
