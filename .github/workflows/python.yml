@@ -17,6 +17,8 @@ on:
       - "examples/**"
       # The docs the tests read. Other docs/ files reach no step here; a Python
       # file under docs/ (ruff) matches "**.py" above.
+      - "docs/**.pyi"
+      - "docs/**.ipynb"
       - "docs/adapters/**"
       - "docs/schemas/**"
       - "docs/tutorials/fixtures/**"

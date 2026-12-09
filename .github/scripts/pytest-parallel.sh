@@ -6,7 +6,7 @@
 # pattern. PYTEST_REPORTS=DIR also writes DIR/database.xml and DIR/rest.xml.
 set -euo pipefail
 
-found=$(grep -rlE 'CAPSULE_STORAGE_TEST_|(from|import) test_artifact_store' tests --include='test_*.py' | sort)
+found=$(grep -rlE 'CAPSULE_STORAGE_TEST_|(from|import) test_(artifact_store|sql_ledger)' tests --include='test_*.py' | sort || true)
 [[ -n "$found" ]] || { echo "pytest-parallel.sh: found no database test files" >&2; exit 1; }
 database=() ignore=()
 while IFS= read -r file; do
