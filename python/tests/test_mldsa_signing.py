@@ -369,3 +369,22 @@ def test_official_vectors():
             assert _key_id(NAMES[result.alg], result.public_key, cnsa2=len(result.kid) == 48) == result.kid
             derived += 1
     assert derived == 3
+
+
+def test_a_sql_ledger_stores_an_mldsa_record_as_an_unauthenticated_entry(tmp_path, monkeypatch):
+    """The store cannot verify ML-DSA yet (capsule-emit#630), so the line is kept as an
+    ``entry``, the class for anything it cannot authenticate; the changelog says so."""
+    from capsule_emit.sql_ledger import SqlLedger
+
+    monkeypatch.setenv("CAPSULE_WITNESS", "off")
+    path = tmp_path / "sql"
+    with SqlLedger.open(path):
+        pass
+    signer = LocalKeypairSigner(str(tmp_path / "key"), algorithm="ML-DSA-65")
+    sealed = ledger_seal(
+        {"n": 1}, action="a", operator="acme", developer="agent@v1", anchor=False, ledger=path, signer=signer
+    )
+    with SqlLedger.open(path, create=False) as ledger:
+        classes = [p.record.record_class for p in ledger.entries(0, 10)]
+    assert classes == ["entry"]
+    assert sealed.witness_outcome == "local_sealed"
