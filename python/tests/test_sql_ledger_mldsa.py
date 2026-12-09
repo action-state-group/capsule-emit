@@ -22,13 +22,14 @@ from capsule_emit.artifact.record import (
     Record,
     UntrustedSignerError,
 )
+from capsule_emit.cli import main
 from capsule_emit.disclose import disclose
 from capsule_emit.holds.engine import HoldEngine
 from capsule_emit.ledger import DISCLOSURE_RECORD_KIND, append_to_ledger, read_ledger_entries
 from capsule_emit.ledger_store import LedgerWriteError
 from capsule_emit.result import append_result
 from capsule_emit.sql_ledger import SqlLedger
-from capsule_emit.sql_ledger_read import ledger_loader, open_for_read, read_rows, stored_producer_keys
+from capsule_emit.sql_ledger_read import ledger_loader, open_for_read, read_classified, read_rows
 from capsule_emit.surface import log
 
 ALGORITHMS = ["ML-DSA-65", "ML-DSA-87"]
@@ -86,7 +87,7 @@ def test_a_sealed_record_reads_back_without_the_key(sql, tmp_path, algorithm):
     [record] = _records(sql)
     assert record.record_class == CAPSULE and _names(record) == [PRODUCER_KEY]
     assert read_ledger_entries(sql) == [sealed.capsule]
-    assert len(sealed.capsule["key_id"]) == 64 and stored_producer_keys(sql) == (record.artifacts[0].content,)
+    assert len(sealed.capsule["key_id"]) == 64 and read_classified(sql)[1] == (record.artifacts[0].content,)
     [loaded] = list(ledger_loader(str(sql)))
     assert loaded["class"] == CAPSULE and json.loads(loaded["line"]) == sealed.capsule
 
@@ -162,6 +163,61 @@ def test_no_network_notice_for_a_checkpoint_that_is_never_attempted(sql, tmp_pat
     monkeypatch.setattr(core, "_disclosure_printed", False)
     _seal(sql, _signer(tmp_path))
     assert "before this process's first network attempt" not in capsys.readouterr().err
+
+
+def _public_pem(tmp_path, signer):
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    types = {"ML-DSA-65": mldsa.MLDSA65PublicKey, "ML-DSA-87": mldsa.MLDSA87PublicKey}
+    key = types[signer.algorithm].from_public_bytes(signer.public_key)
+    path = tmp_path / "public.pem"
+    path.write_bytes(key.public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+    return path
+
+
+def _cli(capsys, *arguments):
+    code = main([str(a) for a in arguments])
+    return code, capsys.readouterr().out
+
+
+@pytest.mark.parametrize("algorithm", ALGORITHMS)
+def test_the_cli_reads_the_stored_key(sql, tmp_path, capsys, algorithm):
+    signer = _signer(tmp_path, algorithm)
+    sealed = _seal(sql, signer)
+    public = _public_pem(tmp_path, signer)
+    for extra in ((), ("--public-key-file", public)):
+        code, out = _cli(capsys, "verify", "--store", sql, *extra)
+        assert code == 0 and "1/1" in out and "not held as capsule" not in out
+    code, out = _cli(capsys, "status", sql, "--json", "--offline")
+    status = json.loads(out)
+    assert code == 0 and status["capsule_count"] == 1 and status["held_apart"] == {}
+    code, out = _cli(capsys, "evidence", "--ledger", sql, "--no-viewer-link")
+    assert code == 0 and sealed.capsule_id[:8] in out
+    code, out = _cli(capsys, "ledger", "view", sql)
+    assert code == 0 and "not verified evidence" not in out
+    code, out = _cli(capsys, "ledger", "export", "--jsonl", sql)
+    assert code == 0
+
+
+def test_a_bundle_says_it_cannot_carry_ml_dsa_yet(sql, tmp_path, capsys):
+    _seal(sql, _signer(tmp_path))
+    with SqlLedger.open(sql, create=False) as ledger:
+        ledger.publish_checkpoint(_signer(tmp_path, "EdDSA", name="cp"), force=True)
+    assert main(["bundle", str(sql), "--all", "-o", str(tmp_path / "b.json")]) == 1
+    assert "ML-DSA, which an Evidence Bundle cannot carry yet" in capsys.readouterr().err
+    assert main(["evidence", "--ledger", str(sql), "--base-url", "https://example.test/v"]) == 1
+    assert "--no-viewer-link" in capsys.readouterr().err
+
+
+def test_verify_reads_a_purged_record_with_the_key_file(sql, tmp_path, capsys):
+    signer = _signer(tmp_path)
+    sealed = _seal(sql, signer)
+    with SqlLedger.open(sql, create=False) as ledger:
+        ledger._records.purge(sealed.capsule_id)
+    public = _public_pem(tmp_path, signer)
+    code, out = _cli(capsys, "verify", "--store", sql, "--public-key-file", public)
+    assert code == 0 and "1/1" in out
 
 
 def test_log_holds_and_a_checkpointless_seal(sql, tmp_path, monkeypatch):
@@ -315,7 +371,7 @@ def test_after_a_purge_a_pinned_ledger_and_key_discovery_still_read(sql, tmp_pat
         ledger._records.purge(purged.capsule_id)
     with SqlLedger.open(sql, create=False, trusted=[first.public_key, second.public_key]) as ledger:
         assert [json.loads(r.raw) for r in read_rows(ledger)] == [purged.capsule, kept.capsule]
-    assert stored_producer_keys(sql, keys=[first.public_key]) == (second.public_key,)
+    assert read_classified(sql, keys=[first.public_key])[1] == (second.public_key,)
 
 
 def test_after_a_purge_the_record_reads_with_the_key_supplied(sql, tmp_path):

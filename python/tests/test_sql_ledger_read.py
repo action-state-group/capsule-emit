@@ -516,9 +516,9 @@ def test_a_listing_describes_one_prefix_of_a_sql_ledger_written_meanwhile(tmp_pa
     opened, real = [], sql_ledger_read.open_for_read
 
     @contextlib.contextmanager
-    def writing_after_the_first_read(locator):
+    def writing_after_the_first_read(locator, **options):
         opened.append(locator)
-        with real(locator) as reader:
+        with real(locator, **options) as reader:
             yield reader
         if len(opened) == 1:
             with SqlLedger.open(path) as sql:
@@ -546,7 +546,7 @@ def test_a_listing_describes_one_prefix_of_a_file_ledger_written_meanwhile(tmp_p
 
     real, calls = ledger.read_ledger_entries, []
 
-    def writing_after_the_first_read(locator):
+    def writing_after_the_first_read(locator, **options):
         entries = real(locator)
         calls.append(locator)
         if len(calls) == 1:

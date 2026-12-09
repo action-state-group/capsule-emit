@@ -56,6 +56,21 @@ def load_capsules(
     from_run: str | None = None,
 ) -> list[dict]:
     """Resolve exactly one of the three input modes to a flat, ledger-ordered capsule list."""
+    return load_capsules_and_keys(capsule_files=capsule_files, ledger_path=ledger_path, from_run=from_run)[0]
+
+
+def load_capsules_and_keys(
+    *,
+    capsule_files: list[str] | None = None,
+    ledger_path: str | None = None,
+    from_run: str | None = None,
+) -> tuple[list[dict], tuple[bytes, ...]]:
+    """:func:`load_capsules`, with the producer keys a SQL ledger keeps beside
+    its records, from the same read."""
+    from . import _record_class
+    from .ledger import capsule_records
+
+    keys: tuple[bytes, ...] = ()
     given = [bool(capsule_files), bool(ledger_path), bool(from_run)]
     if sum(given) > 1:
         raise PermalinkError(
@@ -65,17 +80,15 @@ def load_capsules(
     if capsule_files:
         capsules = [_load_json_file(p) for p in capsule_files]
     elif ledger_path:
-        from .ledger import read_ledger
-
-        capsules = read_ledger(ledger_path)
+        entries, _, keys = _record_class.read(ledger_path)
+        capsules = capsule_records(entries)
     elif from_run:
         run_dir = Path(from_run)
         store_candidate = run_dir / "capsule-ledger"
         ledger_candidate = store_candidate if store_candidate.is_dir() else run_dir / "ledger.jsonl"
         if ledger_candidate.exists():
-            from .ledger import read_ledger
-
-            capsules = read_ledger(ledger_candidate)
+            entries, _, keys = _record_class.read(ledger_candidate)
+            capsules = capsule_records(entries)
         else:
             json_files = sorted(run_dir.glob("*.json"))
             if not json_files:
@@ -90,7 +103,7 @@ def load_capsules(
 
     if not capsules:
         raise PermalinkError("no capsules found in the given source")
-    return capsules
+    return capsules, keys
 
 
 def check_capsules(capsules: list[dict], *, keys: Iterable[bytes] = ()) -> list[Any]:

@@ -640,11 +640,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _cmd_evidence(args: argparse.Namespace) -> int:
-    from .permalink import PermalinkError, load_capsules
+    from .permalink import PermalinkError, load_capsules_and_keys
     from .verification_comment import VerificationCommentError, build_verification_comment
 
     try:
-        capsules = load_capsules(
+        capsules, keys = load_capsules_and_keys(
             capsule_files=args.capsule_files or None,
             ledger_path=args.ledger,
             from_run=args.from_run,
@@ -675,6 +675,7 @@ def _cmd_evidence(args: argparse.Namespace) -> int:
             base_url=args.base_url,
             viewer_link=not args.no_viewer_link,
             ledger_name=ledger_name,
+            keys=keys,
         )
     except VerificationCommentError as exc:
         print(f"evidence: {exc}", file=sys.stderr)

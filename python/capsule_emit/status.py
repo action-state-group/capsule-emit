@@ -189,8 +189,8 @@ def compute_status(
 
     # One read: the classes, the checkpoints and the leaf positions below all
     # describe the same prefix of the ledger.
-    entries, stored = _record_class.read(path, read_positioned_entries)
-    found = _record_class.classify(entries, stored)
+    entries, stored, keys = _record_class.read(path, read_positioned_entries)
+    found = _record_class.classify(entries, stored, keys=keys)
     held_apart = Counter(p.apart for p in found if p.apart)
     # Only a record held as capsule is counted below: padding leaves and
     # bookkeeping entries are not records, and a record held apart is only

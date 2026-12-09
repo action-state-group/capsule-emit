@@ -21,6 +21,7 @@ from ._locator import display, is_url
 from .artifact.record import (
     ENTRY,
     ArtifactError,
+    InvalidError,
     NotFoundError,
     Record,
     _StrictJSONError,
@@ -45,7 +46,6 @@ __all__ = [
     "read_classified",
     "read_entries",
     "read_rows",
-    "stored_producer_keys",
 ]
 
 
@@ -102,17 +102,6 @@ def _line(ledger: SqlLedger, record: Record) -> bytes:
     return line_of(record.record_class, record.capsule, record.producer_envelope, keys)
 
 
-def stored_producer_keys(locator: str | os.PathLike, *, keys: Iterable[bytes] = ()) -> tuple[bytes, ...]:
-    """The producer keys the ledger's records carry, for a reader that
-    re-verifies the lines it returns. ``keys`` resolve a record whose stored
-    key was purged, which would otherwise stop the scan."""
-    with open_for_read(locator, keys=keys) as ledger:
-        found: dict[bytes, None] = {}
-        for row in read_rows(ledger):
-            found.update(dict.fromkeys(producer_keys(row.record)))
-    return tuple(found)
-
-
 def read_rows(ledger: SqlLedger, *, upto: int | None = None) -> Iterator[Row]:
     """Every position up to ``upto`` (the count at the call), in order."""
     bound = ledger.count() if upto is None else upto
@@ -151,18 +140,23 @@ def read_entries(locator: str | os.PathLike) -> list[dict]:
     """Every position's entry, in order. One that does not decode is reported
     with its position and stands as an ``unreadable_entry``, so later entries
     keep their positions."""
-    return [entry for entry, _ in read_classified(locator)]
+    return [entry for entry, _ in read_classified(locator)[0]]
 
 
-def read_classified(locator: str | os.PathLike) -> list[tuple[dict, str]]:
-    """:func:`read_entries`, each entry with its stored record class, from one
-    read bounded by one count: the entries and their classes describe the same
-    prefix of the ledger, however it is written meanwhile."""
+def read_classified(
+    locator: str | os.PathLike, *, keys: Iterable[bytes] = ()
+) -> tuple[list[tuple[dict, str]], tuple[bytes, ...]]:
+    """:func:`read_entries`, each entry with its stored record class, and the
+    producer keys the records carry, from one read bounded by one count: all
+    describe the same prefix of the ledger, however it is written meanwhile.
+    ``keys`` resolve a record whose stored key was purged."""
     import logging
 
     found = []
-    with open_for_read(locator) as ledger:
+    stored: dict[bytes, None] = {}
+    with open_for_read(locator, keys=keys) as ledger:
         for row in read_rows(ledger):
+            stored.update(dict.fromkeys(producer_keys(row.record)))
             value = decode_row(row)
             if value is None:
                 logging.getLogger(__name__).warning(
@@ -170,7 +164,7 @@ def read_classified(locator: str | os.PathLike) -> list[tuple[dict, str]]:
                 )
                 value = {"capsule_id": row.capsule_id, "kind": UNREADABLE_ENTRY_KIND}
             found.append((value, row.record.record_class))
-    return found
+    return found, tuple(stored)
 
 
 def ledger_loader(directory: str) -> Iterator[dict]:
@@ -252,6 +246,10 @@ class ProofLog:
         if not valid_id(capsule_id):
             raise ValueError("capsule id")
         record = self._ledger.get(capsule_id)
+        if producer_keys(record):  # only an ML-DSA record keeps one
+            raise InvalidError(
+                f"record {capsule_id} is signed with ML-DSA, which an Evidence Bundle cannot carry yet"
+            )
         try:
             value = decode_strict_json(line_of(record.record_class, record.capsule, record.producer_envelope))
         except _StrictJSONError:
