@@ -35,7 +35,7 @@ classifiers = [
 # cll.ledger.segments directly -- segment rotation/archival (list_segments,
 # mount_segment/unmount_segment, SegmentManifest) shipped in 0.2.0.
 dependencies = [
-    "agent-action-capsule[anchor,envelope]>=0.16.0",  # 0.16.0: settlement wrapped_resigned under the cofactored equation (agent-action-capsule#553); 0.13.0: a checked registration_time per witness receipt (agent-action-capsule#392); 0.11.0: the Evidence Bundle producer (build_evidence_bundle, proof_source_from_cll); 0.12.0: verify --store reads a ledger directory (agent-action-capsule#372)
+    "agent-action-capsule[anchor,envelope]>=0.20.0",  # 0.20.0: ML-DSA-65 and ML-DSA-87 Producer Envelopes verified against caller-supplied candidate keys (capsule-emit#609); 0.16.0: settlement wrapped_resigned under the cofactored equation (agent-action-capsule#553); 0.13.0: a checked registration_time per witness receipt (agent-action-capsule#392); 0.11.0: the Evidence Bundle producer (build_evidence_bundle, proof_source_from_cll); 0.12.0: verify --store reads a ledger directory (agent-action-capsule#372)
     "cryptography>=42.0",
     # 0.6.0: the signing seam ML-DSA Producer Envelopes are signed through (capsule-emit#609).
     "scitt-cose>=0.6.0",
@@ -57,13 +57,7 @@ dependencies = [
 # that 1.46.0 rejects, so every request returned 500 (capsule-emit#559); 1.46.1
 # accepts them again. capsule-anchor lifted its own bound to the same exclusion
 # (capsule-anchor#158, PR 159), so only 1.46.0 stays out here too.
-# The last entry is temporary: ML-DSA needs an agent-action-capsule commit that
-# no release holds yet (capsule-emit#609). Before merge it is removed and the
-# floor under [project] dependencies moves to the release. It sits here, not
-# there, because capsule-emit-store requires agent-action-capsule<0.18.
-dev = ["pytest>=7.0", "pytest-xdist>=3.5", "pydantic>=2", "ruff>=0.4,<0.16", "grpcio>=1.60", "protobuf>=5.0", "PyMySQL>=1.1", "psycopg[binary]>=3.1", "numpy>=1.24", "opentelemetry-api!=1.46.0",
-    "agent-action-capsule[anchor,envelope] @ git+https://github.com/action-state-group/agent-action-capsule@07efd785839cebcd6a64d306d924e497391ce23b#subdirectory=python",
-]
+dev = ["pytest>=7.0", "pytest-xdist>=3.5", "pydantic>=2", "ruff>=0.4,<0.16", "grpcio>=1.60", "protobuf>=5.0", "PyMySQL>=1.1", "psycopg[binary]>=3.1", "numpy>=1.24", "opentelemetry-api!=1.46.0"]
 # The MySQL artifact store (capsule_emit.artifact.mysql). The JSONL, memory and
 # SQLite stores need no extra.
 mysql = ["PyMySQL>=1.1"]
