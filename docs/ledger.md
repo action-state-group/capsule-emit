@@ -121,11 +121,13 @@ refused and nothing is written. A reader gets back the same line. The identical
 line again is not written; another line under its id is refused.
 
 An ML-DSA envelope is the exception to that refusal. The installed verifier
-does not check ML-DSA on every supported version, so such an envelope is held as
-an `entry` with a warning unless the verifier calls it malformed. One whose
-encoding is not minimal CBOR, such as a float `-49.0` or a tagged `-50`, is held
-too where the verifier does not call it malformed, not refused. Refusing a
-failed ML-DSA envelope waits for a verifier that checks ML-DSA.
+does not check ML-DSA on every supported version, so the writer does not judge
+an ML-DSA envelope by its signature: today a failed one is held as an `entry`
+with a warning, on every version, unless the verifier calls the envelope
+malformed (a mistyped or tagged algorithm, for example), which is refused. An
+envelope the verifier does not call malformed is held even when its algorithm
+is not minimal CBOR, such as a float `-49.0`. Refusing a failed ML-DSA envelope
+needs a change to the writer once a verifier checks ML-DSA.
 
 A line a reader would report as unreadable is refused. Hold reserve checks stay
 serialized inside one process only: two processes writing one ledger can both
