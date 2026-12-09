@@ -141,6 +141,13 @@ that key. A configured witness without one gets nothing, with a warning.
 Delivery and `require_witness=True` ignore a stored receipt that does not verify;
 `status` and `bundle` do so when `CAPSULE_WITNESS_DIRECTORY` is set.
 
+A file ledger does the same in `status` (with `--witness-directory`, else
+`CAPSULE_WITNESS_DIRECTORY`) and in `bundle` (`CAPSULE_WITNESS_DIRECTORY`): for a
+witness whose key the directory holds, they use the first receipt that verifies, so
+a later line that does not verify hides no real one. Without the directory a
+witness has no key to check against and its last receipt stands. What a file
+ledger resends to a witness is unchanged.
+
 Delivery is at least once, each witness in checkpoint order, and the stamp and
 backfill entries are its only state. If a process stops after a witness accepted
 a checkpoint and before its receipt was appended: a `cll` witness refuses the
