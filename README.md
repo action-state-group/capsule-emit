@@ -332,7 +332,7 @@ checkpoint does not verify, whatever `keys` holds
 ([checkpointed-local-log#221](https://github.com/action-state-group/checkpointed-local-log/issues/221)).
 Also not covered: Evidence Bundles
 ([agent-action-capsule#821](https://github.com/action-state-group/agent-action-capsule/issues/821)),
-the store `Book`, which signs with Ed25519 only, and `ledger.db` signature
+everything a store `Book` signs except its records, which can be ML-DSA in Go (see [go/README.md](go/README.md)), and `ledger.db` signature
 classification
 ([checkpointed-local-log#221](https://github.com/action-state-group/checkpointed-local-log/issues/221)).
 `seal(require_witness=True)` refuses an ML-DSA signer

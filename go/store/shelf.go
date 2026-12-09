@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	emit "github.com/action-state-group/capsule-emit/go"
 )
 
 // ShelfConfig assembles a Shelf: one profile's books in one SQLite file.
@@ -43,10 +45,15 @@ type ShelfConfig struct {
 
 	Operator  string
 	Developer string
-	// Signer seals every book's records; CheckpointKey signs every book's
+	// Signer seals every book's records unless RecordIdentity is set, and
+	// signs everything else a book signs; CheckpointKey signs every book's
 	// checkpoints, as one key signs a profile's deal logs today.
-	Signer        Signer
-	CheckpointKey ed25519.PrivateKey
+	Signer Signer
+	// RecordIdentity is every book's Config.RecordIdentity. A window chain
+	// keeps one record key, so it cannot be set on a shelf with a window
+	// Predecessor or changed on an existing chain.
+	RecordIdentity *emit.SigningIdentity
+	CheckpointKey  ed25519.PrivateKey
 	// Originals is the profile's one artifact store (capsule-cli#236
 	// decision 3), shared by every book: an artifact record is keyed by its
 	// record id, which is unique across books.
@@ -146,6 +153,14 @@ var lockWriter = func(context.Context, string) (func() error, error) {
 func OpenSQLiteShelf(ctx context.Context, cfg ShelfConfig) (*Shelf, error) {
 	if cfg.Path == "" || cfg.Operator == "" || cfg.Signer == nil || cfg.Originals == nil || len(cfg.CheckpointKey) == 0 {
 		return nil, fmt.Errorf("%w: path, operator, signer, checkpoint key and originals are required", ErrInvalid)
+	}
+	identity, err := recordIdentity(cfg.RecordIdentity)
+	if err != nil {
+		return nil, err
+	}
+	cfg.RecordIdentity = identity
+	if identity != nil && cfg.Window != nil && cfg.Window.Predecessor != nil {
+		return nil, fmt.Errorf("%w: a window predecessor cannot continue under an ML-DSA record key", ErrInvalid)
 	}
 	// A window policy is checked before anything touches the disk, so a
 	// refused one leaves no file behind (evidencebook#827). A stored policy
@@ -354,7 +369,7 @@ func (s *Shelf) openLocked(ctx context.Context, logID string) (*Book, error) {
 	book, err := Open(ctx, Config{
 		BookID: logID, Operator: s.cfg.Operator, Developer: s.cfg.Developer,
 		Store: &sqliteStore{db: s.db, bookID: logID, kind: storeKind}, Substrate: substrate,
-		Originals: s.cfg.Originals, Signer: s.cfg.Signer, Now: s.cfg.Now,
+		Originals: s.cfg.Originals, Signer: s.cfg.Signer, RecordIdentity: s.cfg.RecordIdentity, Now: s.cfg.Now,
 		Authenticated: s.authenticated(logID), AllowPlacement: s.cfg.AllowPlacement,
 	})
 	if err != nil {

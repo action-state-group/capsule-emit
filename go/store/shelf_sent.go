@@ -76,7 +76,7 @@ func (s *Shelf) SealSent(ctx context.Context, entry Entry, actionID string) (Rec
 	if journal.released {
 		return Record{}, SentCapsule{}, ErrReleased
 	}
-	identity, err := signingIdentity(ctx, journal.signer)
+	identity, err := journal.sealingIdentity(ctx)
 	if err != nil {
 		return Record{}, SentCapsule{}, err
 	}

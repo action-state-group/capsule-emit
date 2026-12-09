@@ -18,6 +18,7 @@ import (
 	aacbundle "github.com/action-state-group/agent-action-capsule/go/bundle"
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
 	"github.com/action-state-group/agent-action-capsule/go/disclosure"
+	emit "github.com/action-state-group/capsule-emit/go"
 
 	"github.com/action-state-group/capsule-emit/go/artifact"
 )
@@ -224,6 +225,11 @@ func (b *Book) Bundle(ctx context.Context, req BundleRequest) (Bundle, error) {
 }
 
 func (b *Book) bundleLocked(ctx context.Context, req BundleRequest) (Bundle, error) {
+	// An ML-DSA book is refused before anything, a checkpoint included, is
+	// written.
+	if err := b.refuseBundleExport(ctx, nil); err != nil {
+		return Bundle{}, err
+	}
 	if req.DisclosureRecordedElsewhere && req.At == nil {
 		return Bundle{}, fmt.Errorf("%w: a bundle whose disclosure is recorded elsewhere needs At, a checkpoint the book has: it writes nothing", ErrInvalid)
 	}
@@ -333,6 +339,11 @@ func (b *Book) bundleLocked(ctx context.Context, req BundleRequest) (Bundle, err
 		default:
 			return Bundle{}, err
 		}
+	}
+
+	// Refused before the disclosure record below is written.
+	if err := b.refuseBundleExport(ctx, carried); err != nil {
+		return Bundle{}, err
 	}
 
 	// Only the selected set is ever disclosed. Other records in the interval
@@ -1011,4 +1022,36 @@ func (b *Book) boundMembersLocked(ctx context.Context, recordID string) (map[str
 		}
 	}
 	return members, nil
+}
+
+// refuseBundleExport refuses a bundle of an ML-DSA book, or one carrying a
+// record an ML-DSA key sealed while the book had a record identity: the bundle
+// producer and verifier at the pinned agent-action-capsule version take no
+// candidate keys.
+func (b *Book) refuseBundleExport(ctx context.Context, carried []string) error {
+	refused := fmt.Errorf("%w: ML-DSA records cannot be exported in an Evidence Bundle yet", ErrUnsupported)
+	if b.recordIdentity != nil {
+		return refused
+	}
+	for _, id := range carried {
+		stored, err := b.storedLocked(ctx, id)
+		if err != nil {
+			return err
+		}
+		alg, _, err := envelopeHeader(stored.Envelope)
+		// An envelope that does not parse is not this rule's to judge.
+		if err == nil && (alg == emit.AlgorithmMLDSA65 || alg == emit.AlgorithmMLDSA87) {
+			return refused
+		}
+	}
+	return nil
+}
+
+// recordIDsLocked is the ids of the book's first n records.
+func (b *Book) recordIDsLocked(n uint64) []string {
+	ids := make([]string, 0, n)
+	for _, r := range b.log[:n] {
+		ids = append(ids, r.RecordID)
+	}
+	return ids
 }

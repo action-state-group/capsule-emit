@@ -148,6 +148,9 @@ func (c *Cadence) StandardHistoryBundles(ctx context.Context, anchor StandardHis
 		}
 		book.mu.Lock()
 		_, _, err = book.handoverLocked(ctx, checkpoints[i], req)
+		if err == nil {
+			err = book.refuseBundleExport(ctx, book.recordIDsLocked(checkpoints[i].Entries))
+		}
 		book.mu.Unlock()
 		if err != nil {
 			return nil, err
