@@ -22,8 +22,9 @@ import (
 var testPeriod = ClosePeriod{Start: time.Date(2026, 9, 26, 0, 0, 0, 0, time.UTC), End: time.Date(2026, 9, 27, 0, 0, 0, 0, time.UTC)}
 
 // closeV1SchemaSHA256 pins schemas/vendor/close-v1.json, vendored from
-// agent-action-capsule schemas/judge/close-v1.json at 201f4df (#176, #474).
-const closeV1SchemaSHA256 = "d67471ac4c26f0b69ad4407e7f64d914ca453e2e21e16a97481d91b45210ad83"
+// action-state-group/agent-action-capsule schemas/judge/close-v1.json at
+// a5c3e7746fd055e3daed0d968190cb8908093b7e.
+const closeV1SchemaSHA256 = "dec9f84213c2788a7655ff44411a7af380d145098bdcc81eacbcaacdcc77f765"
 
 // pinnedCloseSchema is the close/v1 schema ReadClose embeds, checked to be
 // the pinned agent-action-capsule copy on disk.
@@ -346,6 +347,54 @@ func TestReadCloseRefusesABodyItsHeaderContradicts(t *testing.T) {
 		if _, _, err := ReadClose(h); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("%s: got %v, want ErrInvalid", name, err)
 		}
+	}
+}
+
+// A close/v1 body may carry any link type of the Evidence Layer's vocabulary,
+// and no other; a reconcile block still needs its one cites link.
+func TestReadCloseAdmitsEveryEvidenceLinkType(t *testing.T) {
+	a, _ := twoBooks(t)
+	sealed, err := a.Close(context.Background(), CloseInput{Reconcile: ReconcileInput{Compare: SamePayloadCommitments}, Counterparty: "party-b", Period: testPeriod})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := strings.Repeat("ab", 32)
+	read := func(t *testing.T, reconcile bool, links ...Link) (*CloseStatement, error) {
+		var body map[string]any
+		if err := json.Unmarshal(sealed.Header.Statement, &body); err != nil {
+			t.Fatal(err)
+		}
+		body["x-evidence-links"] = links
+		if reconcile {
+			body["reconcile"] = map[string]any{"tallies": ResultTallies{}, "status": "UNILATERAL"}
+		}
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := sealed.Header
+		h.Statement = raw
+		v1, _, err := ReadClose(h)
+		return v1, err
+	}
+	for _, linkType := range []LinkType{Cites, Adjudicates, Supersedes, "amends", Acknowledges, Rebuts, "disputes", "resolves", Closes} {
+		t.Run(string(linkType), func(t *testing.T) {
+			want := Link{Type: linkType, Target: target}
+			v1, err := read(t, false, want)
+			if err != nil || len(v1.EvidenceLinks) != 1 || v1.EvidenceLinks[0] != want {
+				t.Fatalf("got %+v, %v", v1, err)
+			}
+		})
+	}
+	if _, err := read(t, false, Link{Type: "contradicts", Target: target}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("an unknown link type: got %v, want ErrInvalid", err)
+	}
+	cites, amends := Link{Type: Cites, Target: target}, Link{Type: "amends", Target: target}
+	if _, err := read(t, true, cites, amends); err != nil {
+		t.Fatalf("reconcile with its cites link and an amends link: %v", err)
+	}
+	if _, err := read(t, true, amends); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("reconcile with amends in place of cites: got %v, want ErrInvalid", err)
 	}
 }
 
