@@ -5,6 +5,10 @@ interaction (`draft-mih-agent-evidence-request-00`, profiles
 `evidence-interop/0` and `evidence-interop/1`) on both sides of it, in Python. Import it as
 `capsule_emit_store`.
 
+```
+pip install capsule-emit-store
+```
+
 It implements the same semantics as the Go module in this repository: for
 the same calls it seals the same records, issues the same checkpoints and
 answers with the same reply octets.
