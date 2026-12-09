@@ -657,7 +657,7 @@ print(a.__file__, a.DEFAULT_SPEC_VERSION)"
   # Only the files that use MySQL or Postgres take the database lock; the rest of the suite
   # runs beside the other lanes, without the servers' addresses.
   local f db_files=() ignore=()
-  for f in $(grep -lE 'CAPSULE_STORAGE_TEST_|(from|import) test_artifact_store' tests/*.py); do
+  for f in $(grep -lE 'CAPSULE_STORAGE_TEST_|(from|import) test_(artifact_store|sql_ledger)' tests/*.py); do
     db_files+=("$f")
     ignore+=("--ignore=$f")
   done

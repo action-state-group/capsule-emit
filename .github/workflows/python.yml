@@ -15,13 +15,20 @@ on:
       - "test-vectors/**"
       - "commitment-conformance-vectors/**"
       - "examples/**"
-      - "docs/**"
+      # The docs the tests read. Other docs/ files reach no step here; a Python
+      # file under docs/ (ruff) matches "**.py" above.
+      - "docs/**.pyi"
+      - "docs/**.ipynb"
+      - "docs/adapters/**"
+      - "docs/schemas/**"
+      - "docs/tutorials/fixtures/**"
       - "flows/**"
       - "witnesses.json"
       - "go/testdata/**"
       - "go/artifact/*/schema.sql"
       - ".github/workflows/python.yml"
       - ".github/scripts/python_extras_tests.sh"
+      - ".github/scripts/pytest-parallel.sh"
       - "scripts/check.sh"
   schedule:
     - cron: "20 7 * * *"
@@ -109,8 +116,9 @@ jobs:
         working-directory: .
         run: python -m ruff check --config python/pyproject.toml python .github examples commitment-conformance-vectors test-vectors docs rust
 
+      # The database test files serially, the rest under pytest-xdist beside them.
       - name: pytest
-        run: python -m pytest -q
+        run: bash ../.github/scripts/pytest-parallel.sh
 
       # The leak-lint tests live next to the lint in .github/, outside testpaths. They use
       # synthetic terms only, so this pull_request job needs no secret.
