@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import warnings
+from collections.abc import Mapping
 
 from .artifact.record import (
     CAPSULE,
@@ -58,24 +59,49 @@ def record_for(line: dict) -> Record:
     return record
 
 
+_ML_DSA = (-49, -50)
+_CANNOT_CHECK = {"envelope_algorithm_mismatch", "envelope_key_unresolved"}
+
+
+def _sign1_header(data: bytes) -> dict | None:
+    """The protected header of ``data`` when it is a COSE_Sign1 by structure (tag
+    18 over four elements, byte-string protected header and signature), else
+    ``None``. The structure alone decides this: the producer-envelope profile
+    rejecting an unprotected header or an oversized value is a failed
+    verification of a COSE_Sign1, not evidence that it is not one."""
+    import cbor2
+
+    try:
+        outer = cbor2.loads(data)
+        value = outer.value
+        if outer.tag != 18 or not isinstance(value, (list, tuple)) or len(value) != 4:
+            return None
+        if not isinstance(value[0], bytes) or not isinstance(value[3], bytes):
+            return None
+        header = cbor2.loads(value[0])
+    except Exception:  # parser boundary: anything else is not a COSE_Sign1
+        return None
+    return dict(header) if isinstance(header, Mapping) else None
+
+
 def _envelope(line: dict) -> bytes | None:
     """The producer envelope bytes when the signature members decode as a
     COSE_Sign1, else ``None`` (a custom ``Signer``'s output, accepted today).
-    A COSE_Sign1 that fails verification is refused. One whose key the store
-    cannot resolve (an ML-DSA signer's) has not failed: the content checks
-    decide it."""
+    A COSE_Sign1 that fails verification is refused. One this runtime cannot
+    check, an ML-DSA envelope whose key it does not hold or whose algorithm the
+    installed verifier lacks, has not failed: the content checks decide it."""
     from agent_action_capsule.producer_envelope import verify_producer_envelope
 
     try:
         envelope = bytes.fromhex(line["signature"])
     except (KeyError, ValueError, TypeError):
         return None
-    codes = [f.code for f in verify_producer_envelope(line["capsule_id"], envelope).findings]
-    if "envelope_malformed" in codes:
+    header = _sign1_header(envelope)
+    if header is None:
         return None
-    failed = [c for c in codes if c != "envelope_key_unresolved"]
-    if failed:
-        raise ArtifactError("the producer signature does not verify: " + ",".join(failed))
+    codes = {f.code for f in verify_producer_envelope(line["capsule_id"], envelope).findings}
+    if codes and not (header.get(1) in _ML_DSA and codes <= _CANNOT_CHECK):
+        raise ArtifactError("the producer signature does not verify: " + ",".join(sorted(codes)))
     return envelope
 
 

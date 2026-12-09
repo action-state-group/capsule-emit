@@ -109,6 +109,46 @@ def test_bookkeeping_is_an_entry_without_a_warning(sql, tmp_path, recwarn):
     assert not [w for w in recwarn if "held as an entry" in str(w.message)]
 
 
+def _resigned(written, *, unprotected=None, protected=None):
+    """``written`` with its COSE_Sign1 rebuilt around the same signature bytes."""
+    import cbor2
+
+    tag = cbor2.loads(bytes.fromhex(written["signature"]))
+    head, unprot, payload, sig = tag.value
+    rebuilt = cbor2.CBORTag(
+        18,
+        [cbor2.dumps(protected) if protected is not None else head, unprotected or unprot, payload, sig],
+    )
+    return {**written, "signature": cbor2.dumps(rebuilt).hex()}
+
+
+def test_a_cose_sign1_with_an_unprotected_header_that_fails_is_refused(sql, tmp_path):
+    written = _resigned(_seal(tmp_path / "source").capsule, unprotected={42: b"note"})
+    with pytest.raises(LedgerWriteError, match="does not verify"):
+        append_to_ledger(written, sql)
+    assert _classes(sql) == []
+
+
+def test_a_long_custom_signature_is_an_entry_not_a_failed_envelope(sql, tmp_path):
+    written = {**_seal(tmp_path / "source").capsule, "signature": "ab" * 4097}
+    with pytest.warns(UserWarning, match="COSE_Sign1"):
+        append_to_ledger(written, sql)
+    assert _classes(sql) == ["entry"]
+
+
+def test_an_envelope_this_runtime_cannot_check_is_not_refused(sql, tmp_path):
+    import cbor2
+    from agent_action_capsule.producer_envelope import CONTENT_TYPE
+
+    source = _seal(tmp_path / "source").capsule
+    protected = cbor2.dumps({1: -49, 3: CONTENT_TYPE, 4: b"k" * 32})
+    sign1 = cbor2.CBORTag(18, [protected, {}, bytes.fromhex(source["capsule_id"]), b"s" * 3309])
+    written = {**source, "signature": cbor2.dumps(sign1).hex()}
+    with pytest.warns(UserWarning, match="held as an entry"):
+        append_to_ledger(written, sql)
+    assert _classes(sql) == ["entry"]
+
+
 def test_a_cose_sign1_that_fails_verification_is_refused(sql, tmp_path):
     written = _bad_signature(_seal(tmp_path / "source").capsule)
     with pytest.raises(LedgerWriteError, match="does not verify") as refused:
