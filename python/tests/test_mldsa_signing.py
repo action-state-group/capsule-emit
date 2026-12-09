@@ -373,7 +373,7 @@ def test_official_vectors():
 
 @pytest.mark.parametrize("algorithm", ["ML-DSA-65", "ML-DSA-87"])
 def test_a_sql_ledger_refuses_an_mldsa_signer_and_writes_nothing(tmp_path, monkeypatch, algorithm):
-    """The store cannot verify ML-DSA yet (capsule-emit#630) and would keep the line as an
+    """The store cannot verify ML-DSA yet (capsule-evidence#745) and would keep the line as an
     unauthenticated ``entry`` for good, so seal() refuses before signing or appending."""
     from capsule_emit.sql_ledger import SqlLedger
 
@@ -382,7 +382,7 @@ def test_a_sql_ledger_refuses_an_mldsa_signer_and_writes_nothing(tmp_path, monke
     with SqlLedger.open(path):
         pass
     signer = LocalKeypairSigner(str(tmp_path / "key"), algorithm=algorithm)
-    refused = f"{algorithm} signer cannot write a SQL ledger.*capsule-emit#630.*Sign with Ed25519"
+    refused = f"{algorithm} signer cannot write a SQL ledger.*capsule-evidence#745.*Sign with Ed25519"
     with pytest.raises(ValueError, match=refused):
         ledger_seal(
             {"n": 1}, action="a", operator="acme", developer="agent@v1", anchor=False, ledger=path, signer=signer

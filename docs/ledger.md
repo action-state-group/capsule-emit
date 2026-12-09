@@ -130,7 +130,7 @@ refused. Once a verifier checks ML-DSA, an envelope that fails will be refused
 A signer is different from a line that already carries an envelope: `seal()`,
 `log()`, holds and disclosure records refuse an ML-DSA signer on a SQL ledger
 and write nothing, until the store can verify ML-DSA records
-([#630](https://github.com/action-state-group/capsule-evidence/issues/630)).
+([#745](https://github.com/action-state-group/capsule-evidence/issues/745)).
 Sign with Ed25519 there.
 
 A line a reader would report as unreadable is refused. Hold reserve checks stay

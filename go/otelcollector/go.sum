@@ -2,8 +2,8 @@ cloud.google.com/go/compute/metadata v0.10.0 h1:pyKMUQSwchgkIBBJGdILqQbs/BNJXqwS
 cloud.google.com/go/compute/metadata v0.10.0/go.mod h1:rGFHRrIif570kSibjFTMbt6/4/tzgJWFGI/HVol4GIk=
 github.com/Microsoft/go-winio v0.6.4 h1:kJF2pamtYCWXf0xAT8sAkwKC0pMl2HYBrRPHAqyUc+g=
 github.com/Microsoft/go-winio v0.6.4/go.mod h1:1xl5JXG4ze/m74GH6Dc4Mwxfc3VL5siRVQjIAlHH07U=
-github.com/action-state-group/agent-action-capsule/go v0.26.1-0.20261207020107-07efd785839c h1:bqnhAQWovZZfYv553qG5rFA/ZuUhU2DH/VRLpg4Gx6s=
-github.com/action-state-group/agent-action-capsule/go v0.26.1-0.20261207020107-07efd785839c/go.mod h1:RENcdbZODNLaxDuPUeEeGjqCg+CdebARCA3ORaG8mZc=
+github.com/action-state-group/agent-action-capsule/go v0.27.0 h1:ylHqFBsub3Tyey0qjDHEwgpwQvE4USb3xOsMkG4hEHs=
+github.com/action-state-group/agent-action-capsule/go v0.27.0/go.mod h1:RENcdbZODNLaxDuPUeEeGjqCg+CdebARCA3ORaG8mZc=
 github.com/action-state-group/capsule-emit/go v0.6.0 h1:XH9DSLzkQR8eHNdRmIDc63EyGWW0FiC1AlnNE8v/+LE=
 github.com/action-state-group/capsule-emit/go v0.6.0/go.mod h1:FAsglSW9riMyYRQ61YtJWdNHC2iBZWSeOmNkuAgGl2k=
 github.com/aws/aws-sdk-go-v2 v1.47.1 h1:uOIZnp4PK3ZhKI0dNrJrhTEsLxbpXHTAJlwoS1pvAtw=

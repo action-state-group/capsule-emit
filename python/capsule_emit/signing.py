@@ -517,7 +517,7 @@ def resolve_signer(
 
 def refuse_mldsa_on_sql_ledger(signer: object, ledger: str | os.PathLike) -> None:
     """Refuse, before anything is signed or appended, an ML-DSA signer on a SQL
-    ledger. The store cannot verify ML-DSA records yet (capsule-emit#630) and
+    ledger. The store cannot verify ML-DSA records yet (capsule-evidence#745) and
     would keep the line as an unauthenticated ``entry``, a class it never
     leaves, so the write is refused until it can."""
     algorithm = getattr(signer, "algorithm", None)
@@ -528,7 +528,7 @@ def refuse_mldsa_on_sql_ledger(signer: object, ledger: str | os.PathLike) -> Non
     if is_sql_ledger(ledger):
         raise ValueError(
             f"an {algorithm} signer cannot write a SQL ledger: it cannot verify ML-DSA records yet "
-            "(capsule-emit#630). Nothing was appended. Sign with Ed25519 there."
+            "(capsule-evidence#745). Nothing was appended. Sign with Ed25519 there."
         )
 
 
