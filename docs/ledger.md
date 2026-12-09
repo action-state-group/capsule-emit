@@ -112,9 +112,13 @@ with `SqlLedger.open`; a server ledger too, since a write provisions nothing) or
 a database URL with `#name`, and when
 `./capsule-ledger` is such a directory. Each line becomes one record: a signed
 capsule the store authenticates is `capsule`; one that claims no signature is
-`unsigned_capsule`; bookkeeping, and any line the store cannot hold as either,
-is `entry`, as written. A reader gets back the same line. The identical line
-again is not written; another line under its id is refused.
+`unsigned_capsule`; bookkeeping is `entry`, as written. Any other line the
+store cannot hold as either is also an `entry`, as written, with a warning: one
+whose signature members are not a COSE_Sign1 (a custom `Signer`), a signed or
+unsigned line that fails the Capsule checks, or one a reader would not rebuild
+as written. A line whose signature is a COSE_Sign1 that fails verification is
+refused and nothing is written. A reader gets back the same line. The identical
+line again is not written; another line under its id is refused.
 
 A line a reader would report as unreadable is refused. Hold reserve checks stay
 serialized inside one process only: two processes writing one ledger can both

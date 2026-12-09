@@ -6,6 +6,11 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Fixed (python): a SQL ledger refuses a signature that fails verification and warns when it holds a line as an entry
+
+A line whose producer signature is a COSE_Sign1 that does not verify is refused, where it was stored as an `entry`. A custom signer's output, a line that fails the Capsule checks and one a reader would not rebuild as written are still stored as an `entry`, now with a warning.
+([#635](https://github.com/action-state-group/capsule-evidence/issues/635))
+
 ## 0.20.0 — 2026-12-09
 
 ### Fixed (python): a later receipt that does not verify no longer hides a real one in `status` or `bundle` on a file ledger

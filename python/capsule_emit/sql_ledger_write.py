@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import warnings
 
 from .artifact.record import (
     CAPSULE,
@@ -25,7 +26,9 @@ __all__ = ["record_for", "write"]
 def record_for(line: dict) -> Record:
     """``capsule`` for a signed capsule the store authenticates and
     ``unsigned_capsule`` for one that claims no signature; ``entry``, the line
-    as it is, for bookkeeping and for anything else."""
+    as it is, for bookkeeping and for anything else, with a warning when the
+    line is not bookkeeping. A line whose producer signature decodes as a
+    COSE_Sign1 and fails verification is refused (design section 3, rule 3)."""
     from .ledger import NON_CAPSULE_KINDS
     from .legacy_ledger import _line_form
     from .sql_ledger_read import line_of
@@ -37,22 +40,51 @@ def record_for(line: dict) -> Record:
     if line.get("kind") in NON_CAPSULE_KINDS:
         return whole
     body = {k: v for k, v in line.items() if k not in ("signature", "key_id")}
+    signed = "signature" in line or "key_id" in line
+    if signed:
+        envelope = _envelope(line)
+        if envelope is None:
+            return _held_as_entry(whole, "its signature members do not decode as a COSE_Sign1")
     try:
-        if "signature" in line or "key_id" in line:
-            record = Record(
-                capsule_id,
-                _line_form(body).encode("ascii"),
-                bytes.fromhex(line["signature"]),
-                record_class=CAPSULE,
-            )
+        if signed:
+            record = Record(capsule_id, _line_form(body).encode("ascii"), envelope, record_class=CAPSULE)
         else:
             record = Record(capsule_id, whole.capsule, b"", record_class=UNSIGNED_CAPSULE)
         verify(record, [], admit=OPT_IN_CLASSES, any_signer=True)
         if json.loads(line_of(record.record_class, record.capsule, record.producer_envelope)) != line:
-            return whole
-    except (ArtifactError, ValueError, TypeError, KeyError):
-        return whole
+            return _held_as_entry(whole, "a reader would not rebuild it as written")
+    except (ArtifactError, ValueError, TypeError, KeyError) as exc:
+        return _held_as_entry(whole, f"it fails the Capsule checks ({exc})")
     return record
+
+
+def _envelope(line: dict) -> bytes | None:
+    """The producer envelope bytes when the signature members decode as a
+    COSE_Sign1, else ``None`` (a custom ``Signer``'s output, accepted today).
+    A COSE_Sign1 that fails verification is refused. One whose key the store
+    cannot resolve (an ML-DSA signer's) has not failed: the content checks
+    decide it."""
+    from agent_action_capsule.producer_envelope import verify_producer_envelope
+
+    try:
+        envelope = bytes.fromhex(line["signature"])
+    except (KeyError, ValueError, TypeError):
+        return None
+    codes = [f.code for f in verify_producer_envelope(line["capsule_id"], envelope).findings]
+    if "envelope_malformed" in codes:
+        return None
+    failed = [c for c in codes if c != "envelope_key_unresolved"]
+    if failed:
+        raise ArtifactError("the producer signature does not verify: " + ",".join(failed))
+    return envelope
+
+
+def _held_as_entry(whole: Record, why: str) -> Record:
+    warnings.warn(
+        f"ledger line {whole.capsule_id} is held as an entry, as written: {why}",
+        stacklevel=3,
+    )
+    return whole
 
 
 def write(locator: str | os.PathLike, line: dict) -> Appended:

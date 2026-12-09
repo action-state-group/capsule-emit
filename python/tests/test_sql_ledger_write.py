@@ -7,10 +7,11 @@ from test_holds_expiry import _action
 from test_result_append import _record
 
 from capsule_emit import seal, signing
+from capsule_emit.artifact.record import ArtifactError
 from capsule_emit.cli import main
 from capsule_emit.holds.engine import HoldEngine
-from capsule_emit.ledger import append_to_ledger, read_ledger_entries
-from capsule_emit.ledger_store import LedgerConflictError, LedgerLayoutError
+from capsule_emit.ledger import DISCLOSURE_RECORD_KIND, append_to_ledger, read_ledger_entries
+from capsule_emit.ledger_store import LedgerConflictError, LedgerLayoutError, LedgerWriteError
 from capsule_emit.result import ResultRefused, append_result
 from capsule_emit.sql_ledger import SqlLedger
 from capsule_emit.surface import log
@@ -74,24 +75,47 @@ class _NotCose:
         return "ab" * 64, "cd" * 32
 
 
-@pytest.mark.parametrize("line", ["not_cose", "bad_signature", "fails_class_1", "bookkeeping"])
-def test_what_the_store_cannot_hold_as_a_capsule_is_an_entry(sql, tmp_path, line):
+def _bad_signature(written):
+    last = int(written["signature"][-2:], 16) ^ 1
+    return {**written, "signature": written["signature"][:-2] + f"{last:02x}"}
+
+
+@pytest.mark.parametrize("line", ["not_cose", "fails_class_1", "unsigned_invalid"])
+def test_what_the_store_cannot_hold_as_a_capsule_is_an_entry_with_a_warning(sql, tmp_path, line):
     if line == "not_cose":
-        written = _seal(sql, signer=_NotCose()).capsule
+        with pytest.warns(UserWarning, match="COSE_Sign1"):
+            written = _seal(sql, signer=_NotCose()).capsule
     else:
         written = _seal(tmp_path / "source").capsule
-        if line == "bad_signature":
-            last = int(written["signature"][-2:], 16) ^ 1
-            written = {**written, "signature": written["signature"][:-2] + f"{last:02x}"}
-        elif line == "fails_class_1":
-            written = {k: v for k, v in written.items() if k != "operator"}
+        written = {k: v for k, v in written.items() if k != "operator"}
+        if line == "fails_class_1":
             signer = signing.LocalKeypairSigner(tmp_path / "key.pem")
             written["signature"], written["key_id"] = signing.sign_producer_envelope(signer, written["capsule_id"])
         else:
-            written = {"kind": "disclosure", "capsule_id": written["capsule_id"], "note": "x"}
-        append_to_ledger(written, sql)
+            written = {k: v for k, v in written.items() if k not in ("signature", "key_id")}
+        with pytest.warns(UserWarning, match="held as an entry"):
+            append_to_ledger(written, sql)
     assert _classes(sql) == ["entry"]
     assert read_ledger_entries(sql) == [written]
+
+
+def test_bookkeeping_is_an_entry_without_a_warning(sql, tmp_path, recwarn):
+    written = _seal(tmp_path / "source").capsule
+    written = {"kind": DISCLOSURE_RECORD_KIND, "capsule_id": written["capsule_id"], "note": "x"}
+    recwarn.clear()
+    append_to_ledger(written, sql)
+    assert _classes(sql) == ["entry"]
+    assert read_ledger_entries(sql) == [written]
+    assert not [w for w in recwarn if "held as an entry" in str(w.message)]
+
+
+def test_a_cose_sign1_that_fails_verification_is_refused(sql, tmp_path):
+    written = _bad_signature(_seal(tmp_path / "source").capsule)
+    with pytest.raises(LedgerWriteError, match="does not verify") as refused:
+        append_to_ledger(written, sql)
+    assert isinstance(refused.value.__cause__, ArtifactError)
+    assert _classes(sql) == []
+    assert read_ledger_entries(sql) == []
 
 
 def test_holds_are_signed_and_held_as_capsules(sql):
