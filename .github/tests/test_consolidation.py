@@ -99,6 +99,31 @@ class ConsolidationTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 2)
 
+    def test_python_store_has_its_own_release_path(self):
+        # capsule-emit-store is published from its own workflow, tag namespace
+        # and Release · Prepare choice, so a python/v tag never builds it.
+        import json
+
+        config = json.loads((ROOT / ".github/releases.json").read_text())
+        entry = config["python-store"]
+        self.assertEqual(entry["kind"], "python")
+        self.assertEqual(entry["manifest"], "python-store/pyproject.toml")
+        self.assertEqual(entry["tag_prefix"], "python-store/v")
+        text = (ROOT / ".github/workflows" / entry["workflow"]).read_text()
+        self.assertIn("startsWith(github.event.release.tag_name, 'python-store/v')", text)
+        self.assertIn("startsWith(github.ref, 'refs/tags/python-store/v')", text)
+        self.assertIn('check python-store "$RELEASE_TAG"', text)
+        self.assertIn("python -m build python-store", text)
+        self.assertIn("packages-dir: python-store/dist/", text)
+        self.assertIn("environment: pypi", text)
+        self.assertIn("id-token: write", text)
+        self.assertNotIn("python/v", text.replace("python-store/v", ""))
+        prepare = (ROOT / ".github/workflows/prepare-release.yml").read_text()
+        self.assertIn("python-store", prepare.split("options: [", 1)[1].split("]", 1)[0])
+        # Every configured package is a Release · Prepare choice.
+        options = prepare.split("options: [", 1)[1].split("]", 1)[0].split(", ")
+        self.assertEqual(sorted(options), sorted(config))
+
     def test_publishers_route_only_their_own_tag_namespace(self):
         workflows = ROOT / ".github/workflows"
         routes = {

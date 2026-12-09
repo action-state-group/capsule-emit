@@ -8,6 +8,12 @@
       "python-store/pyproject.toml"
     ]
   },
+  "python-store": {
+    "kind": "python",
+    "manifest": "python-store/pyproject.toml",
+    "tag_prefix": "python-store/v",
+    "workflow": "publish-python-store.yml"
+  },
   "ts": {
     "kind": "npm",
     "manifest": "ts/package.json",

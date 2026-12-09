@@ -4,6 +4,7 @@ Entries before the move into capsule-emit (#537) are the distribution's history 
 
 ## Unreleased
 
+- The package joins the repository's release flow (#727): `capsule-emit-store` has its own tag prefix, publisher workflow and a Release · Prepare choice, so a merged version change publishes it to PyPI.
 - A stored record whose log append finds the log busy raises `BusyError`, not `CorruptError` (#685): the book keeps the record and retries it first, as before.
 - The x-deal-v1 status value carries the first act (#575): `start["first_act"]` is `{"time": <status time>}` or `None`, as Go's `StatusStart.FirstAct`; every status value's commitment changes.
 - The Goose reference's `loop_book_bundle` takes `disclose` (capsule-emit#407): the bundle then reveals the header of the

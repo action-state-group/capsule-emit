@@ -394,3 +394,42 @@ def test_cli_bump_widens_dependents(repo: Path) -> None:
     result = run_cli(repo, "bump", "python", "minor")
     assert result.returncode == 0 and result.stdout == "0.8.0\n"
     assert '"demo>=0.6.0,<0.9"' in (repo / "store/pyproject.toml").read_text()
+
+
+def test_python_store_release_tags_follow_the_repository_config(repo: Path) -> None:
+    """The real releases.json gives capsule-emit-store its own tag namespace."""
+    config = json.loads((Path(__file__).parent / "releases.json").read_text())
+    entry = config["python-store"]
+    (repo / "python-store").mkdir()
+    (repo / "python-store/pyproject.toml").write_text(PYPROJECT.replace("0.7.0", "0.0.1"))
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "store")
+    release.check(repo, entry, "python-store/v0.0.1", "HEAD", "HEAD")
+    for tag in ("python/v0.0.1", "python-store/v0.0.1.dev0", "python-store/v0.0.2"):
+        with pytest.raises(ValueError):
+            release.check(repo, entry, tag, "HEAD", "HEAD")
+
+
+def test_python_store_and_python_release_independently(repo: Path) -> None:
+    config = json.loads((Path(__file__).parent / "releases.json").read_text())
+    config = {name: config[name] for name in ("python", "python-store")}
+    del config["python"]["dependents"]  # the demo manifest here has no dependent to widen
+    (repo / "python-store").mkdir()
+    (repo / "python-store/pyproject.toml").write_text(PYPROJECT.replace("0.7.0", "0.0.1.dev0"))
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "store")
+    before = git(repo, "rev-parse", "HEAD")
+    release.bump(repo, config["python"], "minor")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "python")
+    after = git(repo, "rev-parse", "HEAD")
+    assert release.changed(repo, config, before, after) == [
+        ("python", "0.8.0", "python/v0.8.0", "publish-python.yml"),
+    ]
+    store = repo / "python-store/pyproject.toml"
+    store.write_text(store.read_text().replace("0.0.1.dev0", "0.0.1"))
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "store release")
+    assert release.changed(repo, config, after, git(repo, "rev-parse", "HEAD")) == [
+        ("python-store", "0.0.1", "python-store/v0.0.1", "publish-python-store.yml"),
+    ]

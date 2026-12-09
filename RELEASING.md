@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Releasing
 
-The Python, TypeScript and Rust packages release the same way. A release is a
+The Python, Python store, TypeScript and Rust packages release the same way. A release is a
 merged version bump: you choose the bump, review it as a pull request, and
 merging it tags and publishes. The packages are listed in
 [`.github/releases.json`](.github/releases.json), which
@@ -10,6 +10,7 @@ merging it tags and publishes. The packages are listed in
 | Package | Manifest | Tag | Publisher | Environment |
 |---|---|---|---|---|
 | `python` | `python/pyproject.toml` | `python/v<version>` | `publish-python.yml` | `pypi` (tag rule `python/v*`) |
+| `python-store` | `python-store/pyproject.toml` | `python-store/v<version>` | `publish-python-store.yml` | `pypi` (tag rule `python-store/v*`) |
 | `ts` | `ts/package.json` and `ts/package-lock.json` | `ts/v<version>` | `publish-ts.yml` | `npm` (tag rule `ts/v*`) |
 | `crates/capsule-emit` | `rust/capsule-emit/Cargo.toml` and `rust/Cargo.lock` | `crates/capsule-emit-v<version>` | `publish-rust.yml` | `crates-io` (tag rule `crates/*-v*`) |
 | `crates/capsule-emit-artifact` | `rust/capsule-emit-artifact/Cargo.toml` and `rust/Cargo.lock` | `crates/capsule-emit-artifact-v<version>` | `publish-rust.yml` | `crates-io` (tag rule `crates/*-v*`) |
@@ -96,6 +97,7 @@ workflow file and its environment:
 | Registry | Package | Workflow | Environment |
 |---|---|---|---|
 | PyPI | `capsule-emit` | `publish-python.yml` | `pypi` |
+| PyPI | `capsule-emit-store` | `publish-python-store.yml` | `pypi` |
 | npm | `@action-state-group/capsule-emit` | `publish-ts.yml` | `npm` or blank |
 | crates.io | `capsule-emit` | `publish-rust.yml` | `crates-io` |
 | crates.io | `capsule-emit-artifact` | `publish-rust.yml` | `crates-io` |
@@ -111,6 +113,18 @@ Trusted Publisher. Pushing the tag starts `publish-rust.yml`, whose check
 stops at "already on crates.io": that failure is expected, and the run is not
 re-run. `capsule-emit` depends on this crate, so no `capsule-emit` version
 after 0.0.8 can publish before it.
+
+PyPI offers a pending trusted publisher for a project that does not exist yet,
+so `capsule-emit-store`'s first version needs no hand upload. Before its
+version PR merges, a PyPI account holder adds a pending publisher for the
+project name `capsule-emit-store` (owner `action-state-group`, repository
+`capsule-evidence`, workflow `publish-python-store.yml`, environment `pypi`),
+and a repository admin adds the tag rule `python-store/v*` to the `pypi`
+environment. Release · Prepare cannot raise the `0.0.1.dev0` manifest, so the
+first release is a version PR that sets `version = "0.0.1"` by hand. A
+`capsule-emit` release that widens the store's `capsule-emit` ceiling lands
+first or in the same pull request, so the store's first release accepts the
+`capsule-emit` published with it.
 
 Later artifact versions go through the flow above, with one addition: Release
 · Prepare raises only the artifact crate's own manifest, so on the same branch
