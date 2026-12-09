@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -32,7 +33,7 @@ class Listed:
         return self.result is not None and self.result.ok
 
 
-def listed(path: str | os.PathLike, *, require_signature: bool = False, keys=None) -> list[Listed]:
+def listed(path: str | os.PathLike, *, require_signature: bool = False, keys: Iterable[bytes] = ()) -> list[Listed]:
     """The records in ledger order, then the positions that are not records. A
     SQL ledger states each record's class; a record it holds as ``capsule``,
     and every record of another layout, is classed from the line itself."""
@@ -59,7 +60,7 @@ def listed(path: str | os.PathLike, *, require_signature: bool = False, keys=Non
     return found
 
 
-def _apart(record: dict, stored: str | None, keys=None) -> str | None:
+def _apart(record: dict, stored: str | None, keys: Iterable[bytes] = ()) -> str | None:
     if stored in ("unsigned_capsule", "entry"):
         return stored
     verdict, _ = verify_capsule_signature_tristate(record, keys=keys)
