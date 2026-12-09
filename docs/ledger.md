@@ -115,8 +115,9 @@ capsule the store authenticates is `capsule`; one that claims no signature is
 `unsigned_capsule`; bookkeeping is `entry`, as written. Any other line the
 store cannot hold as either is also an `entry`, as written, with a warning: one
 whose signature members are not a COSE_Sign1 (a custom `Signer`), a signed or
-unsigned line that fails the Capsule checks (an ML-DSA envelope this runtime
-cannot check included), or one a reader would not rebuild
+unsigned line that fails the Capsule checks (an ML-DSA envelope is not judged on
+signature here, because the installed verifier does not check it on every
+supported version, so it is held as an entry), or one a reader would not rebuild
 as written. A line whose signature is a COSE_Sign1 that fails verification is
 refused and nothing is written. A reader gets back the same line. The identical
 line again is not written; another line under its id is refused.

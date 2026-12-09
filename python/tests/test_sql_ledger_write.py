@@ -136,17 +136,28 @@ def test_a_long_custom_signature_is_an_entry_not_a_failed_envelope(sql, tmp_path
     assert _classes(sql) == ["entry"]
 
 
-def test_an_envelope_this_runtime_cannot_check_is_not_refused(sql, tmp_path):
+@pytest.mark.parametrize("alg,size", [(-49, 3309), (-50, 4627)])
+def test_an_ml_dsa_envelope_is_left_to_the_content_checks(sql, tmp_path, alg, size):
     import cbor2
     from agent_action_capsule.producer_envelope import CONTENT_TYPE
 
     source = _seal(tmp_path / "source").capsule
-    protected = cbor2.dumps({1: -49, 3: CONTENT_TYPE, 4: b"k" * 32})
-    sign1 = cbor2.CBORTag(18, [protected, {}, bytes.fromhex(source["capsule_id"]), b"s" * 3309])
+    protected = cbor2.dumps({1: alg, 3: CONTENT_TYPE, 4: b"k" * 32})
+    sign1 = cbor2.CBORTag(18, [protected, {}, bytes.fromhex(source["capsule_id"]), b"s" * size])
     written = {**source, "signature": cbor2.dumps(sign1).hex()}
     with pytest.warns(UserWarning, match="held as an entry"):
         append_to_ledger(written, sql)
     assert _classes(sql) == ["entry"]
+
+
+def test_a_cose_sign1_with_an_empty_protected_header_is_refused(sql, tmp_path):
+    import cbor2
+
+    source = _seal(tmp_path / "source").capsule
+    sign1 = cbor2.CBORTag(18, [b"", {}, bytes.fromhex(source["capsule_id"]), b"s" * 64])
+    with pytest.raises(LedgerWriteError, match="does not verify"):
+        append_to_ledger({**source, "signature": cbor2.dumps(sign1).hex()}, sql)
+    assert _classes(sql) == []
 
 
 def test_a_cose_sign1_that_fails_verification_is_refused(sql, tmp_path):

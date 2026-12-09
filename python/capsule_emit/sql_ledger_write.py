@@ -60,7 +60,6 @@ def record_for(line: dict) -> Record:
 
 
 _ML_DSA = (-49, -50)
-_CANNOT_CHECK = {"envelope_algorithm_mismatch", "envelope_key_unresolved"}
 
 
 def _sign1_header(data: bytes) -> dict | None:
@@ -78,7 +77,7 @@ def _sign1_header(data: bytes) -> dict | None:
             return None
         if not isinstance(value[0], bytes) or not isinstance(value[3], bytes):
             return None
-        header = cbor2.loads(value[0])
+        header = cbor2.loads(value[0]) if value[0] else {}  # an empty protected header is allowed
     except Exception:  # parser boundary: anything else is not a COSE_Sign1
         return None
     return dict(header) if isinstance(header, Mapping) else None
@@ -87,9 +86,12 @@ def _sign1_header(data: bytes) -> dict | None:
 def _envelope(line: dict) -> bytes | None:
     """The producer envelope bytes when the signature members decode as a
     COSE_Sign1, else ``None`` (a custom ``Signer``'s output, accepted today).
-    A COSE_Sign1 that fails verification is refused. One this runtime cannot
-    check, an ML-DSA envelope whose key it does not hold or whose algorithm the
-    installed verifier lacks, has not failed: the content checks decide it."""
+    A COSE_Sign1 that fails verification is refused. An ML-DSA envelope is not
+    judged here: the installed verifier does not check ML-DSA on every
+    supported version (it can report a valid one as oversized or of another
+    algorithm), so it is left to the content checks, which hold it as an
+    entry with a warning unless it verifies; refusing a failed ML-DSA envelope
+    belongs with the ML-DSA read paths."""
     from agent_action_capsule.producer_envelope import verify_producer_envelope
 
     try:
@@ -99,9 +101,11 @@ def _envelope(line: dict) -> bytes | None:
     header = _sign1_header(envelope)
     if header is None:
         return None
-    codes = {f.code for f in verify_producer_envelope(line["capsule_id"], envelope).findings}
-    if codes and not (header.get(1) in _ML_DSA and codes <= _CANNOT_CHECK):
-        raise ArtifactError("the producer signature does not verify: " + ",".join(sorted(codes)))
+    if header.get(1) in _ML_DSA:
+        return envelope
+    codes = sorted({f.code for f in verify_producer_envelope(line["capsule_id"], envelope).findings})
+    if codes:
+        raise ArtifactError("the producer signature does not verify: " + ",".join(codes))
     return envelope
 
 
