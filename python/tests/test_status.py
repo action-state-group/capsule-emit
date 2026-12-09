@@ -40,7 +40,12 @@ from _stub_receipt import (
     checkpoint_entry_hash,
 )
 
-from capsule_emit import cli, ledger, seal, status, witness
+from capsule_emit import cli, ledger, log, push, seal, status, witness
+from capsule_emit._record_class import listed
+from capsule_emit.artifact.record import ENTRY, Record
+from capsule_emit.builder import build_capsule
+from capsule_emit.signing import LocalKeypairSigner
+from capsule_emit.sql_ledger import SqlLedger
 
 # ---------------------------------------------------------------------------
 # Hermetic stub Transparency Service -- same shape as
@@ -515,3 +520,122 @@ def test_render_status_shows_witness_host_and_operator_never_our_brand(
         assert "agent action capsule" not in rendered.lower()
     finally:
         stop()
+
+
+# ---------------------------------------------------------------------------
+# (i) only records held as capsule are receipts (#716)
+# ---------------------------------------------------------------------------
+
+
+def _unsigned(action: str) -> dict:
+    return build_capsule(action_id=action, operator="acme", developer="agent@v1")
+
+
+def _append_line(ledger_path, entry: dict) -> None:
+    with open(ledger_path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry) + "\n")
+
+
+def _summary_line(path, capsys) -> str:
+    assert cli.main(["ledger", "view", str(path)]) == 0
+    (line,) = [x for x in capsys.readouterr().out.splitlines() if "not held as capsule" in x]
+    return line
+
+
+def test_status_counts_only_capsules_as_receipts(tmp_path, stub_ts, capsys, monkeypatch):
+    """Signed capsules, unsigned records, log() entries, bookkeeping and a
+    padding leaf, with records held apart on both sides of a checkpoint."""
+    monkeypatch.setenv("CAPSULE_WITNESS_CADENCE_ENTRIES", "100")
+    ts_url, _ = stub_ts
+    ledger_path = tmp_path / "ledger.jsonl"
+
+    def _seal(action):
+        seal(None, action=action, operator="acme", anchor=False, ledger=ledger_path, witness=False)
+
+    _seal("action-0")
+    log("before", ledger=ledger_path, witness=False)
+    # Content changed under its signed id: held as ``entry``.
+    _seal("tampered")
+    lines = ledger_path.read_text().splitlines()
+    lines[-1] = json.dumps({**json.loads(lines[-1]), "operator": "someone else"})
+    ledger_path.write_text("\n".join(lines) + "\n")
+    _append_line(ledger_path, _unsigned("unsigned-before"))
+    assert push(ledger_path, ts_url=ts_url, witness=True) is not None
+    _seal("action-1")
+    log("after", ledger=ledger_path, witness=False)
+    _append_line(ledger_path, {"capsule_id": "0" * 64, "record_type": "padding"})
+
+    result = status.compute_status(str(ledger_path), offline=True)
+    assert result["checkpoint_count"] == 1
+    assert result["capsule_count"] == 2
+    assert result["records_awaiting_checkpoint"] == 1
+    assert cli.main(["status", str(ledger_path), "--offline", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["held_apart"] == {"entry": 1, "unsigned_capsule": 3}
+    assert sum(result["capsule_count_by_mode"].values()) == 2
+    assert sum(g["count"] for g in result["capsule_count_by_provenance"]) == 2
+
+    assert cli.main(["status", str(ledger_path), "--offline"]) == 0
+    out = capsys.readouterr().out
+    assert "receipts sealed               2\n" in out
+    assert f"  {_summary_line(ledger_path, capsys)}\n" in out
+
+    # Graded witnessed, only the capsules under the checkpoint are witnessed.
+    result["latest_checkpoint"]["grade"] = "witnessed"
+    text = io.StringIO()
+    status.render_status(result, out=text)
+    assert "witnessed                     1\n" in text.getvalue()
+    assert "awaiting witness              1\n" in text.getvalue()
+
+
+def test_status_with_only_held_apart_records_is_not_empty(tmp_path, capsys):
+    ledger_path = tmp_path / "ledger.jsonl"
+    log("only", ledger=ledger_path, witness=False)
+
+    assert cli.main(["status", str(ledger_path), "--offline"]) == 0
+    out = capsys.readouterr().out
+    assert "empty or not found" not in out
+    assert "receipts sealed               0\n" in out
+    assert "1 record(s) not held as capsule, none verified evidence (1 " in out
+
+
+def test_status_json_held_apart_is_empty_when_every_record_is_a_capsule(tmp_path, capsys):
+    ledger_path = tmp_path / "ledger.jsonl"
+    seal(None, action="action-0", operator="acme", anchor=False, ledger=ledger_path, witness=False)
+
+    assert cli.main(["status", str(ledger_path), "--offline", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["held_apart"] == {}
+    assert cli.main(["status", str(ledger_path), "--offline"]) == 0
+    assert "not held as capsule" not in capsys.readouterr().out
+
+
+def test_status_on_a_sql_ledger_holds_an_unreadable_entry_apart(tmp_path, capsys):
+    path = tmp_path / "sql"
+    with SqlLedger.open(path) as opened:
+        opened.append(Record("88" * 32, b"not json", b"", record_class=ENTRY))
+
+    assert cli.main(["status", str(path), "--offline"]) == 0
+    out = capsys.readouterr().out
+    assert "receipts sealed               0\n" in out
+    assert "1 record(s) not held as capsule, none verified evidence (1 entry)" in out
+
+
+def test_status_holds_a_record_with_a_malformed_id_apart(tmp_path, capsys):
+    ledger_path = tmp_path / "ledger.jsonl"
+    seal(None, action="action-0", operator="acme", anchor=False, ledger=ledger_path, witness=False)
+    _append_line(ledger_path, {"capsule_id": []})
+
+    assert cli.main(["status", str(ledger_path), "--offline", "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["capsule_count"] == 1
+    assert sum(result["held_apart"].values()) == 1
+
+
+def test_listed_takes_public_keys_from_a_one_shot_iterator(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    signer = LocalKeypairSigner(tmp_path / "key.pem", algorithm="ML-DSA-65")
+    ledger_path = tmp_path / "ledger"
+    for n in range(2):
+        seal({"n": n}, signer=signer, ledger=ledger_path, anchor=False, witness=False)
+
+    found = listed(ledger_path, keys=iter([signer.public_key]))
+    assert [(position.apart, position.ok) for position in found] == [(None, True), (None, True)]

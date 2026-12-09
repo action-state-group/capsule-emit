@@ -1070,14 +1070,17 @@ def _is_hex(value: Any) -> bool:
     return True
 
 
-def checkpoint_witness_states(ledger_path: str) -> list[CheckpointWitnessState]:
+def checkpoint_witness_states(
+    ledger_path: str, *, entries: list[dict] | None = None
+) -> list[CheckpointWitnessState]:
     """Every checkpoint stamp in ``ledger_path``, in ledger order, each with
     its EFFECTIVE witness set (original registration + any later backfill
     merged) -- see :class:`CheckpointWitnessState`. One full scan of the
     ledger; callers that need more than one view of this (e.g. ``status``,
     which needs both the latest checkpoint's grade and every witness's
     backlog) should call this once and derive both, rather than scanning
-    the ledger twice.
+    the ledger twice. ``entries`` are the ledger's, when the caller has
+    already read them.
     """
     from .checkpoint import CheckpointRecord, WitnessRecord
     from .ledger import CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND, read_ledger_entries
@@ -1090,7 +1093,7 @@ def checkpoint_witness_states(ledger_path: str) -> list[CheckpointWitnessState]:
     # with an equal-or-newer record rather than duplicating.
     backfills: dict[str, list] = {}
 
-    for entry in read_ledger_entries(ledger_path):
+    for entry in read_ledger_entries(ledger_path) if entries is None else entries:
         kind = entry.get("kind")
         if kind == CHECKPOINT_STAMP_KIND:
             digest = entry["capsule_id"]
