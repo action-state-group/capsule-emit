@@ -99,7 +99,7 @@ __all__ = [
     "RotationRecord",
     "SIGNING_KEY_PATH_ENV_VAR",
     "resolve_signer",
-    "refuse_mldsa_on_sql_ledger",
+    "sign_producer_envelope_with_key",
     "sign_producer_envelope",
     "AuthorshipVerdict",
     "verify_capsule_signature",
@@ -345,6 +345,12 @@ class LocalKeypairSigner:
         cross-verifiable envelope in one atomic step. See
         :func:`sign_producer_envelope` for the generic-signer fallback.
         """
+        envelope, key_id, _ = self.sign_envelope_with_key(payload)
+        return envelope, key_id
+
+    def sign_envelope_with_key(self, payload: bytes) -> tuple[str, str, bytes]:
+        """:meth:`sign_envelope` plus the public key that verifies it, all
+        three from one snapshot of this signer's key."""
         from agent_action_capsule.media_types import CAPSULE_ID_MEDIA_TYPE
         from scitt_cose.cose_sign1 import sign_sign1
 
@@ -363,7 +369,7 @@ class LocalKeypairSigner:
         )
         if algorithm != "EdDSA":
             _self_check_mldsa(payload.hex(), envelope, algorithm, public_key)
-        return envelope.hex(), key_id
+        return envelope.hex(), key_id, public_key
 
     def sign_cose_statement(
         self,
@@ -515,23 +521,6 @@ def resolve_signer(
         return cached
 
 
-def refuse_mldsa_on_sql_ledger(signer: object, ledger: str | os.PathLike) -> None:
-    """Refuse, before anything is signed or appended, an ML-DSA signer on a SQL
-    ledger. The store cannot verify ML-DSA records yet (capsule-evidence#745) and
-    would keep the line as an unauthenticated ``entry``, a class it never
-    leaves, so the write is refused until it can."""
-    algorithm = getattr(signer, "algorithm", None)
-    if algorithm not in ("ML-DSA-65", "ML-DSA-87"):
-        return
-    from .sql_ledger_read import is_sql_ledger
-
-    if is_sql_ledger(ledger):
-        raise ValueError(
-            f"an {algorithm} signer cannot write a SQL ledger: it cannot verify ML-DSA records yet "
-            "(capsule-evidence#745). Nothing was appended. Sign with Ed25519 there."
-        )
-
-
 def sign_producer_envelope(signer: Signer, capsule_id: str) -> tuple[str, str]:
     """Sign ``capsule_id`` (lowercase hex) and return ``(envelope_hex,
     key_id)`` -- the frozen AAC producer-envelope profile: a COSE_Sign1
@@ -549,6 +538,19 @@ def sign_producer_envelope(signer: Signer, capsule_id: str) -> tuple[str, str]:
     if callable(sign_envelope):
         return sign_envelope(payload)
     return signer.sign(payload)
+
+
+def sign_producer_envelope_with_key(signer: Signer, capsule_id: str) -> tuple[str, str, tuple[bytes, ...]]:
+    """:func:`sign_producer_envelope` plus the public key(s) a writer needs to
+    verify it: the signing snapshot's for a signer that has
+    ``sign_envelope_with_key``, else the signer's ``public_key`` if it has one."""
+    with_key = getattr(signer, "sign_envelope_with_key", None)
+    if callable(with_key):
+        envelope, key_id, public_key = with_key(bytes.fromhex(capsule_id))
+    else:
+        envelope, key_id = sign_producer_envelope(signer, capsule_id)
+        public_key = getattr(signer, "public_key", None)
+    return envelope, key_id, (public_key,) if isinstance(public_key, bytes) else ()
 
 
 class AuthorshipVerdict(str, Enum):

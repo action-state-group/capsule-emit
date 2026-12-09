@@ -59,6 +59,7 @@ import os
 import socket
 import threading
 import time
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -262,12 +263,15 @@ def append_to_ledger(
     *,
     wait: bool = False,
     timeout: float | None = None,
+    keys: Iterable[bytes] = (),
 ) -> int:
     """Append one ledger line: a capsule, or bookkeeping (a checkpoint stamp,
     witness backfill or disclosure record). ``path`` is a flat file or a
     ledger store directory (see ``capsule_emit.ledger_store``).
 
-    A SQL ledger stores the line as one record (``docs/ledger.md``).
+    A SQL ledger stores the line as one record (``docs/ledger.md``); ``keys``
+    are public keys that resolve its ML-DSA signature, which that ledger
+    refuses without them. Other ledgers ignore ``keys``.
 
     The line needs a 64-hex ``capsule_id``. An identical line already in the
     ledger is not written again; a different line under the same
@@ -312,7 +316,7 @@ def append_to_ledger(
             if is_sql_ledger(path):
                 from .sql_ledger_write import write
 
-                return write(path, capsule).seq
+                return write(path, capsule, keys=keys).seq
             return shared(path).append_any(capsule, wait=wait, timeout=timeout).entry.seq
         # The default, as seal() resolves it: when it fell back to
         # ./ledger.jsonl and an import published ./capsule-ledger/ while this

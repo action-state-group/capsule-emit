@@ -6,6 +6,18 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Added (python): a SQL ledger takes ML-DSA records
+
+`seal()`, holds, disclosure records and `append_result` accept an ML-DSA signer on a SQL ledger. The record keeps the producer's public key beside it, so readers need no key; the key resolves the signature and authorizes nothing. A signed line you append yourself needs the key (`append_to_ledger(..., keys=)`). Such a ledger is not checkpointed or witnessed by an ML-DSA key.
+
+**Breaking for readers:** reading a SQL ledger that holds an ML-DSA record needs a capsule-emit newer than 0.20.0.
+([#745](https://github.com/action-state-group/capsule-evidence/issues/745))
+
+### Fixed (python): a SQL ledger refuses every producer signature that does not verify
+
+An ML-DSA envelope that does not verify, including one whose key is not supplied or whose protected header does not decode, is refused; it used to be held as an `entry`. So is a disclosure record with a signature that does not verify.
+([#745](https://github.com/action-state-group/capsule-evidence/issues/745))
+
 ### Fixed (python): `status` counts only signed capsules as receipts
 
 "receipts sealed", the provenance breakdowns, "witnessed", "awaiting witness", "records awaiting checkpoint" and `--json` `capsule_count*` no longer count unsigned records or `log()` entries. Those are shown on the `record(s) not held as capsule, none verified evidence` line that `verify` and `ledger view` print, and in the new `--json` field `held_apart`. `--json` consumers: these values can be lower than before for the same ledger; the difference is in `held_apart`.
@@ -25,7 +37,7 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ### Fixed (python): a SQL ledger refuses a signature that fails verification and warns when it holds a line as an entry
 
-A line whose producer signature is a COSE_Sign1 that does not verify is now refused; it used to be stored as an `entry`. An ML-DSA envelope is still held as an `entry` with a warning, because the verifier cannot check ML-DSA yet (see `docs/ledger.md`). A custom signer's output, a line that fails the Capsule checks and one a reader would not return exactly as written are still stored as an `entry`, now with a warning.
+A line whose producer signature is a COSE_Sign1 that does not verify is now refused; it used to be stored as an `entry`. A custom signer's output, a line that fails the Capsule checks and one a reader would not return exactly as written are still stored as an `entry`, now with a warning.
 ([#635](https://github.com/action-state-group/capsule-evidence/issues/635))
 
 ## 0.20.0 — 2026-12-09

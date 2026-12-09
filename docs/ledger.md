@@ -13,7 +13,8 @@ SQL database:
   namespace): what each id was.
 
 Nothing else is persisted: the ledger has no tables of its own. Signing keys are
-signer configuration, not ledger content. Each component is used through its
+signer configuration, not ledger content; the one exception is the public key an
+[ML-DSA record](#ml-dsa-records) keeps beside itself. Each component is used through its
 interface; a reader opens the two backends and never reads tables itself.
 
 The Python implementation is `capsule_emit.sql_ledger.SqlLedger`, on SQLite
@@ -60,7 +61,8 @@ writes.
 
 The artifact store admits every record class (`capsule`, `unsigned_capsule`,
 `entry`) with a 256 MiB record ceiling. `SqlLedger.open(..., trusted=[...])`
-admits `capsule` records only from those producer keys (Ed25519 public keys);
+admits `capsule` records only from those producer keys (raw Ed25519, ML-DSA-65
+or ML-DSA-87 public keys);
 without it, any signer whose signature verifies is admitted. The other two
 classes carry no signature, so pinned keys do not restrict them. The caller
 chooses each record's class. A server ledger needs the driver's extra (`mysql`
@@ -120,18 +122,37 @@ exactly as written. A line whose signature is a COSE_Sign1 that fails verificati
 refused and nothing is written. A reader gets back the same line. The identical
 line again is not written; another line under its id is refused.
 
-An ML-DSA envelope is the exception. The supported verifier versions cannot
-check an ML-DSA signature, so the writer holds such a line as an `entry` with a
-warning instead of judging its signature, unless the verifier reports the
-envelope malformed (a mistyped or tagged algorithm, for example), which is
-refused. Once a verifier checks ML-DSA, an envelope that fails will be refused
-([#745](https://github.com/action-state-group/capsule-evidence/issues/745)).
+### ML-DSA records
 
-A signer is different from a line that already carries an envelope: `seal()`,
-`log()`, holds and disclosure records refuse an ML-DSA signer on a SQL ledger
-and write nothing, until the store can verify ML-DSA records
-([#745](https://github.com/action-state-group/capsule-evidence/issues/745)).
-Sign with Ed25519 there.
+An ML-DSA envelope names its key only by thumbprint, so verifying it needs the
+public key. The ledger keeps that key with the record, as the unbound artifact
+[`producer_public_key`](artifact-store.md#the-producer-key-artifact), and
+readers need no key of their own: `verify` reads such a record as it reads an
+Ed25519 one, whose envelope carries its key. The key resolves the signature and
+authorizes nothing: `trusted=` still decides who is admitted, and a key is used
+only when its thumbprint is the envelope's `kid`.
+
+`seal()`, `log()`, holds and disclosure records take the key from the signer. A
+line that already carries an envelope needs it from the caller
+(`append_to_ledger(line, ledger, keys=[public_key])`, and `keys=` on
+`append_result`); without it, or with another key, the envelope does not verify
+and the line is refused. `SqlLedger.open(..., keys=[...])` also resolves a
+record whose stored key was purged through the artifact store; without a key
+such a record does not read.
+
+An ML-DSA key signs no checkpoint statement, so the write cuts none and reports
+`local_sealed`, and `require_witness=True` refuses an ML-DSA signer before
+anything is written. **A ledger whose only signer is ML-DSA gets no checkpoint
+and is never witnessed** until
+[capsule-anchor#163](https://github.com/action-state-group/capsule-anchor/issues/163);
+a checkpoint published with an Ed25519 signer covers its records.
+
+A disclosure record is bookkeeping, held as an `entry` with no stored key. Its
+signature is checked when it is written, and whoever receives the disclosure
+verifies it with the producer's key.
+
+Reading a ledger that holds an ML-DSA `capsule` needs a capsule-emit newer than
+0.20.0.
 
 A line a reader would report as unreadable is refused. Hold reserve checks stay
 serialized inside one process only: two processes writing one ledger can both
@@ -187,8 +208,9 @@ and the functions behind them. Each read takes the entry count first and reads
 up to it. A URL is never echoed.
 
 A record reads as the ledger line it was written from: a capsule with its
-`signature` and `key_id` restored from the envelope, an `entry` as its stored
-bytes. A position that is not a JSON object naming its own id, or a checkpoint
+`signature` and `key_id` restored from the envelope (an
+[ML-DSA](#ml-dsa-records) `key_id` is the key's thumbprint), an `entry` as its
+stored bytes. A position that is not a JSON object naming its own id, or a checkpoint
 stamp or witness backfill that is malformed or does not bind its content, is
 reported by position and stands as an `unreadable_entry`: it keeps its position
 and is never a capsule. No `consequential` flag is stored; the scan commands

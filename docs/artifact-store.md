@@ -68,6 +68,17 @@ digest.
 `get` returns a padding record like any other record. A caller that needs a
 Capsule checks `record_type` and treats a padding record as not a Capsule.
 
+### The producer key artifact
+
+The name `producer_public_key` is reserved by the [SQL ledger](ledger.md#ml-dsa-records):
+on an ML-DSA `capsule` record, an unbound artifact under it holds the producer's
+raw public key, so a reader of the ledger can resolve the signature. It is a
+stored contract: a ledger reader keeps reading that name. The key must itself
+verify the record's envelope, else the record is `invalid`, even when the caller
+supplied the right key; on any other record the SQL ledger refuses the name. It
+authorizes nothing. A purge erases it like any original. Other users of an
+artifact store do not read it.
+
 ### Record classes
 
 | `class` | Content check on `put` and `get` | Producer Envelope | Artifacts |

@@ -1046,12 +1046,11 @@ def _emit_capsule_at(
     )
     if require_witness:
         _refuse_unwitnessable_signer(signer_obj)
-    _signing.refuse_mldsa_on_sql_ledger(signer_obj, ledger)
-    capsule["signature"], capsule["key_id"] = _signing.sign_producer_envelope(
+    capsule["signature"], capsule["key_id"], keys = _signing.sign_producer_envelope_with_key(
         signer_obj, capsule["capsule_id"]
     )
 
-    seq = _append_capsule(capsule, ledger, _resolution)
+    seq = _append_capsule(capsule, ledger, _resolution, keys)
 
     # the witness kill switch (``witness=False`` / ``CAPSULE_WITNESS=off``)
     # is the ONE switch that zeroes all egress -- including the legacy anchor
@@ -1098,6 +1097,8 @@ def _emit_capsule_at(
             os.fspath(ledger), ts_url=witness_endpoint, witness=witness, signer=signer_obj, seq=seq
         )
         witness_outcome: WitnessOutcome = "witness_receipt_obtained"
+    elif _cannot_checkpoint(signer_obj, ledger):
+        witness_outcome = "local_sealed"
     else:
         _witness.maybe_checkpoint(
             os.fspath(ledger), ts_url=witness_endpoint, enabled=witness, signer=signer_obj
@@ -1194,6 +1195,14 @@ def _cite_foreign(
     return (*references, cite)
 
 
+def _cannot_checkpoint(signer: Signer, ledger: str | os.PathLike) -> bool:
+    """On a SQL ledger an ML-DSA signer cuts no checkpoint: it cannot sign the
+    checkpoint statement (capsule-anchor#163), so none is attempted."""
+    from .sql_ledger_read import is_sql_ledger
+
+    return getattr(signer, "algorithm", None) in ("ML-DSA-65", "ML-DSA-87") and is_sql_ledger(ledger)
+
+
 def _refuse_unwitnessable_signer(signer: Signer) -> None:
     """Refuse, before anything is appended, a required witness that cannot
     happen: an ML-DSA key signs no checkpoint statement (capsule-anchor#163)."""
@@ -1205,7 +1214,9 @@ def _refuse_unwitnessable_signer(signer: Signer) -> None:
         )
 
 
-def _append_capsule(capsule: dict[str, Any], ledger: str | os.PathLike, resolution: Any = None) -> int:
+def _append_capsule(
+    capsule: dict[str, Any], ledger: str | os.PathLike, resolution: Any = None, keys: tuple[bytes, ...] = ()
+) -> int:
     """Write ``capsule`` through the legacy ledger backend (the append path
     its artifact ``put`` uses) and return its sequence position. A
     ``capsule_id`` the ledger already holds is not written again: an
@@ -1220,7 +1231,7 @@ def _append_capsule(capsule: dict[str, Any], ledger: str | os.PathLike, resoluti
     if is_sql_ledger(ledger):
         from .sql_ledger_write import write
 
-        return write(ledger, capsule).seq
+        return write(ledger, capsule, keys=keys).seq
 
     precheck = None
     if resolution is not None and resolution.default_flat:
@@ -1328,14 +1339,11 @@ def _emit_log_entry_at(
     def resolve() -> Signer:
         return _signing.resolve_signer(os.fspath(ledger), signer=signer, key_path=signing_key_path)
 
-    if sql:
-        _signing.refuse_mldsa_on_sql_ledger(signer, ledger)
     signer_obj = None
     if require_witness or (sql and checkpoints):
         signer_obj = resolve()
         if require_witness:
             _refuse_unwitnessable_signer(signer_obj)
-        _signing.refuse_mldsa_on_sql_ledger(signer_obj, ledger)
     seq = _append_capsule(entry, ledger, _resolution)
     if sql and not checkpoints:
         return LogEntry(capsule_id=entry["capsule_id"], capsule=entry, seq=seq, witness_outcome="local_sealed")
@@ -1347,6 +1355,8 @@ def _emit_log_entry_at(
             os.fspath(ledger), ts_url=witness_endpoint, witness=witness, signer=signer_obj, seq=seq
         )
         witness_outcome: WitnessOutcome = "witness_receipt_obtained"
+    elif _cannot_checkpoint(signer_obj, ledger):
+        witness_outcome = "local_sealed"
     else:
         _witness.maybe_checkpoint(
             os.fspath(ledger), ts_url=witness_endpoint, enabled=witness, signer=signer_obj

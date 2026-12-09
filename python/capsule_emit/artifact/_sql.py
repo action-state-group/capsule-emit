@@ -14,6 +14,7 @@ the same transaction, declaration with backfill, reindex and find.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import Any
 
 from .index import Page, check_query, decode_paths, encode_paths, extract, normalize_paths, value_key
@@ -28,6 +29,7 @@ from .record import (
     NotFoundError,
     PurgedError,
     Record,
+    StoreConfig,
     has_purged,
     storage_checksum,
     store_config,
@@ -86,6 +88,15 @@ class SqlArtifactStore:
         # Set once the record_class column is seen; a database provisioned
         # before it existed holds only capsule records until migrate runs.
         self._class_column = False
+
+    @property
+    def config(self) -> StoreConfig:
+        return self._config
+
+    def resolve_record_keys(self) -> None:
+        """Also resolve a record's signature with the producer key it carries
+        (:data:`~.record.PRODUCER_KEY`); the SQL ledger turns this on."""
+        self._config = replace(self._config, record_keys=True)
 
     @property
     def namespace(self) -> str:

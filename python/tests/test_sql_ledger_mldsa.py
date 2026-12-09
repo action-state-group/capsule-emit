@@ -1,0 +1,271 @@
+"""ML-DSA records on a SQL ledger (``docs/ledger.md``): signed, verified and
+read back with the producer's public key kept beside the record."""
+import dataclasses
+import json
+import warnings
+
+import cbor2
+import pytest
+from _stub_receipt import TEST_TS_PUBLIC_KEY_PEM
+from test_holds_expiry import _action
+from test_sql_ledger import place  # noqa: F401 -- every backend, in the serial database run
+from test_witness_bindings import _dir, _row
+
+from capsule_emit import seal, signing, sql_ledger_witness
+from capsule_emit.artifact.record import (
+    CAPSULE,
+    PRESENT,
+    PRODUCER_KEY,
+    Artifact,
+    ArtifactError,
+    InvalidError,
+    Record,
+    UntrustedSignerError,
+)
+from capsule_emit.disclose import disclose
+from capsule_emit.holds.engine import HoldEngine
+from capsule_emit.ledger import DISCLOSURE_RECORD_KIND, append_to_ledger, read_ledger_entries
+from capsule_emit.ledger_store import LedgerWriteError
+from capsule_emit.result import append_result
+from capsule_emit.sql_ledger import SqlLedger
+from capsule_emit.sql_ledger_read import ledger_loader, open_for_read, stored_producer_keys
+from capsule_emit.surface import log
+
+ALGORITHMS = ["ML-DSA-65", "ML-DSA-87"]
+
+
+@pytest.fixture
+def sql(tmp_path, monkeypatch):
+    monkeypatch.setenv("CAPSULE_WITNESS", "off")
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "sql"
+    with SqlLedger.open(path):
+        pass
+    return path
+
+
+def _signer(tmp_path, algorithm="ML-DSA-65", name="key", **options):
+    return signing.LocalKeypairSigner(str(tmp_path / name), algorithm=algorithm, **options)
+
+
+def _seal(path, signer, n=0, **options):
+    return seal(
+        {"n": n}, action="a", operator="acme", developer="agent@v1", anchor=False, ledger=path, signer=signer, **options
+    )
+
+
+def _line(tmp_path, algorithm="ML-DSA-65", name="source"):
+    """A signed line and its signer, as sealed into another ledger."""
+    signer = _signer(tmp_path, algorithm, name=f"{name}-key")
+    return _seal(tmp_path / name, signer).capsule, signer
+
+
+def _records(path):
+    with SqlLedger.open(path, create=False) as ledger:
+        return [p.record for p in ledger.entries(0, 100)]
+
+
+def _names(record):
+    return [a.name for a in record.artifacts]
+
+
+def _bare(line):
+    """``line`` as a record without its stored key."""
+    body = {k: v for k, v in line.items() if k not in ("signature", "key_id")}
+    return Record(
+        line["capsule_id"],
+        json.dumps(body, separators=(",", ":")).encode(),
+        bytes.fromhex(line["signature"]),
+        record_class=CAPSULE,
+    )
+
+
+@pytest.mark.parametrize("algorithm", ALGORITHMS)
+def test_a_sealed_record_reads_back_without_the_key(sql, tmp_path, algorithm):
+    sealed = _seal(sql, _signer(tmp_path, algorithm))
+    [record] = _records(sql)
+    assert record.record_class == CAPSULE and _names(record) == [PRODUCER_KEY]
+    assert read_ledger_entries(sql) == [sealed.capsule]
+    assert len(sealed.capsule["key_id"]) == 64 and stored_producer_keys(sql) == (record.artifacts[0].content,)
+    [loaded] = list(ledger_loader(str(sql)))
+    assert loaded["class"] == CAPSULE and json.loads(loaded["line"]) == sealed.capsule
+
+
+def test_a_cnsa2_signer_keeps_its_sha384_key_id(sql, tmp_path):
+    sealed = _seal(sql, _signer(tmp_path, "ML-DSA-87", cnsa2=True))
+    assert len(sealed.capsule["key_id"]) == 96
+    assert read_ledger_entries(sql) == [sealed.capsule]
+
+
+def test_records_from_both_sides_of_a_rotation_read_back(sql, tmp_path):
+    signer = _signer(tmp_path)
+    first = _seal(sql, signer, 0)
+    signer.rotate()
+    second = _seal(sql, signer, 1)
+    assert first.capsule["key_id"] != second.capsule["key_id"]
+    assert read_ledger_entries(sql) == [first.capsule, second.capsule]
+
+
+def test_log_holds_and_a_checkpointless_seal(sql, tmp_path, monkeypatch):
+    signer = _signer(tmp_path)
+    monkeypatch.setenv("CAPSULE_WITNESS", "stub")
+    sealed = _seal(sql, signer)
+    logged = log(b"note", ledger=sql, operator="acme", developer="agent@v1", signer=signer)
+    assert sealed.witness_outcome == logged.witness_outcome == "local_sealed"
+    engine = HoldEngine(ledger_path=sql, signer=signer, cap_minor={"money.transfer": 10_000_000})
+    assert engine.evaluate_and_reserve(_action(amount_minor=1_000, target="acct-1")).outcome == "allow"
+    assert [r.record_class for r in _records(sql)] == [CAPSULE, "unsigned_capsule", CAPSULE]
+    # An Ed25519 checkpoint signer covers what an ML-DSA signer sealed.
+    with SqlLedger.open(sql, create=False) as ledger:
+        checkpoint = ledger.publish_checkpoint(_signer(tmp_path, "EdDSA", name="cp"), force=True)
+    assert checkpoint.mmr_size > 0
+
+
+def test_a_required_witness_still_refuses_before_writing(sql, tmp_path, monkeypatch):
+    directory = tmp_path / "witnesses.json"
+    directory.write_text(json.dumps(_dir(_row("w", "http://127.0.0.1:1", TEST_TS_PUBLIC_KEY_PEM))))
+    monkeypatch.setenv(sql_ledger_witness.DIRECTORY_ENV, str(directory))
+    monkeypatch.setenv("CAPSULE_WITNESS", "on")
+    monkeypatch.setenv("CAPSULE_WITNESS_URL", "http://127.0.0.1:1")
+    with pytest.raises(ValueError, match="capsule-anchor#163"):
+        _seal(sql, _signer(tmp_path), require_witness=True)
+    assert _records(sql) == []
+
+
+def test_a_disclosure_record_is_written_as_an_entry(sql, tmp_path):
+    signer = _signer(tmp_path)
+    sealed = _seal(sql, signer)
+    with SqlLedger.open(sql, create=False) as ledger:
+        ledger.publish_checkpoint(_signer(tmp_path, "EdDSA", name="cp"), force=True)
+    disclose(sql, sealed.capsule_id, audience="auditor", payloads="selected", signer=signer)
+    record = _records(sql)[-1]
+    assert record.record_class == "entry" and record.artifacts == []
+    assert json.loads(record.capsule)["kind"] == DISCLOSURE_RECORD_KIND
+
+
+def test_a_disclosure_record_with_a_bad_signature_is_refused(sql, tmp_path):
+    line, _ = _line(tmp_path, "EdDSA")
+    forged = {
+        "kind": DISCLOSURE_RECORD_KIND,
+        "capsule_id": "ab" * 32,  # the signature is over another id
+        "signature": line["signature"],
+        "key_id": line["key_id"],
+    }
+    with pytest.raises(LedgerWriteError, match="does not verify"):
+        append_to_ledger(forged, sql)
+    assert _records(sql) == []
+
+
+@pytest.mark.parametrize("algorithm", ALGORITHMS)
+def test_a_signed_line_needs_its_key(sql, tmp_path, algorithm):
+    line, signer = _line(tmp_path, algorithm)
+    with pytest.raises(LedgerWriteError, match="envelope_key_unresolved.*keys="):
+        append_to_ledger(line, sql)
+    with pytest.raises(LedgerWriteError, match="does not verify"):
+        append_to_ledger(line, sql, keys=[_signer(tmp_path, algorithm, name="other").public_key])
+    assert _records(sql) == []
+    append_to_ledger(line, sql, keys=[signer.public_key])
+    append_to_ledger(line, sql, keys=[signer.public_key])
+    assert [r.record_class for r in _records(sql)] == [CAPSULE]
+    assert read_ledger_entries(sql) == [line]
+
+
+def _resigned(line, *, protected=None, signature=None):
+    tag = cbor2.loads(bytes.fromhex(line["signature"]))
+    head, unprotected, payload, sig = tag.value
+    value = [head if protected is None else protected, unprotected, payload, sig if signature is None else signature]
+    return {**line, "signature": cbor2.dumps(cbor2.CBORTag(18, value)).hex()}
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        lambda line: _resigned(line, signature=b"s" * 3309),
+        lambda line: _resigned(line, protected=cbor2.dumps({1: -49.0}, canonical=True)),
+        lambda line: _resigned(line, protected=b"\xff"),  # a header that does not decode
+    ],
+    ids=["bad-signature", "float-algorithm", "undecodable-header"],
+)
+def test_an_ml_dsa_envelope_that_does_not_verify_is_refused(sql, tmp_path, broken):
+    line, signer = _line(tmp_path)
+    with pytest.raises(LedgerWriteError, match="does not verify"):
+        append_to_ledger(broken(line), sql, keys=[signer.public_key])
+    assert _records(sql) == []
+
+
+def test_a_wrong_key_id_on_a_verifying_line_is_an_entry_as_for_ed25519(sql, tmp_path):
+    line, signer = _line(tmp_path)
+    with pytest.warns(UserWarning, match="would not rebuild"):
+        append_to_ledger({**line, "key_id": "00" * 32}, sql, keys=[signer.public_key])
+    assert [r.record_class for r in _records(sql)] == ["entry"]
+
+
+def test_a_direct_append_keeps_the_key_the_ledger_was_given(sql, tmp_path):
+    line, signer = _line(tmp_path)
+    with SqlLedger.open(sql, trusted=[signer.public_key]) as ledger:
+        assert ledger.append(_bare(line)).inserted
+        assert not ledger.append(_bare(line)).inserted
+    [record] = _records(sql)
+    assert _names(record) == [PRODUCER_KEY]
+
+
+def test_a_pinned_ledger_still_refuses_an_untrusted_signer(sql, tmp_path):
+    line, signer = _line(tmp_path)
+    other = _signer(tmp_path, name="other")
+    with SqlLedger.open(sql, trusted=[other.public_key], keys=[signer.public_key]) as ledger:
+        with pytest.raises(UntrustedSignerError):
+            ledger.append(_bare(line))
+        assert ledger.count() == 0
+
+
+def test_the_reserved_name_is_only_for_the_signature_s_own_key(sql, tmp_path):
+    line, signer = _line(tmp_path)
+    wrong = Artifact(name=PRODUCER_KEY, state=PRESENT, content=_signer(tmp_path, name="other").public_key)
+    ed25519, _ = _line(tmp_path, "EdDSA", name="ed")
+    entry = Record("ab" * 32, b"x", b"", record_class="entry")
+    with SqlLedger.open(sql, keys=[signer.public_key]) as ledger:
+        # A correct key given by the caller does not cover a wrong stored one.
+        with pytest.raises(InvalidError, match="is not the key"):
+            ledger.append(dataclasses.replace(_bare(line), artifacts=[wrong]))
+        with pytest.raises(InvalidError, match="is not the key"):
+            ledger.append(dataclasses.replace(_bare(ed25519), artifacts=[wrong]))
+        with pytest.raises(InvalidError, match="reserved"):
+            ledger.append(dataclasses.replace(entry, artifacts=[wrong]))
+        assert ledger.count() == 0
+
+
+def test_after_a_purge_the_record_reads_with_the_key_supplied(sql, tmp_path):
+    signer = _signer(tmp_path)
+    sealed = _seal(sql, signer)
+    with SqlLedger.open(sql, create=False) as ledger:
+        ledger._records.purge(sealed.capsule_id)
+    with SqlLedger.open(sql, create=False) as ledger, pytest.raises(ArtifactError, match="envelope_key_unresolved"):
+        ledger.get(sealed.capsule_id)
+    with open_for_read(sql, keys=[signer.public_key]) as ledger:
+        assert ledger.get(sealed.capsule_id).record_class == CAPSULE
+
+
+def test_an_evidence_result_signed_with_ml_dsa_is_a_capsule(sql, tmp_path):
+    from test_result_append import _record
+
+    signer = _signer(tmp_path)
+    for name in ("day-1", "day-2"):
+        cited = _record(name)
+        append_to_ledger({**json.loads(cited.capsule), "signature": cited.producer_envelope.hex()}, sql)
+    original = _record("result")
+    envelope, _ = signer.sign_envelope(bytes.fromhex(original.capsule_id))
+    result = dataclasses.replace(original, producer_envelope=bytes.fromhex(envelope))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        assert append_result(result, sql, keys=[signer.public_key]).appended
+    assert _records(sql)[-1].record_class == CAPSULE
+    assert read_ledger_entries(sql)[-1]["key_id"] == signer.key_id
+
+
+def test_every_backend_stores_the_key_and_reopens_without_it(place, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("CAPSULE_WITNESS", "off")
+    line, signer = _line(tmp_path)
+    with place.open(keys=[signer.public_key]) as ledger:
+        assert ledger.append(_bare(line)).inserted
+    reopened = place.open()
+    assert _names(reopened.get(line["capsule_id"])) == [PRODUCER_KEY]

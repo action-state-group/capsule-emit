@@ -11,7 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,8 +25,10 @@ from .artifact.record import (
     Record,
     _StrictJSONError,
     decode_strict_json,
+    producer_keys,
     valid_id,
 )
+from .keys import producer_key_id, verify_producer
 from .ledger import CHECKPOINT_STAMP_KIND, NON_CAPSULE_KINDS, UNREADABLE_ENTRY_KIND, WITNESS_BACKFILL_KIND
 from .sql_ledger import DATABASE_FILE, CorruptLedgerError, RefusedError, SqlLedger, _is_bookkeeping
 
@@ -43,6 +45,7 @@ __all__ = [
     "read_classified",
     "read_entries",
     "read_rows",
+    "stored_producer_keys",
 ]
 
 
@@ -66,33 +69,47 @@ def is_sql_ledger(locator: str | os.PathLike) -> bool:
 
 
 @contextlib.contextmanager
-def open_for_read(locator: str | os.PathLike) -> Iterator[SqlLedger]:
+def open_for_read(locator: str | os.PathLike, *, keys: Iterable[bytes] = ()) -> Iterator[SqlLedger]:
     """The ledger at ``locator``, for a read or an append, provisioning
-    nothing."""
+    nothing. ``keys`` resolve ML-DSA signatures beside the records' own."""
     text = os.fspath(locator)
     name = None
     if is_url(text):
         text, _, name = text.partition("#")
         if not name:
             raise RefusedError("a database URL names its ledger after '#'")
-    with SqlLedger.open(text, name, create=False) as ledger:
+    with SqlLedger.open(text, name, create=False, keys=keys) as ledger:
         yield ledger
 
 
-def line_of(record_class: str, capsule: bytes, envelope: bytes) -> bytes:
+def line_of(record_class: str, capsule: bytes, envelope: bytes, keys: Iterable[bytes] = ()) -> bytes:
     """The line a record was written from: an ``entry``'s bytes as stored; a
     capsule with its inline ``signature`` and ``key_id`` restored from the
-    envelope."""
+    envelope. ``keys`` resolve an ML-DSA one, whose ``key_id`` is its
+    ``kid``."""
     if record_class == ENTRY or not envelope:
         return bytes(capsule)
-    from agent_action_capsule.producer_envelope import verify_producer_envelope
-
     value = decode_strict_json(bytes(capsule))
-    checked = verify_producer_envelope(value["capsule_id"], bytes(envelope))
+    checked = verify_producer(value["capsule_id"], bytes(envelope), keys)
     value["signature"] = bytes(envelope).hex()
     if checked.public_key is not None:
-        value["key_id"] = checked.public_key.hex()
+        value["key_id"] = producer_key_id(checked)
     return json.dumps(value, separators=(",", ":")).encode("ascii")
+
+
+def _line(ledger: SqlLedger, record: Record) -> bytes:
+    keys = [*ledger.keys, *producer_keys(record)]
+    return line_of(record.record_class, record.capsule, record.producer_envelope, keys)
+
+
+def stored_producer_keys(locator: str | os.PathLike) -> tuple[bytes, ...]:
+    """The producer keys the ledger's records carry, for a reader that
+    re-verifies the lines it returns."""
+    with open_for_read(locator) as ledger:
+        found: dict[bytes, None] = {}
+        for row in read_rows(ledger):
+            found.update(dict.fromkeys(producer_keys(row.record)))
+    return tuple(found)
 
 
 def read_rows(ledger: SqlLedger, *, upto: int | None = None) -> Iterator[Row]:
@@ -105,12 +122,7 @@ def read_rows(ledger: SqlLedger, *, upto: int | None = None) -> Iterator[Row]:
             return
         for position in page:
             record = position.record
-            yield Row(
-                position.seq,
-                record.capsule_id,
-                record,
-                line_of(record.record_class, record.capsule, record.producer_envelope),
-            )
+            yield Row(position.seq, record.capsule_id, record, _line(ledger, record))
         after = page[-1].seq
 
 
@@ -181,7 +193,7 @@ def _loaded(ledger: SqlLedger, seq: int, capsule_id: str) -> dict:
     found = {"position": seq, "id": capsule_id}
     try:
         record = ledger.get(capsule_id)
-        row = Row(seq, capsule_id, record, line_of(record.record_class, record.capsule, record.producer_envelope))
+        row = Row(seq, capsule_id, record, _line(ledger, record))
     except (ArtifactError, CorruptLedgerError, ValueError, KeyError, TypeError) as exc:  # this position only
         found["refusal"] = f"the stored record does not read: {type(exc).__name__}"
         return found
