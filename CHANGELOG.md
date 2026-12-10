@@ -6,6 +6,10 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+## 0.21.0 — 2026-12-09
+
+0.20.0 was tagged but its PyPI upload failed ([#750](https://github.com/action-state-group/capsule-evidence/issues/750)), so 0.21.0 is the first PyPI release that carries the 0.20.0 changes below.
+
 ### Fixed (python): `evidence` no longer counts a record not held as capsule
 
 `capsule-emit evidence` counted an `unsigned_capsule` or `entry` position as VALID. It now lists it marked "not verified evidence", leaves it out of every count and summary, and reads the class a SQL ledger stored. `ledger view` no longer raises on a `capsule_id` that is not a string.
@@ -56,6 +60,18 @@ An ML-DSA envelope that does not verify, including one whose key is not supplied
 
 A line whose producer signature is a COSE_Sign1 that does not verify is now refused; it used to be stored as an `entry`. A custom signer's output, a line that fails the Capsule checks and one a reader would not return exactly as written are still stored as an `entry`, now with a warning.
 ([#635](https://github.com/action-state-group/capsule-evidence/issues/635))
+
+### Added (go, python): opt-in ML-DSA-65 and ML-DSA-87 Producer Envelope signing
+
+Ed25519 stays the default, with unchanged bytes. An ML-DSA signer cannot sign checkpoint statements, so its checkpoints are not registered with a witness, and `require_witness=True` refuses such a signer. A reader needs the signer's public key (see the readers entry above).
+
+Both languages sign ML-DSA-65 (-49) and ML-DSA-87 (-50) following agent-action-capsule draft -07: the envelope `kid` of an ML-DSA key is its COSE Key Thumbprint (SHA-256, or SHA-384 for ML-DSA-87 under the CNSA 2.0 profile).
+
+- Go: `NewMLDSA65SigningIdentity`, `NewMLDSA87SigningIdentity`, `SigningIdentity.WithCNSA2`, the accessors `Algorithm`, `PublicKey` and `KeyID`, and `NewSigningIdentity` now accepts external signers of all three algorithms (its public key argument is now `[]byte`: existing calls compile, but a stored function value of the old type does not).
+- Python: `new_mldsa65_signing_identity`, `new_mldsa87_signing_identity`, and `LocalKeypairSigner(path, algorithm=..., cnsa2=...)`. `LocalKeypairSigner.rotate` keeps the key's algorithm, and now signs the binding and writes the new key under one lock, switching to it only once it is on disk.
+- Python: `scitt-cose>=0.6.0` is now a direct requirement, because ML-DSA envelopes are signed through it.
+- Go: the verifier's `citation_purpose` registry now knows `checkpoint_equivocation`, which the agent-action-capsule module this builds on seeds.
+([#609](https://github.com/action-state-group/capsule-emit/issues/609))
 
 ## 0.20.0 — 2026-12-09
 
@@ -110,18 +126,6 @@ Records admitted that way stay unindexed. To index them, run `Reindex`.
 
 When several identical `put`s found the record already stored, each held a shared lock from its failed `INSERT` and then read it `FOR UPDATE`, so they deadlocked one another and could use up the four retries and return MySQL error 1213. The duplicate check now reads `FOR SHARE`. A duplicate `put_tx` therefore takes a shared, not exclusive, lock on the record in the caller's transaction (a lock the transaction already holds stays) ([artifact store contract](docs/artifact-store.md#optional-transactional-extension)). The Rust crate has the same fix.
 ([#670](https://github.com/action-state-group/capsule-evidence/issues/670))
-
-### Added (go, python): opt-in ML-DSA-65 and ML-DSA-87 Producer Envelope signing
-
-Ed25519 stays the default, with unchanged bytes. An ML-DSA signer cannot sign checkpoint statements, so its checkpoints are not registered with a witness, and `require_witness=True` refuses such a signer. A reader needs the signer's public key (see the readers entry above). A SQL ledger refuses an ML-DSA signer until it can verify ML-DSA records ([#745](https://github.com/action-state-group/capsule-evidence/issues/745)); sign with Ed25519 there.
-
-Both languages sign ML-DSA-65 (-49) and ML-DSA-87 (-50) following agent-action-capsule draft -07: the envelope `kid` of an ML-DSA key is its COSE Key Thumbprint (SHA-256, or SHA-384 for ML-DSA-87 under the CNSA 2.0 profile).
-
-- Go: `NewMLDSA65SigningIdentity`, `NewMLDSA87SigningIdentity`, `SigningIdentity.WithCNSA2`, the accessors `Algorithm`, `PublicKey` and `KeyID`, and `NewSigningIdentity` now accepts external signers of all three algorithms (its public key argument is now `[]byte`: existing calls compile, but a stored function value of the old type does not).
-- Python: `new_mldsa65_signing_identity`, `new_mldsa87_signing_identity`, and `LocalKeypairSigner(path, algorithm=..., cnsa2=...)`. `LocalKeypairSigner.rotate` keeps the key's algorithm, and now signs the binding and writes the new key under one lock, switching to it only once it is on disk.
-- Python: `scitt-cose>=0.6.0` is now a direct requirement, because ML-DSA envelopes are signed through it.
-- Go: the verifier's `citation_purpose` registry now knows `checkpoint_equivocation`, which the agent-action-capsule module this builds on seeds.
-([#609](https://github.com/action-state-group/capsule-emit/issues/609))
 
 ### Added (python): record classes, any-signer and a record size setting in the artifact store
 
