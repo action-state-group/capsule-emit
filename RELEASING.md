@@ -128,9 +128,10 @@ first or in the same pull request, so the store's first release accepts the
 
 Later artifact versions go through the flow above, with one addition: Release
 · Prepare raises only the artifact crate's own manifest, so on the same branch
-raise `capsule-emit`'s two `capsule-emit-artifact` requirements in
-`rust/capsule-emit/Cargo.toml` to the new version (a 0.0.x requirement
-matches only that exact version).
+raise the four `capsule-emit-artifact` requirements that depend on it to the
+new version (a 0.0.x requirement matches only that exact version): the two in
+`rust/capsule-emit/Cargo.toml`, one in `rust/capsule-emit-store/Cargo.toml`
+and one in `rust/capsule-emit-store-interop/Cargo.toml`.
 
 Renaming a publisher workflow breaks publishing until the registry is updated
 first. No registry token is stored in this repository. Historical tags and
