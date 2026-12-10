@@ -70,14 +70,15 @@ Capsule checks `record_type` and treats a padding record as not a Capsule.
 
 ### The producer key artifact
 
-The name `producer_public_key` is reserved by the [SQL ledger](ledger.md#ml-dsa-records):
-on an ML-DSA `capsule` record, an unbound artifact under it holds the producer's
-raw public key, so a reader of the ledger can resolve the signature. It is a
-stored contract: a ledger reader keeps reading that name. A stored key that does
-not verify the record's envelope makes the record `invalid`, even if the caller
-supplies the right key. On any other record the SQL ledger refuses the name. The
-key authorizes nothing. A purge erases it like any original. Other users of an
-artifact store do not read it unless they are ledger readers: in Go, a store (or
+The name `producer_public_key` is reserved by the [SQL
+ledger](ledger.md#ml-dsa-records): on an ML-DSA `capsule` record, an unbound
+artifact under it holds the producer's raw public key, so a reader of the ledger
+can resolve the signature. It is a stored contract: a ledger reader keeps
+reading that name. A stored key that does not verify the record's envelope makes
+the record `invalid`, even if the caller supplies the right key. On any other
+record the SQL ledger refuses the name. The key authorizes nothing. A purge
+erases it like any original. Other users of an artifact store do not read it. A
+ledger reader does: the Python SQL ledger always, and in Go a store (or
 `artifact.Verify`) constructed with `artifact.ResolveStoredKeys()`, which also
 reports `invalid` for the name on a record of another class, or for a stored key
 beside an Ed25519 envelope.
@@ -186,7 +187,7 @@ Constructors stay per backend, because each takes its own storage handle.
 | `admit` | empty | The [record classes](#record-classes) the store admits besides `capsule`: any of `unsigned_capsule` and `entry`. Any other value is `invalid` |
 | `any_signer` | off | Accept a Producer Envelope from any signer. The envelope is still verified and still names its signer; whether to trust that signer is the consumer's decision. `trusted_keys` is then empty: giving keys with it is `invalid`, so pinned keys are never silently ignored |
 | `max_record_bytes` | 8 MiB | The largest record `put` admits, counting Capsule, envelope and original bytes. 1 to 256 MiB, else `invalid`. It limits admission only: `get` returns a stored record whatever the reading store's limit |
-| `artifact.ResolveStoredKeys()` (Go) | off | For a ledger reader: resolve an ML-DSA envelope with the record's [producer key artifact](#the-producer-key-artifact). It authorizes nothing |
+| `artifact.ResolveStoredKeys()` (Go) | off | For a ledger reader: resolve an ML-DSA envelope with the record's [producer key artifact](#the-producer-key-artifact). It authorizes nothing. Python has no flag: its SQL ledger always does this |
 
 ### Admission (`put`)
 
@@ -297,10 +298,10 @@ bindings stay, so the storage checksum is unchanged.
   stay in the file until removed by hand. Authorize erasure
   separately from the signer allowlist. `get` keeps failing closed afterwards.
 - A purged original cannot come back: a byte-identical `put` after `purge`
-  returns `purged`, and a different record returns `conflict`. In a SQL
-  store or a Go `jsonl` store, `put` verifies the stored record first, so one that no longer verifies (its
-  [producer key](#the-producer-key-artifact) purged and no key given) returns
-  `invalid` instead.
+  returns `purged`, and a different record returns `conflict`. In a SQL store or
+  a Go `jsonl` store, `put` verifies the stored record first, so one that no
+  longer verifies (its [producer key](#the-producer-key-artifact) purged and no
+  key given) returns `invalid` instead.
 - `purge` does not touch CLL entries, backups, replicas or exports.
 - Metadata and tombstones stay until a future explicit retention policy removes
   them. No backend prunes automatically.
