@@ -18,8 +18,11 @@ import (
 // seals: agent-action-capsule's close/v1 (schemas/judge/close-v1.json).
 const CloseRecordVersion = "close/v1"
 
-// closeV1SchemaJSON is agent-action-capsule's close/v1 schema at 201f4df,
-// which ReadClose validates a close/v1 body against.
+// closeV1SchemaJSON is a byte-for-byte copy of schemas/judge/close-v1.json in
+// action-state-group/agent-action-capsule at
+// a5c3e7746fd055e3daed0d968190cb8908093b7e, which ReadClose validates a
+// close/v1 body against. ReadClose admits every link type it lists; the store
+// gives amends, disputes and resolves no meaning.
 //
 //go:embed schemas/vendor/close-v1.json
 var closeV1SchemaJSON []byte
