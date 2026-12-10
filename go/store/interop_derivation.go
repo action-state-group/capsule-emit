@@ -39,7 +39,8 @@ type DerivationDefinition struct {
 	// Fields is the declared field set: what the projection reveals of each
 	// record, and nothing else (ER §8). A field is a record header member
 	// ("statement") or a path into one ("statement.generated_at", names
-	// joined by "."; the Plan IR's field-path grammar over objects). A path
+	// joined by "."; the Plan IR's field-path grammar over objects, plus "-"
+	// after the first character of a name, which the Plan IR does not allow). A path
 	// reveals that member only, nested as the record holds it, so a pack
 	// that reads one member of a statement does not reveal the rest. A path
 	// whose step is not an object in a record is left out of that record's
@@ -101,8 +102,10 @@ func fieldPath(field string) ([]string, bool) {
 	return names, true
 }
 
-// memberName is a name of the Plan IR's field-path grammar.
-var memberName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+// memberName is a name of a derivation field path: the Plan IR's field-path
+// name, plus "-" after the first character (member names such as
+// x-mesh-poc-v1). The Plan IR's own dataset-plan paths do not allow "-".
+var memberName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
 // checkFieldSet refuses a declared field that is not a field path, and a
 // field whose path extends another's. A field declared twice is one field.

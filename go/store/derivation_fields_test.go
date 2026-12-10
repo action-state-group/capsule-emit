@@ -15,7 +15,8 @@ import (
 )
 
 // A declared field is a header member or a path into one; the projection
-// reveals that member only (#606, the Plan IR's field-path grammar).
+// reveals that member only (#606, the Plan IR's field-path grammar plus "-"
+// after the first character of a name).
 func TestDerivationFieldPaths(t *testing.T) {
 	ctx := context.Background()
 	book := newFixture(t, "book-a", 1).open(t)
@@ -61,6 +62,11 @@ func TestDerivationFieldSetRefusals(t *testing.T) {
 	assert.ErrorIs(t, register("statement..x"), ErrInvalid)
 	assert.ErrorIs(t, register("statement.1a"), ErrInvalid)
 	assert.ErrorIs(t, register("statement."), ErrInvalid)
+	assert.ErrorIs(t, register("statement.-a"), ErrInvalid, "a name does not start with a hyphen")
+	assert.ErrorIs(t, register("statement.a.-b"), ErrInvalid)
+	assert.ErrorIs(t, register("statement.a b"), ErrInvalid)
+	assert.ErrorIs(t, register("statement.x-mesh-poc-v1", "statement.x-mesh-poc-v1.usage"), ErrInvalid)
+	assert.NoError(t, register("statement.a-b", "statement.x-mesh-poc-v1.usage"))
 	assert.NoError(t, register("statement.a", "statement.b", "record_type", "record_type"))
 }
 
