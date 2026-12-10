@@ -484,11 +484,11 @@ func testPack(t *testing.T, edit func(*DisclosurePack)) *DisclosurePack {
 
 func asks(n int64) *PackBudget { return &PackBudget{Asks: &n, Per: "P1D", Placeholder: true} }
 
-func packBook(t *testing.T, pack *DisclosurePack, definitions ...string) (*Book, []Record, *testClock) {
+func packBook(t *testing.T, pack *DisclosurePack) (*Book, []Record, *testClock) {
 	t.Helper()
 	f := newFixture(t, "book-pack", 21)
 	cfg := f.config(t)
-	cfg.Responder.Pack, cfg.Responder.PackDefinitions = pack, definitions
+	cfg.Responder.Pack = pack
 	book := openConfig(t, cfg)
 	mine := mustAppend(t, book, named("alice", observation("order-1", "a")))
 	theirs := mustAppend(t, book, named("bob", observation("order-2", "b")))
@@ -526,9 +526,9 @@ func TestOpenRefusesAPackNothingEnforces(t *testing.T) {
 			n := int64(1)
 			p.Tiers.Identified.Budget = &PackBudget{Asks: &n, Per: "P9999999999D", Placeholder: true}
 		},
-		"a digest whose definition is not held": func(p *DisclosurePack) { p.Tiers.Identified.Answers = []string{strings.Repeat("ab", 32)} },
-		"settings with no JCS form":             func(p *DisclosurePack) { p.Settings = json.RawMessage(`{"n":9007199254740992}`) },
-		"a record body for a stranger":          func(p *DisclosurePack) { p.Tiers.Stranger.Answers = []string{"record"} },
+		"a derivation for the identified": func(p *DisclosurePack) { p.Tiers.Identified.Answers = []string{strings.Repeat("ab", 32)} },
+		"settings with no JCS form":       func(p *DisclosurePack) { p.Settings = json.RawMessage(`{"n":9007199254740992}`) },
+		"a record body for a stranger":    func(p *DisclosurePack) { p.Tiers.Stranger.Answers = []string{"record"} },
 	}
 	for name, edit := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -560,22 +560,25 @@ func TestPackTiersDecideWhatIsAnswered(t *testing.T) {
 	mustRefusal(t, ask(t, book, "alice", recordOf(records[1])), ReasonNotAuthorized)
 	mustRefusal(t, ask(t, book, "carol", recordOf(records[0])), ReasonNotAuthorized)
 
-	// A listed definition digest is answered to the identified tier.
+	// A listed definition digest is answered to the records' counterparty,
+	// and to no one else.
 	definition := DerivationDefinition{Document: []byte(`{"d":"corroboration"}`), Forms: []SubjectKind{SubjectRecord}, Fields: []string{"record_type"}}
 	digest, err := book.RegisterDerivation(definition)
 	require.NoError(t, err)
-	listed := testPack(t, func(p *DisclosurePack) { p.Tiers.Identified.Answers = []string{digest} })
-	other, others, _ := packBook(t, listed, digest)
-	got, err := other.RegisterDerivation(definition)
+	other, others, _ := packBook(t, testPack(t, func(p *DisclosurePack) {
+		p.Tiers.Counterparty.Answers = []string{digest}
+	}))
+	_, err = other.RegisterDerivation(definition)
 	require.NoError(t, err)
-	require.Equal(t, digest, got)
 	derived := recordOf(others[1])
 	derived.Derivation = digest
-	mustEnvelope(t, ask(t, other, "carol", derived))
+	mustEnvelope(t, ask(t, other, "bob", derived))
+	mustRefusal(t, ask(t, other, "alice", derived), ReasonNotAuthorized)
+	mustRefusal(t, ask(t, other, "carol", derived), ReasonNotAuthorized)
 	mustRefusal(t, ask(t, other, "", derived), ReasonNotAuthorized)
-	unlisted := recordOf(records[1])
+	unlisted := recordOf(records[0])
 	unlisted.Derivation = digest
-	mustRefusal(t, ask(t, book, "carol", unlisted), ReasonNotAuthorized)
+	mustRefusal(t, ask(t, book, "alice", unlisted), ReasonNotAuthorized)
 }
 
 func TestPackBudgets(t *testing.T) {
@@ -609,12 +612,12 @@ func TestAShelfChargesAnAskOnceAndSharesTheBudget(t *testing.T) {
 	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
 	pack := testPack(t, func(p *DisclosurePack) { p.Tiers.Identified.Budget = asks(1) })
 	b.now = func() time.Time { return now }
-	a := answer{book: &b, now: now, opts: RespondOptions{AuthenticatedRequester: "carol", charged: new(string)}}
+	a := answer{book: &b, now: now, opts: RespondOptions{AuthenticatedRequester: "carol", charged: new(bool)}}
 	req := EvidenceRequest{Subject: Subject{Kind: SubjectCheckpoints}}
 	require.True(t, a.charge(*pack, RelationshipIdentified, req))
 	// The answer again, after a roll, is the same ask.
 	require.True(t, a.charge(*pack, RelationshipIdentified, req))
-	second := answer{book: &b, now: now, opts: RespondOptions{AuthenticatedRequester: "carol", charged: new(string)}}
+	second := answer{book: &b, now: now, opts: RespondOptions{AuthenticatedRequester: "carol", charged: new(bool)}}
 	assert.False(t, second.charge(*pack, RelationshipIdentified, req))
 }
 
@@ -702,4 +705,36 @@ func TestPolicyCheckBindsTheProofToTheRecordAsked(t *testing.T) {
 	in.Request = json.RawMessage(`{"subject":{"checkpoints":null},"profile":"evidence-interop/1"}`)
 	in.Reason, in.Evidence = ReasonPolicyDeclined, PolicyEvidence{Authenticated: true}
 	assert.Equal(t, PolicyNotChecked, PolicyCheck(in).Status)
+}
+
+// A first checkpoint cut for the ask does not count it twice.
+func TestAnAnchorIssuedForAnAskIsCountedOnce(t *testing.T) {
+	f := newFixture(t, "book-anchor", 23)
+	cfg := f.config(t)
+	cfg.Responder.Pack = testPack(t, func(p *DisclosurePack) { p.Tiers.Identified.Budget = asks(1) })
+	book := openConfig(t, cfg)
+	mustAppend(t, book, named("bob", observation("order-2", "b")))
+	mustEnvelope(t, ask(t, book, "carol", checkpointsAsk))
+	mustRefusal(t, ask(t, book, "carol", checkpointsAsk), ReasonPolicyDeclined)
+}
+
+func TestTheLimiterDropsIdleRequesters(t *testing.T) {
+	l := NewWindowLimiter(1, time.Hour)
+	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	for i := range 200 {
+		require.True(t, l.Allow(fmt.Sprint(i), now.Add(time.Duration(i)*time.Hour*2)))
+	}
+	assert.Less(t, len(l.seen), 100)
+}
+
+func TestDoctorRowsUnderAPackClaimNoPublicCard(t *testing.T) {
+	book, _, _ := packBook(t, testPack(t, func(p *DisclosurePack) { p.Tiers.Stranger.Answers = []string{"checkpoints"} }))
+	_, _, err := book.AdoptPolicy(context.Background(), HolderPerson)
+	require.NoError(t, err)
+	findings, err := book.Doctor(context.Background(), DoctorOptions{Policy: DefaultSharePolicy()})
+	require.NoError(t, err)
+	for _, f := range findings {
+		assert.NotContains(t, f.Detail, "history_card/1 and history_card/2 are answered to anyone")
+		assert.NotContains(t, f.Detail, "an unsigned asker receives")
+	}
 }

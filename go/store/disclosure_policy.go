@@ -393,7 +393,8 @@ func (p DisclosurePack) enforceable() error {
 }
 
 // servable is what a book answers under: an enforceable member with no
-// private class beyond the ones it knows how to keep back.
+// private class beyond the ones it knows how to keep back, and no
+// derivation digest below the counterparty tier.
 func (p DisclosurePack) servable() error {
 	if err := p.enforceable(); err != nil {
 		return err
@@ -402,6 +403,9 @@ func (p DisclosurePack) servable() error {
 		if !slices.Contains(baselinePrivate, class) && !slices.Contains(personPrivate, class) {
 			return fmt.Errorf("%w: disclosure pack: the private class %q is not one this responder enforces", ErrInvalid, class)
 		}
+	}
+	if i := slices.IndexFunc(p.Tiers.Identified.Answers, isDigest); i >= 0 {
+		return fmt.Errorf("%w: disclosure pack: this responder answers the derivation %s to a counterparty only", ErrInvalid, p.Tiers.Identified.Answers[i])
 	}
 	return nil
 }

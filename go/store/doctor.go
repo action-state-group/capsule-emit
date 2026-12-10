@@ -161,8 +161,13 @@ func (b *Book) Doctor(ctx context.Context, opts DoctorOptions) ([]DoctorFinding,
 	if err == nil && hasPolicy {
 		for _, row := range held.Rows() {
 			// The host's pack, not this setting, sets the strangers' budget.
-			if b.responder.Pack != nil && row.Setting == FieldUnsignedAsks {
-				continue
+			if b.responder.Pack != nil {
+				switch row.Setting {
+				case "proof_of_records", FieldUnsignedAsks:
+					continue
+				case FieldStandardHistory:
+					row.Sends = "standard_history/1 is answered to a signed asker when on; every other answer is the disclosure pack's"
+				}
 			}
 			findings = append(findings, DoctorFinding{Check: DoctorSettingPrefix + row.Setting, State: DoctorStateAnswered, Detail: row.Value + ": " + row.Sends})
 		}

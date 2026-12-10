@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/url"
 	"path/filepath"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -162,7 +161,7 @@ func OpenSQLiteShelf(ctx context.Context, cfg ShelfConfig) (*Shelf, error) {
 	// checked here.
 	if p := cfg.Responder.Pack; p != nil {
 		pack := p.clone()
-		cfg.Responder.Pack, cfg.Responder.PackDefinitions = &pack, slices.Clone(cfg.Responder.PackDefinitions)
+		cfg.Responder.Pack = &pack
 	}
 	if err := cfg.Responder.validate(); err != nil {
 		return nil, err
