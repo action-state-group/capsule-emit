@@ -63,7 +63,7 @@ A line whose producer signature is a COSE_Sign1 that does not verify is now refu
 
 ### Added (go, python): opt-in ML-DSA-65 and ML-DSA-87 Producer Envelope signing
 
-Ed25519 stays the default, with unchanged bytes. An ML-DSA signer cannot sign checkpoint statements, so its checkpoints are not registered with a witness, and `require_witness=True` refuses such a signer. A reader needs the signer's public key (see the readers entry above). A SQL ledger refuses an ML-DSA signer until it can verify ML-DSA records ([#745](https://github.com/action-state-group/capsule-evidence/issues/745)); sign with Ed25519 there.
+Ed25519 stays the default, with unchanged bytes. An ML-DSA signer cannot sign checkpoint statements, so its checkpoints are not registered with a witness, and `require_witness=True` refuses such a signer. A reader needs the signer's public key (see the readers entry above).
 
 Both languages sign ML-DSA-65 (-49) and ML-DSA-87 (-50) following agent-action-capsule draft -07: the envelope `kid` of an ML-DSA key is its COSE Key Thumbprint (SHA-256, or SHA-384 for ML-DSA-87 under the CNSA 2.0 profile).
 
