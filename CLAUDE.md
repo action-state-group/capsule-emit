@@ -35,8 +35,9 @@ go vet ./... && go test ./...
 
 # Rust (rust/, a workspace of capsule-emit, capsule-emit-artifact,
 # capsule-emit-store and capsule-emit-store-interop). The artifact store's
-# sqlite and mysql backends build only with their features;
-# its MySQL tests need CAPSULE_STORAGE_TEST_MYSQL=127.0.0.1:3306.
+# sqlite, mysql and postgres backends build only with their features; its MySQL
+# tests need CAPSULE_STORAGE_TEST_MYSQL=127.0.0.1:3306 and its PostgreSQL tests
+# CAPSULE_STORAGE_TEST_POSTGRES=127.0.0.1:5432 (a disposable database).
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo clippy --locked -p capsule-emit-artifact --all-targets --all-features -- -D warnings
