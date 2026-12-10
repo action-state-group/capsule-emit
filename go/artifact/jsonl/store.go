@@ -129,7 +129,9 @@ func readRawLine(r *bufio.Reader) ([]byte, error) {
 			parts = append(parts, bytes.Clone(line))
 			line, err = r.ReadSlice('\n')
 		}
-		line = bytes.Join(append(parts, line), nil)
+		if err == nil || errors.Is(err, io.EOF) {
+			line = bytes.Join(append(parts, line), nil)
+		}
 	}
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
