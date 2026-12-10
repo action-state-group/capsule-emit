@@ -160,6 +160,10 @@ func (b *Book) Doctor(ctx context.Context, opts DoctorOptions) ([]DoctorFinding,
 	findings, latest, err := b.doctorLocked(ctx, opts, pack)
 	if err == nil && hasPolicy {
 		for _, row := range held.Rows() {
+			// The host's pack, not this setting, sets the strangers' budget.
+			if b.responder.Pack != nil && row.Setting == FieldUnsignedAsks {
+				continue
+			}
 			findings = append(findings, DoctorFinding{Check: DoctorSettingPrefix + row.Setting, State: DoctorStateAnswered, Detail: row.Value + ": " + row.Sends})
 		}
 	}

@@ -24,7 +24,7 @@ import (
 // the rule for everything else.
 func (s *Shelf) Respond(ctx context.Context, request Message, opts RespondOptions) (Reply, Record, error) {
 	// One budget charge for the ask, however often it is answered.
-	opts.charged = new(bool)
+	opts.charged = new(string)
 	for attempt := 0; ; attempt++ {
 		s.mu.Lock()
 		current, _, err := s.currentLocked(ctx)

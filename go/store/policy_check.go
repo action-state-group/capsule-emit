@@ -36,7 +36,9 @@ type RetainedPolicy struct {
 type PolicyEvidence struct {
 	// Authenticated reports that the asker signed the request it sealed.
 	Authenticated bool `json:"authenticated"`
-	// SubjectRecords are the records the request's subject names.
+	// SubjectRecords are the records an exchange or correlation subject
+	// names, as the asker's own evidence shows them. A record subject names
+	// its own digest, whatever is listed here.
 	SubjectRecords []string `json:"subject_records,omitempty"`
 	// Records are the records the asker holds a counterparty half of.
 	Records []PolicyRecordProof `json:"records,omitempty"`
@@ -89,8 +91,10 @@ type PolicyCheckResult struct {
 type checkedRequest struct {
 	subject    SubjectKind
 	derivation string
-	v1         bool
-	size       int
+	// record is the digest a record subject names.
+	record string
+	v1     bool
+	size   int
 }
 
 // earlierMaxRequestBytes is the Mesh plugin's request cap, which an earlier
@@ -182,7 +186,11 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 	if isDigest(token) && !slices.Contains(in.KnownDefinitions, token) {
 		return notChecked("the derivation's definition document is not held")
 	}
-	tier, proven := provenTier(in.Evidence, req.subject)
+	evidence := in.Evidence
+	if req.subject == SubjectRecord {
+		evidence.SubjectRecords = []string{req.record}
+	}
+	tier, proven := provenTier(evidence, req.subject)
 	// A record the asker cannot show the responder holds may not exist.
 	if in.Reason == ReasonNoSuchSubject && recordSubject(req.subject) && !proven {
 		return notChecked("no record the responder signed shows it holds this subject")
@@ -195,9 +203,20 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 		return match("the policy does not answer this to the asker's tier")
 	}
 	if in.Reason == ReasonPolicyDeclined {
-		budget := pack.budget(tier)
-		if budget != nil && budget.Asks != nil && !(tier == RelationshipStranger && pack.answers(tier, token)) {
-			return notChecked("a budget may have declined this ask, and the asker cannot know the count")
+		// A signed asker with no proof may still be a counterparty of the
+		// book, and counted as one.
+		tiers := []string{tier}
+		if tier == RelationshipIdentified {
+			tiers = append(tiers, RelationshipCounterparty)
+		}
+		if proven {
+			tiers = []string{RelationshipCounterparty}
+		}
+		for _, t := range tiers {
+			budget := pack.budget(t)
+			if budget != nil && budget.Asks != nil && !(t == RelationshipStranger && pack.answers(t, token)) {
+				return notChecked("a budget may have declined this ask, and the asker cannot know the count")
+			}
 		}
 	}
 	if len(pack.Judged) > 0 {
@@ -242,8 +261,11 @@ func readCheckedRequest(raw json.RawMessage) (checkedRequest, bool) {
 		return checkedRequest{}, false
 	}
 	req := checkedRequest{derivation: r.Derivation, v1: r.Profile == evidencerequest.ProfileIDv1}
-	for k := range r.Subject {
+	for k, v := range r.Subject {
 		req.subject = SubjectKind(k)
+		if req.subject == SubjectRecord && json.Unmarshal(v, &req.record) != nil {
+			return checkedRequest{}, false
+		}
 	}
 	canonical, err := canonicalJSON(raw)
 	if err != nil {

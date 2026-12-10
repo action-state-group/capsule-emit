@@ -484,11 +484,11 @@ func testPack(t *testing.T, edit func(*DisclosurePack)) *DisclosurePack {
 
 func asks(n int64) *PackBudget { return &PackBudget{Asks: &n, Per: "P1D", Placeholder: true} }
 
-func packBook(t *testing.T, pack *DisclosurePack) (*Book, []Record, *testClock) {
+func packBook(t *testing.T, pack *DisclosurePack, definitions ...string) (*Book, []Record, *testClock) {
 	t.Helper()
 	f := newFixture(t, "book-pack", 21)
 	cfg := f.config(t)
-	cfg.Responder.Pack = pack
+	cfg.Responder.Pack, cfg.Responder.PackDefinitions = pack, definitions
 	book := openConfig(t, cfg)
 	mine := mustAppend(t, book, named("alice", observation("order-1", "a")))
 	theirs := mustAppend(t, book, named("bob", observation("order-2", "b")))
@@ -526,15 +526,18 @@ func TestOpenRefusesAPackNothingEnforces(t *testing.T) {
 			n := int64(1)
 			p.Tiers.Identified.Budget = &PackBudget{Asks: &n, Per: "P9999999999D", Placeholder: true}
 		},
-		"a record body for a stranger": func(p *DisclosurePack) { p.Tiers.Stranger.Answers = []string{"record"} },
+		"a digest whose definition is not held": func(p *DisclosurePack) { p.Tiers.Identified.Answers = []string{strings.Repeat("ab", 32)} },
+		"settings with no JCS form":             func(p *DisclosurePack) { p.Settings = json.RawMessage(`{"n":9007199254740992}`) },
+		"a record body for a stranger":          func(p *DisclosurePack) { p.Tiers.Stranger.Answers = []string{"record"} },
 	}
 	for name, edit := range cases {
 		t.Run(name, func(t *testing.T) {
-			p := testPack(t, nil)
-			edit(p)
+			p, err := DefaultSharePolicy().Pack()
+			require.NoError(t, err)
+			edit(&p)
 			cfg := newFixture(t, "book-refused", 22).config(t)
-			cfg.Responder.Pack = p
-			_, err := Open(context.Background(), cfg)
+			cfg.Responder.Pack = &p
+			_, err = Open(context.Background(), cfg)
 			assert.ErrorIs(t, err, ErrInvalid)
 			shelf, err := OpenSQLiteShelf(context.Background(), ShelfConfig{Path: filepath.Join(t.TempDir(), "s.db"), Operator: "o",
 				Signer: cfg.Signer, CheckpointKey: seededKey(122), Originals: cfg.Originals, Responder: cfg.Responder})
@@ -562,7 +565,7 @@ func TestPackTiersDecideWhatIsAnswered(t *testing.T) {
 	digest, err := book.RegisterDerivation(definition)
 	require.NoError(t, err)
 	listed := testPack(t, func(p *DisclosurePack) { p.Tiers.Identified.Answers = []string{digest} })
-	other, others, _ := packBook(t, listed)
+	other, others, _ := packBook(t, listed, digest)
 	got, err := other.RegisterDerivation(definition)
 	require.NoError(t, err)
 	require.Equal(t, digest, got)
@@ -606,12 +609,12 @@ func TestAShelfChargesAnAskOnceAndSharesTheBudget(t *testing.T) {
 	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
 	pack := testPack(t, func(p *DisclosurePack) { p.Tiers.Identified.Budget = asks(1) })
 	b.now = func() time.Time { return now }
-	a := answer{book: &b, now: now, opts: RespondOptions{AuthenticatedRequester: "carol", charged: new(bool)}}
+	a := answer{book: &b, now: now, opts: RespondOptions{AuthenticatedRequester: "carol", charged: new(string)}}
 	req := EvidenceRequest{Subject: Subject{Kind: SubjectCheckpoints}}
 	require.True(t, a.charge(*pack, RelationshipIdentified, req))
 	// The answer again, after a roll, is the same ask.
 	require.True(t, a.charge(*pack, RelationshipIdentified, req))
-	second := answer{book: &b, now: now, opts: RespondOptions{AuthenticatedRequester: "carol", charged: new(bool)}}
+	second := answer{book: &b, now: now, opts: RespondOptions{AuthenticatedRequester: "carol", charged: new(string)}}
 	assert.False(t, second.charge(*pack, RelationshipIdentified, req))
 }
 
@@ -667,4 +670,36 @@ func TestDisclosurePolicyWritesAndReadsTheMember(t *testing.T) {
 	m := testPack(t, nil)
 	_, err := DisclosurePolicyFromPack(*m)
 	assert.ErrorIs(t, err, ErrInvalid, "a member without holder settings is not a DisclosurePolicy")
+}
+
+func TestTheBudgetIsTheRequestersNotTheSubjects(t *testing.T) {
+	one := int64(1)
+	book, records, _ := packBook(t, testPack(t, func(p *DisclosurePack) {
+		p.Tiers.Counterparty.Budget = &PackBudget{Asks: &one, Per: "P1D", Placeholder: true}
+	}))
+	// alice asks about bob's deal: her own budget is spent, so the next ask
+	// shows nothing about what the book holds.
+	mustRefusal(t, ask(t, book, "alice", recordOf(records[1])), ReasonNotAuthorized)
+	mustRefusal(t, ask(t, book, "alice", checkpointsAsk), ReasonPolicyDeclined)
+}
+
+func TestPolicyCheckBindsTheProofToTheRecordAsked(t *testing.T) {
+	member, err := json.Marshal(testPack(t, nil))
+	require.NoError(t, err)
+	asked, other := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
+	in := PolicyCheckInput{
+		Retained: &RetainedPolicy{PolicyDigest: "d", Subjects: []string{"record", "checkpoints"}, Policy: member},
+		Request:  json.RawMessage(`{"subject":{"record":"` + asked + `"},"profile":"evidence-interop/1"}`),
+		Reason:   ReasonNoSuchSubject,
+		Evidence: PolicyEvidence{Authenticated: true, SubjectRecords: []string{other}, Records: []PolicyRecordProof{{Record: other, SignedBy: "responder", Counterparty: "asker"}}},
+	}
+	assert.Equal(t, PolicyNotChecked, PolicyCheck(in).Status)
+
+	// A signed asker with no proof may be a counterparty with a budget.
+	limited, err := json.Marshal(testPack(t, func(p *DisclosurePack) { p.Tiers.Counterparty.Budget = asks(1) }))
+	require.NoError(t, err)
+	in.Retained.Policy = limited
+	in.Request = json.RawMessage(`{"subject":{"checkpoints":null},"profile":"evidence-interop/1"}`)
+	in.Reason, in.Evidence = ReasonPolicyDeclined, PolicyEvidence{Authenticated: true}
+	assert.Equal(t, PolicyNotChecked, PolicyCheck(in).Status)
 }

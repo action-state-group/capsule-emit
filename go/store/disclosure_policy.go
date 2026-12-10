@@ -324,6 +324,10 @@ func ParseDisclosurePack(member []byte) (DisclosurePack, error) {
 	if err := decodeStrict(member, &p); err != nil {
 		return DisclosurePack{}, fmt.Errorf("%w: disclosure pack: %v", ErrInvalid, err)
 	}
+	// The whole member has a JCS form, settings included (profile §1).
+	if _, err := p.Digest(); err != nil {
+		return DisclosurePack{}, fmt.Errorf("%w: disclosure pack: %v", ErrInvalid, err)
+	}
 	return p, nil
 }
 
@@ -706,7 +710,7 @@ func DisclosurePolicyFromPack(m DisclosurePack) (DisclosurePolicy, error) {
 		p.StandardHistory = "on"
 	}
 	if b := m.Tiers.Stranger.Budget; b.Asks != nil {
-		if b.Per != "P7D" || *b.Asks == 0 || *b.Asks > math.MaxInt32 {
+		if b.Per != "P7D" || *b.Asks == 0 || *b.Asks > math.MaxInt {
 			return DisclosurePolicy{}, fmt.Errorf("%w: the stranger budget %d per %s is not a number of asks a week", ErrInvalid, *b.Asks, b.Per)
 		}
 		p.UnsignedAsksPerWeek = int(*b.Asks)
@@ -756,7 +760,7 @@ func (b *Book) chargeLocked(p DisclosurePack, tier, requester, token string, now
 	if b.tierAsks == nil {
 		b.tierAsks = NewWindowLimiter(0, window)
 	}
-	return b.tierAsks.allowWithin(tier+"\x00"+requester, now, int(min(*budget.Asks, math.MaxInt32)), window)
+	return b.tierAsks.allowWithin(tier+"\x00"+requester, now, int(min(*budget.Asks, math.MaxInt)), window)
 }
 
 // SettingRow is one line of the settings page, and of doctor's report:

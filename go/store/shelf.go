@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -156,6 +157,12 @@ var lockWriter = func(context.Context, string) (func() error, error) {
 func OpenSQLiteShelf(ctx context.Context, cfg ShelfConfig) (*Shelf, error) {
 	if cfg.Path == "" || cfg.Operator == "" || cfg.Signer == nil || cfg.Originals == nil || len(cfg.CheckpointKey) == 0 {
 		return nil, fmt.Errorf("%w: path, operator, signer, checkpoint key and originals are required", ErrInvalid)
+	}
+	// The shelf and every book it opens answer under the member as it was
+	// checked here.
+	if p := cfg.Responder.Pack; p != nil {
+		pack := p.clone()
+		cfg.Responder.Pack, cfg.Responder.PackDefinitions = &pack, slices.Clone(cfg.Responder.PackDefinitions)
 	}
 	if err := cfg.Responder.validate(); err != nil {
 		return nil, err

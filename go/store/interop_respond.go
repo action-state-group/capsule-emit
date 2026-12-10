@@ -65,9 +65,14 @@ type ResponderPolicy struct {
 	// set it alone decides what each tier is answered and its budget: the
 	// sharing switches (but standard_history/1's own, and the holder's
 	// derivation grants) and a held disclosure policy do not change either.
-	// A member with judged rows, under_contract answers or a private class
-	// this book cannot enforce is refused.
+	// A member with judged rows, under_contract answers, a private class
+	// this book cannot enforce or a derivation digest not in
+	// PackDefinitions is refused.
 	Pack *DisclosurePack
+	// PackDefinitions are the digests of the exchange_corroboration/1 and
+	// Service History definition documents this book serves: the only
+	// derivation digests Pack may list (profile §3).
+	PackDefinitions []string
 }
 
 // maxRequestBytes is the largest request answered: the smaller of the
@@ -99,6 +104,9 @@ func (p ResponderPolicy) validate() error {
 	}
 	if p.Pack != nil {
 		if err := p.Pack.servable(); err != nil {
+			return err
+		}
+		if err := p.Pack.Adoptable(p.PackDefinitions); err != nil {
 			return err
 		}
 	}
@@ -139,7 +147,12 @@ func (l *WindowLimiter) allowWithin(requester string, now time.Time, n int, wind
 	defer l.mu.Unlock()
 	recent := slices.DeleteFunc(l.seen[requester], func(t time.Time) bool { return !t.After(now.Add(-window)) })
 	if len(recent) >= n {
-		l.seen[requester] = recent
+		// A limit of nothing keeps no bucket for the asker it refuses.
+		if len(recent) == 0 {
+			delete(l.seen, requester)
+		} else {
+			l.seen[requester] = recent
+		}
 		return false
 	}
 	l.seen[requester] = append(recent, now)
@@ -259,9 +272,9 @@ type RespondOptions struct {
 	// stapleDeal is the deal a standard_history/1 staple is attached for
 	// (Book.StapleForDeal); the answered record carries it.
 	stapleDeal string
-	// charged, when set, is true once the ask has been counted against a
-	// tier budget: a windowed shelf answers it again after a roll.
-	charged *bool
+	// charged, when set, is the tier the ask has been counted against: a
+	// windowed shelf answers it again after a roll.
+	charged *string
 }
 
 // AnsweredStatement is the body of the record a responder seals for a
@@ -622,7 +635,9 @@ func (a *answer) run() (Reply, error) {
 	}
 	req := check.request
 	// A stranger is counted before the log is read; a signed requester once
-	// its tier is known.
+	// its relationship to the book is known. The budget is the requester's,
+	// never the subject's: which budget an ask is counted against must not
+	// show what the book holds.
 	if a.opts.AuthenticatedRequester == "" && !a.charge(pack, RelationshipStranger, req) {
 		return a.refuse(ReasonPolicyDeclined, "")
 	}
@@ -642,7 +657,7 @@ func (a *answer) run() (Reply, error) {
 	a.statement.Deal = a.opts.stapleDeal
 	_, isCLL := b.commitments.(cllMaterialSource)
 	g := gate{requester: a.opts.AuthenticatedRequester, relationship: a.statement.Relationship, pack: pack, fromSwitches: fromSwitches, derivations: derivations, standardHistory: a.opts.Policy.servesStandardHistory(b.standardHistory), refusalPolicy: b.responder.RefusalPolicy, cll: isCLL, named: view.named}
-	if g.requester != "" && !a.charge(pack, g.tier(req), req) {
+	if g.requester != "" && !a.charge(pack, g.relationship, req) {
 		return a.refuse(ReasonPolicyDeclined, "")
 	}
 	d := decide(view, check, g, a.now, a.seal)
@@ -661,6 +676,9 @@ func (a *answer) run() (Reply, error) {
 		// them one naming the requester as a counterparty.
 		a.statement.Relationship = view.relationship(a.opts.AuthenticatedRequester)
 		g.relationship, g.named = a.statement.Relationship, view.named
+		if g.requester != "" && !a.charge(pack, g.relationship, req) {
+			return a.refuse(ReasonPolicyDeclined, "")
+		}
 		if d = decide(view, check, g, a.now, false); d.NeedAnchor {
 			a.decided = ReasonCoverageUnsatisfiable
 			d.Reason = g.uniform(ReasonCoverageUnsatisfiable)
@@ -718,10 +736,11 @@ func (a *answer) run() (Reply, error) {
 	return evidencerequest.EncodeReply(a.request.MediaType, &envelope, nil)
 }
 
-// charge counts the ask against the tier's budget, once however often the
-// ask is answered. The holder's own asks are not counted.
+// charge counts the ask against the tier's budget, once for each tier it is
+// answered at however often it is answered. The holder's own asks are not
+// counted.
 func (a *answer) charge(pack DisclosurePack, tier string, req EvidenceRequest) bool {
-	if a.own || (a.opts.charged != nil && *a.opts.charged) {
+	if a.own || (a.opts.charged != nil && *a.opts.charged == tier) {
 		return true
 	}
 	b := a.book
@@ -731,7 +750,7 @@ func (a *answer) charge(pack DisclosurePack, tier string, req EvidenceRequest) b
 		return false
 	}
 	if a.opts.charged != nil {
-		*a.opts.charged = true
+		*a.opts.charged = tier
 	}
 	return true
 }

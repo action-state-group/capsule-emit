@@ -192,7 +192,7 @@ func Open(ctx context.Context, cfg Config) (*Book, error) {
 		// The host's member as it was checked: a later change to it changes
 		// nothing the book answers.
 		pack := p.clone()
-		b.responder.Pack = &pack
+		b.responder.Pack, b.responder.PackDefinitions = &pack, slices.Clone(cfg.Responder.PackDefinitions)
 	}
 	if b.developer == "" {
 		b.developer = DefaultDeveloper
