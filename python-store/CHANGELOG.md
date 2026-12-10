@@ -4,6 +4,8 @@ Entries before the move into capsule-emit (#537) are the distribution's history 
 
 ## Unreleased
 
+- Record-header links admit the nine link types of draft-mih-agent-evidence-layer-01 (#758): `amends`, `disputes` and `resolves` join `cites`, `adjudicates`, `supersedes`, `acknowledges`, `rebuts` and `closes`. Compatibility break: a released reader that knows six types refuses a header carrying any of the three. The store admits only: it gives the three no meaning, and it does not check the draft's `resolves` target rule, which is the reader's check.
+
 ## 0.0.1 — 2026-12-09
 
 First release on PyPI. The entries below are the history of the code as it grew, including its time as `capsule-evidencebook` and the `evidencebook` import name; the package ships `capsule_emit_store` only, and a statement here about what is not yet implemented describes that earlier point in time.

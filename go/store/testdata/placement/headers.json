@@ -1,5 +1,5 @@
 {
- "description": "Header vectors for the placement and placed_records members (evidencebook#1325): Go (strictHeader), Rust (strict_header) and Python (strict_header) accept the valid ones as given and refuse the others.",
+ "description": "Header vectors for the placement and placed_records members (evidencebook#1325) and the typed links (capsule-evidence#758): Go (strictHeader), Rust (strict_header) and Python (strict_header) accept the valid ones as given and refuse the others.",
  "cases": [
   {
    "name": "a live record",
@@ -409,6 +409,258 @@
      "time_rung": "self_attested",
      "actual_commit_at": "2026-09-26T12:00:01+00:60"
     }
+   }
+  },
+  {
+   "name": "a cites link",
+   "valid": true,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [
+     {
+      "type": "cites",
+      "target": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a supersedes link",
+   "valid": true,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [
+     {
+      "type": "supersedes",
+      "target": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a amends link",
+   "valid": true,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [
+     {
+      "type": "amends",
+      "target": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a acknowledges link",
+   "valid": true,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [
+     {
+      "type": "acknowledges",
+      "target": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a rebuts link",
+   "valid": true,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [
+     {
+      "type": "rebuts",
+      "target": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a disputes link",
+   "valid": true,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [
+     {
+      "type": "disputes",
+      "target": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a resolves link",
+   "valid": true,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [
+     {
+      "type": "resolves",
+      "target": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a closes link",
+   "valid": true,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [
+     {
+      "type": "closes",
+      "target": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   }
+  },
+  {
+   "name": "an adjudicates link on an adjudication",
+   "valid": true,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "adjudication",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [
+     {
+      "type": "adjudicates",
+      "target": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a resolves link whose target is not in any book",
+   "valid": true,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [
+     {
+      "type": "resolves",
+      "target": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+     }
+    ]
+   }
+  },
+  {
+   "name": "an unregistered link type",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [
+     {
+      "type": "contradicts",
+      "target": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a amends link with a malformed target",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [
+     {
+      "type": "amends",
+      "target": "a"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a disputes link with a malformed target",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [
+     {
+      "type": "disputes",
+      "target": "a"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a resolves link with a malformed target",
+   "valid": false,
+   "header": {
+    "v": 1,
+    "book_id": "case-a",
+    "seq": 2,
+    "record_type": "observation",
+    "epistemic_type": "observed_event",
+    "committed_at": "2026-09-20T09:30:00Z",
+    "links": [
+     {
+      "type": "resolves",
+      "target": "a"
+     }
+    ]
    }
   }
  ]

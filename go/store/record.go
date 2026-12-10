@@ -48,21 +48,29 @@ func (t EpistemicType) Valid() bool {
 	return false
 }
 
-// LinkType is the closed typed-link vocabulary (Evidence Layer §5).
+// LinkType is the closed typed-link vocabulary (draft-mih-agent-evidence-layer-01,
+// "Typed Links"). The store admits a link by its token and target digest only:
+// it gives no type a meaning beyond what its own methods write and read. In
+// particular it does not check that a resolves target carries a disputes link
+// naming the same resolving process; the draft leaves that to the reader, so
+// admission is not validation.
 type LinkType string
 
 const (
 	Cites        LinkType = "cites"
 	Adjudicates  LinkType = "adjudicates"
 	Supersedes   LinkType = "supersedes"
+	Amends       LinkType = "amends"
 	Acknowledges LinkType = "acknowledges"
 	Rebuts       LinkType = "rebuts"
+	Disputes     LinkType = "disputes"
+	Resolves     LinkType = "resolves"
 	Closes       LinkType = "closes"
 )
 
 // LinkTypes returns the closed link vocabulary in registry order.
 func LinkTypes() []LinkType {
-	return []LinkType{Cites, Adjudicates, Supersedes, Acknowledges, Rebuts, Closes}
+	return []LinkType{Cites, Adjudicates, Supersedes, Amends, Acknowledges, Rebuts, Disputes, Resolves, Closes}
 }
 
 // Valid reports whether t is a registered link type.

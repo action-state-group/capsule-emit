@@ -59,8 +59,12 @@ EPISTEMIC_TYPES = (
 )
 
 CITES = "cites"
-#: The closed typed-link vocabulary, in registry order (Evidence Layer §5).
-LINK_TYPES = (CITES, "adjudicates", "supersedes", "acknowledges", "rebuts", "closes")
+#: The closed typed-link vocabulary, in registry order
+#: (draft-mih-agent-evidence-layer-01, "Typed Links"). A store admits a link by
+#: its token and target digest only; the draft's resolves target rule (the
+#: target carries a disputes link naming the same resolving process) is the
+#: reader's check, so admission is not validation.
+LINK_TYPES = (CITES, "adjudicates", "supersedes", "amends", "acknowledges", "rebuts", "disputes", "resolves", "closes")
 
 AVAILABLE = "AVAILABLE"
 
