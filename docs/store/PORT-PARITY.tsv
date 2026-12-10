@@ -38,11 +38,11 @@ package	kind	symbol	feature	rust	python
 .	func	OpenStampHost	shelf	frozen #1085	frozen #1085
 .	func	OpenedFieldsAgree	reconcile-halves	frozen #644	frozen #643
 .	func	OpeningsFor	shelf	ported	ported
-.	func	ParseDisclosurePack	disclosure-policy	frozen #633	frozen #632
+.	func	ParseDisclosurePack	disclosure-policy	ported	frozen #632
 .	func	ParsePolicyChange	disclosure-policy	frozen #633	frozen #632
 .	func	ParseReply	request-reply-respond	frozen #131	ported
 .	func	ParseWitnessDirectory	substrates	frozen #650	frozen #649
-.	func	PolicyCheck	disclosure-policy	frozen #633	frozen #632
+.	func	PolicyCheck	disclosure-policy	ported	frozen #632
 .	func	PushA2AExtension	a2a-mcp-carriage	frozen #627	frozen #140
 .	func	ReadClose	close-record	frozen #629	frozen #628
 .	func	ReadEarlierPolicy	disclosure-policy	frozen #633	frozen #632
@@ -154,7 +154,7 @@ package	kind	symbol	feature	rust	python
 .	type	DerivationDefinition	root-misc	ported	frozen #747
 .	type	DerivedInputs	derivation-report	ported	frozen #747
 .	type	DerivedRecord	derivation-report	ported	frozen #747
-.	type	DisclosurePack	disclosure-policy	frozen #633	frozen #632
+.	type	DisclosurePack	disclosure-policy	ported	frozen #632
 .	type	DisclosurePolicy	disclosure-policy	frozen #633	frozen #632
 .	type	DisclosureStatement	evidence-bundle	ported	frozen #635
 .	type	DiscoveryIndex	indexes	ported	frozen #637
@@ -211,7 +211,7 @@ package	kind	symbol	feature	rust	python
 .	type	IntervalEvidence	substrates	frozen #650	frozen #649
 .	type	JournalReader	window-books	frozen #844	frozen #845
 .	type	JournalStatus	shelf	frozen #646	frozen #645
-.	type	JudgedRow	disclosure-policy	frozen #633	frozen #632
+.	type	JudgedRow	disclosure-policy	ported	frozen #632
 .	type	KeyRangeAnswer	indexes	ported	frozen #637
 .	type	KeyRangeProof	indexes	ported	frozen #637
 .	type	LeafProof	indexes	ported	frozen #637
@@ -233,19 +233,19 @@ package	kind	symbol	feature	rust	python
 .	type	Message	request-reply-respond	frozen #131	ported
 .	type	Opening	originals-and-stores	frozen #640	ported
 .	type	OperationalIndex	indexes	ported	frozen #637
-.	type	PackBudget	disclosure-policy	frozen #633	frozen #632
-.	type	PackTier	disclosure-policy	frozen #633	frozen #632
-.	type	PackTiers	disclosure-policy	frozen #633	frozen #632
+.	type	PackBudget	disclosure-policy	ported	frozen #632
+.	type	PackTier	disclosure-policy	ported	frozen #632
+.	type	PackTiers	disclosure-policy	ported	frozen #632
 .	type	PairResult	reconcile-halves	ported	frozen #643
 .	type	PayloadsMode	evidence-bundle	ported	frozen #635
 .	type	PeerRecord	evidence-bundle	ported	frozen #635
 .	type	Placement	originals-and-stores	ported	ported
 .	type	PolicyChange	disclosure-policy	frozen #633	frozen #632
-.	type	PolicyCheckInput	disclosure-policy	frozen #633	frozen #632
-.	type	PolicyCheckResult	disclosure-policy	frozen #633	frozen #632
-.	type	PolicyEvidence	disclosure-policy	frozen #633	frozen #632
-.	type	PolicyMismatchFinding	disclosure-policy	frozen #633	frozen #632
-.	type	PolicyRecordProof	disclosure-policy	frozen #633	frozen #632
+.	type	PolicyCheckInput	disclosure-policy	ported	frozen #632
+.	type	PolicyCheckResult	disclosure-policy	ported	frozen #632
+.	type	PolicyEvidence	disclosure-policy	ported	frozen #632
+.	type	PolicyMismatchFinding	disclosure-policy	ported	frozen #632
+.	type	PolicyRecordProof	disclosure-policy	ported	frozen #632
 .	type	PolicyStep	disclosure-policy	frozen #633	frozen #632
 .	type	ProofOutcome	shelf	ported	ported
 .	type	PushA2AServer	a2a-mcp-carriage	frozen #627	ported
@@ -283,7 +283,7 @@ package	kind	symbol	feature	rust	python
 .	type	ResultPeriod	deal-reconcile	frozen #631	frozen #630
 .	type	ResultPresentation	deal-reconcile	frozen #631	frozen #630
 .	type	ResultTallies	deal-reconcile	frozen #631	frozen #630
-.	type	RetainedPolicy	disclosure-policy	frozen #633	frozen #632
+.	type	RetainedPolicy	disclosure-policy	ported	frozen #632
 .	type	RetentionState	originals-and-stores	ported	frozen #639
 .	type	SCITTReceiptSubstrate	substrates	frozen #650	frozen #649
 .	type	SQLiteIndex	indexes	frozen #638	frozen #637

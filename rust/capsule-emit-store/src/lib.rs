@@ -69,6 +69,7 @@ mod gojson;
 mod gojson_fold;
 pub mod index;
 pub mod padding;
+pub mod policy_check;
 pub mod received;
 pub mod reconcile;
 pub mod record;
