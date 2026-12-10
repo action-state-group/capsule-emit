@@ -124,6 +124,32 @@ class ConsolidationTests(unittest.TestCase):
         options = prepare.split("options: [", 1)[1].split("]", 1)[0].split(", ")
         self.assertEqual(sorted(options), sorted(config))
 
+    def test_publishers_check_out_the_triggering_tag(self):
+        # Without a `ref:`, actions/checkout takes the event's full tag ref and
+        # SHA and refuses a tag that moved. A short tag name resolves to a
+        # same-named branch first.
+        workflows = ROOT / ".github/workflows"
+        publishers = {path.name: path.read_text() for path in workflows.glob("publish-*.yml")}
+        self.assertIn("publish-rust.yml", publishers)
+        for name, text in sorted(publishers.items()):
+            with self.subTest(workflow=name):
+                code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+                steps = [s for s in re.split(r"(?m)^      - ", code) if "actions/checkout@" in s]
+                self.assertEqual(len(steps), code.count("actions/checkout@"))
+                own = []
+                for step in steps:
+                    repository = re.search(r"\brepository:[ \t]*(.+)", step)
+                    if repository is None or repository.group(1).strip() in (
+                            "action-state-group/capsule-evidence", "${{ github.repository }}"):
+                        own.append(step)
+                self.assertEqual(len(own), 2 if name == "publish-rust.yml" else 1)
+                for step in own:
+                    self.assertNotRegex(step, r"\bref[ \t]*:")
+        tag_release = (workflows / "tag-release.yml").read_text()
+        self.assertEqual(
+            [l.strip() for l in tag_release.splitlines() if l.strip().startswith("gh workflow run")],
+            ['gh workflow run "$workflow" --ref "refs/tags/$tag"'])
+
     def test_publishers_route_only_their_own_tag_namespace(self):
         workflows = ROOT / ".github/workflows"
         routes = {
