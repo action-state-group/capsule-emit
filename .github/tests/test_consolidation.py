@@ -133,7 +133,7 @@ class ConsolidationTests(unittest.TestCase):
         self.assertIn("publish-rust.yml", publishers)
         for name, text in sorted(publishers.items()):
             with self.subTest(workflow=name):
-                code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+                code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
                 steps = [s for s in re.split(r"(?m)^      - ", code) if "actions/checkout@" in s]
                 self.assertEqual(len(steps), code.count("actions/checkout@"))
                 own = []
@@ -144,10 +144,11 @@ class ConsolidationTests(unittest.TestCase):
                         own.append(step)
                 self.assertEqual(len(own), 2 if name == "publish-rust.yml" else 1)
                 for step in own:
-                    self.assertNotRegex(step, r"\bref[ \t]*:")
+                    # The key may be quoted in YAML.
+                    self.assertNotRegex(step, r"""\bref["']?[ \t]*:""")
         tag_release = (workflows / "tag-release.yml").read_text()
         self.assertEqual(
-            [l.strip() for l in tag_release.splitlines() if l.strip().startswith("gh workflow run")],
+            [line.strip() for line in tag_release.splitlines() if line.strip().startswith("gh workflow run")],
             ['gh workflow run "$workflow" --ref "refs/tags/$tag"'])
 
     def test_publishers_route_only_their_own_tag_namespace(self):
