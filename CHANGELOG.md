@@ -6,9 +6,9 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
-### Changed (go/store): a derivation field path name may hold `-`
+### Changed (go/store): a member name in a derivation field path may hold `-`
 
-A declared field such as `statement.model_attestation.compute_attestation.x-mesh-poc-v1.usage` now registers: `-` is allowed after the first character of a name. A holder on an earlier version refuses a definition that declares such a path. The Plan IR's dataset-plan field paths do not allow `-`.
+A declared field such as `statement.model_attestation.compute_attestation.x-mesh-poc-v1.usage` now registers: `-` is allowed after the first character of a name. A holder on an earlier version refuses a definition that declares such a path. The Plan IR's dataset-plan field paths do not allow `-`. The shared vectors (`go/store/testdata/derivation/vectors.json`) are regenerated with a new record and a `mesh-member` definition, so the book's anchor moves from `134b49a8…` to `c7a40c60…` and its tree size from 10 to 11.
 ([evidencebook#1540](https://github.com/action-state-group/evidencebook/issues/1540))
 
 ### Added (go/store): the disclosure pack profile v0 (`disclosure-pack/0`)
