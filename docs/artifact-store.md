@@ -77,7 +77,10 @@ stored contract: a ledger reader keeps reading that name. A stored key that does
 not verify the record's envelope makes the record `invalid`, even if the caller
 supplies the right key. On any other record the SQL ledger refuses the name. The
 key authorizes nothing. A purge erases it like any original. Other users of an
-artifact store do not read it.
+artifact store do not read it unless they are ledger readers: in Go, a store (or
+`artifact.Verify`) constructed with `artifact.ResolveStoredKeys()`, which also
+reports `invalid` for the name on a record of another class, or for a stored key
+beside an Ed25519 envelope.
 
 ### Record classes
 
@@ -183,6 +186,7 @@ Constructors stay per backend, because each takes its own storage handle.
 | `admit` | empty | The [record classes](#record-classes) the store admits besides `capsule`: any of `unsigned_capsule` and `entry`. Any other value is `invalid` |
 | `any_signer` | off | Accept a Producer Envelope from any signer. The envelope is still verified and still names its signer; whether to trust that signer is the consumer's decision. `trusted_keys` is then empty: giving keys with it is `invalid`, so pinned keys are never silently ignored |
 | `max_record_bytes` | 8 MiB | The largest record `put` admits, counting Capsule, envelope and original bytes. 1 to 256 MiB, else `invalid`. It limits admission only: `get` returns a stored record whatever the reading store's limit |
+| `artifact.ResolveStoredKeys()` (Go) | off | For a ledger reader: resolve an ML-DSA envelope with the record's [producer key artifact](#the-producer-key-artifact). It authorizes nothing |
 
 ### Admission (`put`)
 

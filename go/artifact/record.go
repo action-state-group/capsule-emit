@@ -12,9 +12,11 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
 	emit "github.com/action-state-group/capsule-emit/go"
 )
 
@@ -53,6 +55,10 @@ var (
 
 var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 var idPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// producerKeyName is the unbound artifact a ledger keeps an ML-DSA producer's
+// public key in (docs/artifact-store.md, "The producer key artifact").
+const producerKeyName = "producer_public_key"
 
 // Artifact holds an exact original, normally named payload or agent_output.
 // Additional names support effect preimages and application attachments.
@@ -121,6 +127,10 @@ func verify(record Record, trusted []ed25519.PublicKey, o options) (map[string]A
 	if err := verifyCapsuleBytes(record); err != nil {
 		return nil, err
 	}
+	if o.storedKeys && !record.Class.IsZero() &&
+		slices.ContainsFunc(record.Artifacts, func(a Artifact) bool { return a.Name == producerKeyName }) {
+		return nil, fmt.Errorf("%w: %s records have no %s", ErrInvalid, record.Class, producerKeyName)
+	}
 	if record.Class.IsZero() {
 		if err := verifySigner(record, trusted, o); err != nil {
 			return nil, err
@@ -178,9 +188,24 @@ func verify(record Record, trusted []ed25519.PublicKey, o options) (map[string]A
 }
 
 func verifySigner(record Record, trusted []ed25519.PublicKey, o options) error {
-	e, err := emit.VerifyEnvelopeWithKeys(record.CapsuleID, record.ProducerEnvelope, append(append([][]byte{}, o.trustMLDSA...), o.resolveKeys...)...)
+	var stored [][]byte
+	if o.storedKeys {
+		for _, a := range record.Artifacts {
+			if a.Name == producerKeyName && a.Binding == "" && a.State == Present && a.Content != nil {
+				stored = append(stored, a.Content)
+			}
+		}
+	}
+	keys := stored
+	if stored == nil {
+		keys = append(append([][]byte{}, o.trustMLDSA...), o.resolveKeys...)
+	}
+	e, err := emit.VerifyEnvelopeWithKeys(record.CapsuleID, record.ProducerEnvelope, keys...)
 	if err != nil {
 		return fmt.Errorf("%w: envelope: %v", ErrInvalid, err)
+	}
+	if stored != nil && e.Alg != cosekey.AlgMLDSA65 && e.Alg != cosekey.AlgMLDSA87 {
+		return fmt.Errorf("%w: the stored %s is not the key of this record's signature", ErrInvalid, producerKeyName)
 	}
 	if o.anySigner {
 		return nil

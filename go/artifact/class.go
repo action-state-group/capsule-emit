@@ -73,6 +73,7 @@ type options struct {
 	maxRecordBytes int
 	trustMLDSA     [][]byte
 	resolveKeys    [][]byte
+	storedKeys     bool
 }
 
 // Admit lets a store keep records of the named classes besides ClassCapsule:
@@ -100,6 +101,13 @@ func ResolveKeys(keys ...[]byte) Option {
 	copied := cloneKeys(keys)
 	return func(o *options) { o.resolveKeys = append(o.resolveKeys, copied...) }
 }
+
+// ResolveStoredKeys makes the store a ledger reader: an ML-DSA capsule record
+// that holds the unbound artifact producer_public_key is verified with that
+// stored key alone, so a wrong stored key is ErrInvalid even when the caller
+// supplies the right one. The key authorizes nothing: without AnySigner the
+// signer must still be trusted.
+func ResolveStoredKeys() Option { return func(o *options) { o.storedKeys = true } }
 
 func cloneKeys(keys [][]byte) [][]byte {
 	out := make([][]byte, len(keys))
