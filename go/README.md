@@ -175,11 +175,13 @@ public key with `artifact.TrustMLDSA`. Caller-sealed records must then be signed
 by that identity. `Signer` still signs everything else (replies, refusals, card
 and unavailability statements), and checkpoints stay Ed25519.
 
-- A book with a `RecordIdentity` cannot export Evidence Bundles or build
-  reports yet, and cannot be closed for windows (`CloseForWindows`): each
-  returns `ErrUnsupported`. Turning ML-DSA off later does not restore export of
-  an interval that holds records already sealed with it
-  ([agent-action-capsule#821](https://github.com/action-state-group/agent-action-capsule/issues/821)).
+- A book with a `RecordIdentity` exports Evidence Bundles and builds reports
+  that verify with that identity's public key
+  (`bundle.Options.CandidateKeys`). A record another ML-DSA key sealed, such as
+  one sealed before `RecordIdentity` was turned off or replaced, is not
+  exported: the book holds only its current public key (`ErrUnsupported`). A
+  book with a `RecordIdentity` cannot be closed for windows
+  (`CloseForWindows`) yet.
 - A window chain keeps one record key: turning ML-DSA on or off for an existing
   chain, or continuing a window `Predecessor` with it, is refused.
 
