@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+"""``verify --bundle`` takes an ML-DSA producer's public key. The Bundle in
+``data/mldsa-bundle`` holds one ML-DSA-65 record under an Ed25519 checkpoint."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from cryptography.hazmat.primitives.asymmetric import mldsa
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from capsule_emit.cli import main
+
+DATA = Path(__file__).parent / "data" / "mldsa-bundle"
+BUNDLE = str(DATA / "mldsa65-bundle.json")
+KEY = str(DATA / "mldsa65-bundle.pub.pem")
+SUPPLIED = "signature verifies against a key supplied with the record"
+
+
+def _verify(capsys, *extra):
+    code = main(["verify", "--bundle", BUNDLE, "--require-signature", *extra])
+    return code, capsys.readouterr().out
+
+
+def _key_id():
+    return json.loads(Path(BUNDLE).read_text())["records"][0]["key_id"]
+
+
+def test_a_supplied_key_verifies_the_record_without_saying_who_signed(capsys):
+    code, out = _verify(capsys, "--public-key-file", KEY)
+    assert code == 0 and out.rstrip().endswith("VALID")
+    row = next(line for line in out.splitlines() if "every signature checks" in line)
+    assert row.strip().startswith("–") and "PASS" not in row
+    assert f"key thumbprint {_key_id()}" in out and SUPPLIED in out and "not who signed them" in out
+
+
+def test_json_names_the_supplied_key(capsys):
+    code, out = _verify(capsys, "--public-key-file", KEY, "--json")
+    assert code == 0 and json.loads(out)["supplied_key_ids"] == [_key_id()]
+
+
+def test_without_the_key_the_signature_is_not_accepted(capsys):
+    code, out = _verify(capsys)
+    assert code == 1 and out.rstrip().endswith("INVALID") and SUPPLIED not in out
+
+
+def test_another_key_is_not_accepted(tmp_path, capsys):
+    other = tmp_path / "other.pem"
+    other.write_bytes(
+        mldsa.MLDSA65PrivateKey.generate()
+        .public_key()
+        .public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
+    )
+    code, out = _verify(capsys, "--public-key-file", str(other))
+    assert code == 1 and SUPPLIED not in out and "key thumbprint" not in out
+
+
+def test_an_unreadable_key_file_is_refused(tmp_path, capsys):
+    code, out = _verify(capsys, "--public-key-file", str(tmp_path / "missing.pem"))
+    assert code == 1 and "verify:" in out

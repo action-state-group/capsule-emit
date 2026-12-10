@@ -340,7 +340,7 @@ def _build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="KEY.pem",
-        help="with --store: a producer public key (PEM), needed to check an ML-DSA signature; repeat for "
+        help="a producer public key (PEM), needed to check an ML-DSA signature; repeat for "
         "several. verify checks signatures, not whether a key is trusted",
     )
 
@@ -710,14 +710,18 @@ def _witness_directory_arg(args: argparse.Namespace) -> dict | None:
 
 def _cmd_verify_bundle(args: argparse.Namespace) -> int:
     from .evidence_file import check_evidence_file, load_evidence_file
+    from .keys import load_public_key
 
     try:
         bundle = load_evidence_file(args.bundle_path)
         directory = _witness_directory_arg(args)
+        keys = tuple(load_public_key(path) for path in args.public_key_files)
     except (ValueError, OSError) as err:
         print(f"verify: {err}")
         return 1
-    check = check_evidence_file(bundle, require_signature=args.require_signature, witness_directory=directory)
+    check = check_evidence_file(
+        bundle, require_signature=args.require_signature, witness_directory=directory, keys=keys
+    )
     if args.as_json:
         print(json.dumps(check.to_dict(), indent=2))
         return _VERDICT_EXIT[check.verdict]
@@ -726,7 +730,18 @@ def _cmd_verify_bundle(args: argparse.Namespace) -> int:
         return 1
     marks = {"pass": "PASS     ", "withheld": "NOT SHOWN", "fail": "FAIL     "}
     for c in check.checks:
-        print(f"  {marks.get(c.status, c.status)}  {c.plain}")
+        # A key the reader brought resolves a signature and says nothing about
+        # whose it is, so such a row is not shown as a plain pass.
+        by_supplied_key = c.name == "signatures" and c.status == "pass" and check.supplied_key_ids
+        mark = "\u2013        " if by_supplied_key else marks.get(c.status, c.status)
+        print(f"  {mark}  {c.plain}")
+        if by_supplied_key:
+            for key_id in check.supplied_key_ids:
+                print(f"               key thumbprint {key_id}")
+            print(
+                "               signature verifies against a key supplied with the record \u2014 this shows "
+                "the bytes are unaltered since signing, not who signed them"
+            )
         for finding in c.findings:
             print(f"               {finding}")
     if check.witness is not None:
@@ -791,9 +806,6 @@ def _record_name(record: dict, index: int) -> str:
 
 def _cmd_verify(args: argparse.Namespace) -> int:
     if args.bundle_path:
-        if args.public_key_files:
-            print("verify: --public-key-file applies to --store, not --bundle", file=sys.stderr)
-            return 1
         return _cmd_verify_bundle(args)
     from ._record_class import apart_summary, listed, mark_of
     from .keys import load_public_key

@@ -6,6 +6,16 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Added (python): `verify --bundle` takes ML-DSA public keys
+
+`capsule-emit verify --bundle` accepts `--public-key-file` for records signed with ML-DSA-65 or ML-DSA-87. It prints the key's thumbprint and shows the signature row as "–": the signature verifies against a key supplied with the record, which shows the bytes are unaltered since signing, not who signed them. `bundle` does not build a Bundle of ML-DSA records yet.
+([#766](https://github.com/action-state-group/capsule-evidence/issues/766))
+
+### Added (go): books with an ML-DSA record identity export Evidence Bundles
+
+A `store` Book or Shelf with a `RecordIdentity` exports Evidence Bundles and builds reports that verify with that identity's public key. A record another ML-DSA key sealed is refused with `ErrUnsupported`.
+([#773](https://github.com/action-state-group/capsule-evidence/issues/773))
+
 ## 0.21.0 — 2026-12-09
 
 0.20.0 was tagged but its PyPI upload failed ([#750](https://github.com/action-state-group/capsule-evidence/issues/750)), so 0.21.0 is the first PyPI release that carries the 0.20.0 changes below.

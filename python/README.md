@@ -317,8 +317,8 @@ public key, as raw bytes (`capsule_emit.keys.load_public_key(path)` reads a PEM
 file). Keep the public key of every key you have signed with, including rotated
 ones.
 
-- `capsule-emit verify --store <ledger> --public-key-file key.pem` (repeatable;
-  not with `--bundle`).
+- `capsule-emit verify --store <ledger> --public-key-file key.pem` or
+  `capsule-emit verify --bundle <file> --public-key-file key.pem` (repeatable).
 - `keys=[...]` on `verify_envelope`, `verify_capsule_signature*`,
   `verify_store_signed`, `verify_record_proof`, `verify_disclosure`,
   `append_result`, `Ledger.open_stores`, `import_flat` and the artifact stores.
@@ -332,8 +332,10 @@ Not covered:
 - A record proof or disclosure that rests on an ML-DSA-signed checkpoint does
   not verify, whatever `keys` holds: the `checkpointed-local-log` release this
   package pins (0.10) verifies Ed25519 checkpoint signatures only.
-- Evidence Bundles: `capsule-emit bundle` and `verify --bundle` take no public
-  key ([#766](https://github.com/action-state-group/capsule-evidence/issues/766)).
+- `capsule-emit bundle` does not build a Bundle of ML-DSA records yet
+  ([#766](https://github.com/action-state-group/capsule-evidence/issues/766)).
+  `verify --bundle` checks one, such as a Go store Book's, with
+  `--public-key-file`.
 - Everything a store `Book` signs except its records, which can be ML-DSA in Go
   (see [go/README.md](https://github.com/action-state-group/capsule-emit/blob/main/go/README.md)).
 - `seal(require_witness=True)` refuses an ML-DSA signer: its checkpoints are not
