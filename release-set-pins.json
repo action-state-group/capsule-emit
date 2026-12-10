@@ -1,0 +1,21 @@
+{
+  "set_pin": {
+    "file": "release-set.pin",
+    "pattern": "^release_set=(\\d+)$",
+    "digest_pattern": "^manifest_sha256=([0-9a-f]{64})$"
+  },
+  "pins": [
+    {
+      "component": "capsule-emit-go",
+      "file": "go/otelcollector/go.mod",
+      "kind": "gomod",
+      "module": "github.com/action-state-group/capsule-emit/go"
+    },
+    {
+      "component": "gate",
+      "file": "go/otelcollector/go.mod",
+      "kind": "gomod",
+      "module": "github.com/action-state-group/agent-action-capsule/go"
+    }
+  ]
+}
