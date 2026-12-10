@@ -476,11 +476,10 @@ One case is refused earlier. An ML-DSA signer's checkpoints are not witnessed ye
 anything is appended: there is no record.
 
 Without `require_witness`, an ML-DSA signer's records are kept and its
-checkpoints stay local, with no real witness receipt. Checkpoint verification
-is Ed25519 only
-([checkpointed-local-log#221](https://github.com/action-state-group/checkpointed-local-log/issues/221)),
-so a record proof or disclosure that rests on an ML-DSA-signed checkpoint does
-not verify.
+checkpoints stay local, with no real witness receipt. The
+`checkpointed-local-log` release this package pins (0.10) verifies Ed25519
+checkpoint signatures only, so a record proof or disclosure that rests on an
+ML-DSA-signed checkpoint does not verify.
 
 `EmitResult.witness_outcome` names which of four states applied — distinct
 from the legacy, non-default `anchored`/`anchor_status` fields (unchanged,

@@ -211,7 +211,7 @@ The package installs three commands:
 
 | Command | What it does |
 |---|---|
-| `capsule-emit` | `ledger view` / `ledger show` (read the local ledger), `verify`, `status` (receipts sealed, witnessed and awaiting witness; `--verbose` adds which checkpoint covers what and the witnessing lag), `bundle` (an Evidence Bundle for a third party, proven under the log's signed checkpoint: one exchange, peer, window or record, or every record up to the checkpoint with `--all`, with a range from seq 1 only when no checkpoint stamp or padding leaf falls inside, since a range cannot yet cover a non-record leaf: agent-action-capsule#339 will cover padding, and stamps wait for a draft that defines the stamp record), `evidence` (a verification comment built from a ledger, re-verifying every capsule first), `disclose` (record proofs plus selected content, with its own sealed disclosure record; `--policy FILE --recipient ID` builds the envelope one recipient's entry in a plain disclosure policy file allows, and needs an agent-action-capsule release after 0.19.0; on 0.19.0 or earlier it stops with one error line), `permalink` (a demo verify-page link for a bundle file, or for capsule files as a bundle with no log proof) |
+| `capsule-emit` | `ledger view` / `ledger show` (read the local ledger), `verify`, `status` (receipts sealed, witnessed and awaiting witness; `--verbose` adds which checkpoint covers what and the witnessing lag), `bundle` (an Evidence Bundle for a third party, proven under the log's signed checkpoint: one exchange, peer, window or record, or every record up to the checkpoint with `--all`, with a range from seq 1 only when no checkpoint stamp or padding leaf falls inside, since a range cannot yet cover a non-record leaf: agent-action-capsule#339 will cover padding, and stamps wait for a draft that defines the stamp record), `evidence` (a verification comment built from a ledger, re-verifying every capsule first; an `unsigned_capsule` or `entry` record is listed as not verified evidence and not counted), `disclose` (record proofs plus selected content, with its own sealed disclosure record; `--policy FILE --recipient ID` builds the envelope one recipient's entry in a plain disclosure policy file allows, and needs an agent-action-capsule release after 0.19.0; on 0.19.0 or earlier it stops with one error line), `permalink` (a demo verify-page link for a bundle file, or for capsule files as a bundle with no log proof) |
 | `capsule-emit-server` | a companion MCP server (`capsule_emit/server.py`), run as a Goose extension or by any MCP client, to record, verify and inspect capsules from a session |
 | `capsule-emit-agentgateway` | the agentgateway adapter's process entry point |
 
@@ -327,16 +327,18 @@ ones.
 - `trusted=[...]` on the artifact stores and `LegacyLedger` takes ML-DSA keys
   and authorizes them.
 
-Not covered: a record proof or disclosure that rests on an ML-DSA-signed
-checkpoint does not verify, whatever `keys` holds
-([checkpointed-local-log#221](https://github.com/action-state-group/checkpointed-local-log/issues/221)).
-Also not covered: Evidence Bundles
-([agent-action-capsule#821](https://github.com/action-state-group/agent-action-capsule/issues/821)),
-everything a store `Book` signs except its records, which can be ML-DSA in Go (see [go/README.md](go/README.md)), and `ledger.db` signature
-classification
-([checkpointed-local-log#221](https://github.com/action-state-group/checkpointed-local-log/issues/221)).
-`seal(require_witness=True)` refuses an ML-DSA signer
-([capsule-anchor#163](https://github.com/action-state-group/capsule-anchor/issues/163)).
+Not covered:
+
+- A record proof or disclosure that rests on an ML-DSA-signed checkpoint does
+  not verify, whatever `keys` holds: the `checkpointed-local-log` release this
+  package pins (0.10) verifies Ed25519 checkpoint signatures only.
+- Evidence Bundles: `capsule-emit bundle` and `verify --bundle` take no public
+  key ([#766](https://github.com/action-state-group/capsule-evidence/issues/766)).
+- Everything a store `Book` signs except its records, which can be ML-DSA in Go
+  (see [go/README.md](go/README.md)).
+- `seal(require_witness=True)` refuses an ML-DSA signer: its checkpoints are not
+  witnessed yet
+  ([#655](https://github.com/action-state-group/capsule-evidence/issues/655)).
 
 ## Contributing
 
