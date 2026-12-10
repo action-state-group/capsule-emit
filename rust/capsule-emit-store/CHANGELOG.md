@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `policy_check` (evidencebook#1138): `policy_check` checks a signed refusal against the disclosure policy retained when the request was made (disclosure pack profile v0 §6), and `DisclosurePack::parse` reads the `disclosure-pack/0` member as the profile's schema does. A port of the Go store's `PolicyCheck`, on the same vectors. The responder's gate and `SharePolicy` are unchanged: this store still answers `peers` as before.
 - Record-header links admit the nine link types of draft-mih-agent-evidence-layer-01 (#758): `amends`, `disputes` and `resolves` join the six. Compatibility breaks: a released reader that knows six types refuses a header carrying any of the three; `LinkType` gains the variants `Amends`, `Disputes` and `Resolves`, is now `#[non_exhaustive]` (a downstream `match` needs a wildcard arm), and `LinkType::ALL` is `[LinkType; 9]`. The store admits only: it does not check the draft's `resolves` target rule, which is the reader's check.
 
 ## 0.0.26 (2026-11-23)

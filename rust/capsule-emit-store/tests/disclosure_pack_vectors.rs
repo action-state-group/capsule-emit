@@ -1,0 +1,312 @@
+//! The disclosure pack profile's vectors, the Go store's copies
+//! (`go/store/testdata/disclosure-pack`), and the schema constraints and
+//! reading edges they do not cover.
+
+use capsule_emit_store::policy_check::{
+    policy_check, DisclosurePack, PolicyCheckInput, PolicyEvidence, PolicyMismatchFinding,
+    PolicyStatus, RetainedPolicy, FINDING_POLICY_MISMATCH,
+};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+fn vector_bytes(name: &str) -> Vec<u8> {
+    let path = format!(
+        "{}/../../go/store/testdata/disclosure-pack/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+fn vector(name: &str) -> Value {
+    serde_json::from_slice(&vector_bytes(name)).unwrap()
+}
+
+fn items(v: &Value) -> &Vec<Value> {
+    v.as_array().unwrap()
+}
+
+fn str_of(v: &Value) -> String {
+    v.as_str().unwrap().to_string()
+}
+
+fn known() -> Vec<String> {
+    items(&vector("check-cases.json")["known_definitions"])
+        .iter()
+        .map(|d| str_of(&d["digest"]))
+        .collect()
+}
+
+fn parse(member: &Value) -> bool {
+    DisclosurePack::parse(&serde_json::to_vec(member).unwrap()).is_ok()
+}
+
+#[test]
+fn members_are_read_or_refused_as_the_schema_says() {
+    let members = vector("members.json");
+    assert_eq!(items(&members["valid"]).len(), 11);
+    assert_eq!(items(&members["refused"]).len(), 39);
+    for case in items(&members["valid"]) {
+        let name = str_of(&case["name"]);
+        let octets = serde_json::to_vec(&case["member"]).unwrap();
+        let pack = DisclosurePack::parse(&octets).unwrap_or_else(|e| panic!("{name}: {e}"));
+        pack.validate().unwrap();
+        let canonical = capsule_emit_store::canonical::json_digest(&case["member"]).unwrap();
+        assert_eq!(
+            pack.digest().unwrap(),
+            canonical,
+            "{name}: every member is kept"
+        );
+    }
+    for case in items(&members["refused"]) {
+        assert!(!parse(&case["member"]), "{}", case["name"]);
+    }
+}
+
+#[test]
+fn the_signed_files_have_the_stated_digests() {
+    let cases = vector("digests.json");
+    assert_eq!(items(&cases).len(), 3);
+    for case in items(&cases) {
+        let octets = vector_bytes(case["file"].as_str().unwrap());
+        assert_eq!(
+            hex::encode(Sha256::digest(&octets)),
+            str_of(&case["file_digest"])
+        );
+        let file: Value = serde_json::from_slice(&octets).unwrap();
+        let member = serde_json::to_vec(&file["policy"]).unwrap();
+        let pack = DisclosurePack::parse(&member).unwrap();
+        assert_eq!(pack.digest().unwrap(), str_of(&case["policy_digest"]));
+    }
+}
+
+fn input_of(case: &Value) -> PolicyCheckInput {
+    let retained = case
+        .get("retained")
+        .filter(|r| !r.is_null())
+        .map(|r| RetainedPolicy {
+            policy_digest: str_of(&r["policy_digest"]),
+            subjects: items(&r["subjects"]).iter().map(str_of).collect(),
+            policy: serde_json::to_vec(&r["policy"]).unwrap(),
+        });
+    PolicyCheckInput {
+        retained,
+        request: serde_json::to_vec(&case["request"]).unwrap(),
+        reason: str_of(&case["reason"]),
+        evidence: serde_json::from_value::<Option<PolicyEvidence>>(case["evidence"].clone())
+            .unwrap()
+            .unwrap_or_default(),
+        known_definitions: known(),
+        request_digest: "request".into(),
+        refusal_digest: "refusal".into(),
+    }
+}
+
+#[test]
+fn every_check_case_gets_its_expected_status_and_finding() {
+    let cases = vector("check-cases.json");
+    let cases = items(&cases["cases"]);
+    assert_eq!(cases.len(), 54);
+    for case in cases {
+        let name = str_of(&case["name"]);
+        let input = input_of(case);
+        let got = policy_check(&input);
+        let status = serde_json::to_value(got.status).unwrap();
+        assert_eq!(status, case["expect"], "{name}: {}", got.why);
+        let want = (got.status == PolicyStatus::Mismatch).then(|| PolicyMismatchFinding {
+            finding: FINDING_POLICY_MISMATCH.into(),
+            policy_digest: input.retained.as_ref().unwrap().policy_digest.clone(),
+            request_digest: "request".into(),
+            refusal_digest: "refusal".into(),
+        });
+        assert_eq!(got.finding, want, "{name}");
+    }
+}
+
+/// A valid member to break one constraint at a time.
+fn member() -> Value {
+    let budget = json!({"asks": null, "per": "P7D", "placeholder": true});
+    json!({
+        "profile": "disclosure-pack/0",
+        "baseline": "disclosure-baseline@1",
+        "private": ["amounts", "counterparty_identities", "exact_timestamps", "free_text",
+                    "other_customers", "payload_content", "reasoning"],
+        "tiers": {
+            "stranger": {"answers": ["checkpoints"], "budget": budget},
+            "identified": {"answers": [], "budget": budget},
+            "counterparty": {"answers": ["record"], "budget": budget},
+            "under_contract": {"answers": []},
+        },
+        "judged": [],
+        "max_request_bytes": 65536,
+    })
+}
+
+fn with(pointer: &str, value: Value) -> Value {
+    let mut m = member();
+    let (parent, name) = pointer.rsplit_once('/').unwrap();
+    m.pointer_mut(parent)
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .insert(name.into(), value);
+    m
+}
+
+#[test]
+fn schema_constraints_hold_one_at_a_time() {
+    assert!(parse(&member()));
+    let per = "/tiers/identified/budget/per";
+    for good in ["P1D", "PT1S", "P1DT2H3M4S", "PT1H1S", "PT10M", "P0DT1M"] {
+        assert!(parse(&with(per, json!(good))), "{good}");
+    }
+    for bad in [
+        "P", "PT", "P1DT", "P0D", "PT0H0M", "P1H", "PT1S1M", "P1M", "7D", "P-1D", "P1.5D",
+        "P1DT1D", "PD", "PT1HT1M",
+    ] {
+        assert!(!parse(&with(per, json!(bad))), "{bad}");
+    }
+    // One-way rules: shared may come with no limit, and an empty
+    // under_contract may have a budget.
+    let budget = "/tiers/stranger/budget";
+    assert!(parse(&with(
+        budget,
+        json!({"asks": null, "per": "P7D", "placeholder": true, "shared": true})
+    )));
+    assert!(parse(&with(
+        "/tiers/under_contract/budget",
+        json!({"asks": 1, "per": "P7D", "placeholder": true})
+    )));
+    let digest = "a".repeat(64);
+    assert!(parse(&with("/tiers/identified/answers", json!([digest]))));
+    for (pointer, value) in [
+        ("/profile", json!(1)),
+        ("/private", json!("amounts")),
+        ("/private", json!([1])),
+        ("/judged", json!({})),
+        (
+            "/judged",
+            json!([{"id": "", "pack": "p", "version": "1", "digest": digest}]),
+        ),
+        (
+            "/judged",
+            json!([{"id": "i", "pack": "p", "version": "1", "digest": "x"}]),
+        ),
+        ("/max_request_bytes", json!(9_007_199_254_740_992u64)),
+        ("/settings", json!([])),
+        ("/settings", json!(null)),
+        ("/settings", json!({"ratio": 1.5})),
+        ("/tiers/stranger/answers", json!("checkpoints")),
+        ("/tiers/identified/answers", json!(["A".repeat(64)])),
+        ("/tiers/identified/budget", json!(null)),
+        ("/tiers/stranger/budget/shared", json!(false)),
+    ] {
+        assert!(!parse(&with(pointer, value.clone())), "{pointer} {value}");
+    }
+    let mut spare = member();
+    spare["private"].as_array_mut().unwrap().push(json!("Name"));
+    assert!(!parse(&spare));
+}
+
+#[test]
+fn numbers_and_names_are_read_as_go_reads_them() {
+    let text = serde_json::to_string(&member()).unwrap();
+    let of = |from: &str, to: &str| {
+        assert!(text.contains(from), "{from}");
+        DisclosurePack::parse(text.replacen(from, to, 1).as_bytes())
+    };
+    let bytes = "\"max_request_bytes\":65536";
+    for number in ["1.0", "1e3", "-0", "0"] {
+        assert!(
+            of(bytes, &format!("\"max_request_bytes\":{number}")).is_err(),
+            "{number}"
+        );
+    }
+    let settings = |n: &str| {
+        of(
+            bytes,
+            &format!("{bytes},\"settings\":{{\"n\":{n},\"s\":\"-0\"}}"),
+        )
+    };
+    let zero = settings("0").unwrap().digest().unwrap();
+    assert_eq!(settings("-0").unwrap().digest().unwrap(), zero);
+    assert!(settings("-0.0").is_err());
+    assert!(of("\"asks\":null", "\"asks\":-0,\"shared\":true").is_ok());
+    // A repeated name at any depth, or a name in another case, is refused.
+    assert!(of(bytes, &format!("{bytes},{bytes}")).is_err());
+    assert!(settings("{\"a\":1,\"a\":1}").is_err());
+    assert!(of("\"judged\"", "\"Judged\"").is_err());
+    assert!(DisclosurePack::parse(b"{} {}").is_err());
+    assert!(DisclosurePack::parse(b"\xff").is_err());
+}
+
+/// A refusal of a record the asker proves it is the counterparty of, which
+/// the member answers, under `profile`.
+fn refused(policy: Value, request: &str) -> PolicyStatus {
+    policy_check(&PolicyCheckInput {
+        retained: Some(RetainedPolicy {
+            policy_digest: "p".into(),
+            subjects: vec!["record".into(), "checkpoints".into()],
+            policy: serde_json::to_vec(&policy).unwrap(),
+        }),
+        request: request.as_bytes().to_vec(),
+        reason: "not_authorized".into(),
+        evidence: serde_json::from_value(json!({
+            "authenticated": true,
+            "records": [{"record": "r", "signed_by": "responder", "counterparty": "asker"}],
+        }))
+        .unwrap(),
+        ..Default::default()
+    })
+    .status
+}
+
+#[test]
+fn the_request_is_read_and_measured_as_go_reads_it() {
+    use PolicyStatus::{Match, Mismatch, NotChecked};
+    let v1 = r#""profile":"evidence-interop/1""#;
+    let plain = format!(r#"{{"subject":{{"record":"r"}},{v1}}}"#);
+    assert_eq!(refused(member(), &plain), Mismatch);
+    // Names match in any case; a wrong type names no subject form.
+    assert_eq!(
+        refused(member(), &format!(r#"{{"Subject":{{"record":"r"}},{v1}}}"#)),
+        Mismatch
+    );
+    assert_eq!(
+        refused(
+            member(),
+            &format!(r#"{{"subject":{{"record":"r"}},{v1},"Subject":{{}}}}"#)
+        ),
+        Mismatch
+    );
+    for unreadable in [
+        r#"[]"#,
+        r#"{"subject":{}}"#,
+        r#"{"subject":{"record":1}}"#,
+        r#"{"subject":{"record":"r","range":1}}"#,
+        r#"{"subject":{"record":"r"},"derivation":1}"#,
+        r#"{"subject":{"record":"r"}"#,
+    ] {
+        assert_eq!(refused(member(), unreadable), NotChecked, "{unreadable}");
+    }
+    // A request with no JCS form counts as one byte over the default cap,
+    // which a member with a larger cap still admits.
+    let float = format!(r#"{{"subject":{{"record":"r"}},{v1},"x":1.5}}"#);
+    assert_eq!(refused(member(), &float), NotChecked);
+    assert_eq!(
+        refused(with("/max_request_bytes", json!(131072)), &float),
+        Mismatch
+    );
+    // A member that is not a pack: only "off" makes a record refusal match.
+    assert_eq!(
+        refused(json!({"share_history_segments": "off"}), &plain),
+        Match
+    );
+    assert_eq!(refused(json!({"stranger_safe": [1]}), &plain), NotChecked);
+    assert_eq!(refused(json!(null), &plain), NotChecked);
+    assert_eq!(refused(json!([]), &plain), NotChecked);
+    assert_eq!(refused(json!({"profile": 1}), &plain), NotChecked);
+    assert_eq!(
+        refused(json!({"profile": "disclosure-pack/9"}), &plain),
+        NotChecked
+    );
+}
