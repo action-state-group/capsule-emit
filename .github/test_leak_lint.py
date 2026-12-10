@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -592,3 +593,146 @@ def test_a_lockfile_url_value_is_still_checked_for_bracketed_ids(tmp_path):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
+
+
+# -- Dependabot manifest bumps (bot_manifest_pr.py) ------------------------------------------
+
+BOT_MANIFEST = Path(__file__).with_name("bot_manifest_pr.py")
+_BOT_ENV = {
+    "PR_AUTHOR": "dependabot[bot]", "ACTOR": "dependabot[bot]", "HEAD_REPO": "o/r",
+    "GITHUB_REPOSITORY": "o/r", "BASE_SHA": "a" * 40, "HEAD_SHA": "b" * 40,
+}
+
+
+def _bot(tmp_path: Path, files, *, gh_exit: int = 0, body: str | None = None, **env) -> int:
+    """bot_manifest_pr.py's exit status with a fake `gh` that answers the compare call."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (tmp_path / "compare.json").write_text(json.dumps({"files": files}) if body is None else body)
+    gh = bin_dir / "gh"
+    gh.write_text(f'#!/bin/sh\ncat "{tmp_path / "compare.json"}"\nexit {gh_exit}\n')
+    gh.chmod(0o755)
+    full = {**os.environ, **_BOT_ENV, **env, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    return subprocess.run(
+        [sys.executable, str(BOT_MANIFEST), r"go/go\.(mod|sum)", r"rust/[^/]+/Cargo\.toml"],
+        env=full, capture_output=True,
+    ).returncode
+
+
+def _f(name: str, status: str = "modified", **extra) -> dict:
+    return {"filename": name, "status": status, **extra}
+
+
+def test_bot_manifest_bump_is_eligible(tmp_path):
+    assert _bot(tmp_path, [_f("go/go.mod"), _f("go/go.sum"), _f("rust/a/Cargo.toml")]) == 0
+
+
+@pytest.mark.parametrize("files", [
+    [],
+    [_f("go/go.mod"), _f("go/main.go")],
+    [_f("examples/go/go.mod")],
+    [_f("rust/a/b/Cargo.toml")],
+    [_f("go/go.mod", "renamed", previous_filename="go/notes.md")],
+    [_f("go/go.mod", "renamed")],
+    [_f("go/go.mod")] * 300,
+])
+def test_bot_manifest_other_diffs_are_not_eligible(tmp_path, files):
+    assert _bot(tmp_path, files) == 1
+
+
+@pytest.mark.parametrize("env", [
+    {"PR_AUTHOR": "someone"}, {"ACTOR": "someone"}, {"HEAD_REPO": "fork/r"}, {"BASE_SHA": ""},
+])
+def test_bot_manifest_other_runs_are_not_eligible(tmp_path, env):
+    assert _bot(tmp_path, [_f("go/go.mod")], **env) == 1
+
+
+@pytest.mark.parametrize("kwargs", [{"gh_exit": 1}, {"body": "not json"}, {"body": "{}"}])
+def test_bot_manifest_unreadable_diff_is_not_eligible(tmp_path, kwargs):
+    assert _bot(tmp_path, [_f("go/go.mod")], **kwargs) == 1
+
+
+def test_bot_manifest_placeholder_list_keeps_the_public_rule(tmp_path):
+    """The list the workflow gives an eligible bump matches nothing; a bracketed id still fails."""
+    workflow = (LINT.parent / "workflows" / "leak-lint.yml").read_text()
+    placeholder = re.search(r"""'(\{"none":\["\\n"\]\})' \|\| secrets\.LEAK_LINT_TERMS""", workflow).group(1)
+    repo = _init_repo(tmp_path)
+    (repo / "a.toml").write_text('none = "\\n"\n')
+    _commit_all(repo)
+    assert _run(repo, terms=placeholder).returncode == 0
+    (repo / "a.toml").write_text("# [some-internal-task-id]\n")
+    _commit_all(repo)
+    assert _run(repo, terms=placeholder).returncode == 1
+
+
+def _eligibility_step(workflow: str) -> str:
+    """The `run:` script of the eligibility step, as the runner would execute it."""
+    step = workflow.split("      - name: Is this a Dependabot manifest bump?\n", 1)[1]
+    lines = []
+    for line in step.split("        run: |\n", 1)[1].splitlines():
+        if not line.startswith("          "):
+            break
+        lines.append(line[10:])
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("gh_exit, script_present, marked", [(0, True, True), (1, True, False), (0, False, False)])
+def test_eligibility_step_marks_only_a_proven_bump(tmp_path, gh_exit, script_present, marked):
+    """Run the workflow's own step: a failed API call, or a base without the script, marks nothing."""
+    workflow = (LINT.parent / "workflows" / "leak-lint.yml").read_text()
+    script = _eligibility_step(workflow)
+    prefix = re.search(r"python (\S*)\.github/bot_manifest_pr\.py", script).group(1)
+    if script_present:
+        target = tmp_path / prefix / ".github"
+        target.mkdir(parents=True)
+        shutil.copyfile(BOT_MANIFEST, target / "bot_manifest_pr.py")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python").symlink_to(sys.executable)
+    gh = bin_dir / "gh"
+    gh.write_text(f"""#!/bin/sh\necho '{{"files":[{{"filename":"rust/Cargo.lock","status":"modified"}}]}}'\nexit {gh_exit}\n""")
+    gh.chmod(0o755)
+    output = tmp_path / "output"
+    output.touch()
+    env = {**os.environ, **_BOT_ENV, "GITHUB_OUTPUT": str(output), "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, env=env, check=True)
+    assert (output.read_text() == "eligible=true\n") is marked
+
+
+#: A step condition that keeps the whole step, secret and all, away from an eligible bump.
+_STEP_GUARDS = ("if: env.DEPENDABOT_RUN != 'true'", "if: steps.bot.outputs.eligible != 'true'")
+#: An expression that guards the one secret binding it is part of.
+_BINDING_GUARDS = ("env.DEPENDABOT_RUN != 'true' && secrets.", "steps.bot.outputs.eligible == 'true' && ")
+
+
+def _unguarded_secret_lines(step: str) -> list[str]:
+    lines = [line.strip() for line in step.splitlines() if not line.lstrip().startswith("#")]
+    if any(line in _STEP_GUARDS for line in lines):
+        return []
+    return [line for line in lines if "secrets." in line and not any(g in line for g in _BINDING_GUARDS)]
+
+
+def test_a_second_unguarded_binding_in_a_guarded_step_is_caught():
+    step = """name: x
+        env:
+          A: ${{ env.DEPENDABOT_RUN != 'true' && secrets.TERMS || '' }}
+          B: ${{ secrets.TERMS }}
+"""
+    assert _unguarded_secret_lines(step) == ["B: ${{ secrets.TERMS }}"]
+
+
+def _term_workflows() -> list[str]:
+    paths = [LINT.parent / "workflows" / name for name in ("leak-lint.yml", "neutrality.yml")]
+    texts = [p.read_text() for p in paths if p.exists()]
+    return [t for t in texts if "bot_manifest_pr.py" in t]
+
+
+def test_every_step_with_a_term_secret_is_guarded():
+    workflows = _term_workflows()
+    assert workflows
+    for text in workflows:
+        assert "github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'" in text
+        assert "if: env.DEPENDABOT_RUN == 'true'" in text
+        steps = re.split(r"(?m)^      - ", text.split("\n    steps:\n", 1)[1])
+        for step in steps:
+            assert not _unguarded_secret_lines(step), step.splitlines()[0]
