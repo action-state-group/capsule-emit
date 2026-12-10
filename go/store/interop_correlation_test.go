@@ -17,8 +17,8 @@ func correlatedBook(t *testing.T) (*Book, []Record) {
 	t.Helper()
 	book := newFixture(t, "book-c", 3).open(t)
 	step := func(n string) Record {
-		return mustAppend(t, book, Entry{RecordType: "step_completed", EpistemicType: ProducerClaim, SubjectRef: "deal-a/" + n,
-			Correlation: Correlation{ExchangeID: "deal-a"}})
+		return mustAppend(t, book, named("peer-1", Entry{RecordType: "step_completed", EpistemicType: ProducerClaim, SubjectRef: "deal-a/" + n,
+			Correlation: Correlation{ExchangeID: "deal-a"}}))
 	}
 	first, second := step("1"), step("2")
 	report := mustAppend(t, book, Entry{RecordType: "report", EpistemicType: ProducerClaim})

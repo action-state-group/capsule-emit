@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/action-state-group/agent-action-capsule/go/standardhistory"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func changeOf(t *testing.T, p DisclosurePolicy, changes map[string]any, then ...string) PolicyChange {
@@ -461,4 +463,81 @@ func TestPolicyUnderTheLegacyDefaultNameStillReads(t *testing.T) {
 	if again, err := book.DisclosurePolicy(); err != nil || again.Name != LegacyDefaultPolicyName {
 		t.Errorf("policy in force = %q (%v)", again.Name, err)
 	}
+}
+
+// testPack is the person default, changed by edit.
+func testPack(t *testing.T, edit func(*DisclosurePack)) *DisclosurePack {
+	t.Helper()
+	p, err := DefaultSharePolicy().Pack()
+	require.NoError(t, err)
+	if edit != nil {
+		edit(&p)
+	}
+	require.NoError(t, p.Validate())
+	return &p
+}
+
+func asks(n int64) *PackBudget { return &PackBudget{Asks: &n, Per: "P1D", Placeholder: true} }
+
+func TestDisclosurePolicyWritesAndReadsTheMember(t *testing.T) {
+	for _, holder := range []string{HolderPerson, HolderNode} {
+		p, err := DefaultDisclosurePolicy(holder)
+		require.NoError(t, err)
+		m, err := p.Pack()
+		require.NoError(t, err)
+		require.NoError(t, m.Adoptable(nil))
+		back, err := DisclosurePolicyFromPack(m)
+		require.NoError(t, err)
+		assert.Equal(t, p, back, holder)
+	}
+	m := testPack(t, nil)
+	_, err := DisclosurePolicyFromPack(*m)
+	assert.ErrorIs(t, err, ErrInvalid, "a member without holder settings is not a DisclosurePolicy")
+}
+
+func TestPolicyCheckBindsTheProofToTheRecordAsked(t *testing.T) {
+	member, err := json.Marshal(testPack(t, nil))
+	require.NoError(t, err)
+	asked, other := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
+	in := PolicyCheckInput{
+		Retained: &RetainedPolicy{PolicyDigest: "d", Subjects: []string{"record", "checkpoints"}, Policy: member},
+		Request:  json.RawMessage(`{"subject":{"record":"` + asked + `"},"profile":"evidence-interop/1"}`),
+		Reason:   ReasonNoSuchSubject,
+		Evidence: PolicyEvidence{Authenticated: true, SubjectRecords: []string{other}, Records: []PolicyRecordProof{{Record: other, SignedBy: "responder", Counterparty: "asker"}}},
+	}
+	assert.Equal(t, PolicyNotChecked, PolicyCheck(in).Status)
+
+	// A signed asker with no proof may be a counterparty with a budget.
+	limited, err := json.Marshal(testPack(t, func(p *DisclosurePack) { p.Tiers.Counterparty.Budget = asks(1) }))
+	require.NoError(t, err)
+	in.Retained.Policy = limited
+	in.Request = json.RawMessage(`{"subject":{"checkpoints":null},"profile":"evidence-interop/1"}`)
+	in.Reason, in.Evidence = ReasonPolicyDeclined, PolicyEvidence{Authenticated: true}
+	assert.Equal(t, PolicyNotChecked, PolicyCheck(in).Status)
+}
+
+// A public subject form stays uncounted whatever derivation it names, before
+// and after the strangers' bucket is empty.
+func TestAPublicFormWithAnUnknownDerivationIsNotCounted(t *testing.T) {
+	book, records := linkedBook(t)
+	_, _, err := book.AdoptPolicy(context.Background(), HolderPerson)
+	require.NoError(t, err)
+	anchorPin(t, book)
+	unknown := EvidenceRequest{Subject: Subject{Kind: SubjectCheckpoints}, Derivation: strings.Repeat("ab", 32)}
+	probe := EvidenceRequest{Subject: Subject{Kind: SubjectRecord, Digest: records[0].RecordID}}
+	send := func(req EvidenceRequest) Reply {
+		req.Coverage = fresh()
+		reply, _, err := book.Respond(context.Background(), jsonRequest(t, req), RespondOptions{Policy: DefaultSharePolicy()})
+		require.NoError(t, err)
+		return reply
+	}
+	for range 5 {
+		mustRefusal(t, send(unknown), ReasonDerivationUnsupported)
+	}
+	// The person default's three unsigned asks.
+	for range 3 {
+		mustRefusal(t, send(probe), ReasonNotAuthorized)
+	}
+	mustRefusal(t, send(probe), ReasonPolicyDeclined)
+	mustRefusal(t, send(unknown), ReasonDerivationUnsupported)
 }

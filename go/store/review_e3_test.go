@@ -181,7 +181,7 @@ func TestCheckpointFieldsAreTakenFromTheSignedStatement(t *testing.T) {
 // because an outcome already existed.
 func TestUnsignedResponseCannotForecloseARequest(t *testing.T) {
 	ctx := context.Background()
-	responder, records := linkedBook(t)
+	responder, records := linkedBookOf(t, "requester")
 	mustAppend(t, responder, Entry{RecordType: "exchange", EpistemicType: ObservedEvent, CounterpartyRef: "requester"})
 	f := newFixture(t, "requester", 30)
 	requester := f.open(t)
@@ -242,7 +242,7 @@ func TestUnsignedResponseCannotForecloseARequest(t *testing.T) {
 // or envelope under any other key is refused, not recorded.
 func TestRecordResponseRequiresAndEnforcesPinnedKeys(t *testing.T) {
 	ctx := context.Background()
-	responder, records := linkedBook(t)
+	responder, records := linkedBookOf(t, "requester")
 	mustAppend(t, responder, Entry{RecordType: "exchange", EpistemicType: ObservedEvent, CounterpartyRef: "requester"})
 	requester := newFixture(t, "requester", 30).open(t)
 	sent, err := requester.Request(ctx, EvidenceRequest{Subject: Subject{Kind: SubjectRecord, Digest: records[0].RecordID}, Coverage: fresh()}, "book-a")

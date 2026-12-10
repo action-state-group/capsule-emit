@@ -6,6 +6,16 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Added (go/store): the disclosure pack profile v0 (`disclosure-pack/0`)
+
+`go/store` reads and writes the `policy` member of a signed `disclosure-policy/0` file under the [disclosure pack profile v0](https://github.com/action-state-group/evidencebook/blob/main/docs/disclosure-pack-profile-v0.md). The gate decides what each tier is answered, and the strangers' budget, from the member the sharing switches and a held disclosure policy read as. `PolicyCheck` checks a refusal against the policy retained when the request was made and raises `policy_mismatch`. A member a host supplies is not enforced yet ([#789](https://github.com/action-state-group/capsule-evidence/issues/789)).
+([evidencebook#1138](https://github.com/action-state-group/evidencebook/issues/1138))
+
+### Changed (go/store): `history_segments: peers` is read as `counterparties`
+
+Record, exchange and correlation bodies are answered only to a counterparty of every record the subject names. A signed requester that is not that counterparty, previously answered under `peers`, is now refused. `book doctor` says when the setting was narrowed.
+([evidencebook#1138](https://github.com/action-state-group/evidencebook/issues/1138))
+
 ### Added (go/artifact): `ResolveStoredKeys()` reads a ledger's ML-DSA records
 
 A Go artifact store constructed with `artifact.ResolveStoredKeys()` verifies an ML-DSA record with the public key stored in its `producer_public_key` artifact. The key authorizes nothing: a store with a trusted list reports an unlisted signer as `ErrUntrustedSigner`. The option is off by default.

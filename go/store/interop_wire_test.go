@@ -16,7 +16,7 @@ import (
 // the octets as received: a non-deterministic encoding of the same map is a
 // different request with a different digest, never re-canonicalized.
 func TestCBORRequestIsAnsweredInCBORAndDigestedAsReceived(t *testing.T) {
-	book, records := linkedBook(t)
+	book, records := linkedBookOf(t, "peer-1")
 	pin := anchorPin(t, book)
 	req := EvidenceRequest{Subject: Subject{Kind: SubjectRecord, Digest: records[0].RecordID}, Coverage: Coverage{ExpectedPin: pin}, Nonce: "n"}
 	deterministic := requestIn(t, req, MediaTypeCBOR)
@@ -72,7 +72,7 @@ func duplicateFirstKey(m []byte) []byte {
 // procedure, including the consistency proof once the anchor extends an
 // earlier checkpoint, and fail when any proof octet changes.
 func TestRecordMaterialProvesTheArtifact(t *testing.T) {
-	book, records := linkedBook(t)
+	book, records := linkedBookOf(t, "peer-1")
 	anchorPin(t, book)
 	mustAppend(t, book, observation("later", "z"))
 	pin := anchorPin(t, book)

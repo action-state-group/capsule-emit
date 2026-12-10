@@ -170,7 +170,7 @@ func TestMCPListsTheProfilesTwoTools(t *testing.T) {
 // Artifact. Only the carriage differs. The manifest is the native one byte
 // for byte.
 func TestMCPCanonicalArtifactIsTheNativeOne(t *testing.T) {
-	book, records := linkedBook(t)
+	book, records := linkedBookOf(t, "peer-1")
 	server := mcpServer(t, book, policyWith("peers"))
 	pin := anchorPin(t, book)
 	for _, subject := range []Subject{{Kind: SubjectRecord, Digest: records[0].RecordID}, {Kind: SubjectExchange, Digest: records[0].RecordID}} {
@@ -342,7 +342,7 @@ func TestMCPNonRequestsAreTransportConditions(t *testing.T) {
 // id are carriage. The reply binds the same request digest and carries the
 // same Artifact.
 func TestMCPCarriageMembersNeverReachTheAnswer(t *testing.T) {
-	book, records := linkedBook(t)
+	book, records := linkedBookOf(t, "peer-1")
 	server := mcpServer(t, book, policyWith("peers"))
 	pin := anchorPin(t, book)
 	r := requestIn(t, EvidenceRequest{Subject: Subject{Kind: SubjectRecord, Digest: records[1].RecordID}, Coverage: Coverage{ExpectedPin: pin}}, MediaTypeCBOR)

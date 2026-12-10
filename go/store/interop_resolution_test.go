@@ -133,7 +133,7 @@ func decideForVector(view evidencerequest.View, request []byte, now time.Time, m
 	if check.reason != "" {
 		return check.reason
 	}
-	g := gate{requester: "peer", policy: policyWith("peers"), refusalPolicy: RefusalPolicySpecific, cll: true}
+	g := gate{requester: "peer", refusalPolicy: RefusalPolicySpecific, cll: true}
 	if uniform {
 		g.refusalPolicy = RefusalPolicyUniform
 	}

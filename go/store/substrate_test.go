@@ -42,8 +42,8 @@ func TestBookRunsWithoutCLL(t *testing.T) {
 	if _, info := book.Info(); info.Kind != SubstrateKindSCITTReceipt {
 		t.Fatalf("book states substrate %q", info.Kind)
 	}
-	observed := mustAppend(t, book, observation("order-17", "x"))
-	claim := mustAppend(t, book, Entry{RecordType: "claim", EpistemicType: ProducerClaim, SubjectRef: "order-17", Links: []Link{{Type: Cites, Target: observed.RecordID}}})
+	observed := mustAppend(t, book, named("peer-1", observation("order-17", "x")))
+	claim := mustAppend(t, book, named("peer-1", Entry{RecordType: "claim", EpistemicType: ProducerClaim, SubjectRef: "order-17", Links: []Link{{Type: Cites, Target: observed.RecordID}}}))
 	if !slices.Contains(service.registered, claim.RecordID) {
 		t.Fatal("records must be registered with the transparency service")
 	}

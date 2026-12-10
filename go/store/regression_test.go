@@ -265,8 +265,8 @@ func TestExistingSubjectBeyondTheAnchorIsCoverageNotAbsence(t *testing.T) {
 	book := newFixture(t, "book-a", 1).open(t)
 	mustAppend(t, book, Entry{RecordType: "exchange", EpistemicType: ObservedEvent, CounterpartyRef: "peer-1"})
 	pin := anchorPin(t, book)
-	later := mustAppend(t, book, observation("late", "x"))
-	mustAppend(t, book, Entry{RecordType: "exchange", EpistemicType: ObservedEvent, Links: []Link{{Type: Cites, Target: later.RecordID}}})
+	later := mustAppend(t, book, named("peer-1", observation("late", "x")))
+	mustAppend(t, book, named("peer-1", Entry{RecordType: "exchange", EpistemicType: ObservedEvent, Links: []Link{{Type: Cites, Target: later.RecordID}}}))
 	for name, subject := range map[string]Subject{
 		"record":   {Kind: SubjectRecord, Digest: later.RecordID},
 		"exchange": {Kind: SubjectExchange, Digest: later.RecordID},
@@ -316,7 +316,7 @@ func TestRequesterRecordingRefusesUnknownRequests(t *testing.T) {
 
 func TestRecordResponseEnforcesThePinnedResponderKey(t *testing.T) {
 	ctx := context.Background()
-	responder, records := linkedBook(t)
+	responder, records := linkedBookOf(t, "requester")
 	mustAppend(t, responder, Entry{RecordType: "exchange", EpistemicType: ObservedEvent, CounterpartyRef: "requester"})
 	requester := newFixture(t, "requester", 30).open(t)
 	sent, err := requester.Request(ctx, EvidenceRequest{Subject: Subject{Kind: SubjectRecord, Digest: records[0].RecordID}, Coverage: fresh()}, "book-a")

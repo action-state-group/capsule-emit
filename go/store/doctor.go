@@ -229,7 +229,7 @@ func (b *Book) doctorStandardCard(ctx context.Context, policy SharePolicy) (Doct
 		f.Detail = "standard_history/1 is served, but the book has no checkpoint to build the card at; a signed requester's ask would issue one, doctor does not"
 		return f, nil
 	}
-	g := gate{requester: "doctor-probe", relationship: view.relationship(""), policy: policy, standardHistory: true, refusalPolicy: b.responder.RefusalPolicy, cll: isCLL, named: view.named}
+	g := gate{requester: "doctor-probe", relationship: view.relationship(""), standardHistory: true, refusalPolicy: b.responder.RefusalPolicy, cll: isCLL, named: view.named}
 	// mayIssue is false: doctor never cuts a checkpoint.
 	d := decide(view, check, g, now, false)
 	switch {
@@ -409,6 +409,9 @@ func (b *Book) doctorLocked(ctx context.Context, opts DoctorOptions) ([]DoctorFi
 	if p.HistorySegments == "off" && p.RecordAtCompletion == "off" && p.Adjudications == "off" {
 		sharing = DoctorStateOff
 	}
+	if p.HistorySegments == "peers" {
+		switches += "; history_segments=peers was narrowed to counterparties: record bodies go only to the counterparty of every record a subject names; set history_segments to counterparties so the published policy says what is answered"
+	}
 	findings = append(findings,
 		DoctorFinding{Check: DoctorSharing, State: sharing, Detail: switches},
 		DoctorFinding{Check: DoctorPolicyCommitment, State: DoctorStateNotChecked, Detail: "this book publishes no commitment document, so whether the policy digest is in one is not checked"},
@@ -436,9 +439,7 @@ func (b *Book) doctorLocked(ctx context.Context, opts DoctorOptions) ([]DoctorFi
 func identifiedView(p SharePolicy, derivations map[string]derivationEntry, standardHistory bool) string {
 	var view string
 	switch p.HistorySegments {
-	case "peers":
-		view = "what a stranger receives, plus the records, exchanges and correlations it asks for"
-	case "counterparties", "prospective":
+	case "counterparties", "prospective", "peers":
 		view = "what a stranger receives; record, exchange and correlation subjects are refused until a record names it as counterparty, and then it receives those records"
 	default:
 		view = "what a stranger receives; record, exchange and correlation subjects are refused (history_segments=off)"

@@ -110,3 +110,10 @@ func appendRaw(t *testing.T, path, text string) {
 func responderKeys(book *Book, seed byte) ResponderKeys {
 	return ResponderKeys{Signer: KeyID(book.signer), Checkpoint: hex.EncodeToString(seededKey(seed + 100)[32:])}
 }
+
+// named is entry with counterparty as its counterparty: only that requester
+// is answered its record body.
+func named(counterparty string, entry Entry) Entry {
+	entry.CounterpartyRef = counterparty
+	return entry
+}

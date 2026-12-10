@@ -410,7 +410,7 @@ func statementOf(t *testing.T, record Record) ResponseStatement {
 // historyBook is a responder with three checkpoints, and a requester.
 func historyBook(t *testing.T) (responder, requester *Book) {
 	t.Helper()
-	responder, _ = linkedBook(t)
+	responder, _ = linkedBookOf(t, "requester")
 	for i := range 3 {
 		mustAppend(t, responder, observation("s", fmt.Sprint(i)))
 		if _, err := responder.Checkpoint(context.Background()); err != nil {

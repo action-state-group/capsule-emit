@@ -1,0 +1,72 @@
+{
+  "key_id": "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394",
+  "policy": {
+    "baseline": "disclosure-baseline@1",
+    "judged": [],
+    "max_request_bytes": 65536,
+    "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+    ],
+    "profile": "disclosure-pack/0",
+    "tiers": {
+      "counterparty": {
+        "answers": [
+          "record",
+          "exchange",
+          "correlation",
+          "deal_half",
+          "adjudication"
+        ],
+        "budget": {
+          "asks": null,
+          "per": "P7D",
+          "placeholder": true
+        }
+      },
+      "identified": {
+        "answers": [
+          "standard_history/5"
+        ],
+        "budget": {
+          "asks": null,
+          "per": "P7D",
+          "placeholder": true
+        }
+      },
+      "stranger": {
+        "answers": [
+          "checkpoints",
+          "checkpoint_range",
+          "history_card/1",
+          "history_card/2"
+        ],
+        "budget": {
+          "asks": 3,
+          "per": "P7D",
+          "placeholder": true,
+          "shared": true
+        }
+      },
+      "under_contract": {
+        "answers": []
+      }
+    }
+  },
+  "profile": "disclosure-policy/0",
+  "sig": {
+    "alg": "Ed25519",
+    "canon": "jcs",
+    "value": "lK_YqaI9BT2fQyNIE2BUCoZ6vDnlr_iTu5b7NeBtF1_90wueex0oWXJod-r5ppGJQC9cplCHUP2pHPGCMfaoBQ"
+  }
+}

@@ -19,11 +19,19 @@ import (
 // adjudication of the claim, plus an unrelated observation after them.
 func linkedBook(t *testing.T) (*Book, []Record) {
 	t.Helper()
+	return linkedBookOf(t, "")
+}
+
+// linkedBookOf is linkedBook with every record naming requester as its
+// counterparty: only that requester is answered its record bodies.
+func linkedBookOf(t *testing.T, requester string) (*Book, []Record) {
+	t.Helper()
 	book := newFixture(t, "book-a", 1).open(t)
-	observed := mustAppend(t, book, observation("order-17", `{"status":"approved"}`))
-	claim := mustAppend(t, book, Entry{RecordType: "claim", EpistemicType: ProducerClaim, SubjectRef: "order-17", Links: []Link{{Type: Cites, Target: observed.RecordID}}})
-	ruling := mustAppend(t, book, Entry{RecordType: "ruling", EpistemicType: Adjudication, SubjectRef: "order-17", Links: []Link{{Type: Adjudicates, Target: claim.RecordID}, {Type: Cites, Target: observed.RecordID}}})
-	other := mustAppend(t, book, observation("order-18", `{"status":"held"}`))
+	named := func(e Entry) Entry { e.CounterpartyRef = requester; return e }
+	observed := mustAppend(t, book, named(observation("order-17", `{"status":"approved"}`)))
+	claim := mustAppend(t, book, named(Entry{RecordType: "claim", EpistemicType: ProducerClaim, SubjectRef: "order-17", Links: []Link{{Type: Cites, Target: observed.RecordID}}}))
+	ruling := mustAppend(t, book, named(Entry{RecordType: "ruling", EpistemicType: Adjudication, SubjectRef: "order-17", Links: []Link{{Type: Adjudicates, Target: claim.RecordID}, {Type: Cites, Target: observed.RecordID}}}))
+	other := mustAppend(t, book, named(observation("order-18", `{"status":"held"}`)))
 	return book, []Record{observed, claim, ruling, other}
 }
 

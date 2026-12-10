@@ -170,7 +170,7 @@ func TestA2AAgentCardDeclaresTheExtension(t *testing.T) {
 // the reply in the request's encoding, and a byte-identical canonical
 // Artifact. Only the carriage differs.
 func TestA2ACanonicalArtifactIsTheNativeOne(t *testing.T) {
-	book, records := linkedBook(t)
+	book, records := linkedBookOf(t, "peer-1")
 	server := a2aServer(t, book, policyWith("peers"))
 	mcp := mcpServer(t, book, policyWith("peers"))
 	pin := anchorPin(t, book)
@@ -200,7 +200,7 @@ func TestA2ACanonicalArtifactIsTheNativeOne(t *testing.T) {
 // ProtoJSON bytes (A2A §5.5): the request's raw part in either base64
 // alphabet, padded or not, is the same octets, so the same request digest.
 func TestA2ARawPartIsTheDecodedOctets(t *testing.T) {
-	book, records := linkedBook(t)
+	book, records := linkedBookOf(t, "peer-1")
 	server := a2aServer(t, book, policyWith("peers"))
 	pin := anchorPin(t, book)
 	// A request whose base64 needs padding.
@@ -357,7 +357,7 @@ func TestA2ANonRequestsAreTransportConditions(t *testing.T) {
 // digest and carries the same Artifact; the Task's identifiers are fresh
 // each time; no task is kept for anyone to list or fetch.
 func TestA2ACarriageMembersNeverReachTheAnswer(t *testing.T) {
-	book, records := linkedBook(t)
+	book, records := linkedBookOf(t, "peer-1")
 	server := a2aServer(t, book, policyWith("peers"))
 	r := requestIn(t, EvidenceRequest{Subject: Subject{Kind: SubjectRecord, Digest: records[1].RecordID}, Coverage: Coverage{ExpectedPin: anchorPin(t, book)}}, MediaTypeCBOR)
 	plainResponse, out := a2aSend(t, server, map[string]any{"message": a2aMessage(r)}, "peer-1")

@@ -11,7 +11,7 @@ import (
 // released, and neither is any artifact carrying a member outside its form's
 // declared field set.
 func TestDisclosureScanRefusesLinkableArtifacts(t *testing.T) {
-	book, records := linkedBook(t)
+	book, records := linkedBookOf(t, "peer-1")
 	// The capsule's operator member is the operator name; a counterparty of
 	// that name makes every record linkable to it.
 	mustAppend(t, book, Entry{RecordType: "exchange", EpistemicType: ObservedEvent, CounterpartyRef: book.operator})

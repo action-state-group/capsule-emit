@@ -1,0 +1,431 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Write the disclosure pack profile v0 vectors (docs/disclosure-pack-profile-v0.md).
+
+    python3 testdata/disclosure-pack/generate.py testdata/disclosure-pack
+
+Expected results are written here by hand from the profile; only digests and
+signatures are computed. The signing seeds are public test values. Needs
+``cryptography`` and ``rfc8785``.
+"""
+import base64
+import copy
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import rfc8785
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+OUT = Path(sys.argv[1])
+
+STRANGER = ["checkpoints", "checkpoint_range", "history_card/1", "history_card/2"]
+BASELINE = ["amounts", "counterparty_identities", "exact_timestamps", "free_text", "other_customers",
+            "payload_content", "reasoning"]
+PERSON_ADDS = ["name", "contact", "asked_of_you_log", "shop_purchases", "pre_book_history"]
+COUNTERPARTY = ["record", "exchange", "correlation", "deal_half", "adjudication"]
+# The definition documents these vectors treat as held (Mesh's exchange_corroboration/1,
+# service_history/3 and /4), and one well-formed digest nothing resolves.
+# Each is the SHA-256 of the JCS form of the named file in Mesh-LLM/capsules-plugin at
+# 3398f9774190cbae6c7e2d1a5af00d54d6b809f5.
+CORROBORATION = "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
+SERVICE_3 = "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780"
+SERVICE_4 = "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
+UNRESOLVED = "ab" * 32
+KNOWN = [{"digest": d, "definition": f"Mesh-LLM/capsules-plugin derivations/{f}"}
+         for d, f in [(CORROBORATION, "exchange-corroboration-1.json"), (SERVICE_3, "service-history-3.json"),
+                      (SERVICE_4, "service-history-4.json")]]
+
+
+def budget(asks=None, shared=None):
+    b = {"asks": asks, "per": "P7D", "placeholder": True}
+    return b if shared is None else {**b, "shared": shared}
+
+
+PERSON = {
+    "profile": "disclosure-pack/0",
+    "baseline": "disclosure-baseline@1",
+    "private": BASELINE + PERSON_ADDS,
+    "tiers": {
+        "stranger": {"answers": STRANGER, "budget": budget(3, True)},
+        "identified": {"answers": ["standard_history/5"], "budget": budget()},
+        "counterparty": {"answers": COUNTERPARTY, "budget": budget()},
+        "under_contract": {"answers": []},
+    },
+    "judged": [],
+    "max_request_bytes": 65536,
+}
+
+
+def edit(base, fn):
+    m = copy.deepcopy(base)
+    fn(m)
+    return m
+
+
+def put(*path):
+    """An edit that sets path[-1] at path[:-1]."""
+    def fn(m):
+        for k in path[:-2]:
+            m = m[k]
+        m[path[-2]] = path[-1]
+    return fn
+
+
+def drop(*path):
+    def fn(m):
+        for k in path[:-1]:
+            m = m[k]
+        del m[path[-1]]
+    return fn
+
+
+NODE = edit(PERSON, put("private", BASELINE))
+NODE["tiers"]["stranger"]["budget"] = budget()
+NODE["tiers"]["identified"]["answers"] = [CORROBORATION]
+
+
+def valid(name, member, adoptable=True, why=None):
+    case = {"name": name, "adoptable": adoptable, "member": member}
+    return case if why is None else {**case, "why": why}
+
+
+VALID = [
+    valid("person default", PERSON),
+    valid("node default", NODE),
+    valid("narrowed, with holder settings", edit(PERSON, lambda m: (
+        m["private"].append("delivery_address"),
+        m["tiers"]["counterparty"].update(answers=["record"]),
+        m.update(settings={"window": "3", "round": 2})))),
+    valid("goose lists history_card/2 only", edit(PERSON, put("tiers", "stranger", "answers", ["history_card/2"]))),
+    valid("past the answer size limit", edit(PERSON, put("tiers", "stranger", "answers",
+                                                         ["checkpoint_range", "history_card/2"]))),
+    valid("known definition digests", edit(NODE, put("tiers", "identified", "answers",
+                                                     [CORROBORATION, SERVICE_3, SERVICE_4]))),
+    valid("unresolved definition digest", edit(NODE, put("tiers", "identified", "answers", [UNRESOLVED])),
+          False, "a signer or adopter refuses a digest whose definition it does not hold"),
+    valid("a judged row", edit(PERSON, put("judged", [{"id": "purpose-fits-ask", "pack": "example-judge",
+                                                       "version": "0.1.0", "digest": "cd" * 32}])),
+          False, "no responder can run a row yet"),
+    valid("under_contract listed, with its budget", edit(PERSON, put("tiers", "under_contract",
+                                                                      {"answers": ["range"], "budget": budget()})),
+          False, "evidence_obligations is not specified yet, so under_contract is signed empty"),
+    valid("empty under_contract with a budget", edit(PERSON, put("tiers", "under_contract",
+                                                                 {"answers": [], "budget": budget()}))),
+    valid("unlimited stranger budget without shared", edit(PERSON, put("tiers", "stranger", "budget", budget()))),
+]
+
+
+def refused(name, at, fn, base=PERSON):
+    return {"name": name, "at": at, "member": edit(base, fn)}
+
+
+S = ("tiers", "stranger")
+REFUSED = [
+    refused("another profile token", "profile", put("profile", "disclosure-pack/1")),
+    refused("another baseline", "baseline", put("baseline", "disclosure-baseline@2")),
+    *[refused(f"private without {c}", "private", lambda m, c=c: m["private"].remove(c)) for c in BASELINE],
+    refused("a private class listed twice", "private", lambda m: m["private"].append("amounts")),
+    refused("an unknown member", "", put("never", [])),
+    refused("no tiers", "", drop("tiers")),
+    refused("no max_request_bytes", "", drop("max_request_bytes")),
+    refused("a fifth tier", "tiers", put("tiers", "peers", {"answers": []})),
+    refused("no under_contract tier", "tiers", drop("tiers", "under_contract")),
+    refused("record for strangers", "tiers/stranger/answers", lambda m: m["tiers"]["stranger"]["answers"].append("record")),
+    refused("record for the identified", "tiers/identified/answers",
+            lambda m: m["tiers"]["identified"]["answers"].append("record")),
+    refused("standard_history/1 is retired", "tiers/identified/answers",
+            lambda m: m["tiers"]["identified"]["answers"].append("standard_history/1")),
+    refused("a digest for strangers", "tiers/stranger/answers",
+            lambda m: m["tiers"]["stranger"]["answers"].append(CORROBORATION)),
+    refused("a short digest", "tiers/identified/answers",
+            put("tiers", "identified", "answers", ["ab" * 31])),
+    refused("range for a counterparty", "tiers/counterparty/answers",
+            lambda m: m["tiers"]["counterparty"]["answers"].append("range")),
+    refused("record under contract", "tiers/under_contract/answers",
+            put("tiers", "under_contract", {"answers": ["record"], "budget": budget()})),
+    refused("an answer listed twice", "tiers/stranger/answers",
+            lambda m: m["tiers"]["stranger"]["answers"].append("checkpoints")),
+    refused("no stranger budget", "tiers/stranger", drop(*S, "budget")),
+    refused("under_contract answers without a budget", "tiers/under_contract",
+            put("tiers", "under_contract", {"answers": ["range"]})),
+    refused("a budget without placeholder", "tiers/stranger/budget", drop(*S, "budget", "placeholder")),
+    refused("placeholder false", "tiers/counterparty/budget",
+            put("tiers", "counterparty", "budget", "placeholder", False)),
+    refused("a finite stranger budget without shared", "tiers/stranger/budget", drop(*S, "budget", "shared")),
+    refused("a stranger budget that is not shared", "tiers/stranger/budget", put(*S, "budget", "shared", False)),
+    refused("shared above the stranger tier", "tiers/identified/budget",
+            put("tiers", "identified", "budget", "shared", True)),
+    refused("negative asks", "tiers/stranger/budget/asks", put(*S, "budget", "asks", -1)),
+    refused("a zero period", "tiers/stranger/budget/per", put(*S, "budget", "per", "PT0S")),
+    refused("a period with a trailing newline", "tiers/stranger/budget/per", put(*S, "budget", "per", "P7D\n")),
+    refused("a period in other digits", "tiers/stranger/budget/per", put(*S, "budget", "per", "P\u0661D")),
+    refused("asks past 2^53-1", "tiers/stranger/budget/asks", put(*S, "budget", "asks", 2**53)),
+    refused("a digest with a trailing newline", "tiers/identified/answers",
+            put("tiers", "identified", "answers", [CORROBORATION + "\n"])),
+    refused("a period in weeks", "tiers/stranger/budget/per", put(*S, "budget", "per", "P1W")),
+    refused("no request bytes", "max_request_bytes", put("max_request_bytes", 0)),
+    refused("a judged row without a digest", "judged/0",
+            put("judged", [{"id": "purpose-fits-ask", "pack": "example-judge", "version": "0.1.0"}])),
+]
+
+
+# Digests: a signed file, the same member re-signed by another key, and one member changed.
+def signed(seed, member):
+    key = Ed25519PrivateKey.from_private_bytes(bytes([seed]) * 32)
+    key_id = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+    doc = {"profile": "disclosure-policy/0", "key_id": key_id, "policy": member}
+    value = base64.urlsafe_b64encode(key.sign(rfc8785.dumps(doc))).rstrip(b"=").decode()
+    doc["sig"] = {"alg": "Ed25519", "canon": "jcs", "value": value}
+    return (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode()
+
+
+def sha(octets):
+    return hashlib.sha256(octets).hexdigest()
+
+
+FILES = {"base.json": (1, PERSON), "resigned.json": (2, PERSON),
+         "changed.json": (1, edit(PERSON, put("max_request_bytes", 32768)))}
+DIGESTS = []
+(OUT / "digests").mkdir(parents=True, exist_ok=True)
+for name, (seed, member) in FILES.items():
+    octets = signed(seed, member)
+    (OUT / "digests" / name).write_bytes(octets)
+    DIGESTS.append({"file": f"digests/{name}", "file_digest": sha(octets), "policy_digest": sha(rfc8785.dumps(member))})
+
+
+# The earlier shapes, and what profile section 7 says each member states.
+def mesh(**over):
+    return {"advertise_evidence_requests": "off", "share_adjudications": "deliver_to_subjects",
+            "share_exchange_corroboration": "on", "share_history_segments": "counterparties",
+            "share_record_at_completion": "counterparty", "share_standard_history": "off",
+            "stranger_safe": STRANGER, **over}
+
+
+def share_policy(**over):
+    return {"record_at_completion": "counterparty", "history_segments": "counterparties",
+            "adjudications": "deliver_to_subjects", **over}
+
+
+NEVER = ["name", "contact", "items", "amounts_beyond_bands", "counterparties_except_to_themselves", "messages",
+         "rules", "asked_of_you_log", "shop_purchases", "pre_book_history", "forum_exception_holders_own_copy_only"]
+
+
+def disclosure(name, holder, **over):
+    p = {"name": name, "holder": holder, "round": 0, "standard_history": "on", "window": "3", "staple": "off",
+         "more_than_standard": "ask_me", "receipt": "always", "unsigned_asks_per_week": 3, "under_contract": "none",
+         "asked_log_retention_days": 0, "never": NEVER}
+    if holder == "node":
+        p.update(window="12", staple="on", more_than_standard="operator_decides", unsigned_asks_per_week=0)
+    return {**p, **over}
+
+
+ALL_RECORDS = ["record", "exchange", "correlation"]
+
+
+def shape(name, policy, **reads):
+    return {"name": name, "policy": policy, "policy_digest": sha(rfc8785.dumps(policy)), "reads": reads}
+
+
+def person_reads(budget_asks, name="evidencebook default v1", holder="person"):
+    held = disclosure(name, holder)
+    return {"settings": {k: held[k] for k in ["name", "holder", "round", "window", "staple", "more_than_standard",
+                                              "receipt", "asked_log_retention_days"]},
+            "private_adds": PERSON_ADDS, "stranger_budget": budget(budget_asks, True) if budget_asks else budget(),
+            "identified": ["standard_history/5"], "counterparty": ["deal_half"], "under_contract": []}
+
+
+SHAPES = [
+    shape("mesh plugin default", mesh(), stranger=STRANGER, identified=[CORROBORATION],
+          counterparty=ALL_RECORDS + ["deal_half", "adjudication", CORROBORATION],
+          kept_as_settings=["advertise_evidence_requests"]),
+    shape("mesh plugin, all off", mesh(share_history_segments="off", share_record_at_completion="off",
+                                       share_adjudications="off", share_exchange_corroboration="off"),
+          stranger=STRANGER, identified=[], counterparty=[CORROBORATION], kept_as_settings=["advertise_evidence_requests"]),
+    shape("capsule-cli", {"stranger_safe": ["history_card/2"]}, stranger=["history_card/2"]),
+    shape("capsule-cli with the deal half", {"stranger_safe": ["history_card/2"], "share_deal_half": "counterparty"},
+          stranger=["history_card/2"], counterparty=["deal_half"]),
+    shape("goose example", {"stranger_safe": ["history_card/2"], "share_deal_file": "counterparty"},
+          stranger=["history_card/2"], counterparty=["deal_half"]),
+    shape("loop join.sh default SharePolicy", share_policy(), identified=["standard_history/5"],
+          counterparty=ALL_RECORDS + ["deal_half", "adjudication"]),
+    shape("SharePolicy set to peers", share_policy(history_segments="peers", standard_history="off"), identified=[],
+          counterparty=ALL_RECORDS + ["deal_half", "adjudication"], narrowed=["history_segments"]),
+    shape("SharePolicy all off", share_policy(history_segments="off", record_at_completion="off",
+                                              adjudications="off", standard_history="off"),
+          identified=[], counterparty=[]),
+    shape("DisclosurePolicy person default", disclosure("evidencebook default v1", "person"), **person_reads(3)),
+    shape("DisclosurePolicy sealed under the earlier default name", disclosure("Action State default v1", "person"),
+          **person_reads(3, "Action State default v1")),
+    shape("DisclosurePolicy node default", disclosure("evidencebook default v1", "node"),
+          **person_reads(0, holder="node")),
+    shape("DisclosurePolicy named_by_contract", disclosure("evidencebook default v1", "person",
+                                                           under_contract="named_by_contract"), **person_reads(3)),
+]
+
+
+# policy_mismatch cases (profile section 6). `retained` is what the asker kept at ask time.
+PLUGIN_SUBJECTS = ["checkpoints", "checkpoint_range", "full_history", "record", "exchange", "correlation"]
+H = "ab" * 32
+
+
+def retained(policy, subjects=PLUGIN_SUBJECTS):
+    return {"policy_digest": sha(signed(1, policy)), "subjects": subjects, "policy": policy}
+
+
+def request(form, value=None, derivation=None, v1=False):
+    r = {"subject": {form: value}, "coverage": {"min_freshness": 1}}
+    if derivation:
+        r["derivation"] = derivation
+    if v1:
+        r["profile"] = "evidence-interop/1"
+    return r
+
+
+def held(counterparty="asker", signed_by="responder", record=H):
+    return {"record": record, "signed_by": signed_by, "counterparty": counterparty}
+
+
+def case(name, kept, req, reason, expect, **evidence):
+    c = {"name": name, "retained": kept, "request": req, "reason": reason, "expect": expect}
+    if expect == "MISMATCH":  # the finding names the policy file in force at ask time
+        c["finding"] = {"policy_digest": kept["policy_digest"]}
+    if evidence:
+        c["evidence"] = evidence
+    return c
+
+
+P = retained(mesh())
+PAST_CAP = retained(mesh(stranger_safe=["history_card/2", "checkpoint_range"]),
+                    ["checkpoint_range", "full_history", "record", "exchange", "correlation"])
+OFF = retained(mesh(share_history_segments="off"), ["checkpoints", "checkpoint_range", "full_history"])
+CARD = request("full_history", derivation="history_card/1")
+CARD_V1 = request("full_history", derivation="history_card/1", v1=True)
+CHECKS = []
+for reason in ["derivation_unsupported", "no_such_subject"]:
+    CHECKS += [
+        case(f"plugin: history_card/1 withheld ({reason})", P, CARD, reason, "MISMATCH"),
+        case(f"plugin: checkpoints withheld ({reason})", P, request("checkpoints"), reason, "MISMATCH"),
+        case(f"plugin: history_card/1 over checkpoints withheld ({reason})", P,
+             request("checkpoints", derivation="history_card/1"), reason, "MISMATCH"),
+    ]
+CHECKS += [
+    case("plugin: a checkpoint range withheld", P, request("checkpoint_range", [0, 1]), "derivation_unsupported",
+         "MISMATCH"),
+    case("plugin: past the size limit, a range is still held to", PAST_CAP, request("checkpoint_range", [0, 1]),
+         "derivation_unsupported", "MISMATCH"),
+    case("plugin: past the size limit, checkpoints are no longer answered", PAST_CAP, request("checkpoints"),
+         "no_such_subject", "MATCH"),
+]
+for reason in ["policy_declined", "not_authorized"]:
+    CHECKS += [
+        case(f"plugin: {reason} under evidence-interop/0", P, CARD, reason, "NOT_CHECKED"),
+        case(f"plugin: {reason} under evidence-interop/1", P, CARD_V1, reason, "MISMATCH"),
+    ]
+CHECKS += [
+    case("plugin: capacity_exceeded under /0", P, CARD, "capacity_exceeded", "NOT_CHECKED"),
+    case("plugin: capacity_exceeded under /1", P, CARD_V1, "capacity_exceeded", "NOT_CHECKED"),
+    case("plugin: request_unauthenticated blames the request", P, CARD_V1, "request_unauthenticated", "MATCH"),
+    case("plugin: policy_declined of a request over the size limit", P, {**CARD_V1, "nonce": "x" * 16384},
+         "policy_declined", "NOT_CHECKED"),
+    case("plugin: a record refused under /1 depends on who asks", P, request("record", H, v1=True), "not_authorized",
+         "NOT_CHECKED"),
+    *[case(f"plugin: {r} blames the request", P, CARD, r, "MATCH")
+      for r in ["request_malformed", "deadline_unmet", "coverage_unsatisfiable", "retention_expired"]],
+    case("plugin: standard_history/1 is not stranger safe", P, request("full_history", derivation="standard_history/1"),
+         "no_such_subject", "NOT_CHECKED"),
+    case("plugin: a subject form the commitment does not answer", OFF, request("record", H), "no_such_subject", "MATCH"),
+    case("plugin: no commitment held", None, CARD, "no_such_subject", "NOT_CHECKED"),
+    case("plugin: whether a counterparty is answered", P, request("record", H), "no_such_subject", "NOT_CHECKED"),
+]
+SEG_OFF = retained(mesh(share_history_segments="off"))
+SEG_PEERS = retained(mesh(share_history_segments="peers"), PLUGIN_SUBJECTS + ["range"])
+EXCHANGE = request("exchange", H, v1=True)
+CHECKS += [
+    case("plugin: bodies shared with counterparties depend on who asks", P, EXCHANGE, "not_authorized", "NOT_CHECKED"),
+    case("plugin: bodies given to no one", SEG_OFF, EXCHANGE, "not_authorized", "MATCH"),
+    case("plugin: bodies given to no one, under /0", SEG_OFF, request("exchange", H), "not_authorized", "NOT_CHECKED"),
+    case("plugin: a range goes to no one", SEG_PEERS, request("range", [0, 3], v1=True), "not_authorized", "MATCH"),
+    case("plugin: a derivation has its own rules", SEG_OFF,
+         request("correlation", H, CORROBORATION, v1=True), "not_authorized", "NOT_CHECKED"),
+    case("plugin: a correlation without a derivation, bodies off", SEG_OFF, request("correlation", H, v1=True),
+         "not_authorized", "MATCH"),
+]
+
+K = retained(PERSON)
+REC = request("record", H, v1=True)
+CHECKS += [
+    case("counterparty of the subject: record refused", K, REC, "derivation_unsupported", "MISMATCH",
+         authenticated=True, subject_records=[H], records=[held()]),
+    case("counterparty of the subject: no_such_subject it signed", K, REC, "no_such_subject", "MISMATCH",
+         authenticated=True, subject_records=[H], records=[held()]),
+    case("counterparty of one deal asks about another", K, REC, "no_such_subject", "NOT_CHECKED",
+         authenticated=True, subject_records=[H], records=[held(record="cd" * 32)]),
+    case("a subject naming two counterparties", K, request("correlation", H, v1=True), "no_such_subject",
+         "NOT_CHECKED", authenticated=True, subject_records=[H, "cd" * 32],
+         records=[held(), held("other", record="cd" * 32)]),
+    case("a subject naming two counterparties is the identified tier", K, request("correlation", H, v1=True),
+         "not_authorized", "MATCH", authenticated=True, subject_records=[H, "cd" * 32],
+         records=[held(), held("other", record="cd" * 32)]),
+    case("a record only the asker sealed", K, REC, "no_such_subject", "NOT_CHECKED", authenticated=True,
+         subject_records=[H], records=[held(signed_by="asker")]),
+    case("a subject the responder does not hold", K, REC, "no_such_subject", "NOT_CHECKED", authenticated=True,
+         subject_records=[H], records=[]),
+    # No v0 entry requires a purpose, so one given or not changes nothing.
+    case("no purpose given, none required", K, REC, "derivation_unsupported", "MISMATCH", authenticated=True,
+         subject_records=[H], records=[held()]),
+    case("a purpose given, none required", K, {**REC, "purpose": "settle a dispute"}, "derivation_unsupported",
+         "MISMATCH", authenticated=True, subject_records=[H], records=[held()]),
+]
+STD = request("full_history", derivation="standard_history/5", v1=True)
+LIMITED = retained(edit(PERSON, put("tiers", "identified", "budget", budget(10))))
+CHECKS += [
+    case("policy_declined under a finite budget (lost, delayed or refused at the limit)", LIMITED, STD,
+         "policy_declined", "NOT_CHECKED", authenticated=True),
+    case("policy_declined under asks: null", K, STD, "policy_declined", "MISMATCH", authenticated=True),
+    case("policy_declined of a stranger tier answer, never counted", K, CARD_V1, "policy_declined", "MISMATCH"),
+    case("identified tier needs an authenticated request", K, STD, "derivation_unsupported", "MATCH"),
+    case("a counterparty asks standard_history/1, which no tier lists", retained(edit(PERSON, put("tiers", "identified",
+                                                                                         "answers", []))),
+         request("full_history", derivation="standard_history/1", v1=True), "derivation_unsupported", "MATCH",
+         authenticated=True, subject_records=[H], records=[held()]),
+]
+# A counterparty is answered Service History only where the member commits to it.
+SERVES = retained(edit(PERSON, lambda m: m["tiers"]["counterparty"]["answers"].append(SERVICE_4)))
+HISTORY = request("full_history", derivation=SERVICE_4, v1=True)
+CHECKS += [
+    case("a counterparty asks Service History the member lists", SERVES, HISTORY, "derivation_unsupported",
+         "MISMATCH", authenticated=True, subject_records=[H], records=[held()]),
+    case("a counterparty asks Service History the member does not list", K, HISTORY, "derivation_unsupported",
+         "MATCH", authenticated=True, subject_records=[H], records=[held()]),
+]
+BEFORE, AFTER = retained(PERSON), retained(edit(PERSON, put("tiers", "identified", "answers", [])))
+CHECKS += [
+    case("policy changed later: the ask made before it", BEFORE, STD, "derivation_unsupported", "MISMATCH",
+         authenticated=True),
+    case("policy changed later: the ask made after it", AFTER, STD, "derivation_unsupported", "MATCH",
+         authenticated=True),
+    case("a judged row that could cap the request", retained(VALID[7]["member"]), STD, "derivation_unsupported",
+         "NOT_CHECKED", authenticated=True),
+    case("an earlier shape above the stranger tier", retained({"stranger_safe": ["history_card/2"],
+                                                              "share_deal_file": "counterparty"}),
+         REC, "not_authorized", "NOT_CHECKED", authenticated=True, subject_records=[H], records=[held()]),
+    case("a definition digest the checker holds", retained(NODE),
+         request("full_history", derivation=CORROBORATION, v1=True), "derivation_unsupported", "MISMATCH",
+         authenticated=True),
+    case("a definition digest the checker cannot resolve",
+         retained(edit(NODE, put("tiers", "identified", "answers", [UNRESOLVED]))),
+         request("full_history", derivation=UNRESOLVED, v1=True), "derivation_unsupported", "NOT_CHECKED",
+         authenticated=True),
+]
+
+
+def write(name, doc):
+    (OUT / name).write_text(json.dumps(doc, indent=1) + "\n")
+
+
+write("members.json", {"valid": VALID, "refused": REFUSED})
+write("digests.json", DIGESTS)
+write("shapes.json", SHAPES)
+write("check-cases.json", {"known_definitions": KNOWN, "cases": CHECKS})

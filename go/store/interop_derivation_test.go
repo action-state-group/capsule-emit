@@ -16,7 +16,7 @@ import (
 // never listed in the manifest. The underived subject's artifact is
 // unchanged by it.
 func TestRecipientSpecificDerivation(t *testing.T) {
-	book, records := linkedBook(t)
+	book, records := linkedBookOf(t, "carol")
 	pin := anchorPin(t, book)
 	define := func(recipient string) string {
 		id, err := book.RegisterDerivation(DerivationDefinition{
@@ -62,11 +62,11 @@ func TestRecipientSpecificDerivation(t *testing.T) {
 		return respondAs(t, book, jsonRequest(t, EvidenceRequest{Subject: record, Derivation: derivation, Coverage: Coverage{ExpectedPin: pin}}), requester)
 	}
 	projected := mustEnvelope(t, askRecord(forAlice, "alice"))
-	underived := mustEnvelope(t, askRecord("", "alice"))
+	underived := mustEnvelope(t, askRecord("", "carol"))
 	if bytes.Equal(underived.Artifact, projected.Artifact) || underived.ArtifactDigest == projected.ArtifactDigest {
 		t.Fatal("a projection is presented as the canonical Artifact of the underived subject")
 	}
-	if again := mustEnvelope(t, askRecord("", "bob")); !bytes.Equal(again.Artifact, underived.Artifact) {
+	if again := mustEnvelope(t, askRecord("", "carol")); !bytes.Equal(again.Artifact, underived.Artifact) {
 		t.Fatal("registering projections changed the underived artifact")
 	}
 	manifest, err := book.Manifest(ManifestOptions{Bindings: []string{BindingHTTP}})
