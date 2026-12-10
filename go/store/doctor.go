@@ -410,7 +410,7 @@ func (b *Book) doctorLocked(ctx context.Context, opts DoctorOptions) ([]DoctorFi
 		sharing = DoctorStateOff
 	}
 	if p.HistorySegments == "peers" {
-		switches += "; history_segments=peers was narrowed to counterparties: record bodies go only to the counterparty of every record a subject names"
+		switches += "; history_segments=peers was narrowed to counterparties: record bodies go only to the counterparty of every record a subject names; set history_segments to counterparties so the published policy says what is answered"
 	}
 	findings = append(findings,
 		DoctorFinding{Check: DoctorSharing, State: sharing, Detail: switches},

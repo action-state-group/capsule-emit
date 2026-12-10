@@ -147,7 +147,7 @@ func TestDoctorSharingOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f := findingOf(t, findings, DoctorSharing); f.State != DoctorStateOn || !strings.Contains(f.Detail, "history_segments=peers was narrowed to counterparties") {
+	if f := findingOf(t, findings, DoctorSharing); f.State != DoctorStateOn || !strings.Contains(f.Detail, "history_segments=peers was narrowed to counterparties") || !strings.Contains(f.Detail, "set history_segments to counterparties") {
 		t.Errorf("sharing = %+v", f)
 	}
 	if f := findingOf(t, findings, DoctorIdentifiedView); !strings.Contains(f.Detail, "until a record names it as counterparty") {
