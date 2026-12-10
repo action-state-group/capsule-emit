@@ -59,9 +59,6 @@ type ShelfConfig struct {
 	// record id, which is unique across books.
 	Originals ArtifactStore
 	Now       func() time.Time
-	// Responder is every book's Config.Responder: its limits, and the
-	// disclosure pack the shelf answers under.
-	Responder ResponderPolicy
 	// AuthenticatedIndexes gives a book its authenticated indexes when the
 	// shelf opens it. A nil function, or a nil result for a log, gives that
 	// book the defaults (NewRecordIDIndex, NewSubjectIndex). An empty,
@@ -156,15 +153,6 @@ var lockWriter = func(context.Context, string) (func() error, error) {
 func OpenSQLiteShelf(ctx context.Context, cfg ShelfConfig) (*Shelf, error) {
 	if cfg.Path == "" || cfg.Operator == "" || cfg.Signer == nil || cfg.Originals == nil || len(cfg.CheckpointKey) == 0 {
 		return nil, fmt.Errorf("%w: path, operator, signer, checkpoint key and originals are required", ErrInvalid)
-	}
-	// The shelf and every book it opens answer under the member as it was
-	// checked here.
-	if p := cfg.Responder.Pack; p != nil {
-		pack := p.clone()
-		cfg.Responder.Pack = &pack
-	}
-	if err := cfg.Responder.validate(); err != nil {
-		return nil, err
 	}
 	identity, err := recordIdentity(cfg.RecordIdentity)
 	if err != nil {
@@ -382,7 +370,7 @@ func (s *Shelf) openLocked(ctx context.Context, logID string) (*Book, error) {
 		BookID: logID, Operator: s.cfg.Operator, Developer: s.cfg.Developer,
 		Store: &sqliteStore{db: s.db, bookID: logID, kind: storeKind}, Substrate: substrate,
 		Originals: s.cfg.Originals, Signer: s.cfg.Signer, RecordIdentity: s.cfg.RecordIdentity, Now: s.cfg.Now,
-		Authenticated: s.authenticated(logID), AllowPlacement: s.cfg.AllowPlacement, Responder: s.cfg.Responder,
+		Authenticated: s.authenticated(logID), AllowPlacement: s.cfg.AllowPlacement,
 	})
 	if err != nil {
 		return nil, errors.Join(err, substrate.Release())

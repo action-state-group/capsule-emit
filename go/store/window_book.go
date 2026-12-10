@@ -881,7 +881,7 @@ func (s *Shelf) attachWindow(ctx context.Context, book *Book, logID string) erro
 // answer for it (§3): the unsigned-ask limiter and the derivations
 // registered with Shelf.RegisterDerivation.
 func (s *Shelf) shareRegistry(book *Book) error {
-	book.tierAsks = s.windowAsks
+	book.unsignedAsks = s.windowAsks
 	s.windowRegistry.mu.Lock()
 	defs := make([]DerivationDefinition, 0, len(s.windowRegistry.derivations))
 	for _, entry := range s.windowRegistry.derivations {

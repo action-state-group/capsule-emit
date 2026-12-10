@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -377,21 +376,17 @@ func TestPolicyRecordsAreNeverServedByAnyPath(t *testing.T) {
 func TestLoweredUnsignedLimitKeepsTheCount(t *testing.T) {
 	var b Book
 	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
-	ask := func(limit int64, at time.Time) bool {
-		pack := packFor(EarlierReading{StrangerBudget: strangerBudget(limit)})
-		return b.chargeLocked(pack, RelationshipStranger, "", string(SubjectRecord), at)
-	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for range 5 {
-		if !ask(5, now) {
+		if !b.unsignedAllowLocked(5, now) {
 			t.Fatal("an ask within the limit was refused")
 		}
 	}
-	if ask(3, now.Add(time.Hour)) {
+	if b.unsignedAllowLocked(3, now.Add(time.Hour)) {
 		t.Error("an ask after the limit was lowered below the count was answered")
 	}
-	if !ask(3, now.Add(8*24*time.Hour)) {
+	if !b.unsignedAllowLocked(3, now.Add(8*24*time.Hour)) {
 		t.Error("the week did not roll")
 	}
 }
@@ -484,181 +479,6 @@ func testPack(t *testing.T, edit func(*DisclosurePack)) *DisclosurePack {
 
 func asks(n int64) *PackBudget { return &PackBudget{Asks: &n, Per: "P1D", Placeholder: true} }
 
-func packBook(t *testing.T, pack *DisclosurePack) (*Book, []Record, *testClock) {
-	t.Helper()
-	f := newFixture(t, "book-pack", 21)
-	cfg := f.config(t)
-	cfg.Responder.Pack = pack
-	book := openConfig(t, cfg)
-	mine := mustAppend(t, book, named("alice", observation("order-1", "a")))
-	theirs := mustAppend(t, book, named("bob", observation("order-2", "b")))
-	anchorPin(t, book)
-	return book, []Record{mine, theirs}, f.clock
-}
-
-func ask(t *testing.T, book *Book, requester string, req EvidenceRequest) Reply {
-	t.Helper()
-	if req.Coverage.MinFreshness == nil && req.Coverage.ExpectedPin == "" {
-		req.Coverage = fresh()
-	}
-	reply, _, err := book.Respond(context.Background(), jsonRequest(t, req), RespondOptions{AuthenticatedRequester: requester, Policy: DefaultSharePolicy()})
-	require.NoError(t, err)
-	return reply
-}
-
-func recordOf(r Record) EvidenceRequest {
-	return EvidenceRequest{Subject: Subject{Kind: SubjectRecord, Digest: r.RecordID}}
-}
-
-var checkpointsAsk = EvidenceRequest{Subject: Subject{Kind: SubjectCheckpoints}}
-var cardAsk = EvidenceRequest{Subject: Subject{Kind: SubjectCheckpoints}, Derivation: DerivationHistoryCard}
-
-func TestOpenRefusesAPackNothingEnforces(t *testing.T) {
-	cases := map[string]func(*DisclosurePack){
-		"judged": func(p *DisclosurePack) {
-			p.Judged = []JudgedRow{{ID: "r", Pack: "p", Version: "1", Digest: strings.Repeat("cd", 32)}}
-		},
-		"under contract": func(p *DisclosurePack) {
-			p.Tiers.UnderContract = PackTier{Answers: []string{"range"}, Budget: asks(1)}
-		},
-		"a private class it does not know": func(p *DisclosurePack) { p.Private = append(p.Private, "delivery_address") },
-		"a period it cannot hold": func(p *DisclosurePack) {
-			n := int64(1)
-			p.Tiers.Identified.Budget = &PackBudget{Asks: &n, Per: "P9999999999D", Placeholder: true}
-		},
-		"a derivation for the identified": func(p *DisclosurePack) { p.Tiers.Identified.Answers = []string{strings.Repeat("ab", 32)} },
-		"settings with no JCS form":       func(p *DisclosurePack) { p.Settings = json.RawMessage(`{"n":9007199254740992}`) },
-		"a record body for a stranger":    func(p *DisclosurePack) { p.Tiers.Stranger.Answers = []string{"record"} },
-	}
-	for name, edit := range cases {
-		t.Run(name, func(t *testing.T) {
-			p, err := DefaultSharePolicy().Pack()
-			require.NoError(t, err)
-			edit(&p)
-			cfg := newFixture(t, "book-refused", 22).config(t)
-			cfg.Responder.Pack = &p
-			_, err = Open(context.Background(), cfg)
-			assert.ErrorIs(t, err, ErrInvalid)
-			shelf, err := OpenSQLiteShelf(context.Background(), ShelfConfig{Path: filepath.Join(t.TempDir(), "s.db"), Operator: "o",
-				Signer: cfg.Signer, CheckpointKey: seededKey(122), Originals: cfg.Originals, Responder: cfg.Responder})
-			assert.ErrorIs(t, err, ErrInvalid)
-			assert.Nil(t, shelf)
-		})
-	}
-}
-
-func TestPackTiersDecideWhatIsAnswered(t *testing.T) {
-	digest := ""
-	book, records, _ := packBook(t, testPack(t, func(p *DisclosurePack) {
-		p.Tiers.Stranger.Answers = []string{"checkpoints"}
-	}))
-	mustEnvelope(t, ask(t, book, "", checkpointsAsk))
-	// What the member leaves off is refused, whatever the switches say.
-	mustRefusal(t, ask(t, book, "", cardAsk), ReasonNotAuthorized)
-	mustEnvelope(t, ask(t, book, "alice", recordOf(records[0])))
-	// Counterparty of one deal, not of the one asked about.
-	mustRefusal(t, ask(t, book, "alice", recordOf(records[1])), ReasonNotAuthorized)
-	mustRefusal(t, ask(t, book, "carol", recordOf(records[0])), ReasonNotAuthorized)
-
-	// A listed definition digest is answered to the records' counterparty,
-	// and to no one else.
-	definition := DerivationDefinition{Document: []byte(`{"d":"corroboration"}`), Forms: []SubjectKind{SubjectRecord}, Fields: []string{"record_type"}}
-	digest, err := book.RegisterDerivation(definition)
-	require.NoError(t, err)
-	other, others, _ := packBook(t, testPack(t, func(p *DisclosurePack) {
-		p.Tiers.Counterparty.Answers = []string{digest}
-	}))
-	_, err = other.RegisterDerivation(definition)
-	require.NoError(t, err)
-	derived := recordOf(others[1])
-	derived.Derivation = digest
-	mustEnvelope(t, ask(t, other, "bob", derived))
-	mustRefusal(t, ask(t, other, "alice", derived), ReasonNotAuthorized)
-	mustRefusal(t, ask(t, other, "carol", derived), ReasonNotAuthorized)
-	mustRefusal(t, ask(t, other, "", derived), ReasonNotAuthorized)
-	unlisted := recordOf(records[0])
-	unlisted.Derivation = digest
-	mustRefusal(t, ask(t, book, "alice", unlisted), ReasonNotAuthorized)
-}
-
-func TestPackBudgets(t *testing.T) {
-	book, records, clock := packBook(t, testPack(t, func(p *DisclosurePack) {
-		one, two := int64(1), int64(2)
-		p.Tiers.Stranger = PackTier{Answers: []string{"checkpoints"}, Budget: &PackBudget{Asks: &one, Per: "P1D", Placeholder: true, Shared: true}}
-		p.Tiers.Identified.Budget = &PackBudget{Asks: &two, Per: "PT1H", Placeholder: true}
-	}))
-	// The stranger tier's own answers are never counted; probing past it is,
-	// once for all strangers together.
-	for range 3 {
-		mustEnvelope(t, ask(t, book, "", checkpointsAsk))
-	}
-	mustRefusal(t, ask(t, book, "", cardAsk), ReasonNotAuthorized)
-	mustRefusal(t, ask(t, book, "", recordOf(records[0])), ReasonPolicyDeclined)
-	// Every ask of the identified tier counts, per requester.
-	mustEnvelope(t, ask(t, book, "carol", checkpointsAsk))
-	mustEnvelope(t, ask(t, book, "carol", checkpointsAsk))
-	mustRefusal(t, ask(t, book, "carol", checkpointsAsk), ReasonPolicyDeclined)
-	mustEnvelope(t, ask(t, book, "dave", checkpointsAsk))
-	// The counterparty tier has no limit.
-	for range 3 {
-		mustEnvelope(t, ask(t, book, "alice", recordOf(records[0])))
-	}
-	clock.t = clock.t.Add(time.Hour + time.Minute)
-	mustEnvelope(t, ask(t, book, "carol", checkpointsAsk))
-}
-
-func TestAShelfChargesAnAskOnceAndSharesTheBudget(t *testing.T) {
-	var b Book
-	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
-	pack := testPack(t, func(p *DisclosurePack) { p.Tiers.Identified.Budget = asks(1) })
-	b.now = func() time.Time { return now }
-	a := answer{book: &b, now: now, opts: RespondOptions{AuthenticatedRequester: "carol", charged: new(bool)}}
-	req := EvidenceRequest{Subject: Subject{Kind: SubjectCheckpoints}}
-	require.True(t, a.charge(*pack, RelationshipIdentified, req))
-	// The answer again, after a roll, is the same ask.
-	require.True(t, a.charge(*pack, RelationshipIdentified, req))
-	second := answer{book: &b, now: now, opts: RespondOptions{AuthenticatedRequester: "carol", charged: new(bool)}}
-	assert.False(t, second.charge(*pack, RelationshipIdentified, req))
-}
-
-func TestMaxRequestBytesAppliesThroughBookMCPAndA2A(t *testing.T) {
-	book, records, _ := packBook(t, testPack(t, func(p *DisclosurePack) { p.MaxRequestBytes = 100 }))
-	long := recordOf(records[0])
-	long.Nonce = strings.Repeat("n", 200)
-	mustRefusal(t, ask(t, book, "alice", long), ReasonPolicyDeclined)
-	assert.Equal(t, 100, book.responder.maxRequestBytes())
-	mcp, a2a := mcpServer(t, book, DefaultSharePolicy()), a2aServer(t, book, DefaultSharePolicy())
-	assert.Equal(t, 2*100+64<<10, mcp.maxMessage())
-	assert.Equal(t, mcp.maxMessage(), a2a.maxMessage())
-	// The operator's smaller cap holds.
-	assert.Equal(t, 50, ResponderPolicy{MaxRequestBytes: 50, Pack: testPack(t, nil)}.maxRequestBytes())
-	assert.Equal(t, DefaultMaxRequestBytes, ResponderPolicy{}.maxRequestBytes())
-}
-
-func TestAChangedPackChangesNothingAnOpenBookAnswers(t *testing.T) {
-	pack := testPack(t, nil)
-	book, records, _ := packBook(t, pack)
-	pack.Tiers.Counterparty.Answers[0] = "exchange"
-	mustEnvelope(t, ask(t, book, "alice", recordOf(records[0])))
-}
-
-func TestDoctorFollowsThePack(t *testing.T) {
-	book, _, _ := packBook(t, testPack(t, func(p *DisclosurePack) {
-		p.Tiers.Stranger.Answers = []string{"checkpoints"}
-	}))
-	policy := DefaultSharePolicy()
-	findings, err := book.Doctor(context.Background(), DoctorOptions{Policy: policy, Keys: responderKeys(book, 21),
-		Probe: func(ctx context.Context, m Message) (Message, error) {
-			reply, _, err := book.Respond(ctx, m, RespondOptions{Policy: policy})
-			return reply.Message, err
-		}})
-	require.NoError(t, err)
-	assert.Contains(t, findingOf(t, findings, DoctorSharing).Detail, "host's disclosure pack")
-	assert.Contains(t, findingOf(t, findings, DoctorStrangerView).Detail, "answers checkpoints")
-	assert.NotContains(t, findingOf(t, findings, DoctorStrangerView).Detail, "history_card")
-	assert.Equal(t, DoctorStateNotChecked, findingOf(t, findings, DoctorProbeHistoryCard).State)
-}
-
 func TestDisclosurePolicyWritesAndReadsTheMember(t *testing.T) {
 	for _, holder := range []string{HolderPerson, HolderNode} {
 		p, err := DefaultDisclosurePolicy(holder)
@@ -673,17 +493,6 @@ func TestDisclosurePolicyWritesAndReadsTheMember(t *testing.T) {
 	m := testPack(t, nil)
 	_, err := DisclosurePolicyFromPack(*m)
 	assert.ErrorIs(t, err, ErrInvalid, "a member without holder settings is not a DisclosurePolicy")
-}
-
-func TestTheBudgetIsTheRequestersNotTheSubjects(t *testing.T) {
-	one := int64(1)
-	book, records, _ := packBook(t, testPack(t, func(p *DisclosurePack) {
-		p.Tiers.Counterparty.Budget = &PackBudget{Asks: &one, Per: "P1D", Placeholder: true}
-	}))
-	// alice asks about bob's deal: her own budget is spent, so the next ask
-	// shows nothing about what the book holds.
-	mustRefusal(t, ask(t, book, "alice", recordOf(records[1])), ReasonNotAuthorized)
-	mustRefusal(t, ask(t, book, "alice", checkpointsAsk), ReasonPolicyDeclined)
 }
 
 func TestPolicyCheckBindsTheProofToTheRecordAsked(t *testing.T) {
@@ -705,36 +514,4 @@ func TestPolicyCheckBindsTheProofToTheRecordAsked(t *testing.T) {
 	in.Request = json.RawMessage(`{"subject":{"checkpoints":null},"profile":"evidence-interop/1"}`)
 	in.Reason, in.Evidence = ReasonPolicyDeclined, PolicyEvidence{Authenticated: true}
 	assert.Equal(t, PolicyNotChecked, PolicyCheck(in).Status)
-}
-
-// A first checkpoint cut for the ask does not count it twice.
-func TestAnAnchorIssuedForAnAskIsCountedOnce(t *testing.T) {
-	f := newFixture(t, "book-anchor", 23)
-	cfg := f.config(t)
-	cfg.Responder.Pack = testPack(t, func(p *DisclosurePack) { p.Tiers.Identified.Budget = asks(1) })
-	book := openConfig(t, cfg)
-	mustAppend(t, book, named("bob", observation("order-2", "b")))
-	mustEnvelope(t, ask(t, book, "carol", checkpointsAsk))
-	mustRefusal(t, ask(t, book, "carol", checkpointsAsk), ReasonPolicyDeclined)
-}
-
-func TestTheLimiterDropsIdleRequesters(t *testing.T) {
-	l := NewWindowLimiter(1, time.Hour)
-	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
-	for i := range 200 {
-		require.True(t, l.Allow(fmt.Sprint(i), now.Add(time.Duration(i)*time.Hour*2)))
-	}
-	assert.Less(t, len(l.seen), 100)
-}
-
-func TestDoctorRowsUnderAPackClaimNoPublicCard(t *testing.T) {
-	book, _, _ := packBook(t, testPack(t, func(p *DisclosurePack) { p.Tiers.Stranger.Answers = []string{"checkpoints"} }))
-	_, _, err := book.AdoptPolicy(context.Background(), HolderPerson)
-	require.NoError(t, err)
-	findings, err := book.Doctor(context.Background(), DoctorOptions{Policy: DefaultSharePolicy()})
-	require.NoError(t, err)
-	for _, f := range findings {
-		assert.NotContains(t, f.Detail, "history_card/1 and history_card/2 are answered to anyone")
-		assert.NotContains(t, f.Detail, "an unsigned asker receives")
-	}
 }

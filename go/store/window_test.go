@@ -292,7 +292,7 @@ func TestTheDisclosurePolicyAndPacksCarryAcrossWindows(t *testing.T) {
 	_, ok := dec.derivations[id]
 	dec.mu.Unlock()
 	assert.True(t, ok, "a pack registered on the shelf is answerable in a later window")
-	assert.Same(t, oct.tierAsks, dec.tierAsks, "one unsigned-ask limit across windows")
+	assert.Same(t, oct.unsignedAsks, dec.unsignedAsks, "one unsigned-ask limit across windows")
 }
 
 func shelfCheckpointKey(f *shelfFixture) string {

@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"sync"
@@ -356,23 +355,6 @@ func (p DisclosurePack) Digest() (string, error) {
 // passes the digests of the exchange_corroboration/1 and Service History
 // definition documents it holds and serves.
 func (p DisclosurePack) Adoptable(definitions []string) error {
-	if err := p.enforceable(); err != nil {
-		return err
-	}
-	for _, tier := range []PackTier{p.Tiers.Identified, p.Tiers.Counterparty} {
-		for _, a := range tier.Answers {
-			if isDigest(a) && !slices.Contains(definitions, a) {
-				return fmt.Errorf("%w: disclosure pack lists the derivation %s, whose definition is not held", ErrInvalid, a)
-			}
-		}
-	}
-	return nil
-}
-
-// enforceable refuses a member whose restrictions nothing here enforces.
-// A holder may sign classes this code does not know (Adoptable), but a book
-// refuses to answer under one (servable).
-func (p DisclosurePack) enforceable() error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
@@ -382,76 +364,14 @@ func (p DisclosurePack) enforceable() error {
 	if len(p.Tiers.UnderContract.Answers) > 0 {
 		return fmt.Errorf("%w: disclosure pack: evidence_obligations is not specified, so under_contract must be empty", ErrInvalid)
 	}
-	for _, b := range []*PackBudget{p.Tiers.Stranger.Budget, p.Tiers.Identified.Budget, p.Tiers.Counterparty.Budget} {
-		if b != nil && b.Asks != nil {
-			if _, err := periodDuration(b.Per); err != nil {
-				return err
+	for _, tier := range []PackTier{p.Tiers.Identified, p.Tiers.Counterparty} {
+		for _, a := range tier.Answers {
+			if isDigest(a) && !slices.Contains(definitions, a) {
+				return fmt.Errorf("%w: disclosure pack lists the derivation %s, whose definition is not held", ErrInvalid, a)
 			}
 		}
 	}
 	return nil
-}
-
-// servable is what a book answers under: an enforceable member with no
-// private class beyond the ones it knows how to keep back, and no
-// derivation digest below the counterparty tier.
-func (p DisclosurePack) servable() error {
-	if err := p.enforceable(); err != nil {
-		return err
-	}
-	for _, class := range p.Private {
-		if !slices.Contains(baselinePrivate, class) && !slices.Contains(personPrivate, class) {
-			return fmt.Errorf("%w: disclosure pack: the private class %q is not one this responder enforces", ErrInvalid, class)
-		}
-	}
-	if i := slices.IndexFunc(p.Tiers.Identified.Answers, isDigest); i >= 0 {
-		return fmt.Errorf("%w: disclosure pack: this responder answers the derivation %s to a counterparty only", ErrInvalid, p.Tiers.Identified.Answers[i])
-	}
-	return nil
-}
-
-func (p DisclosurePack) clone() DisclosurePack {
-	cloneTier := func(t PackTier) PackTier {
-		t.Answers = slices.Clone(t.Answers)
-		if t.Budget != nil {
-			b := *t.Budget
-			if b.Asks != nil {
-				n := *b.Asks
-				b.Asks = &n
-			}
-			t.Budget = &b
-		}
-		return t
-	}
-	p.Private, p.Judged, p.Settings = slices.Clone(p.Private), slices.Clone(p.Judged), slices.Clone(p.Settings)
-	p.Tiers = PackTiers{Stranger: cloneTier(p.Tiers.Stranger), Identified: cloneTier(p.Tiers.Identified), Counterparty: cloneTier(p.Tiers.Counterparty), UnderContract: cloneTier(p.Tiers.UnderContract)}
-	return p
-}
-
-var periodPattern = regexp.MustCompile(`^P(?:([0-9]+)D)?(?:T(?:([0-9]+)H)?(?:([0-9]+)M)?(?:([0-9]+)S)?)?$`)
-
-// periodDuration reads a budget's ISO 8601 period. One too long to hold is
-// refused rather than shortened.
-func periodDuration(per string) (time.Duration, error) {
-	m := periodPattern.FindStringSubmatch(per)
-	if m == nil {
-		return 0, fmt.Errorf("%w: budget period %q", ErrInvalid, per)
-	}
-	var total time.Duration
-	for i, unit := range []time.Duration{24 * time.Hour, time.Hour, time.Minute, time.Second} {
-		if m[i+1] == "" {
-			continue
-		}
-		n, err := strconv.ParseInt(m[i+1], 10, 64)
-		if err != nil || n > int64((math.MaxInt64-total)/unit) {
-			return 0, fmt.Errorf("%w: budget period %q is too long", ErrInvalid, per)
-		}
-		total += time.Duration(n) * unit
-	}
-	if total <= 0 {
-		return 0, fmt.Errorf("%w: budget period %q is empty", ErrInvalid, per)
-	}
-	return total, nil
 }
 
 // EarlierDefinitions are the definition digests a Mesh plugin member's
@@ -746,25 +666,14 @@ func (p DisclosurePack) budget(tier string) *PackBudget {
 	return p.Tiers.Identified.Budget
 }
 
-// chargeLocked records an ask of requester at tier for token and reports
-// whether the tier's budget admits it. All strangers share one bucket, since
-// none has an identity, and what their tier lists is never counted.
-func (b *Book) chargeLocked(p DisclosurePack, tier, requester, token string, now time.Time) bool {
-	budget := p.budget(tier)
-	if budget == nil || budget.Asks == nil || (tier == RelationshipStranger && p.answers(tier, token)) {
-		return true
+// unsignedAllowLocked records an ask of an asker that does not sign and
+// reports whether it is within n a week. All such askers share one bucket,
+// since none has an identity.
+func (b *Book) unsignedAllowLocked(n int, now time.Time) bool {
+	if b.unsignedAsks == nil {
+		b.unsignedAsks = NewWindowLimiter(n, 7*24*time.Hour)
 	}
-	window, err := periodDuration(budget.Per)
-	if err != nil {
-		return false
-	}
-	if tier == RelationshipStranger {
-		requester = ""
-	}
-	if b.tierAsks == nil {
-		b.tierAsks = NewWindowLimiter(0, window)
-	}
-	return b.tierAsks.allowWithin(tier+"\x00"+requester, now, int(min(*budget.Asks, math.MaxInt)), window)
+	return b.unsignedAsks.allow("", now, n)
 }
 
 // SettingRow is one line of the settings page, and of doctor's report:

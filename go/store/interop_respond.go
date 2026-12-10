@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"sync"
 	"time"
@@ -61,27 +60,6 @@ type ResponderPolicy struct {
 	// newest checkpoints it lists in full, 1 to 64 (ER -03 §8.1.2). Zero is
 	// DefaultHistoryWindow.
 	HistoryWindow int
-	// Pack is the disclosure-pack/0 member the host's commitment pins. When
-	// set it alone decides what each tier is answered and its budget: the
-	// sharing switches (but standard_history/1's own, and the holder's
-	// derivation grants) and a held disclosure policy do not change either.
-	// A member with judged rows, under_contract answers, a private class
-	// this book cannot enforce or a derivation digest in its identified
-	// tier is refused: a registered derivation over records is answered to
-	// their counterparty only.
-	Pack *DisclosurePack
-}
-
-// maxRequestBytes is the largest request answered: the smaller of the
-// operator's cap and the pack's, where both are set.
-func (p ResponderPolicy) maxRequestBytes() int {
-	limit := p.MaxRequestBytes
-	if p.Pack != nil {
-		if packed := int(min(p.Pack.MaxRequestBytes, math.MaxInt/4)); limit == 0 || packed < limit {
-			limit = packed
-		}
-	}
-	return cmp.Or(limit, DefaultMaxRequestBytes)
 }
 
 // historyWindow is the window the responder's /2 cards state.
@@ -99,11 +77,6 @@ func (p ResponderPolicy) validate() error {
 	if p.MaxRequestBytes < 0 || p.MaxAnswerItems < 0 {
 		return fmt.Errorf("%w: responder limits must not be negative", ErrInvalid)
 	}
-	if p.Pack != nil {
-		if err := p.Pack.servable(); err != nil {
-			return err
-		}
-	}
 	if p.HistoryWindow != 0 && (p.HistoryWindow < MinHistoryWindow || p.HistoryWindow > MaxHistoryWindow) {
 		return fmt.Errorf("%w: the history window is %d to %d, not %d", ErrInvalid, MinHistoryWindow, MaxHistoryWindow, p.HistoryWindow)
 	}
@@ -116,10 +89,7 @@ type WindowLimiter struct {
 	mu     sync.Mutex
 	n      int
 	window time.Duration
-	// seen holds, per requester, when each counted request stops counting.
-	seen map[string][]time.Time
-	// sweepAt is the number of requesters at which idle ones are dropped.
-	sweepAt int
+	seen   map[string][]time.Time
 }
 
 // NewWindowLimiter returns a limiter of n requests per window.
@@ -135,33 +105,14 @@ func (l *WindowLimiter) Allow(requester string, now time.Time) bool {
 // allow is Allow under a limit of n, which a caller may change between
 // asks without losing the asks already counted.
 func (l *WindowLimiter) allow(requester string, now time.Time, n int) bool {
-	return l.allowWithin(requester, now, n, l.window)
-}
-
-// allowWithin is allow over a window of its own.
-func (l *WindowLimiter) allowWithin(requester string, now time.Time, n int, window time.Duration) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	expired := func(t time.Time) bool { return !t.After(now) }
-	if len(l.seen) >= l.sweepAt {
-		for id, until := range l.seen {
-			if !slices.ContainsFunc(until, func(t time.Time) bool { return !expired(t) }) {
-				delete(l.seen, id)
-			}
-		}
-		l.sweepAt = max(2*len(l.seen), 64)
-	}
-	recent := slices.DeleteFunc(l.seen[requester], expired)
+	recent := slices.DeleteFunc(l.seen[requester], func(t time.Time) bool { return !t.After(now.Add(-l.window)) })
 	if len(recent) >= n {
-		// A limit of nothing keeps no bucket for the asker it refuses.
-		if len(recent) == 0 {
-			delete(l.seen, requester)
-		} else {
-			l.seen[requester] = recent
-		}
+		l.seen[requester] = recent
 		return false
 	}
-	l.seen[requester] = append(recent, now.Add(window))
+	l.seen[requester] = append(recent, now)
 	return true
 }
 
@@ -278,9 +229,6 @@ type RespondOptions struct {
 	// stapleDeal is the deal a standard_history/1 staple is attached for
 	// (Book.StapleForDeal); the answered record carries it.
 	stapleDeal string
-	// charged, when set, is true once the ask has been counted against a
-	// tier budget: a windowed shelf answers it again after a roll.
-	charged *bool
 }
 
 // AnsweredStatement is the body of the record a responder seals for a
@@ -455,12 +403,9 @@ func (a *answer) refuse(reason, detail string) (Reply, error) {
 type gate struct {
 	requester    string // the authenticated requester, or ""
 	relationship string
-	// pack is the member the answer is decided by; fromSwitches reports that
-	// it was read from SharePolicy and a held disclosure policy rather than
-	// supplied by the host (ResponderPolicy.Pack).
-	pack         DisclosurePack
-	fromSwitches bool
-	derivations  map[string]derivationEntry
+	// pack is the member the answer is decided by (effectivePolicy).
+	pack        DisclosurePack
+	derivations map[string]derivationEntry
 	// standardHistory: the host serves standard_history/1.
 	standardHistory bool
 	refusalPolicy   string
@@ -472,20 +417,17 @@ type gate struct {
 	named func(Subject) []Header
 }
 
-// effectivePolicy is the member an answer is decided by: the host's pack, or
-// the one the sharing switches and the held disclosure policy read as.
-func effectivePolicy(responder ResponderPolicy, share SharePolicy, held *DisclosurePolicy) (DisclosurePack, bool, error) {
-	if responder.Pack != nil {
-		return *responder.Pack, false, nil
-	}
+// effectivePolicy is the member the sharing switches and a held disclosure
+// policy read as: what each tier is answered, and the strangers' budget.
+func effectivePolicy(share SharePolicy, held *DisclosurePolicy) (DisclosurePack, error) {
 	pack, err := share.Pack()
 	if err != nil {
-		return DisclosurePack{}, false, err
+		return DisclosurePack{}, err
 	}
 	if held != nil {
 		pack.Tiers.Stranger.Budget = strangerBudget(int64(held.UnsignedAsksPerWeek))
 	}
-	return pack, true, nil
+	return pack, nil
 }
 
 // recordSubject reports whether a subject names particular records.
@@ -535,16 +477,11 @@ func (g gate) authorized(req EvidenceRequest) bool {
 	}
 	tier := g.tier(req)
 	if req.Derivation != "" && recordSubject(req.Subject.Kind) {
-		// A projection shows what its registration declares, which nothing
-		// here can hold to its definition, so over records it goes only to
-		// the counterparty of every record the subject names. A host that
-		// passes only the sharing switches lists no definition digest: its
-		// projections then follow the record bodies they project.
-		return tier == RelationshipCounterparty && (g.pack.answers(tier, req.Derivation) ||
-			g.fromSwitches && g.pack.answers(tier, string(req.Subject.Kind)))
+		// The switches name no definition digest: a projection over records
+		// follows the record bodies it projects.
+		return tier == RelationshipCounterparty && g.pack.answers(tier, string(req.Subject.Kind))
 	}
-	// Only a built-in token answers a derivation over any other subject.
-	return !isDigest(req.Derivation) && g.pack.answers(tier, askToken(req))
+	return g.pack.answers(tier, askToken(req))
 }
 
 // uniform applies the uniform refusal policy to a reason that would
@@ -599,7 +536,10 @@ func decide(view evidencerequest.View, check requestCheck, g gate, now time.Time
 
 func (a *answer) run() (Reply, error) {
 	b := a.book
-	limit := b.responder.maxRequestBytes()
+	limit := b.responder.MaxRequestBytes
+	if limit == 0 {
+		limit = DefaultMaxRequestBytes
+	}
 	// The lock is held only for what must be serialized with the book's
 	// writers: its clock, the limiter (which the book has always called
 	// under its lock) and the snapshot.
@@ -630,7 +570,7 @@ func (a *answer) run() (Reply, error) {
 		a.opts.Policy = held.overlay(a.opts.Policy)
 		heldPolicy = &held
 	}
-	pack, fromSwitches, err := effectivePolicy(b.responder, a.opts.Policy, heldPolicy)
+	pack, err := effectivePolicy(a.opts.Policy, heldPolicy)
 	if err != nil {
 		return Reply{}, err
 	}
@@ -644,14 +584,15 @@ func (a *answer) run() (Reply, error) {
 		return a.refuse(check.reason, check.detail)
 	}
 	req := check.request
-	// The budget is the requester's, read from the records of the book the
-	// answer is recorded in and never from the subject or the window it
-	// pins: which budget an ask is counted against must not show what the
-	// book holds. It is counted before anything is resolved.
-	asker := relationshipIn(policyLog, a.opts.AuthenticatedRequester)
-	counted := a.charge(pack, asker, req)
-	if !counted && asker == RelationshipStranger {
-		return a.refuse(ReasonPolicyDeclined, "")
+	// What the stranger tier lists is never counted; every other ask of an
+	// unauthenticated requester counts against the one bucket they share.
+	if budget := pack.Tiers.Stranger.Budget; budget.Asks != nil && !a.own && a.opts.AuthenticatedRequester == "" && !pack.answers(RelationshipStranger, askToken(req)) {
+		b.mu.Lock()
+		allowed := b.unsignedAllowLocked(int(*budget.Asks), a.now)
+		b.mu.Unlock()
+		if !allowed {
+			return a.refuse(ReasonPolicyDeclined, "")
+		}
 	}
 	view, err := b.view(a.ctx, log, a.opts.ConductPacks)
 	if err != nil {
@@ -668,10 +609,7 @@ func (a *answer) run() (Reply, error) {
 	a.seal = a.statement.Relationship != RelationshipStranger
 	a.statement.Deal = a.opts.stapleDeal
 	_, isCLL := b.commitments.(cllMaterialSource)
-	g := gate{requester: a.opts.AuthenticatedRequester, relationship: a.statement.Relationship, pack: pack, fromSwitches: fromSwitches, derivations: derivations, standardHistory: a.opts.Policy.servesStandardHistory(b.standardHistory), refusalPolicy: b.responder.RefusalPolicy, cll: isCLL, named: view.named}
-	if !counted {
-		return a.refuse(ReasonPolicyDeclined, "")
-	}
+	g := gate{requester: a.opts.AuthenticatedRequester, relationship: a.statement.Relationship, pack: pack, derivations: derivations, standardHistory: a.opts.Policy.servesStandardHistory(b.standardHistory), refusalPolicy: b.responder.RefusalPolicy, cll: isCLL, named: view.named}
 	d := decide(view, check, g, a.now, a.seal)
 	if d.NeedAnchor {
 		b.mu.Lock()
@@ -745,24 +683,6 @@ func (a *answer) run() (Reply, error) {
 	return evidencerequest.EncodeReply(a.request.MediaType, &envelope, nil)
 }
 
-// charge counts the ask against the tier's budget, once however often it is
-// answered. The holder's own asks are not counted.
-func (a *answer) charge(pack DisclosurePack, tier string, req EvidenceRequest) bool {
-	if a.own || (a.opts.charged != nil && *a.opts.charged) {
-		return true
-	}
-	b := a.book
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.chargeLocked(pack, tier, a.opts.AuthenticatedRequester, askToken(req), a.now) {
-		return false
-	}
-	if a.opts.charged != nil {
-		*a.opts.charged = true
-	}
-	return true
-}
-
 // issueAnchorLocked issues an anchor meeting check's freshness floor unless one
 // already does: answers decide from their own snapshots, so several may
 // find the floor unmet at once, and only the first issues one.
@@ -789,15 +709,10 @@ func (b *Book) issueAnchorLocked(ctx context.Context, check requestCheck) error 
 // grants nothing. Records of answered requests name no requester, so asking
 // never makes a stranger a counterparty.
 func (v *bookView) relationship(authenticated string) string {
-	return relationshipIn(v.log, authenticated)
-}
-
-// relationshipIn is relationship over the records of log.
-func relationshipIn(log []Record, authenticated string) string {
 	if authenticated == "" {
 		return RelationshipStranger
 	}
-	for _, record := range log {
+	for _, record := range v.log {
 		if record.Header.CounterpartyRef == authenticated {
 			return RelationshipCounterparty
 		}

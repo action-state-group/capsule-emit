@@ -371,5 +371,9 @@ func a2aIdentifier() string {
 // maxMessage bounds a received message as for MCP: the responder's largest
 // request in base64, with room for the JSON-RPC wrapping.
 func (s *A2AServer) maxMessage() int {
-	return 2*s.book.responder.maxRequestBytes() + 64<<10
+	limit := s.book.responder.MaxRequestBytes
+	if limit == 0 {
+		limit = DefaultMaxRequestBytes
+	}
+	return 2*limit + 64<<10
 }

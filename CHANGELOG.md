@@ -8,7 +8,7 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ### Added (go/store): the disclosure pack profile v0 (`disclosure-pack/0`)
 
-`go/store` reads and writes the `policy` member of a signed `disclosure-policy/0` file under the [disclosure pack profile v0](https://github.com/action-state-group/evidencebook/blob/main/docs/disclosure-pack-profile-v0.md). `ResponderPolicy.Pack` (and the new `ShelfConfig.Responder`) answers under a member's tiers, budgets and request cap. `PolicyCheck` checks a refusal against the policy retained when the request was made and raises `policy_mismatch`.
+`go/store` reads and writes the `policy` member of a signed `disclosure-policy/0` file under the [disclosure pack profile v0](https://github.com/action-state-group/evidencebook/blob/main/docs/disclosure-pack-profile-v0.md). The gate decides what each tier is answered, and the strangers' budget, from the member the sharing switches and a held disclosure policy read as. `PolicyCheck` checks a refusal against the policy retained when the request was made and raises `policy_mismatch`.
 ([evidencebook#1138](https://github.com/action-state-group/evidencebook/issues/1138))
 
 ### Changed (go/store): `history_segments: peers` is read as `counterparties`
