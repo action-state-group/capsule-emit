@@ -6,6 +6,11 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Fixed (python): `evidence` no longer counts a record not held as capsule
+
+`capsule-emit evidence` counted an `unsigned_capsule` or `entry` position as VALID. It now lists it marked "not verified evidence", leaves it out of every count and summary, and reads the class a SQL ledger stored. `ledger view` no longer raises on a `capsule_id` that is not a string.
+([#761](https://github.com/action-state-group/capsule-evidence/issues/761), [#752](https://github.com/action-state-group/capsule-evidence/issues/752))
+
 ### Added (go): record-header links admit the nine Evidence Layer -01 types
 
 The `store` package's record headers admit `amends`, `disputes` and `resolves` beside `cites`, `adjudicates`, `supersedes`, `acknowledges`, `rebuts` and `closes`. The store admits only: it gives the three no meaning and does not check the draft's `resolves` target rule, which is the reader's check.
