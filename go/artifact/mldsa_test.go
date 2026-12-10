@@ -211,3 +211,16 @@ func TestResolveStoredKeysSQLStore(t *testing.T) {
 	require.NoError(t, err)
 	assert.ErrorIs(t, keyed.Put(ctx, record), artifact.ErrPurged)
 }
+
+func TestResolveStoredKeysJSONLPutAfterPurge(t *testing.T) {
+	ctx := context.Background()
+	record, key, _ := mldsaRecord(t, mldsa.MLDSA65(), false)
+	record = withStoredKey(record, present(key))
+	store, err := jsonl.New(filepath.Join(t.TempDir(), "artifacts.jsonl"), "ns", nil, artifact.AnySigner(), artifact.ResolveStoredKeys())
+	require.NoError(t, err)
+	require.NoError(t, store.Init(ctx))
+	require.NoError(t, store.Put(ctx, record))
+	require.NoError(t, store.Put(ctx, record))
+	require.NoError(t, store.Purge(ctx, record.CapsuleID))
+	assert.ErrorIs(t, store.Put(ctx, record), artifact.ErrInvalid, "the purged record no longer verifies")
+}

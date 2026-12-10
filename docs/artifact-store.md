@@ -297,8 +297,8 @@ bindings stay, so the storage checksum is unchanged.
   stay in the file until removed by hand. Authorize erasure
   separately from the signer allowlist. `get` keeps failing closed afterwards.
 - A purged original cannot come back: a byte-identical `put` after `purge`
-  returns `purged`, and a different record returns `conflict`. A SQL or
-  Go `jsonl` `put` verifies the stored record first, so one that no longer verifies (its
+  returns `purged`, and a different record returns `conflict`. In a SQL
+  store or a Go `jsonl` store, `put` verifies the stored record first, so one that no longer verifies (its
   [producer key](#the-producer-key-artifact) purged and no key given) returns
   `invalid` instead.
 - `purge` does not touch CLL entries, backups, replicas or exports.
