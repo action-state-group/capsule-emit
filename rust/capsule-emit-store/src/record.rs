@@ -87,27 +87,40 @@ impl FromStr for EpistemicType {
     }
 }
 
-/// A link type (I-D *Typed Links*). Closed vocabulary: a relationship the
-/// list does not name is a new registered type, never an overloaded token.
+/// A link type (draft-mih-agent-evidence-layer-01, *Typed Links*). Closed
+/// vocabulary: a relationship the list does not name is a new registered type,
+/// never an overloaded token. The store gives `amends`, `disputes` and
+/// `resolves` no meaning: it admits them by token and target digest only. The
+/// draft's `resolves` target rule (the target carries a `disputes` link naming
+/// the same resolving process) is the reader's check, so admission is not
+/// validation. `non_exhaustive`: a later registration adds a variant without
+/// breaking a downstream `match` again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum LinkType {
     Cites,
     Adjudicates,
     Supersedes,
+    Amends,
     Acknowledges,
     Rebuts,
+    Disputes,
+    Resolves,
     Closes,
 }
 
 impl LinkType {
     /// Every value, in the I-D's order.
-    pub const ALL: [LinkType; 6] = [
+    pub const ALL: [LinkType; 9] = [
         LinkType::Cites,
         LinkType::Adjudicates,
         LinkType::Supersedes,
+        LinkType::Amends,
         LinkType::Acknowledges,
         LinkType::Rebuts,
+        LinkType::Disputes,
+        LinkType::Resolves,
         LinkType::Closes,
     ];
 
@@ -117,8 +130,11 @@ impl LinkType {
             LinkType::Cites => "cites",
             LinkType::Adjudicates => "adjudicates",
             LinkType::Supersedes => "supersedes",
+            LinkType::Amends => "amends",
             LinkType::Acknowledges => "acknowledges",
             LinkType::Rebuts => "rebuts",
+            LinkType::Disputes => "disputes",
+            LinkType::Resolves => "resolves",
             LinkType::Closes => "closes",
         }
     }
@@ -440,11 +456,11 @@ mod tests {
             assert_eq!(t.as_str().parse::<EpistemicType>().unwrap(), t);
         }
         for t in LinkType::ALL {
-            assert_eq!(
-                serde_json::to_string(&t).unwrap(),
-                format!("\"{}\"", t.as_str())
-            );
+            let json = serde_json::to_string(&t).unwrap();
+            assert_eq!(json, format!("\"{}\"", t.as_str()));
+            assert_eq!(serde_json::from_str::<LinkType>(&json).unwrap(), t);
         }
+        assert!(serde_json::from_str::<LinkType>("\"contradicts\"").is_err());
         assert!("OBSERVED_EVENT".parse::<EpistemicType>().is_err());
     }
 

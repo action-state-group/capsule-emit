@@ -6,6 +6,13 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Added (go): record-header links admit the nine Evidence Layer -01 types
+
+The `store` package's record headers admit `amends`, `disputes` and `resolves` beside `cites`, `adjudicates`, `supersedes`, `acknowledges`, `rebuts` and `closes`. The store admits only: it gives the three no meaning and does not check the draft's `resolves` target rule, which is the reader's check.
+
+**Compatibility break:** a released reader that knows six types refuses a header carrying any of the three. The Python store and Rust crate changelogs record the same break, with the Rust `LinkType` changes.
+([#758](https://github.com/action-state-group/capsule-evidence/issues/758))
+
 ### Added (python): a SQL ledger takes ML-DSA records
 
 `seal()`, holds, disclosure records and `append_result` accept an ML-DSA signer on a SQL ledger, and `log()` accepts one and signs nothing with it. A `capsule` record keeps the producer's public key beside it, so reading it needs no key; the key resolves the signature and authorizes nothing. `verify`, `status`, `ledger view` and `evidence --no-viewer-link` read it; `bundle` and viewer links cannot carry ML-DSA records yet. A disclosure record keeps none: its recipient needs the producer's public key, as before. A signed line you append yourself needs the key (`append_to_ledger(..., keys=)`). A ledger whose only signer is ML-DSA gets no checkpoint and is not witnessed until capsule-emit can cut ML-DSA checkpoints ([#655](https://github.com/action-state-group/capsule-evidence/issues/655)).

@@ -25,12 +25,15 @@ func appendEveryLinkType(t *testing.T, book *Book) []Record {
 	observed := add("observation", ObservedEvent)
 	claim := add("claim", ProducerClaim, Link{Cites, observed.RecordID})
 	corrected := add("claim", ProducerClaim, Link{Supersedes, claim.RecordID})
+	amended := add("claim", ProducerClaim, Link{Amends, claim.RecordID})
+	disputed := add("dispute", ProducerClaim, Link{Disputes, amended.RecordID})
+	resolved := add("resolution", ProducerClaim, Link{Resolves, disputed.RecordID})
 	closed := add("close", ProducerClaim, Link{Closes, corrected.RecordID})
 	acknowledged := add("acknowledgement", HumanReport, Link{Acknowledges, closed.RecordID})
 	rebutted := add("rebuttal", HumanReport, Link{Rebuts, closed.RecordID})
 	adjudicated := add("adjudication", Adjudication,
 		Link{Adjudicates, acknowledged.RecordID}, Link{Adjudicates, rebutted.RecordID}, Link{Cites, closed.RecordID})
-	return []Record{observed, claim, corrected, closed, acknowledged, rebutted, adjudicated}
+	return []Record{observed, claim, corrected, amended, disputed, resolved, closed, acknowledged, rebutted, adjudicated}
 }
 
 type sealedReference struct {
@@ -159,7 +162,8 @@ func TestLegacyCitationPurposeRecordsStillVerify(t *testing.T) {
 		_, purposes := capsuleReferences(t, record.Capsule)
 		legacyPurposes = append(legacyPurposes, purposes...)
 	}
-	for _, linkType := range LinkTypes() {
+	// The fixture predates -01: it carries the six types that existed then.
+	for _, linkType := range []LinkType{Cites, Adjudicates, Supersedes, Acknowledges, Rebuts, Closes} {
 		if !slices.Contains(legacyPurposes, string(linkType)) {
 			t.Fatalf("the legacy fixture does not carry link type %s as a citation_purpose: %q", linkType, legacyPurposes)
 		}

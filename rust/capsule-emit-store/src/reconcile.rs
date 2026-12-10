@@ -871,5 +871,22 @@ mod tests {
             close_status(&id, [(LinkType::Cites, id.as_str())]),
             CloseStatus::Unilateral
         );
+        // A disputes or resolves link to a Close does not change its status.
+        for link_type in [LinkType::Disputes, LinkType::Resolves] {
+            assert_eq!(
+                close_status(&id, [(link_type, id.as_str())]),
+                CloseStatus::Unilateral
+            );
+            assert_eq!(
+                close_status(
+                    &id,
+                    [
+                        (LinkType::Acknowledges, id.as_str()),
+                        (link_type, id.as_str())
+                    ]
+                ),
+                CloseStatus::Agreed
+            );
+        }
     }
 }

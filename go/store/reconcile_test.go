@@ -235,6 +235,13 @@ func TestReconcileAndCloseAcrossTwoBooks(t *testing.T) {
 	if got := mustStatus(t, closeA.RecordID, key, peerAll(t, b)); got != Unilateral {
 		t.Fatalf("before any acknowledgement: %s", got)
 	}
+	// A disputes or resolves link to a Close does not change its status.
+	for _, linkType := range []LinkType{Disputes, Resolves} {
+		mustAppend(t, b, Entry{RecordType: "claim", EpistemicType: ProducerClaim, CounterpartyRef: "party-a", Links: []Link{{linkType, closeA.RecordID}}})
+		if got := mustStatus(t, closeA.RecordID, key, peerAll(t, b)); got != Unilateral {
+			t.Fatalf("after a %s link: %s", linkType, got)
+		}
+	}
 	if _, err := b.Acknowledge(ctx, closeA.RecordID, "party-a"); err != nil {
 		t.Fatal(err)
 	}

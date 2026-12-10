@@ -96,6 +96,35 @@ fn links_are_references_and_fractions_are_written_as_go_writes_them() {
 }
 
 #[test]
+fn the_dash_01_link_types_are_sealed_in_the_header() {
+    let key = seeded("dash-01");
+    // The store runs no resolves check: the target need not carry disputes.
+    for link_type in [LinkType::Amends, LinkType::Disputes, LinkType::Resolves] {
+        let target = "cd".repeat(32);
+        let mut e = entry("observation");
+        e.links = vec![Link {
+            link_type,
+            target: target.clone(),
+        }];
+        let header = seal::header("b", 2, "2026-10-15T00:00:01Z", &e).unwrap();
+        let sealed = seal::seal_record(
+            &header,
+            &Producer {
+                operator: "op",
+                developer: "dev",
+                signer: &key,
+            },
+        )
+        .unwrap();
+        let value: Value = serde_json::from_slice(&sealed.header).unwrap();
+        assert_eq!(
+            value["links"],
+            json!([{"type": link_type.as_str(), "target": target}])
+        );
+    }
+}
+
+#[test]
 fn the_envelope_is_capsule_emits_producer_envelope() {
     let key = seeded("envelope");
     let header = seal::header("b", 1, "2026-10-15T00:00:01Z", &entry("observation")).unwrap();

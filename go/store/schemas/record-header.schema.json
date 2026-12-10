@@ -82,8 +82,8 @@
       ]
     },
     "linkType": {
-      "description": "Closed set owned by draft-mih-agent-evidence-layer-00 (posted revision 00, https://datatracker.ietf.org/doc/draft-mih-agent-evidence-layer/), section 5 'Typed Links'; interim registry: agent-action-capsule spec/REGISTRY.md section 18.",
-      "enum": ["cites", "adjudicates", "supersedes", "acknowledges", "rebuts", "closes"]
+      "description": "Closed set owned by draft-mih-agent-evidence-layer-01 (posted revision 01, https://datatracker.ietf.org/doc/draft-mih-agent-evidence-layer/), section 'Typed Links'; interim registry: agent-action-capsule spec/REGISTRY.md section 18. A store admits amends, disputes and resolves by token and target only; the draft's resolves target rule is the reader's check.",
+      "enum": ["cites", "adjudicates", "supersedes", "amends", "acknowledges", "rebuts", "disputes", "resolves", "closes"]
     },
     "retentionState": {
       "description": "The five states of draft-mih-agent-evidence-layer-00 (posted revision 00, https://datatracker.ietf.org/doc/draft-mih-agent-evidence-layer/), section 6.1 'Retention States'. The draft keeps this set out of its registries.",
