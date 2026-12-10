@@ -18,10 +18,12 @@
 #   - A pull request from a branch of this repository receives NEUTRALITY_TERMS
 #     and is scanned.
 #   - A pull request from a fork, and one from Dependabot, receives NO secret.
-#     The job then fails closed at its first step with one sentence saying it
-#     cannot run without the term list; it never passes silently and is never
-#     skipped. A maintainer re-creates such a change (a Dependabot update
-#     included) on a normal branch of this repository, where the check runs.
+#     A Dependabot manifest bump (.github/bot_manifest_pr.py, from the base
+#     commit) loads no term list and passes; push to main still scans the merged
+#     tree. Any other such pull request fails closed with one sentence saying it
+#     cannot run without the term list (never a silent pass). A maintainer
+#     re-creates such a change on a normal branch of this repository, where the
+#     check runs.
 #   - The scanner comes from the BASE commit, checked out into ./base. The PR
 #     head is checked out into ./pr as data and read as text by the base copy of
 #     neutrality_scan.py. No step builds, installs, tests or runs anything from
@@ -102,10 +104,14 @@ concurrency:
 jobs:
   neutrality:
     runs-on: ubuntu-latest
+    env:
+      # The author and the actor are both Dependabot: GitHub gives such a run no Actions secrets.
+      DEPENDABOT_RUN: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]' }}
     steps:
       # First, before any checkout, so a fork whose head branch was deleted still
       # gets the clear sentence and not a checkout error.
-      - name: Require the term list (fail closed, never skip)
+      - name: Require the term list (fail closed)
+        if: env.DEPENDABOT_RUN != 'true'
         env:
           NEUTRALITY_TERMS: ${{ secrets.NEUTRALITY_TERMS }}
           IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
@@ -141,6 +147,24 @@ jobs:
         with:
           python-version: "3.12"
 
+      # A Dependabot manifest bump (its whole diff is manifests and lockfiles that
+      # .github/dependabot.yml updates) gets no term list and skips private term matching;
+      # push to main still scans the merged tree with it.
+      - name: Is this a Dependabot manifest bump?
+        id: bot
+        if: env.DEPENDABOT_RUN == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          ACTOR: ${{ github.actor }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if python base/.github/bot_manifest_pr.py 'go/(otelcollector/)?go\.(mod|sum)' 'python(-store)?/pyproject\.toml' 'rust/Cargo\.(toml|lock)' 'rust/[^/]+/Cargo\.toml'; then
+            echo "eligible=true" >> "$GITHUB_OUTPUT"
+          fi
+
       # Guards the scanner's own logic, including that matched terms stay
       # redacted by default, that CI output is one constant verdict, and that
       # the scan step below pins NEUTRALITY_REVEAL to "false". Runs on the base
@@ -151,6 +175,7 @@ jobs:
         run: python base/.github/neutrality_scan.py --self-test --synthetic
 
       - name: Reserved-vocabulary neutrality scan (term list from secret)
+        if: steps.bot.outputs.eligible != 'true'
         env:
           NEUTRALITY_TERMS: ${{ secrets.NEUTRALITY_TERMS }}
           SCAN_ROOT: ${{ github.event_name == 'pull_request' && 'pr' || 'base' }}

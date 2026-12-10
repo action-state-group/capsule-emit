@@ -5,6 +5,8 @@
 # Dependabot opens one grouped pull request per run, plus one for the OTel
 # Collector; nothing else is watched, so a third-party bump stays a deliberate
 # change.
+# The ASG libraries are excluded from the default cooldown, so the next run
+# takes a release without waiting.
 version: 2
 multi-ecosystem-groups:
   asg-libraries:
@@ -18,6 +20,9 @@ updates:
     multi-ecosystem-group: "asg-libraries"
     patterns:
       - "github.com/action-state-group/*"
+    cooldown:
+      exclude:
+        - "github.com/action-state-group/*"
     allow:
       - dependency-name: "github.com/action-state-group/*"
   # The Collector component's requirement on the root module
@@ -32,6 +37,9 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore(deps)"
+    cooldown:
+      exclude:
+        - "github.com/action-state-group/capsule-emit/go"
     allow:
       - dependency-name: "github.com/action-state-group/capsule-emit/go"
   # The Python package's floor on agent-action-capsule (python/pyproject.toml):
@@ -44,6 +52,9 @@ updates:
     versioning-strategy: "increase"
     patterns:
       - "agent-action-capsule"
+    cooldown:
+      exclude:
+        - "agent-action-capsule"
     allow:
       - dependency-name: "agent-action-capsule"
   # The store core's range on agent-action-capsule (python-store/pyproject.toml,
@@ -55,6 +66,9 @@ updates:
     versioning-strategy: "increase"
     patterns:
       - "agent-action-capsule"
+    cooldown:
+      exclude:
+        - "agent-action-capsule"
     allow:
       - dependency-name: "agent-action-capsule"
   # The Rust workspace's ASG library requirements (rust/*/Cargo.toml). Declare
@@ -68,6 +82,11 @@ updates:
       - "agent-action-capsule"
       - "checkpointed-local-log"
       - "evidence-request"
+    cooldown:
+      exclude:
+        - "agent-action-capsule"
+        - "checkpointed-local-log"
+        - "evidence-request"
     allow:
       - dependency-name: "agent-action-capsule"
       - dependency-name: "checkpointed-local-log"
