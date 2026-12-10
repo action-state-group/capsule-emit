@@ -190,9 +190,18 @@ func verify(record Record, trusted []ed25519.PublicKey, o options) (map[string]A
 func verifySigner(record Record, trusted []ed25519.PublicKey, o options) error {
 	var stored [][]byte
 	if o.storedKeys {
+		named := 0
 		for _, a := range record.Artifacts {
-			if a.Name == producerKeyName && a.Binding == "" && a.State == Present && a.Content != nil {
-				stored = append(stored, a.Content)
+			if a.Name != producerKeyName {
+				continue
+			}
+			// Refused before authorization, so a malformed record is never
+			// reported as only an untrusted signer.
+			if named++; named > 1 || a.Binding != "" {
+				return fmt.Errorf("%w: %s is one unbound artifact", ErrInvalid, producerKeyName)
+			}
+			if a.State == Present && a.Content != nil {
+				stored = [][]byte{a.Content}
 			}
 		}
 	}

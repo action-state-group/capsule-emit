@@ -8,7 +8,7 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ### Added (go/artifact): `ResolveStoredKeys()` reads a ledger's ML-DSA records
 
-A Go artifact store constructed with `artifact.ResolveStoredKeys()` verifies an ML-DSA record with the public key stored in its `producer_public_key` artifact. The key authorizes nothing: an unlisted signer is `ErrUntrustedSigner`. The option is off by default.
+A Go artifact store constructed with `artifact.ResolveStoredKeys()` verifies an ML-DSA record with the public key stored in its `producer_public_key` artifact. The key authorizes nothing: a store with a trusted list reports an unlisted signer as `ErrUntrustedSigner`. The option is off by default.
 ([#782](https://github.com/action-state-group/capsule-evidence/issues/782))
 
 ### Changed (go/otelcollector): the Collector pins a published release set

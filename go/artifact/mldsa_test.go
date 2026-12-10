@@ -133,8 +133,12 @@ func TestResolveStoredKeys(t *testing.T) {
 
 			// Only a present, unbound artifact is a stored key.
 			bound := withStoredKey(record, artifact.Artifact{Content: key, Binding: artifact.PayloadDigest, State: artifact.Present})
-			_, err = artifact.Verify(bound, nil, on, artifact.AnySigner())
+			_, err = artifact.Verify(bound, nil, on, artifact.TrustMLDSA(key))
+			assert.ErrorIs(t, err, artifact.ErrInvalid, "a bound key is refused, not skipped")
+			_, err = artifact.Verify(bound, trusted, on, artifact.ResolveKeys(key))
 			assert.ErrorIs(t, err, artifact.ErrInvalid)
+			_, err = artifact.Verify(withStoredKey(wrong, present(key)), trusted, on)
+			assert.ErrorIs(t, err, artifact.ErrInvalid, "two stored keys")
 			purged := withStoredKey(record, artifact.Artifact{State: artifact.Purged, ContentSHA256: strings.Repeat("0", 64)})
 			_, err = artifact.Verify(purged, nil, on, artifact.TrustMLDSA(key))
 			require.NoError(t, err, "a purged key falls back to the caller's")
@@ -199,8 +203,11 @@ func TestResolveStoredKeysSQLStore(t *testing.T) {
 	assert.ErrorIs(t, err, artifact.ErrUntrustedSigner)
 
 	require.NoError(t, unlisted.Purge(ctx, record.CapsuleID))
+	assert.ErrorIs(t, reader.Put(ctx, record), artifact.ErrInvalid, "the purged record no longer verifies")
 	_, err = reader.Get(ctx, record.CapsuleID)
 	assert.ErrorIs(t, err, artifact.ErrInvalid, "the stored key was purged")
-	_, err = open(nil, artifact.TrustMLDSA(key), artifact.ResolveStoredKeys()).Get(ctx, record.CapsuleID)
+	keyed := open(nil, artifact.TrustMLDSA(key), artifact.ResolveStoredKeys())
+	_, err = keyed.Get(ctx, record.CapsuleID)
 	require.NoError(t, err)
+	assert.ErrorIs(t, keyed.Put(ctx, record), artifact.ErrPurged)
 }
