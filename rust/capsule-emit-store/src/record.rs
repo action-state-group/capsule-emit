@@ -89,11 +89,12 @@ impl FromStr for EpistemicType {
 
 /// A link type (draft-mih-agent-evidence-layer-01, *Typed Links*). Closed
 /// vocabulary: a relationship the list does not name is a new registered type,
-/// never an overloaded token. The store admits a link by its token and target
-/// digest only; the draft's `resolves` target rule (the target carries a
-/// `disputes` link naming the same resolving process) is the reader's check,
-/// so admission is not validation. `non_exhaustive`: a later registration
-/// adds a variant without breaking a downstream `match` again.
+/// never an overloaded token. The store gives `amends`, `disputes` and
+/// `resolves` no meaning: it admits them by token and target digest only. The
+/// draft's `resolves` target rule (the target carries a `disputes` link naming
+/// the same resolving process) is the reader's check, so admission is not
+/// validation. `non_exhaustive`: a later registration adds a variant without
+/// breaking a downstream `match` again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]

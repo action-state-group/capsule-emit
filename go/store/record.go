@@ -49,11 +49,10 @@ func (t EpistemicType) Valid() bool {
 }
 
 // LinkType is the closed typed-link vocabulary (draft-mih-agent-evidence-layer-01,
-// "Typed Links"). The store admits a link by its token and target digest only:
-// it gives no type a meaning beyond what its own methods write and read. In
-// particular it does not check that a resolves target carries a disputes link
-// naming the same resolving process; the draft leaves that to the reader, so
-// admission is not validation.
+// "Typed Links"). The store gives amends, disputes and resolves no meaning: it
+// admits them by token and target digest only. In particular it does not check
+// that a resolves target carries a disputes link naming the same resolving
+// process; the draft leaves that to the reader, so admission is not validation.
 type LinkType string
 
 const (

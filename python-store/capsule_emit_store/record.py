@@ -60,10 +60,11 @@ EPISTEMIC_TYPES = (
 
 CITES = "cites"
 #: The closed typed-link vocabulary, in registry order
-#: (draft-mih-agent-evidence-layer-01, "Typed Links"). A store admits a link by
-#: its token and target digest only; the draft's resolves target rule (the
-#: target carries a disputes link naming the same resolving process) is the
-#: reader's check, so admission is not validation.
+#: (draft-mih-agent-evidence-layer-01, "Typed Links"). A store gives amends,
+#: disputes and resolves no meaning: it admits them by token and target digest
+#: only. The draft's resolves target rule (the target carries a disputes link
+#: naming the same resolving process) is the reader's check, so admission is
+#: not validation.
 LINK_TYPES = (CITES, "adjudicates", "supersedes", "amends", "acknowledges", "rebuts", "disputes", "resolves", "closes")
 
 AVAILABLE = "AVAILABLE"
@@ -108,8 +109,6 @@ def _strict_time_ns(text: str) -> int | None:
 def check_placement(committed_at: str, clock: str, time_rung: str, actual_commit_at: str) -> None:
     """Go's placement checks: the marker's two values, both times RFC 3339,
     and the actual commit not before the stated ``committed_at``."""
-    from ._time import parse_rfc3339_ns
-
     if clock != PLACEMENT_CLOCK_STATED or time_rung != PLACEMENT_RUNG_SELF_ATTESTED:
         raise InvalidError(f"placement is {{clock {clock!r}, time_rung {time_rung!r}}}, not {{{PLACEMENT_CLOCK_STATED!r}, {PLACEMENT_RUNG_SELF_ATTESTED!r}}}")
     committed, actual = _strict_time_ns(committed_at), _strict_time_ns(actual_commit_at)

@@ -6,6 +6,10 @@ index classes, request subjects and outcomes, and reconcile/close. It
 implements the store-level semantics of the Evidence Layer Internet-Draft
 ([`draft-mih-agent-evidence-layer-00`](https://github.com/action-state-group/agent-action-capsule/blob/main/spec/draft-mih-agent-evidence-layer-00.md)).
 Each public item's documentation names the draft section it implements.
+Typed links follow revision
+[`-01`](https://github.com/action-state-group/agent-action-capsule/blob/main/spec/draft-mih-agent-evidence-layer-01.md),
+whose nine types the store admits; it gives `amends`, `disputes` and `resolves`
+no meaning and does not check the draft's `resolves` target rule.
 
 The `cll` library (published as `checkpointed-local-log`) is the
 commitment substrate, and it is embedded, not exposed: no public item takes or
