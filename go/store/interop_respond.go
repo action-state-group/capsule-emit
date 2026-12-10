@@ -584,9 +584,10 @@ func (a *answer) run() (Reply, error) {
 		return a.refuse(check.reason, check.detail)
 	}
 	req := check.request
-	// What the stranger tier lists is never counted; every other ask of an
-	// unauthenticated requester counts against the one bucket they share.
-	if budget := pack.Tiers.Stranger.Budget; budget.Asks != nil && !a.own && a.opts.AuthenticatedRequester == "" && !pack.answers(RelationshipStranger, askToken(req)) {
+	// A subject form or derivation the stranger tier lists is never counted;
+	// every other ask of an unauthenticated requester counts against the one
+	// bucket they share.
+	if budget := pack.Tiers.Stranger.Budget; budget.Asks != nil && !a.own && a.opts.AuthenticatedRequester == "" && !pack.answers(RelationshipStranger, string(req.Subject.Kind)) && !pack.answers(RelationshipStranger, req.Derivation) {
 		b.mu.Lock()
 		allowed := b.unsignedAllowLocked(int(*budget.Asks), a.now)
 		b.mu.Unlock()

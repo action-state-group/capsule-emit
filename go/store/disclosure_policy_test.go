@@ -515,3 +515,29 @@ func TestPolicyCheckBindsTheProofToTheRecordAsked(t *testing.T) {
 	in.Reason, in.Evidence = ReasonPolicyDeclined, PolicyEvidence{Authenticated: true}
 	assert.Equal(t, PolicyNotChecked, PolicyCheck(in).Status)
 }
+
+// A public subject form stays uncounted whatever derivation it names, before
+// and after the strangers' bucket is empty.
+func TestAPublicFormWithAnUnknownDerivationIsNotCounted(t *testing.T) {
+	book, records := linkedBook(t)
+	_, _, err := book.AdoptPolicy(context.Background(), HolderPerson)
+	require.NoError(t, err)
+	anchorPin(t, book)
+	unknown := EvidenceRequest{Subject: Subject{Kind: SubjectCheckpoints}, Derivation: strings.Repeat("ab", 32)}
+	probe := EvidenceRequest{Subject: Subject{Kind: SubjectRecord, Digest: records[0].RecordID}}
+	send := func(req EvidenceRequest) Reply {
+		req.Coverage = fresh()
+		reply, _, err := book.Respond(context.Background(), jsonRequest(t, req), RespondOptions{Policy: DefaultSharePolicy()})
+		require.NoError(t, err)
+		return reply
+	}
+	for range 5 {
+		mustRefusal(t, send(unknown), ReasonDerivationUnsupported)
+	}
+	// The person default's three unsigned asks.
+	for range 3 {
+		mustRefusal(t, send(probe), ReasonNotAuthorized)
+	}
+	mustRefusal(t, send(probe), ReasonPolicyDeclined)
+	mustRefusal(t, send(unknown), ReasonDerivationUnsupported)
+}
