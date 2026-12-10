@@ -16,7 +16,7 @@ from capsule_emit.keys import cose_keys, load_public_key
 DATA = Path(__file__).parent / "data" / "mldsa-bundle"
 BUNDLE = str(DATA / "mldsa65-bundle.json")
 KEY = str(DATA / "mldsa65-bundle.pub.pem")
-SUPPLIED = "signature verifies against a key supplied with the record"
+SUPPLIED = "signature verifies against the key you supplied"
 
 
 def _verify(capsys, *extra):

@@ -8,9 +8,9 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ### Added (python): `verify --bundle` takes ML-DSA public keys
 
-`capsule-emit verify --bundle` accepts `--public-key-file` for records signed with ML-DSA-65 or ML-DSA-87. It prints the key's thumbprint and shows the signature row as "–": the signature verifies against a key supplied with the record, which shows the bytes are unaltered since signing, not who signed them. `bundle` does not build a Bundle of ML-DSA records yet.
+`capsule-emit verify --bundle` accepts `--public-key-file` for records signed with ML-DSA-65 or ML-DSA-87. It prints the key's thumbprint and shows the signature row as "–": the signature verifies against the key you supplied, which shows the bytes are unaltered since signing, not who signed them. `bundle` does not build a Bundle of ML-DSA records yet.
 
-Known limitation: Without `--public-key-file`, or with another key, an ML-DSA record's signature is reported as not verifying; that means the producer's key was not given, not a bad signature. Pass the producer's public key (PEM).
+Known limitation: Without `--public-key-file`, or with a key that is not the producer's, an ML-DSA record's signature is reported as not verifying. With no key that does not mean a bad signature; pass the producer's public key (PEM).
 ([#766](https://github.com/action-state-group/capsule-evidence/issues/766))
 
 ### Added (go): books with an ML-DSA record identity export Evidence Bundles

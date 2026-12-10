@@ -744,7 +744,7 @@ def _cmd_verify_bundle(args: argparse.Namespace) -> int:
             for key_id in check.supplied_key_ids:
                 print(f"               key thumbprint {key_id}")
             print(
-                "               signature verifies against a key supplied with the record \u2014 this shows "
+                "               signature verifies against the key you supplied \u2014 this shows "
                 "the bytes are unaltered since signing, not who signed them"
             )
         for finding in c.findings:
