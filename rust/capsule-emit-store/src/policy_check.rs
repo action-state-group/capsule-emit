@@ -8,12 +8,14 @@
 //! no clock. It does not change what any responder answers.
 
 use crate::canonical::jcs;
-use crate::gojson::{fields, strict_text, v1_text};
+use crate::derivation::{decode_strict_to, decode_syntax_to};
+use crate::gojson::{fields, v1_text};
 use crate::respond::{DEFAULT_MAX_REQUEST_BYTES, PROFILE_V1};
 use evidence_request::registry::Reason;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 
 /// The profile token of a disclosure-pack/0 member.
 pub const PACK_PROFILE: &str = "disclosure-pack/0";
@@ -63,6 +65,9 @@ const UNDER_CONTRACT_ANSWERS: [&str; 2] = ["range", "full_history"];
 
 /// The largest integer JSON carries exactly (2^53 - 1).
 const MAX_SAFE: i64 = crate::canonical::MAX_SAFE_INTEGER;
+
+/// The most objects and arrays Go's JCS (AAC's `canonical.JCS`) nests.
+const MAX_LEVELS: usize = 128;
 
 /// The Mesh plugin's request cap, which an earlier member is checked under.
 const EARLIER_MAX_REQUEST_BYTES: i64 = 16 << 10;
@@ -135,10 +140,9 @@ impl DisclosurePack {
     /// and a member with no JCS form. It does not apply the refusals a signer
     /// adds (a nonempty `judged` or `under_contract`, an unheld derivation).
     pub fn parse(member: &[u8]) -> Result<DisclosurePack, PackError> {
-        let text = std::str::from_utf8(member).map_err(|e| PackError(e.to_string()))?;
-        let value = strict_text(plain_zero(text).as_bytes()).map_err(PackError)?;
-        let pack = read_pack(&value)?;
         // The whole member has a JCS form, settings included (profile §1).
+        let value = decode_strict_to(member, MAX_LEVELS).map_err(|e| PackError(e.to_string()))?;
+        let pack = read_pack(&value)?;
         pack.digest()?;
         Ok(pack)
     }
@@ -152,7 +156,9 @@ impl DisclosurePack {
     /// The policy digest: the SHA-256 of the member's JCS octets.
     pub fn digest(&self) -> Result<String, PackError> {
         let value = serde_json::to_value(self).map_err(|e| PackError(e.to_string()))?;
-        let body = jcs(&value).map_err(|e| PackError(e.to_string()))?;
+        let Some(body) = canonical(&value) else {
+            return bad("the member has no JCS form");
+        };
         Ok(hex::encode(Sha256::digest(&body)))
     }
 
@@ -178,29 +184,18 @@ impl DisclosurePack {
     }
 }
 
-/// `-0` written as an integer is zero to Go's reader and its JCS, while
-/// serde_json reads it as a float; write it as `0` outside strings.
-fn plain_zero(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let (mut copied, mut i, mut in_string) = (0, 0, false);
-    while i < bytes.len() {
-        match bytes[i] {
-            b'"' => in_string = !in_string,
-            b'\\' if in_string => i += 1,
-            b'-' if !in_string
-                && bytes.get(i + 1) == Some(&b'0')
-                && !matches!(bytes.get(i + 2), Some(b'.' | b'e' | b'E' | b'0'..=b'9')) =>
-            {
-                out.push_str(&text[copied..i]);
-                copied = i + 1;
-            }
-            _ => {}
+/// The JCS octets Go would write for `value`: `None` for a number with no
+/// canonical form or nesting past [`MAX_LEVELS`].
+fn canonical(value: &Value) -> Option<Vec<u8>> {
+    fn within(value: &Value, levels: usize) -> bool {
+        let inside = |v: &Value| within(v, levels - 1);
+        match value {
+            Value::Array(items) => levels > 0 && items.iter().all(inside),
+            Value::Object(members) => levels > 0 && members.values().all(inside),
+            _ => true,
         }
-        i += 1;
     }
-    out.push_str(&text[copied..]);
-    out
+    within(value, MAX_LEVELS).then(|| jcs(value).ok()).flatten()
 }
 
 /// The members of the object `value`, which has every name of `required`
@@ -255,12 +250,13 @@ fn distinct(
     what: &str,
 ) -> Result<Vec<String>, PackError> {
     let mut out: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
     for item in array(value, what)? {
         let item = text(item, what)?;
         if !allowed(&item) {
             return bad(format!("{what} may not list {item:?}"));
         }
-        if out.contains(&item) {
+        if !seen.insert(item.clone()) {
             return bad(format!("{what} lists {item:?} twice"));
         }
         out.push(item);
@@ -650,10 +646,11 @@ struct Member {
 }
 
 impl Member {
-    /// `None` when the member cannot be read at all: not JSON, not an object
-    /// or `null`, or a `profile` that is not a string.
+    /// `None` when the member cannot be read at all: not JSON, a member name
+    /// repeated (Go merges the two; the check says nothing instead), not an
+    /// object or `null`, or a `profile` that is not a string.
     fn read(policy: &[u8]) -> Option<Member> {
-        let value: Value = serde_json::from_str(&v1_text(policy)).ok()?;
+        let value = decode_syntax_to(v1_text(policy).as_bytes(), MAX_LEVELS).ok()?;
         let mut member = Member {
             profile: String::new(),
             stranger_safe: Vec::new(),
@@ -686,8 +683,11 @@ impl Member {
 }
 
 /// `None` when the request is not an object whose `subject` names one form.
+/// So is one that repeats a member name, which a responder refuses as
+/// malformed: Go merges the two, and the check says nothing instead.
 fn read_request(raw: &[u8]) -> Option<CheckedRequest> {
-    let value: Value = serde_json::from_str(&plain_zero(&v1_text(raw))).ok()?;
+    let text = v1_text(raw);
+    let value = decode_syntax_to(text.as_bytes(), MAX_LEVELS).ok()?;
     let object = value.as_object()?;
     // As Go decodes into a map: a second `subject` in another case adds its
     // members to the first, and `null` empties it.
@@ -716,7 +716,10 @@ fn read_request(raw: &[u8]) -> Option<CheckedRequest> {
         _ => String::new(),
     };
     // A request with no JCS form counts as over the default cap.
-    let size = jcs(&value).map_or(DEFAULT_MAX_REQUEST_BYTES + 1, |b| b.len());
+    let size = decode_strict_to(text.as_bytes(), MAX_LEVELS)
+        .ok()
+        .and_then(|v| canonical(&v))
+        .map_or(DEFAULT_MAX_REQUEST_BYTES + 1, |b| b.len());
     Some(CheckedRequest {
         subject: kind.clone(),
         derivation,
@@ -830,19 +833,24 @@ fn proven_tier(evidence: &PolicyEvidence, request: &CheckedRequest) -> (Tier, bo
     if !evidence.authenticated {
         return (Tier::Stranger, false);
     }
-    let held = |id: &str| {
-        evidence
-            .records
-            .iter()
-            .any(|r| r.record == id && r.signed_by == "responder" && r.counterparty == "asker")
-    };
+    let holds = |r: &&PolicyRecordProof| r.signed_by == "responder" && r.counterparty == "asker";
+    let mut held = evidence
+        .records
+        .iter()
+        .filter(holds)
+        .map(|r| r.record.as_str());
     // A record subject names its own digest, whatever the evidence lists.
     let proven = if request.subject == "record" {
-        held(&request.record)
+        held.any(|id| id == request.record)
     } else if record_subject(&request.subject) {
-        !evidence.subject_records.is_empty() && evidence.subject_records.iter().all(|id| held(id))
+        let held: HashSet<&str> = held.collect();
+        !evidence.subject_records.is_empty()
+            && evidence
+                .subject_records
+                .iter()
+                .all(|id| held.contains(id.as_str()))
     } else {
-        evidence.records.iter().any(|r| held(&r.record))
+        held.next().is_some()
     };
     if proven {
         (Tier::Counterparty, true)

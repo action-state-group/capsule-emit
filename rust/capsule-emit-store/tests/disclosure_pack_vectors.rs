@@ -236,6 +236,17 @@ fn numbers_and_names_are_read_as_go_reads_them() {
     assert!(settings("{\"a\":1,\"a\":1}").is_err());
     assert!(of("\"judged\"", "\"Judged\"").is_err());
     assert!(DisclosurePack::parse(b"{} {}").is_err());
+    // Not JSON, whatever its `-0` would read as.
+    assert!(settings("1-0").is_err());
+    // An object is not a number, whatever its member is called.
+    let private = r#"{"$serde_json::private::Number":"65536"}"#;
+    assert!(of(bytes, &format!("\"max_request_bytes\":{private}")).is_err());
+    let kept = settings(private).unwrap().digest().unwrap();
+    assert_ne!(kept, settings("65536").unwrap().digest().unwrap());
+    // The member, `settings` and 126 arrays are the deepest Go's JCS takes.
+    let nested = |n: usize| settings(&format!("{}{}", "[".repeat(n), "]".repeat(n)));
+    assert!(nested(126).is_ok());
+    assert!(nested(127).is_err());
     assert!(DisclosurePack::parse(b"\xff").is_err());
 }
 
@@ -287,6 +298,13 @@ fn the_request_is_read_and_measured_as_go_reads_it() {
         r#"{"subject":{"record":"r"}"#,
     ] {
         assert_eq!(refused(member(), unreadable), NotChecked, "{unreadable}");
+    }
+    // A repeated name says nothing, and so does text that is not JSON.
+    for unread in [
+        format!(r#"{{"subject":{{"record":"r"}},"subject":{{"record":"r"}},{v1}}}"#),
+        format!(r#"{{"subject":{{"record":"r"}},{v1},"x":1-0}}"#),
+    ] {
+        assert_eq!(refused(member(), &unread), NotChecked, "{unread}");
     }
     // A request with no JCS form counts as one byte over the default cap,
     // which a member with a larger cap still admits.

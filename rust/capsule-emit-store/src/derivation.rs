@@ -416,6 +416,14 @@ pub(crate) fn subject_form(kind: SubjectKind) -> SubjectForm {
 /// accepts does not depend on `serde_json`'s features (`arbitrary_precision`
 /// reads numbers through a private member name a document may also use).
 pub(crate) fn decode_strict(document: &[u8]) -> Result<Value, DerivationError> {
+    decode_strict_to(document, MAX_NESTING)
+}
+
+/// [`decode_strict`] with the deepest a value may be.
+pub(crate) fn decode_strict_to(
+    document: &[u8],
+    max_nesting: usize,
+) -> Result<Value, DerivationError> {
     let text = std::str::from_utf8(document)
         .map_err(|_| DerivationError::NotJson("JSON text is not valid UTF-8".into()))?;
     let mut reader = Reader {
@@ -424,6 +432,7 @@ pub(crate) fn decode_strict(document: &[u8]) -> Result<Value, DerivationError> {
         canonical: None,
         keep_numbers: false,
         refuse_lossy: false,
+        max_nesting,
     };
     reader.space();
     let value = reader.value(0)?;
@@ -445,7 +454,15 @@ pub(crate) fn decode_strict(document: &[u8]) -> Result<Value, DerivationError> {
 /// number is a float, which no JSON-RPC id may be.
 #[cfg_attr(not(feature = "shelf"), allow(dead_code))] // the shelf's push reads it
 pub(crate) fn decode_syntax(document: &[u8]) -> Result<Value, DerivationError> {
-    decode_numbers_as_written(document, false)
+    decode_numbers_as_written(document, false, MAX_NESTING)
+}
+
+/// [`decode_syntax`] with the deepest a value may be.
+pub(crate) fn decode_syntax_to(
+    document: &[u8],
+    max_nesting: usize,
+) -> Result<Value, DerivationError> {
+    decode_numbers_as_written(document, false, max_nesting)
 }
 
 /// [`decode_syntax`] for a document whose values are read back as they are
@@ -454,10 +471,14 @@ pub(crate) fn decode_syntax(document: &[u8]) -> Result<Value, DerivationError> {
 /// fraction or an exponent, `1e400` and `1e-400` alike, is refused). A record
 /// header is canonical JSON, which has no such number.
 pub(crate) fn decode_syntax_exact(document: &[u8]) -> Result<Value, DerivationError> {
-    decode_numbers_as_written(document, true)
+    decode_numbers_as_written(document, true, MAX_NESTING)
 }
 
-fn decode_numbers_as_written(document: &[u8], exact: bool) -> Result<Value, DerivationError> {
+fn decode_numbers_as_written(
+    document: &[u8],
+    exact: bool,
+    max_nesting: usize,
+) -> Result<Value, DerivationError> {
     let text = std::str::from_utf8(document)
         .map_err(|_| DerivationError::NotJson("JSON text is not valid UTF-8".into()))?;
     let mut reader = Reader {
@@ -466,6 +487,7 @@ fn decode_numbers_as_written(document: &[u8], exact: bool) -> Result<Value, Deri
         canonical: None,
         keep_numbers: true,
         refuse_lossy: exact,
+        max_nesting,
     };
     reader.space();
     let value = reader.value(0)?;
@@ -489,6 +511,8 @@ struct Reader<'a> {
     /// With `keep_numbers`, refuse a number that is not a safe integer (see
     /// [`decode_syntax_exact`]).
     refuse_lossy: bool,
+    /// The deepest a value may be (the document is depth 0).
+    max_nesting: usize,
 }
 
 impl Reader<'_> {
@@ -515,7 +539,7 @@ impl Reader<'_> {
     }
 
     fn value(&mut self, depth: usize) -> Result<Value, DerivationError> {
-        if depth > MAX_NESTING {
+        if depth > self.max_nesting {
             return Err(self.malformed("nested too deeply"));
         }
         match self.peek() {
