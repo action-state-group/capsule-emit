@@ -4,6 +4,9 @@ Entries before the move into capsule-emit (#537) are the distribution's history 
 
 ## Unreleased
 
+## 0.0.2 — 2026-12-09
+
+- Requires `capsule-emit>=0.21.0` (0.20.0 never reached PyPI, so 0.0.1 could not be installed) and accepts `agent-action-capsule` up to 0.20 (#609).
 - Record-header links admit the nine link types of draft-mih-agent-evidence-layer-01 (#758): `amends`, `disputes` and `resolves` join `cites`, `adjudicates`, `supersedes`, `acknowledges`, `rebuts` and `closes`. Compatibility break: a released reader that knows six types refuses a header carrying any of the three. The store admits only: it gives the three no meaning, and it does not check the draft's `resolves` target rule, which is the reader's check.
 
 ## 0.0.1 — 2026-12-09
