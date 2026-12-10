@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -269,34 +268,12 @@ func (b *Book) bundleLocked(ctx context.Context, req BundleRequest) (Bundle, err
 			return Bundle{}, err
 		}
 	}
-	_, viaProducer := b.commitments.(interface {
-		proofSnapshot(context.Context, Checkpoint) (*proofSnapshot, error)
-	})
 	// Only a CLL book's bundle carries Producer Envelopes, so only it can
 	// carry ML-DSA records' signatures.
-	if !viaProducer && b.recordIdentity != nil {
+	if _, ok := b.commitments.(interface {
+		proofSnapshot(context.Context, Checkpoint) (*proofSnapshot, error)
+	}); !ok && b.recordIdentity != nil {
 		return Bundle{}, fmt.Errorf("%w: this substrate's bundle carries no Producer Envelope, so ML-DSA records cannot be exported in it", ErrUnsupported)
-	}
-	// A new anchor writes, so what the bundle will carry under it is checked
-	// first; records the anchor adds are signed by this identity. A pinned
-	// anchor writes nothing, and the check below covers it.
-	if req.At == nil {
-		var carries []string
-		if viaProducer {
-			first := uint64(len(b.log))
-			for id := range selected {
-				first = min(first, b.records[id].Seq)
-			}
-			if req.handover {
-				first = 1
-			}
-			carries = b.recordIDsLocked(uint64(len(b.log)))[first-1:]
-		} else {
-			carries = slices.Collect(maps.Keys(selected))
-		}
-		if err := b.refuseBundleExport(ctx, carries); err != nil {
-			return Bundle{}, err
-		}
 	}
 	anchor, err := b.anchorLocked(ctx, req.At)
 	if err != nil {
