@@ -650,8 +650,6 @@ def verify_capsule_signature_tristate(
     verdict, messages = (
         verify_record_signature(capsule, candidates) if candidates else verify_record_signature(capsule)
     )
-    if verdict == "unchecked":  # no ML-DSA backend: not verified, so never a pass
-        return AuthorshipVerdict.INVALID, messages
     messages = [
         f"{m}. The record's public key was not supplied: pass it in keys= "
         "(capsule-emit verify --public-key-file)"
@@ -659,6 +657,8 @@ def verify_capsule_signature_tristate(
         else m
         for m in messages
     ]
+    if verdict == "unchecked":  # no key or no ML-DSA backend: not verified, so never a pass
+        return AuthorshipVerdict.INVALID, messages
     return AuthorshipVerdict(verdict), messages
 
 
