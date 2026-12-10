@@ -19,7 +19,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
@@ -53,15 +53,20 @@ from cll.log import NotFoundError as LogNotFoundError
 
 from . import witness
 from .artifact.record import (
+    CAPSULE,
     ENTRY,
     MAX_RECORD_BYTES_CEILING,
     OPT_IN_CLASSES,
+    PRESENT,
+    PRODUCER_KEY,
+    Artifact,
     InvalidError,
     NotFoundError,
     Record,
     decode_strict_json,
     valid_id,
 )
+from .keys import verify_producer
 from .ledger import CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND
 
 __all__ = [
@@ -424,7 +429,15 @@ class SqlLedger:
         except Exception as exc:
             # A connection of another database kind fails the identity query.
             raise RefusedError(f"the log and the store cannot share a transaction: {type(exc).__name__}") from None
+        records.resolve_record_keys()
         return self
+
+    @property
+    def keys(self) -> tuple:
+        """The keys the ledger was opened with that resolve a signature:
+        ``keys`` and ``trusted``."""
+        config = self._records.config
+        return (*config.keys, *config.trusted)
 
     def _log_connection(self) -> Any:
         # CLL gives the connection only inside transaction(), which takes the
@@ -443,6 +456,7 @@ class SqlLedger:
         name: str | None = None,
         *,
         trusted: Iterable[bytes] | None = None,
+        keys: Iterable[bytes] = (),
         create: bool = True,
     ) -> SqlLedger:
         """A directory is the SQLite ledger in ``<directory>/ledger.db``. A
@@ -450,7 +464,8 @@ class SqlLedger:
         ledger ``name``. ``trusted`` pins the
         producer keys; without it any verifying signer is admitted. ``create``
         provisions what is missing; ``False`` writes no schema. The log is not
-        replayed."""
+        replayed. ``keys`` are public keys that resolve an ML-DSA signature
+        and authorize nothing; a record normally carries its own."""
         text = os.fspath(locator)
         # Anything that looks like a URL must be one: a mistyped one holds a
         # password and must not become a directory name.
@@ -470,6 +485,7 @@ class SqlLedger:
             "trusted": None if trusted is None else list(trusted),
             "admit": OPT_IN_CLASSES,
             "any_signer": trusted is None,
+            "keys": tuple(keys),
             "max_record_bytes": MAX_RECORD_BYTES_CEILING,
         }
         if text.startswith(_POSTGRES_URLS):
@@ -683,6 +699,7 @@ class SqlLedger:
         lost connection, append the same record again."""
         if not valid_id(record.capsule_id):
             raise InvalidError("capsule id")
+        record = self._with_producer_key(record)
 
         def work(transaction: Any) -> Appended:
             # The log first: its lock orders writers.
@@ -692,6 +709,27 @@ class SqlLedger:
 
         with self._lock:
             return _retry(lambda: self._transaction(work))
+
+    def _with_producer_key(self, record: Record) -> Record:
+        """``record``, carrying the public key of its ML-DSA signature, so it
+        reads back without the key. The one admission point of a ledger."""
+        named = [a for a in record.artifacts if a.name == PRODUCER_KEY]
+        if record.record_class != CAPSULE or not record.producer_envelope:
+            if named:
+                raise InvalidError(f"{PRODUCER_KEY} is reserved for an ML-DSA capsule record")
+            return record
+        if named:
+            # Written present and unbound; only a later purge may empty it. The
+            # store's check then holds its content to the envelope.
+            if len(named) != 1 or named[0].state != PRESENT or named[0].binding or not named[0].content:
+                raise InvalidError(f"{PRODUCER_KEY} must be present, unbound and not empty")
+            return record
+        config = self._records.config
+        checked = verify_producer(record.capsule_id, bytes(record.producer_envelope), [*config.trusted, *config.keys])
+        if not checked.ok or getattr(checked, "alg", -8) == -8:
+            return record  # Ed25519 carries its key; a failed one is refused by the store
+        key = Artifact(name=PRODUCER_KEY, state=PRESENT, content=checked.public_key)
+        return replace(record, artifacts=[*record.artifacts, key])
 
     def count(self) -> int:
         """The number of entries; a read bounded by it sees every position

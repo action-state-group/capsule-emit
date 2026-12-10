@@ -91,7 +91,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Protocol
 
-from .keys import checked_keys, cose_keys
+from .keys import checked_keys, cose_keys, verify_producer
 
 __all__ = [
     "Signer",
@@ -99,7 +99,7 @@ __all__ = [
     "RotationRecord",
     "SIGNING_KEY_PATH_ENV_VAR",
     "resolve_signer",
-    "refuse_mldsa_on_sql_ledger",
+    "sign_producer_envelope_with_key",
     "sign_producer_envelope",
     "AuthorshipVerdict",
     "verify_capsule_signature",
@@ -345,6 +345,12 @@ class LocalKeypairSigner:
         cross-verifiable envelope in one atomic step. See
         :func:`sign_producer_envelope` for the generic-signer fallback.
         """
+        envelope, key_id, _ = self.sign_envelope_with_key(payload)
+        return envelope, key_id
+
+    def sign_envelope_with_key(self, payload: bytes) -> tuple[str, str, bytes]:
+        """:meth:`sign_envelope` plus the public key that verifies it, all
+        three from one snapshot of this signer's key."""
         from agent_action_capsule.media_types import CAPSULE_ID_MEDIA_TYPE
         from scitt_cose.cose_sign1 import sign_sign1
 
@@ -363,7 +369,7 @@ class LocalKeypairSigner:
         )
         if algorithm != "EdDSA":
             _self_check_mldsa(payload.hex(), envelope, algorithm, public_key)
-        return envelope.hex(), key_id
+        return envelope.hex(), key_id, public_key
 
     def sign_cose_statement(
         self,
@@ -515,23 +521,6 @@ def resolve_signer(
         return cached
 
 
-def refuse_mldsa_on_sql_ledger(signer: object, ledger: str | os.PathLike) -> None:
-    """Refuse, before anything is signed or appended, an ML-DSA signer on a SQL
-    ledger. The store cannot verify ML-DSA records yet (capsule-evidence#745) and
-    would keep the line as an unauthenticated ``entry``, a class it never
-    leaves, so the write is refused until it can."""
-    algorithm = getattr(signer, "algorithm", None)
-    if algorithm not in ("ML-DSA-65", "ML-DSA-87"):
-        return
-    from .sql_ledger_read import is_sql_ledger
-
-    if is_sql_ledger(ledger):
-        raise ValueError(
-            f"an {algorithm} signer cannot write a SQL ledger: it cannot verify ML-DSA records yet "
-            "(capsule-evidence#745). Nothing was appended. Sign with Ed25519 there."
-        )
-
-
 def sign_producer_envelope(signer: Signer, capsule_id: str) -> tuple[str, str]:
     """Sign ``capsule_id`` (lowercase hex) and return ``(envelope_hex,
     key_id)`` -- the frozen AAC producer-envelope profile: a COSE_Sign1
@@ -549,6 +538,34 @@ def sign_producer_envelope(signer: Signer, capsule_id: str) -> tuple[str, str]:
     if callable(sign_envelope):
         return sign_envelope(payload)
     return signer.sign(payload)
+
+
+def needs_public_key(capsule_id: str, envelope: str) -> bool:
+    """Whether the hex ``envelope`` can only be verified with a public key from
+    outside it, as an ML-DSA one."""
+    try:
+        checked = verify_producer(capsule_id, bytes.fromhex(envelope))
+    except ValueError:  # not hex, so not an envelope
+        return False
+    return "envelope_key_unresolved" in [f.code for f in checked.findings]
+
+
+def sign_producer_envelope_with_key(signer: Signer, capsule_id: str) -> tuple[str, str, tuple[bytes, ...]]:
+    """:func:`sign_producer_envelope` plus the public key a writer needs to
+    verify it, which only an ML-DSA envelope does. The envelope says so, not
+    the signer's optional attributes. A signer with ``sign_envelope_with_key``
+    gives the key that signed; any other gives its ``public_key``."""
+    with_key = getattr(signer, "sign_envelope_with_key", None)
+    public_key = None
+    # Ed25519 keeps going through sign_envelope(), which wrappers hook.
+    if callable(with_key) and getattr(signer, "algorithm", None) != "EdDSA":
+        envelope, key_id, public_key = with_key(bytes.fromhex(capsule_id))
+    else:
+        envelope, key_id = sign_producer_envelope(signer, capsule_id)
+    if not needs_public_key(capsule_id, envelope):
+        return envelope, key_id, ()
+    public_key = public_key or getattr(signer, "public_key", None)
+    return envelope, key_id, (public_key,) if isinstance(public_key, bytes) else ()
 
 
 class AuthorshipVerdict(str, Enum):

@@ -532,8 +532,8 @@ def disclose(
         "completeness": completeness,
         "timestamp": _now_iso(),
     }
-    record = _seal_record(record, os.fspath(path), signer=signer, signing_key_path=signing_key_path)
-    append_to_ledger(record, path)
+    record, keys = _seal_record(record, os.fspath(path), signer=signer, signing_key_path=signing_key_path)
+    append_to_ledger(record, path, keys=keys)
 
     return Disclosure(
         v=1,
@@ -589,7 +589,9 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _seal_record(record: dict, ledger_path: str, *, signer: Any = None, signing_key_path: Any = None) -> dict:
+def _seal_record(
+    record: dict, ledger_path: str, *, signer: Any = None, signing_key_path: Any = None
+) -> tuple[dict, tuple[bytes, ...]]:
     """Sign ``record`` with the producer's own :class:`~capsule_emit.signing.Signer`
     (the same one ``seal()`` uses for this ledger) — the identical sequencing
     ``capsule_emit.core._emit_capsule`` uses for capsules, which is what lets
@@ -598,17 +600,17 @@ def _seal_record(record: dict, ledger_path: str, *, signer: Any = None, signing_
     ``signature``/``key_id``/``capsule_id``, not just capsules. ``capsule_id``
     is a pure content address (excludes only itself plus ``signature``/
     ``key_id`` — see ``capsule_emit.canonicalization``), so it is computed
-    and set once, then signed; no fold-in, no recompute after signing."""
+    and set once, then signed; no fold-in, no recompute after signing.
+    Returns the record and the public key(s) that verify it."""
     from . import signing as _signing
     from .canonicalization import compute_capsule_id
 
     record["capsule_id"] = compute_capsule_id(record)
     signer_obj = _signing.resolve_signer(ledger_path, signer=signer, key_path=signing_key_path)
-    _signing.refuse_mldsa_on_sql_ledger(signer_obj, ledger_path)
-    record["signature"], record["key_id"] = _signing.sign_producer_envelope(
+    record["signature"], record["key_id"], keys = _signing.sign_producer_envelope_with_key(
         signer_obj, record["capsule_id"]
     )
-    return record
+    return record, keys
 
 
 def verify_disclosure(

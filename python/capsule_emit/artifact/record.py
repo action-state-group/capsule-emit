@@ -41,6 +41,10 @@ OPT_IN_CLASSES = frozenset({UNSIGNED_CAPSULE, ENTRY})
 
 MAX_ARTIFACTS = 64
 MAX_ENVELOPE = 65_535
+#: The unbound artifact a SQL ledger keeps an ML-DSA producer's public key in,
+#: so a reader can resolve the signature without being given the key. A stored
+#: contract (``docs/artifact-store.md``). It resolves; it never authorizes.
+PRODUCER_KEY = "producer_public_key"
 #: The default ``max_record_bytes`` and the largest a store accepts.
 MAX_TOTAL = 8 * 1024 * 1024
 MAX_RECORD_BYTES_CEILING = 256 * 1024 * 1024
@@ -149,6 +153,12 @@ class ArtifactVerification:
     state: str
     bound: bool
     verified: bool
+
+
+def producer_keys(record: Record) -> list:
+    """The record's stored producer key, if it has one that was not purged."""
+    found = [a.content for a in record.artifacts if a.name == PRODUCER_KEY and a.content is not None]
+    return _resolution_keys(found) if found else []
 
 
 def copy_record(record: Record) -> Record:
@@ -504,6 +514,7 @@ class StoreConfig:
     any_signer: bool
     max_record_bytes: int
     keys: tuple = ()  # resolve ML-DSA signatures; authorize nothing
+    record_keys: bool = False  # also resolve with the record's PRODUCER_KEY (the SQL ledger)
 
     def prepare(self, record: Record) -> Record:
         """The admission steps up to verification (``put``)."""
@@ -514,7 +525,19 @@ class StoreConfig:
 
     def verify(self, record: Record) -> None:
         """The fail-closed checks of a read."""
-        verify(record, self.trusted, admit=self.admit, any_signer=self.any_signer, keys=self.keys)
+        keys = [*self.keys, *(self._stored_key(record) if self.record_keys else ())]
+        verify(record, self.trusted, admit=self.admit, any_signer=self.any_signer, keys=keys)
+
+    @staticmethod
+    def _stored_key(record: Record) -> list:
+        """The record's stored producer key, which must itself verify the
+        envelope: another key given by the caller never covers a wrong one."""
+        found = producer_keys(record)
+        if found:
+            checked = verify_producer(record.capsule_id, bytes(record.producer_envelope), found)
+            if record.record_class != CAPSULE or not checked.ok or getattr(checked, "alg", -8) == -8:
+                raise InvalidError(f"the stored {PRODUCER_KEY} is not the key of this record's signature")
+        return found
 
 
 def store_config(

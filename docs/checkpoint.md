@@ -355,8 +355,11 @@ object giving the number of positions held in each other class
 (`unsigned_capsule`, such as a `log()` entry, and `entry`, such as a record
 whose signature does not verify), `{}` when there is none; the text view
 prints them on one line under "receipts sealed", the same line `verify` and
-`ledger view` print. `status` takes no producer public keys, so, as in `ledger
-view`, an ML-DSA record is held as `entry`.
+`ledger view` print. `status` takes no producer public keys. On a
+[SQL ledger](ledger.md#ml-dsa-records) it reads the key kept beside an ML-DSA
+record, as `ledger view` and `verify` do; in any other ledger an ML-DSA record
+is held as `entry`. This is the producer signature only: a witness receipt is
+still checked under witness keys.
 
 The text view prints both splits under "receipts sealed", each under its own
 heading ("by provenance mode", "by declared provenance"), a declared value in
@@ -466,8 +469,8 @@ before this check runs (there is no rollback of an already-signed record),
 but the caller never gets back a normal, ok-looking `EmitResult` for a
 capsule that quietly stayed local-only.
 
-One case is refused earlier. An ML-DSA signer's checkpoints cannot be witnessed
-([capsule-anchor#163](https://github.com/action-state-group/capsule-anchor/issues/163)), so
+One case is refused earlier. An ML-DSA signer's checkpoints are not witnessed yet
+([#655](https://github.com/action-state-group/capsule-evidence/issues/655)), so
 `seal()`, `received()` and `log()` with such a signer and
 `require_witness=True` raise `ValueError`, not `WitnessRequiredError`, before
 anything is appended: there is no record.
@@ -510,6 +513,9 @@ from capsule_emit.record_proof import record_proof, verify_record_proof
 b = record_proof("capsule-ledger", capsule_id)   # or an unambiguous >=8-char prefix
 ok, errors = verify_record_proof(b)            # pure, offline, never raises
 ```
+
+`verify_record_proof()` opens no ledger, so for an ML-DSA record pass the
+producer's public key: `verify_record_proof(b, keys=[public_key])`.
 
 ### Anti-equivocation: verify with `record_proof()`, not `verify_input_digest()`
 

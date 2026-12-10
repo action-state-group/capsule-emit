@@ -50,7 +50,7 @@ from .artifact.record import (
     valid_id,
 )
 from .artifact.record import verify as verify_record
-from .keys import checked_keys, verify_producer
+from .keys import checked_keys, producer_key_id, verify_producer
 
 if TYPE_CHECKING:
     from .store_backed_ledger import Ledger
@@ -193,7 +193,7 @@ def append_result(
     resolution = _layout.resolve_ledger(ledger)
     path = resolution.path
     if resolution.layout == "sql":
-        return _append_sql(path, record, capsule, cited)
+        return _append_sql(path, record, capsule, cited, envelope, keys)
     if not Path(path).exists():
         raise ResultRefused(f"no ledger at {path}; the records the Result cites must be in it")
     target = shared(path)
@@ -213,18 +213,17 @@ def append_result(
     return ResultAppend(record.capsule_id, result.entry.seq, result.outcome == "inserted")
 
 
-def _append_sql(path: Any, record: Record, capsule: dict, cited: list) -> ResultAppend:
+def _append_sql(
+    path: Any, record: Record, capsule: dict, cited: list, envelope: Any, keys: tuple[bytes, ...]
+) -> ResultAppend:
     from .artifact.record import NotFoundError
     from .sql_ledger import SqlLedgerError
     from .sql_ledger_read import open_for_read
     from .sql_ledger_write import record_for
 
-    line = {**capsule, "signature": record.producer_envelope.hex()}
-    key_id = _signer_of(record)
-    if key_id:
-        line["key_id"] = key_id
+    line = {**capsule, "signature": record.producer_envelope.hex(), "key_id": producer_key_id(envelope)}
     try:
-        with open_for_read(path) as ledger:
+        with open_for_read(path, keys=keys) as ledger:
             missing = []
             for digest in cited:
                 try:
@@ -233,17 +232,10 @@ def _append_sql(path: Any, record: Record, capsule: dict, cited: list) -> Result
                     missing.append(digest)
             if missing:
                 raise ResultRefused(_missing(missing, "the ledger"))
-            result = ledger.append(record_for(line))
+            result = ledger.append(record_for(line, keys=(*keys, envelope.public_key)))
     except (ArtifactError, SqlLedgerError) as exc:
         raise ResultRefused(f"the ledger refused the Result: {exc}") from exc
     return ResultAppend(record.capsule_id, result.seq, result.inserted)
-
-
-def _signer_of(record: Record) -> str | None:
-    from agent_action_capsule.producer_envelope import verify_producer_envelope
-
-    key = verify_producer_envelope(record.capsule_id, record.producer_envelope).public_key
-    return None if key is None else key.hex()
 
 
 def _load(path: str | os.PathLike) -> Record:

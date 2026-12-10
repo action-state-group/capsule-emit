@@ -37,9 +37,8 @@ def listed(path: str | os.PathLike, *, require_signature: bool = False, keys: It
     """The records in ledger order, then the positions that are not records. A
     SQL ledger states each record's class; a record it holds as ``capsule``,
     and every record of another layout, is classed from the line itself."""
-    keys = tuple(keys)  # classing and checking both walk them
     # One read: every answer below describes the same prefix of the ledger.
-    entries, stored = read(path)
+    entries, stored, keys = read(path, keys=keys)
     found = classify(entries, stored, keys=keys)
     records = [position.record for position in found if position.record is not None]
     results = verify_store_signed(records, require_signature=require_signature, keys=keys) if records else []
@@ -47,18 +46,23 @@ def listed(path: str | os.PathLike, *, require_signature: bool = False, keys: It
     return [replace(p, result=r) for p, r in zip(found, results)] + found[len(results) :]
 
 
-def read(path: str | os.PathLike, reader: Callable | None = None) -> tuple[list[dict], dict[str, str]]:
-    """The ledger's entries in leaf order and, for a SQL ledger, the class it
-    stored for each id. ``reader`` reads any other layout, ``read_ledger_entries``
-    when not given."""
+def read(
+    path: str | os.PathLike, reader: Callable | None = None, *, keys: Iterable[bytes] = ()
+) -> tuple[list[dict], dict[str, str], tuple[bytes, ...]]:
+    """The ledger's entries in leaf order; for a SQL ledger, the class it
+    stored for each id; and the keys that resolve their signatures: ``keys``
+    and the ones a SQL ledger keeps beside its records. ``reader`` reads any
+    other layout, ``read_ledger_entries`` when not given."""
     from . import sql_ledger_read
     from .ledger import read_ledger_entries
 
+    keys = tuple(keys)  # classing and checking both walk them
     if sql_ledger_read.is_sql_ledger(path):
-        classified = sql_ledger_read.read_classified(path)
+        classified, stored_keys = sql_ledger_read.read_classified(path, keys=keys)
         entries = [entry for entry, _ in classified]
-        return entries, {entry.get("capsule_id"): record_class for entry, record_class in classified}
-    return (reader or read_ledger_entries)(path), {}
+        classes = {entry.get("capsule_id"): record_class for entry, record_class in classified}
+        return entries, classes, (*keys, *stored_keys)
+    return (reader or read_ledger_entries)(path), {}, keys
 
 
 def classify(entries: list[dict], stored: dict[str, str], *, keys: Iterable[bytes] = ()) -> list[Listed]:

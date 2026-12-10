@@ -31,6 +31,7 @@ the comment doesn't imply otherwise.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from .permalink import (
@@ -39,6 +40,7 @@ from .permalink import (
     check_capsules,
     summarize,
 )
+from .signing import needs_public_key
 
 __all__ = ["VerificationCommentError", "build_verification_comment"]
 
@@ -116,6 +118,11 @@ def _proof_note(bundle: Any, capsules: list[dict[str, Any]]) -> str:
     )
 
 
+def _ml_dsa_signed(capsule: dict) -> bool:
+    capsule_id, envelope = capsule.get("capsule_id"), capsule.get("signature")
+    return isinstance(capsule_id, str) and isinstance(envelope, str) and needs_public_key(capsule_id, envelope)
+
+
 def build_verification_comment(
     capsules: list[dict[str, Any]],
     *,
@@ -125,6 +132,7 @@ def build_verification_comment(
     base_url: str | None = None,
     viewer_link: bool = True,
     ledger_name: str = "capsule-ledger",
+    keys: Iterable[bytes] = (),
 ) -> str:
     """Build the Verification-stage markdown comment from verified capsules.
 
@@ -144,6 +152,7 @@ def build_verification_comment(
             where an external viewer link is unwanted; the offline verify
             commands remain either way).
         ledger_name: Ledger filename to show in the offline verify commands.
+        keys: Raw public keys that resolve ML-DSA producer signatures.
 
     Raises:
         VerificationCommentError: if ``capsules`` is empty, any capsule fails
@@ -153,7 +162,11 @@ def build_verification_comment(
     if not capsules:
         raise VerificationCommentError("no capsules — an empty ledger has no evidence to show")
 
-    results = check_capsules(capsules)
+    if viewer_link and bundle is None and any(_ml_dsa_signed(c) for c in capsules):
+        raise VerificationCommentError(
+            "a viewer link cannot carry an ML-DSA record yet -- pass viewer_link=False (--no-viewer-link)"
+        )
+    results = check_capsules(capsules, keys=keys)
     failures = [(c, r) for c, r in zip(capsules, results) if not r.ok]
     if failures:
         details = "; ".join(
