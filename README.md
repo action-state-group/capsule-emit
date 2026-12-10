@@ -335,7 +335,8 @@ Not covered:
 - `capsule-emit bundle` does not build a Bundle of ML-DSA records yet
   ([#766](https://github.com/action-state-group/capsule-evidence/issues/766)).
   `verify --bundle` checks one, such as a Go store Book's, with
-  `--public-key-file`.
+  `--public-key-file`. Without the producer's key its signature is reported as
+  not verifying; that means no key for it was given, not a bad signature.
 - Everything a store `Book` signs except its records, which can be ML-DSA in Go
   (see [go/README.md](go/README.md)).
 - `seal(require_witness=True)` refuses an ML-DSA signer: its checkpoints are not

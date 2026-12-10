@@ -44,6 +44,11 @@ def test_json_names_the_supplied_key(capsys):
 def test_without_the_key_the_signature_is_not_accepted(capsys):
     code, out = _verify(capsys)
     assert code == 1 and out.rstrip().endswith("INVALID") and SUPPLIED not in out
+    assert "not because it is a bad signature" in out and "--public-key-file" in out
+
+
+def test_the_missing_key_note_is_not_printed_for_a_key_that_verifies(capsys):
+    assert "not because it is a bad signature" not in _verify(capsys, "--public-key-file", KEY)[1]
 
 
 def test_another_key_is_not_accepted(tmp_path, capsys):

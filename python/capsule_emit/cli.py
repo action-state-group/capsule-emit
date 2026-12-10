@@ -738,6 +738,9 @@ def _cmd_verify_bundle(args: argparse.Namespace) -> int:
         mark = "\u2013        " if by_supplied_key and c.status == "pass" else marks.get(c.status, c.status)
         print(f"  {mark}  {c.plain}")
         if by_supplied_key:
+            if c.status != "pass":
+                verified = sum(1 for r in check.records if (r.key_id or "").lower() in check.supplied_key_ids)
+                print(f"               {verified} record(s) did verify with the key you supplied:")
             for key_id in check.supplied_key_ids:
                 print(f"               key thumbprint {key_id}")
             print(
@@ -746,6 +749,16 @@ def _cmd_verify_bundle(args: argparse.Namespace) -> int:
             )
         for finding in c.findings:
             print(f"               {finding}")
+        # agent-action-capsule grades a missing ML-DSA key as invalid
+        # (agent-action-capsule#859), so say what that means here.
+        if c.name == "signatures" and any(
+            "envelope_key_unresolved" in message for r in check.records for message in r.messages
+        ):
+            print(
+                "               an ML-DSA record's signature is reported as not verifying because no key "
+                "for it was given, not because it is a bad signature: pass the producer's public key "
+                "with --public-key-file"
+            )
     if check.witness is not None:
         print(f"  {marks.get(check.witness.status, check.witness.status)}  {check.witness.plain}")
         for receipt in check.witness_receipts:
