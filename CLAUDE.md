@@ -60,7 +60,7 @@ checks pinned vector sets against their `SHA256SUMS`.
 | `go/store/` | the store core (record, shelf, book, request answering), a package of the Go module; its shared vectors are `go/store/testdata` |
 | `python-store/` | PyPI `capsule-emit-store` (import `capsule_emit_store`), the store core's Python package |
 | `rust/` | crates `capsule-emit`, `capsule-emit-artifact`, `capsule-emit-store` and the unpublished `capsule-emit-store-interop` |
-| `docs/`, `examples/`, `skills/`, `flows/` | guides, runnable examples and the agent skill |
+| `docs/`, `examples/`, `flows/` | guides, runnable examples and the agent skill |
 | `test-vectors/`, `commitment-conformance-vectors/` | pinned vector sets the tests read |
 
 The implementations follow the Agent Action Capsule specification in
