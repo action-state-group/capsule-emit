@@ -272,59 +272,51 @@ fn refused(policy: Value, request: &str) -> PolicyStatus {
 }
 
 #[test]
-fn the_request_is_read_and_measured_as_go_reads_it() {
+fn the_request_and_the_member_are_read_strictly() {
     use PolicyStatus::{Match, Mismatch, NotChecked};
     let v1 = r#""profile":"evidence-interop/1""#;
     let plain = format!(r#"{{"subject":{{"record":"r"}},{v1}}}"#);
     assert_eq!(refused(member(), &plain), Mismatch);
-    // Names match in any case; a wrong type names no subject form.
     assert_eq!(
-        refused(member(), &format!(r#"{{"Subject":{{"record":"r"}},{v1}}}"#)),
-        Mismatch
-    );
-    assert_eq!(
-        refused(
-            member(),
-            &format!(r#"{{"subject":{{"record":"r"}},{v1},"Subject":{{}}}}"#)
-        ),
-        Mismatch
-    );
-    for unreadable in [
-        r#"[]"#,
-        r#"{"subject":{}}"#,
-        r#"{"subject":{"record":1}}"#,
-        r#"{"subject":{"record":"r","range":1}}"#,
-        r#"{"subject":{"record":"r"},"derivation":1}"#,
-        r#"{"subject":{"record":"r"}"#,
-    ] {
-        assert_eq!(refused(member(), unreadable), NotChecked, "{unreadable}");
-    }
-    // A repeated name says nothing, and so does text that is not JSON.
-    for unread in [
-        format!(r#"{{"subject":{{"record":"r"}},"subject":{{"record":"r"}},{v1}}}"#),
-        format!(r#"{{"subject":{{"record":"r"}},{v1},"x":1-0}}"#),
-    ] {
-        assert_eq!(refused(member(), &unread), NotChecked, "{unread}");
-    }
-    // A request with no JCS form counts as one byte over the default cap,
-    // which a member with a larger cap still admits.
-    let float = format!(r#"{{"subject":{{"record":"r"}},{v1},"x":1.5}}"#);
-    assert_eq!(refused(member(), &float), NotChecked);
-    assert_eq!(
-        refused(with("/max_request_bytes", json!(131072)), &float),
-        Mismatch
-    );
-    // A member that is not a pack: only "off" makes a record refusal match.
-    assert_eq!(
-        refused(json!({"share_history_segments": "off"}), &plain),
-        Match
-    );
-    assert_eq!(refused(json!({"stranger_safe": [1]}), &plain), NotChecked);
-    assert_eq!(refused(json!(null), &plain), NotChecked);
-    assert_eq!(refused(json!([]), &plain), NotChecked);
-    assert_eq!(refused(json!({"profile": 1}), &plain), NotChecked);
-    assert_eq!(
-        refused(json!({"profile": "disclosure-pack/9"}), &plain),
+        refused(with("/max_request_bytes", json!(1)), &plain),
         NotChecked
     );
+    let deep = format!("{}{}", "[".repeat(129), "]".repeat(129));
+    for unreadable in [
+        r#"[]"#.to_string(),
+        r#"{"subject":{}}"#.to_string(),
+        r#"{"subject":{"record":1}}"#.to_string(),
+        r#"{"subject":{"record":"r","range":1}}"#.to_string(),
+        r#"{"subject":{"record":"r"},"derivation":1}"#.to_string(),
+        r#"{"subject":{"record":"r"}"#.to_string(),
+        // What Go reads leniently: a name repeated or in another case, a
+        // number with no canonical form, deep nesting.
+        format!(r#"{{"subject":{{"record":"r"}},"subject":{{"record":"r"}},{v1}}}"#),
+        format!(r#"{{"Subject":{{"record":"r"}},{v1}}}"#),
+        format!(r#"{{"subject":{{"record":"r"}},{v1},"x":1.5}}"#),
+        format!(r#"{{"subject":{{"record":"r"}},{v1},"x":1e400}}"#),
+        format!(r#"{{"subject":{{"record":"r"}},{v1},"x":1-0}}"#),
+        format!(r#"{{"subject":{{"record":"r"}},{v1},"x":{deep}}}"#),
+    ] {
+        // A member whose cap would admit any of them.
+        let open = with("/max_request_bytes", json!(131_072));
+        assert_eq!(refused(open, &unreadable), NotChecked, "{unreadable}");
+    }
+    // A member that is not a pack: only "off" makes a record refusal match.
+    let earlier = |policy: &str| {
+        let policy: Value = serde_json::from_str(policy).unwrap();
+        refused(policy, &plain)
+    };
+    assert_eq!(earlier(r#"{"share_history_segments":"off"}"#), Match);
+    for unread in [
+        r#"{"share_history_segments":"off","Share_History_Segments":"peers"}"#,
+        r#"{"share_history_segments":"off","profile":1e400}"#,
+        r#"{"stranger_safe":[1]}"#,
+        "null",
+        "[]",
+        r#"{"profile":1}"#,
+        r#"{"profile":"disclosure-pack/9"}"#,
+    ] {
+        assert_eq!(earlier(unread), NotChecked, "{unread}");
+    }
 }

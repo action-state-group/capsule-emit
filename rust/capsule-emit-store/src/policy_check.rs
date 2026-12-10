@@ -6,11 +6,18 @@
 //!
 //! The check is a pure function of [`PolicyCheckInput`]: it reads no book and
 //! no clock. It does not change what any responder answers.
+//!
+//! It reads the request and the retained member strictly. Go reads both
+//! leniently: it merges a repeated name, matches a name in another case,
+//! replaces invalid text and reads past a number with no canonical form. On
+//! such input, which no honest requester or holder writes, this check says
+//! [`PolicyStatus::NotChecked`], so it differs from Go's only by raising no
+//! finding.
 
 use crate::canonical::jcs;
-use crate::derivation::{decode_strict_to, decode_syntax_to};
-use crate::gojson::{fields, v1_text};
-use crate::respond::{DEFAULT_MAX_REQUEST_BYTES, PROFILE_V1};
+use crate::derivation::decode_strict_to;
+use crate::gojson::name_matches;
+use crate::respond::PROFILE_V1;
 use evidence_request::registry::Reason;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -636,9 +643,25 @@ pub fn policy_check(input: &PolicyCheckInput) -> PolicyCheckResult {
     }
 }
 
-/// What the check reads of a member before it knows its shape, as Go's
-/// `json.Unmarshal` does: names match in any case, and a key of another type
-/// than expected reads as saying nothing.
+/// The object `text` holds, read strictly ([`decode_strict_to`]), with no
+/// name of `names` written in another case; `None` otherwise. A `null` reads
+/// as an object with no members.
+fn read_object(text: &[u8], names: &[&str]) -> Option<Map<String, Value>> {
+    let object = match decode_strict_to(text, MAX_LEVELS).ok()? {
+        Value::Null => Map::new(),
+        Value::Object(o) => o,
+        _ => return None,
+    };
+    let other_case = |key: &String| {
+        names
+            .iter()
+            .any(|name| key != name && name_matches(key, name))
+    };
+    (!object.keys().any(other_case)).then_some(object)
+}
+
+/// What the check reads of a member before it knows its shape. A key of
+/// another type than expected reads as saying nothing.
 struct Member {
     profile: String,
     stranger_safe: Vec<String>,
@@ -646,86 +669,62 @@ struct Member {
 }
 
 impl Member {
-    /// `None` when the member cannot be read at all: not JSON, a member name
-    /// repeated (Go merges the two; the check says nothing instead), not an
-    /// object or `null`, or a `profile` that is not a string.
+    /// `None` when the member cannot be read: not read by [`read_object`], or
+    /// a `profile` that is not a string.
     fn read(policy: &[u8]) -> Option<Member> {
-        let value = decode_syntax_to(v1_text(policy).as_bytes(), MAX_LEVELS).ok()?;
-        let mut member = Member {
-            profile: String::new(),
-            stranger_safe: Vec::new(),
-            segments: String::new(),
+        let object = read_object(
+            policy,
+            &["profile", "stranger_safe", "share_history_segments"],
+        )?;
+        let text = |name: &str| object.get(name).and_then(Value::as_str);
+        let profile = match object.get("profile") {
+            None | Some(Value::Null) => "",
+            Some(v) => v.as_str()?,
         };
-        let object = match &value {
-            Value::Null => return Some(member),
-            Value::Object(o) => o,
-            _ => return None,
-        };
-        let names = ["profile", "stranger_safe", "share_history_segments"];
-        for (field, value) in fields(object, &names, false, "policy").ok()? {
-            match (field, value) {
-                (0, Value::String(s)) => member.profile = s.clone(),
-                (0, Value::Null) => {}
-                (0, _) => return None,
-                (1, Value::Array(items)) => {
-                    member.stranger_safe = items
-                        .iter()
-                        .filter_map(|i| i.as_str().map(str::to_string))
-                        .collect();
-                }
-                (1, Value::Null) => member.stranger_safe.clear(),
-                (2, Value::String(s)) => member.segments = s.clone(),
-                _ => {}
-            }
-        }
-        Some(member)
+        let stranger_safe = object
+            .get("stranger_safe")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i.as_str().map(str::to_string))
+            .collect();
+        Some(Member {
+            profile: profile.to_string(),
+            stranger_safe,
+            segments: text("share_history_segments")
+                .unwrap_or_default()
+                .to_string(),
+        })
     }
 }
 
-/// `None` when the request is not an object whose `subject` names one form.
-/// So is one that repeats a member name, which a responder refuses as
-/// malformed: Go merges the two, and the check says nothing instead.
+/// `None` when [`read_object`] does not read the request, or its `subject`
+/// does not name one form, or `derivation`, `profile` or a record subject is
+/// neither a string nor `null`.
 fn read_request(raw: &[u8]) -> Option<CheckedRequest> {
-    let text = v1_text(raw);
-    let value = decode_syntax_to(text.as_bytes(), MAX_LEVELS).ok()?;
-    let object = value.as_object()?;
-    // As Go decodes into a map: a second `subject` in another case adds its
-    // members to the first, and `null` empties it.
-    let mut subject = Map::new();
-    let mut derivation = String::new();
-    let mut profile = String::new();
-    let names = ["subject", "derivation", "profile"];
-    for (field, member) in fields(object, &names, false, "request").ok()? {
-        match (field, member) {
-            (0, Value::Object(o)) => subject.extend(o.clone()),
-            (0, Value::Null) => subject.clear(),
-            (1, Value::String(s)) => derivation = s.clone(),
-            (2, Value::String(s)) => profile = s.clone(),
-            (_, Value::Null) => {}
-            _ => return None,
-        }
-    }
+    let object = read_object(raw, &["subject", "derivation", "profile"])?;
+    let text = |value: Option<&Value>| match value {
+        None | Some(Value::Null) => Some(String::new()),
+        Some(v) => v.as_str().map(str::to_string),
+    };
+    let subject = object.get("subject")?.as_object()?;
     if subject.len() != 1 {
         return None;
     }
     let (kind, named) = subject.iter().next()?;
-    let record = match (kind.as_str(), named) {
-        ("record", Value::String(s)) => s.clone(),
-        ("record", Value::Null) => String::new(),
-        ("record", _) => return None,
-        _ => String::new(),
+    let record = if kind == "record" {
+        text(Some(named))?
+    } else {
+        String::new()
     };
-    // A request with no JCS form counts as over the default cap.
-    let size = decode_strict_to(text.as_bytes(), MAX_LEVELS)
-        .ok()
-        .and_then(|v| canonical(&v))
-        .map_or(DEFAULT_MAX_REQUEST_BYTES + 1, |b| b.len());
+    let derivation = text(object.get("derivation"))?;
+    let v1 = text(object.get("profile"))? == PROFILE_V1;
     Some(CheckedRequest {
         subject: kind.clone(),
         derivation,
         record,
-        v1: profile == PROFILE_V1,
-        size,
+        v1,
+        size: jcs(&Value::Object(object.clone())).ok()?.len(),
     })
 }
 
