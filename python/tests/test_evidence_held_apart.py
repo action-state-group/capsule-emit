@@ -52,6 +52,7 @@ def test_a_log_entry_is_marked_and_not_counted(tmp_path, capsys, source):
     [row] = [line for line in out.splitlines() if f"`{unsigned[:8]}`" in line]
     assert MARK in row
     assert out.count("not verified evidence |") == 1
+    assert "this link carries no log proof; 1 record(s) in it are not verified evidence" in out
     bundle = _linked(out)
     assert unsigned in {r["capsule_id"] for r in bundle["records"]}
     assert bundle["root"] != unsigned
@@ -66,6 +67,7 @@ def test_only_held_apart_records_are_never_called_valid(tmp_path, capsys):
     rc, out = _evidence(capsys, "--ledger", str(path))
     assert rc == 0 and "No verified evidence." in out and MARK in out
     assert "VALID" not in out and "Attestation mode" not in out
+    assert "this link carries no log proof and no verified evidence" in out
     rc, printed = _evidence(capsys, "--ledger", str(path), "--out", str(tmp_path / "o.md"))
     assert rc == 0 and "VALID" not in printed and "no verified evidence" in printed
 

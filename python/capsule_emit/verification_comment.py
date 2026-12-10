@@ -258,6 +258,13 @@ def build_verification_comment(
             if carried:
                 roots = [c for c in counted if isinstance(c.get("capsule_id"), str)] or carried
                 linked, note = _unproven(carried, roots[-1]["capsule_id"]), "this link carries no log proof"
+                held_carried = sum(
+                    1 for c, apart in zip(capsules, classes) if apart and isinstance(c.get("capsule_id"), str)
+                )
+                if not counted:
+                    note += " and no verified evidence"
+                elif held_carried:
+                    note += f"; {held_carried} record(s) in it are not verified evidence"
         if linked is not None:
             try:
                 url = build_url(linked, base_url=base_url)
