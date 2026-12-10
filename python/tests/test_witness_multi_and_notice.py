@@ -166,6 +166,8 @@ def test_witness_url_list_fans_out_to_every_endpoint(tmp_path, two_stub_ts, monk
 
     key = witness._resolve_key(str(ledger))
     state = witness._states[key]
+    # A stub fills `received` before it answers; the record is appended after.
+    _wait_for(lambda: len(state.prev.witnesses) == 2)
     assert len(state.prev.witnesses) == 2, "checkpoint should carry one WitnessRecord per endpoint"
     urls_recorded = {w.ts_url for w in state.prev.witnesses}
     assert urls_recorded == {url_a, url_b}
@@ -246,6 +248,7 @@ def test_one_valid_stamp_grades_witnessed_even_if_another_endpoint_fails(
 
     key = witness._resolve_key(str(ledger))
     state = witness._states[key]
+    _wait_for(lambda: len(state.prev.witnesses) == 1)
     assert len(state.prev.witnesses) == 1, "only the live endpoint should have stamped"
     assert state.prev.grade(ts_pubkey_pem=TEST_TS_PUBLIC_KEY_PEM) == Grade.WITNESSED, (
         "any-of semantics: one valid stamp is enough to grade witnessed, "
