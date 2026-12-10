@@ -182,7 +182,7 @@ func (b *Book) produceLocked(ctx context.Context, snapshot *proofSnapshot, req B
 	built, err := aacbundle.BuildEvidenceBundle(ctx, bookProofSource{snapshot: snapshot, store: b.store}, aacbundle.BuildOptions{
 		Root: req.Root, IntervalFrom: first, ClosureDepth: &depth, Include: req.Include,
 		Disclosures: disclosures, SuppressedFields: req.Suppress, PayloadsMode: string(req.Payloads),
-		ProducerKey: req.ProducerKey, Extensions: extensions,
+		ProducerKey: req.ProducerKey, Extensions: extensions, CandidateKeys: b.candidateKeys(),
 		Verification: map[string]any{"producer": wire.Verification.Producer, "checks": checks},
 	})
 	var refused *aacbundle.BuildError

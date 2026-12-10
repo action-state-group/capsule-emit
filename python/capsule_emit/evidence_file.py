@@ -37,7 +37,7 @@ is judged as before.
 
 Public API
 ----------
-check_evidence_file(bundle, *, require_signature=False, witness_directory=None) -> EvidenceFileCheck
+check_evidence_file(bundle, *, require_signature=False, witness_directory=None, keys=()) -> EvidenceFileCheck
 load_evidence_file(path) -> dict
 """
 from __future__ import annotations
@@ -46,6 +46,8 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from .keys import cose_keys
 
 __all__ = [
     "Check",
@@ -155,6 +157,8 @@ class EvidenceFileCheck:
     seconds since the epoch, or ``None``) with ``registration_time_reason``
     (why it is ``None``). Nothing here compares it with the checkpoint's
     ``timestamp`` or the current time."""
+    #: Thumbprints of the supplied public keys that verified a record.
+    supplied_key_ids: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -200,6 +204,7 @@ class EvidenceFileCheck:
                 }
                 for r in self.records
             ],
+            "supplied_key_ids": list(self.supplied_key_ids),
             "checkpoint_authenticated": self.checkpoint_authenticated,
             "signer_matches_checkpoint": self.signer_matches_checkpoint,
             "missing": list(self.missing),
@@ -217,6 +222,18 @@ class EvidenceFileCheck:
         }
 
 
+def _named_by_records(candidates: list, records: Any) -> tuple[str, ...]:
+    """The thumbprints of ``candidates`` that verified a record, matched to its
+    ``key_id`` by value: the hex may be in either case."""
+    if not candidates:
+        return ()
+    from agent_action_capsule import cosekey
+
+    named = {r.key_id.lower() for r in records if r.signature == "authored" and r.key_id}
+    found = (cosekey.thumbprint(key, alg).hex() for key in candidates for alg in ("sha256", "sha384"))
+    return tuple(sorted(named.intersection(found)))
+
+
 def load_evidence_file(path: str | Path) -> Any:
     """Parse ``path`` as JSON. Raises ``ValueError`` for a file that is not."""
     try:
@@ -226,12 +243,17 @@ def load_evidence_file(path: str | Path) -> Any:
 
 
 def check_evidence_file(
-    bundle: Any, *, require_signature: bool = False, witness_directory: Any = None
+    bundle: Any,
+    *,
+    require_signature: bool = False,
+    witness_directory: Any = None,
+    keys: tuple[bytes, ...] = (),
 ) -> EvidenceFileCheck:
     """Check ``bundle`` offline. Never raises; a malformed file is a failed
     check, not an exception. ``witness_directory`` is a parsed
     ``witnesses.json`` naming the witnesses and keys to accept; ``None``
-    accepts none, so every receipt is ``withheld``."""
+    accepts none, so every receipt is ``withheld``. ``keys`` are the raw
+    public keys of ML-DSA records; they resolve signatures only."""
     from agent_action_capsule.bundle import verify_bundle
 
     if not isinstance(bundle, dict):
@@ -241,8 +263,13 @@ def check_evidence_file(
             root=None,
             checks=[Check("records", "fail", ("not_an_evidence_bundle_v2",))],
         )
+    candidates = cose_keys(keys)
     result = verify_bundle(
-        bundle, strict=True, require_signature=require_signature, witness_directory=witness_directory
+        bundle,
+        strict=True,
+        require_signature=require_signature,
+        witness_directory=witness_directory,
+        **({"candidate_keys": candidates} if candidates else {}),
     )
     checks = [Check(name, claim.status, tuple(claim.findings)) for name, claim in result.claims]
     if not result.kind_ok:
@@ -270,6 +297,7 @@ def check_evidence_file(
         countersignatures=len(result.countersignatures),
         extensions=tuple(sorted(str(k) for k in extensions)),
         witness=witness,
+        supplied_key_ids=_named_by_records(candidates, result.records),
         witness_receipts=[
             {
                 "ts_url": w.ts_url,

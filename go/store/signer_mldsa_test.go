@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	aacbundle "github.com/action-state-group/agent-action-capsule/go/bundle"
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
 	"github.com/action-state-group/agent-action-capsule/go/evidencerequest"
 	aacwitness "github.com/action-state-group/agent-action-capsule/go/witness"
 	emit "github.com/action-state-group/capsule-emit/go"
@@ -177,8 +179,6 @@ func TestTurningMLDSAOffDoesNotExportItsRecords(t *testing.T) {
 	_, err = on.CloseForWindows(ctx, "acme", WindowMonth, 0)
 	assert.ErrorIs(t, err, ErrUnsupported)
 	assert.EqualValues(t, 1, on.Size())
-	_, err = on.ReportFromDerivation(ctx, record.RecordID, nil, ReportOptions{})
-	assert.ErrorIs(t, err, ErrUnsupported)
 	require.NoError(t, on.Release())
 
 	cfg := mldsaConfig(t, f, identity)
@@ -311,13 +311,57 @@ func TestAnMLDSABookStillSignsEverythingElseWithItsSigner(t *testing.T) {
 	assert.True(t, reading.Recognized, reading.Why)
 }
 
-func TestAnMLDSABookExportsNoBundleAndRecordsNoDisclosure(t *testing.T) {
+func TestAnMLDSABookExportsABundleThatVerifiesWithItsKey(t *testing.T) {
 	ctx := context.Background()
-	book := openConfig(t, mldsaConfig(t, newFixture(t, "book-a", 1), mldsaIdentity(t, 1)))
-	record := mustAppend(t, book, observation("s", `{"n":1}`))
-	_, err := book.Bundle(ctx, BundleRequest{Root: record.RecordID})
+	for name, identity := range map[string]emit.SigningIdentity{
+		"ML-DSA-65":           mldsaIdentity(t, 1),
+		"ML-DSA-87":           mldsa87Identity(t, 2, false),
+		"ML-DSA-87, CNSA 2.0": mldsa87Identity(t, 3, true),
+	} {
+		t.Run(name, func(t *testing.T) {
+			book := openConfig(t, mldsaConfig(t, newFixture(t, "book-a", 1), identity))
+			record := mustAppend(t, book, observation("s", `{"n":1}`))
+			bundle, err := book.Bundle(ctx, BundleRequest{Root: record.RecordID})
+			require.NoError(t, err)
+			assert.NotEmpty(t, bundle.Disclosure.RecordID)
+			decoded, err := decodeJSON(bundle.JSON)
+			require.NoError(t, err)
+			key := cosekey.Key{Kty: cosekey.KtyAKP, Alg: int64(identity.Algorithm()), Pub: identity.PublicKey()}
+			strict := func(keys ...cosekey.Key) aacbundle.StrictResult {
+				return aacbundle.VerifyStrict(decoded, aacbundle.StrictOptions{RequireSignature: true, Options: aacbundle.Options{CandidateKeys: keys}})
+			}
+			assert.Equal(t, aacbundle.VerdictValid, strict(key).Verdict)
+			assert.NotEqual(t, aacbundle.VerdictValid, strict().Verdict)
+			assert.NotEqual(t, aacbundle.VerdictValid, strict(cosekey.Key{Kty: cosekey.KtyAKP, Alg: int64(identity.Algorithm()), Pub: mldsaOther(t, identity).PublicKey()}).Verdict)
+		})
+	}
+}
+
+// mldsaOther is another key of identity's algorithm.
+func mldsaOther(t *testing.T, identity emit.SigningIdentity) emit.SigningIdentity {
+	t.Helper()
+	if identity.Algorithm() == emit.AlgorithmMLDSA87 {
+		return mldsa87Identity(t, 99, false)
+	}
+	return mldsaIdentity(t, 99)
+}
+
+// A record an earlier ML-DSA key sealed is not exported: the book holds only
+// its current public key.
+func TestABookDoesNotExportAnotherMLDSAKeysRecords(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, "book-a", 1)
+	first, err := Open(ctx, mldsaConfig(t, f, mldsaIdentity(t, 1)))
+	require.NoError(t, err)
+	record := mustAppend(t, first, observation("s", `{"n":1}`))
+	require.NoError(t, first.Release())
+
+	second := openConfig(t, mldsaConfig(t, f, mldsaIdentity(t, 2)))
+	_, err = second.Bundle(ctx, BundleRequest{Root: record.RecordID})
 	assert.ErrorIs(t, err, ErrUnsupported)
-	assert.EqualValues(t, 1, book.Size())
+	for _, r := range second.log {
+		assert.NotEqual(t, RecordTypeDisclosure, r.Header.RecordType)
+	}
 }
 
 func mldsaShelf(t *testing.T, f *shelfFixture, identity emit.SigningIdentity) *Shelf {
@@ -418,9 +462,10 @@ func TestAWindowChainKeepsOneRecordKey(t *testing.T) {
 	}
 }
 
-func TestAnMLDSAShelfHandsNoBundleSet(t *testing.T) {
+func TestAnMLDSAShelfHandsBundlesThatVerifyWithItsKey(t *testing.T) {
 	ctx := context.Background()
-	shelf := mldsaShelf(t, newShelfFixture(t), mldsaIdentity(t, 1))
+	identity := mldsaIdentity(t, 1)
+	shelf := mldsaShelf(t, newShelfFixture(t), identity)
 	c, _ := newCadence(t, shelf)
 	a := mustOpenBook(t, shelf, "deal/a")
 	mustAppend(t, a, observation("a", "1"))
@@ -429,10 +474,16 @@ func TestAnMLDSAShelfHandsNoBundleSet(t *testing.T) {
 	mustTick(t, c, first.DueNext)
 	anchor, err := c.StandardHistoryAnchor(ctx, 0)
 	require.NoError(t, err)
-	before := a.Size()
-	_, err = c.StandardHistoryBundles(ctx, anchor, StandardHistoryBundleRequest{})
-	assert.ErrorIs(t, err, ErrUnsupported)
-	assert.Equal(t, before, a.Size())
+	bundles, err := c.StandardHistoryBundles(ctx, anchor, StandardHistoryBundleRequest{})
+	require.NoError(t, err)
+	require.NotEmpty(t, bundles)
+	key := cosekey.Key{Kty: cosekey.KtyAKP, Alg: int64(identity.Algorithm()), Pub: identity.PublicKey()}
+	for id, bundle := range bundles {
+		decoded, err := decodeJSON(bundle.JSON)
+		require.NoError(t, err)
+		result := aacbundle.VerifyStrict(decoded, aacbundle.StrictOptions{RequireSignature: true, Options: aacbundle.Options{CandidateKeys: []cosekey.Key{key}}})
+		assert.NotEqual(t, aacbundle.VerdictInvalid, result.Verdict, id)
+	}
 }
 
 func TestAWindowChainFollowsTheKeyNotTheKid(t *testing.T) {
@@ -475,4 +526,113 @@ func TestABatchWithOlderMLDSAHistoryDisclosesNothing(t *testing.T) {
 			assert.NotEqual(t, RecordTypeDisclosure, r.Header.RecordType)
 		}
 	}
+}
+
+func TestAnMLDSABookBuildsAReportThatVerifiesWithItsKey(t *testing.T) {
+	ctx := context.Background()
+	f := newPackFixture(t, true)
+	identity := mldsaIdentity(t, 1)
+	f.requester = openConfig(t, mldsaConfig(t, newFixture(t, "requester", 30), identity))
+	recorded, statement := f.record(t, "requester-1")
+	require.Equal(t, OutcomeArtifact, statement.Outcome, statement.Failure)
+
+	report, err := f.requester.ReportFromDerivation(ctx, recorded.RecordID, evaluatePack, ReportOptions{Derivation: f.id})
+	require.NoError(t, err)
+	decoded, err := decodeJSON(report.Bundle.JSON)
+	require.NoError(t, err)
+	key := cosekey.Key{Kty: cosekey.KtyAKP, Alg: int64(identity.Algorithm()), Pub: identity.PublicKey()}
+	strict := func(keys ...cosekey.Key) aacbundle.StrictResult {
+		return aacbundle.VerifyStrict(decoded, aacbundle.StrictOptions{RequireSignature: true, Options: aacbundle.Options{CandidateKeys: keys}})
+	}
+	assert.Equal(t, aacbundle.VerdictValid, strict(key).Verdict)
+	assert.NotEqual(t, aacbundle.VerdictValid, strict().Verdict)
+}
+
+// A SCITT book's bundle carries no Producer Envelope, so an ML-DSA record would
+// leave it unsigned.
+func TestAnMLDSASCITTBookExportsNoBundle(t *testing.T) {
+	book := scittBook(t)
+	record := mustAppend(t, book, observation("s", `{"n":1}`))
+	identity := mldsaIdentity(t, 1)
+	book.recordIdentity = &identity
+	size := book.Size()
+	_, err := book.Bundle(context.Background(), BundleRequest{Root: record.RecordID})
+	assert.ErrorIs(t, err, ErrUnsupported)
+	assert.Equal(t, size, book.Size())
+}
+
+func TestAnMLDSARequesterBuildsAWindowReportThatVerifies(t *testing.T) {
+	ctx := context.Background()
+	r := newWindowReport(t)
+	identity := mldsaIdentity(t, 1)
+	r.requester = openConfig(t, mldsaConfig(t, newFixture(t, "requester", 30), identity))
+	chain, err := r.holder.WindowChain(ctx, "2026-10", "2026-12", WindowChainOptions{})
+	require.NoError(t, err)
+	opts := VerifyChainOptions{CheckpointKey: r.keys.Checkpoint}
+	chainRecord, err := r.requester.RecordWindowChain(ctx, chain, opts)
+	require.NoError(t, err)
+	var responses []string
+	for i, label := range []string{"2026-10", "2026-11", "2026-12"} {
+		responses = append(responses, r.answer(t, label, i+1).RecordID)
+	}
+	report, err := r.requester.ReportFromWindows(ctx, chainRecord.RecordID, responses, evaluateWindows(responses),
+		ReportOptions{Derivation: r.pack}, VerifyChainOptions{})
+	require.NoError(t, err)
+
+	decoded, err := decodeJSON(report.Bundle.JSON)
+	require.NoError(t, err)
+	key := cosekey.Key{Kty: cosekey.KtyAKP, Alg: int64(identity.Algorithm()), Pub: identity.PublicKey()}
+	strict := aacbundle.VerifyStrict(decoded, aacbundle.StrictOptions{RequireSignature: true, Options: aacbundle.Options{CandidateKeys: []cosekey.Key{key}}})
+	assert.NotEqual(t, aacbundle.VerdictInvalid, strict.Verdict)
+	coverage, err := VerifyReportCoverage(report.Bundle.JSON, CoverageOptions{CheckpointKey: r.keys.Checkpoint})
+	require.NoError(t, err)
+	assert.Empty(t, coverage.Findings)
+}
+
+// A damaged signature under the book's own key is corruption, not a key change.
+func TestADamagedMLDSASignatureIsNotReportedAsAnotherKey(t *testing.T) {
+	ctx := context.Background()
+	book := openConfig(t, mldsaConfig(t, newFixture(t, "book-a", 1), mldsaIdentity(t, 1)))
+	record := mustAppend(t, book, observation("s", `{"n":1}`))
+	book.store = damagedEnvelopes{Store: book.store}
+	_, err := book.Bundle(ctx, BundleRequest{Root: record.RecordID})
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrUnsupported)
+}
+
+// damagedEnvelopes returns each record with the last byte of its envelope, a
+// signature byte, flipped.
+type damagedEnvelopes struct{ Store }
+
+func (d damagedEnvelopes) GetRecord(ctx context.Context, id string) (StoredRecord, error) {
+	stored, err := d.Store.GetRecord(ctx, id)
+	if err == nil && len(stored.Envelope) > 0 {
+		stored.Envelope = bytes.Clone(stored.Envelope)
+		stored.Envelope[len(stored.Envelope)-1] ^= 1
+	}
+	return stored, err
+}
+
+// A pinned anchor's bundle is judged by what it carries: another key's record
+// after it does not refuse it.
+func TestAPinnedBundleIsJudgedByWhatItCarries(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, "book-a", 1)
+	first, err := Open(ctx, mldsaConfig(t, f, mldsaIdentity(t, 1)))
+	require.NoError(t, err)
+	older := mustAppend(t, first, observation("s", `{"n":1}`))
+	early, err := first.Bundle(ctx, BundleRequest{Root: older.RecordID})
+	require.NoError(t, err)
+	require.NoError(t, first.Release())
+
+	middle, err := Open(ctx, mldsaConfig(t, f, mldsaIdentity(t, 2)))
+	require.NoError(t, err)
+	later := mustAppend(t, middle, observation("s", `{"n":2}`))
+	require.NoError(t, middle.Release())
+
+	book := openConfig(t, mldsaConfig(t, f, mldsaIdentity(t, 1)))
+	_, err = book.Bundle(ctx, BundleRequest{Root: older.RecordID, At: &early.Anchor})
+	require.NoError(t, err)
+	_, err = book.Bundle(ctx, BundleRequest{Root: later.RecordID})
+	assert.ErrorIs(t, err, ErrUnsupported)
 }

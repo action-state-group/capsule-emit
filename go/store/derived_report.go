@@ -173,9 +173,6 @@ type Report struct {
 // Result's view title must begin with UnprovenInputsTitle. Calls for one
 // Result seal it once.
 func (b *Book) ReportFromDerivation(ctx context.Context, responseRecordID string, evaluate func(DerivedInputs) (json.RawMessage, error), opts ReportOptions) (Report, error) {
-	if err := b.refuseReport(ctx); err != nil {
-		return Report{}, err
-	}
 	inputs, err := b.DerivedInputs(ctx, responseRecordID)
 	if err != nil {
 		return Report{}, err
@@ -265,13 +262,4 @@ func checkDerivedResult(result []byte, inputs DerivedInputs) (string, error) {
 		}
 	}
 	return contract, nil
-}
-
-// refuseReport refuses an ML-DSA book's report before the evaluator runs or a
-// Result is sealed. Older ML-DSA records are judged by the report's own
-// bundle, which carries only its interval.
-func (b *Book) refuseReport(ctx context.Context) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.refuseBundleExport(ctx, nil)
 }

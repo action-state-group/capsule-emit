@@ -40,8 +40,9 @@ type Config struct {
 	// place of Signer: an ML-DSA-65 or ML-DSA-87 identity
 	// (emit.NewMLDSA65SigningIdentity and its siblings). Signer still signs
 	// everything else, replies and card statements included. Originals must
-	// trust its public key (artifact.TrustMLDSA). Such a book cannot export
-	// Evidence Bundles yet.
+	// trust its public key (artifact.TrustMLDSA). Its Evidence Bundles and
+	// reports carry the records this identity signed, and verify with its
+	// public key; it cannot be closed for windows yet.
 	RecordIdentity *emit.SigningIdentity
 
 	Operational   OperationalIndex

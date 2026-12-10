@@ -340,7 +340,7 @@ def _build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="KEY.pem",
-        help="with --store: a producer public key (PEM), needed to check an ML-DSA signature; repeat for "
+        help="a producer public key (PEM), needed to check an ML-DSA signature; repeat for "
         "several. verify checks signatures, not whether a key is trusted",
     )
 
@@ -710,14 +710,18 @@ def _witness_directory_arg(args: argparse.Namespace) -> dict | None:
 
 def _cmd_verify_bundle(args: argparse.Namespace) -> int:
     from .evidence_file import check_evidence_file, load_evidence_file
+    from .keys import load_public_key
 
     try:
         bundle = load_evidence_file(args.bundle_path)
         directory = _witness_directory_arg(args)
+        keys = tuple(load_public_key(path) for path in args.public_key_files)
     except (ValueError, OSError) as err:
         print(f"verify: {err}")
         return 1
-    check = check_evidence_file(bundle, require_signature=args.require_signature, witness_directory=directory)
+    check = check_evidence_file(
+        bundle, require_signature=args.require_signature, witness_directory=directory, keys=keys
+    )
     if args.as_json:
         print(json.dumps(check.to_dict(), indent=2))
         return _VERDICT_EXIT[check.verdict]
@@ -726,9 +730,35 @@ def _cmd_verify_bundle(args: argparse.Namespace) -> int:
         return 1
     marks = {"pass": "PASS     ", "withheld": "NOT SHOWN", "fail": "FAIL     "}
     for c in check.checks:
-        print(f"  {marks.get(c.status, c.status)}  {c.plain}")
+        # A key the reader brought resolves a signature and says nothing about
+        # whose it is, so such a row is not shown as a plain pass.
+        # A failed or incomplete row keeps its mark and still says which key
+        # verified the other records.
+        by_supplied_key = c.name == "signatures" and bool(check.supplied_key_ids)
+        mark = "\u2013        " if by_supplied_key and c.status == "pass" else marks.get(c.status, c.status)
+        print(f"  {mark}  {c.plain}")
+        if by_supplied_key:
+            if c.status != "pass":
+                verified = sum(1 for r in check.records if (r.key_id or "").lower() in check.supplied_key_ids)
+                print(f"               {verified} record(s) did verify with the key you supplied:")
+            for key_id in check.supplied_key_ids:
+                print(f"               key thumbprint {key_id}")
+            print(
+                "               signature verifies against the key you supplied \u2014 this shows "
+                "the bytes are unaltered since signing, not who signed them"
+            )
         for finding in c.findings:
             print(f"               {finding}")
+        # agent-action-capsule grades a missing ML-DSA key as invalid
+        # (agent-action-capsule#859), so say what that means here.
+        if c.name == "signatures" and any(
+            "envelope_key_unresolved" in message for r in check.records for message in r.messages
+        ):
+            print(
+                "               an ML-DSA record's signature is reported as not verifying because no key "
+                "for it was given, not because it is a bad signature: pass the producer's public key "
+                "with --public-key-file"
+            )
     if check.witness is not None:
         print(f"  {marks.get(check.witness.status, check.witness.status)}  {check.witness.plain}")
         for receipt in check.witness_receipts:
@@ -791,9 +821,6 @@ def _record_name(record: dict, index: int) -> str:
 
 def _cmd_verify(args: argparse.Namespace) -> int:
     if args.bundle_path:
-        if args.public_key_files:
-            print("verify: --public-key-file applies to --store, not --bundle", file=sys.stderr)
-            return 1
         return _cmd_verify_bundle(args)
     from ._record_class import apart_summary, listed, mark_of
     from .keys import load_public_key
