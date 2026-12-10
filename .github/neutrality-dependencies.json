@@ -3,7 +3,8 @@
     "The action-state-group repositories this repository may depend on, read by `.github/neutrality_scan.py --deps`.",
     "`packages` maps, per registry, the package names and aliases that a public source (the package's registry page or its repository's manifests) shows belong to an action-state-group repository, each to that repository. Third-party packages are not listed.",
     "A dependency counts as an action-state-group dependency when its source URL names github.com/action-state-group, when it is a Go module under github.com/action-state-group/ or an npm package in the @action-state-group scope, or when its name is in `packages` for its registry. Any other bare name is treated as third-party and passes: a package of the organization published under a name missing from `packages` is not caught, so add each newly published name here. An alias such as `cll` also matches a third-party package of the same name in that registry, which then needs that repository's permission.",
-    "`allowed_repositories` lists the repositories whose packages this repository may use. A pull request is checked against this file as it is on the base branch, so adding a dependency on another repository takes a separate pull request that changes this file first."
+    "`allowed_repositories` lists the repositories whose packages this repository may use. A pull request is checked against this file as it is on the base branch, so adding a dependency on another repository takes a separate pull request that changes this file first.",
+    "Remove before donation: the release set check, which reads action-state-group/evidencebook at CI time without a package dependency: `scripts/check-release-set.sh`, `release-set.pin`, `release-set-pins.json` and the `release-set` job in `.github/workflows/otel-collector.yml`."
   ],
   "allowed_repositories": [
     "agent-action-capsule",
