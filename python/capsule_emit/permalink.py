@@ -93,7 +93,12 @@ def load_positions(
         )
 
     def from_files(paths: Iterable[str | os.PathLike]) -> list[Any]:
-        records = [_load_json_file(p) for p in paths]
+        records = []
+        for p in paths:
+            record = _load_json_file(p)
+            if not isinstance(record, dict):
+                raise PermalinkError(f"{p}: not a capsule JSON object")
+            records.append(record)
         return [
             _record_class.Listed(r.get("capsule_id"), r, _record_class.held_apart(r), None) for r in records
         ]

@@ -169,9 +169,10 @@ def build_verification_comment(
         unreadable: The ids of ``entry`` positions that carry no record.
 
     Raises:
-        VerificationCommentError: if ``capsules`` is empty, any capsule fails
-            local verification, or ``bundle`` is INVALID — a comment is never
-            produced from records that don't verify.
+        VerificationCommentError: if ``capsules`` and ``unreadable`` are both
+            empty, ``classes`` does not name one class per capsule, any capsule
+            fails local verification, or ``bundle`` is INVALID — a comment is
+            never produced from records that don't verify.
     """
     if not capsules and not unreadable:
         raise VerificationCommentError("no capsules — an empty ledger has no evidence to show")
@@ -249,6 +250,8 @@ def build_verification_comment(
         linked = note = None
         if bundle is not None:
             linked, note = bundle, _proof_note(bundle, counted)
+            if not counted:  # the bundle's verdict says nothing about what is listed
+                note = "this link carries no verified evidence"
         else:
             # A held-apart record with no string id cannot be carried.
             carried = [c for c in capsules if isinstance(c.get("capsule_id"), str)]

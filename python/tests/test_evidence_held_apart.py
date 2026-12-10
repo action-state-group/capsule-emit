@@ -140,3 +140,21 @@ def test_ledger_view_prints_a_non_string_id_as_held_apart(tmp_path, capsys, bad_
     assert main(["ledger", "view", "--json", str(path)]) == 0
     held = [r for r in json.loads(capsys.readouterr().out) if "record_class" in r]
     assert bad_id in [r["record"]["capsule_id"] for r in held if "capsule_id" in r["record"]]
+
+
+def test_a_given_bundle_lends_no_verdict_to_held_apart_records(tmp_path, capsys):
+    path = tmp_path / "ledger.jsonl"
+    _log(path)
+    from agent_action_capsule.bundle import build_unproven_bundle
+
+    [record] = ledger.read_ledger(path)
+    bundle = tmp_path / "b.json"
+    bundle.write_text(json.dumps(build_unproven_bundle([record], root=record["capsule_id"])))
+    rc, out = _evidence(capsys, "--ledger", str(path), "--bundle", str(bundle))
+    assert rc == 0 and "this link carries no verified evidence" in out and "INCOMPLETE" not in out
+
+
+def test_a_capsule_file_that_is_not_an_object_is_refused(tmp_path, capsys):
+    (tmp_path / "list.json").write_text("[]")
+    rc = main(["evidence", "--base-url", BASE_URL, str(tmp_path / "list.json")])
+    assert rc == 1 and "not a capsule JSON object" in capsys.readouterr().err
