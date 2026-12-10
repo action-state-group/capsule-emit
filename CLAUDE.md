@@ -33,9 +33,11 @@ scripts/store-interlock.sh   # Go, Python and Rust each write/continue/read one 
 # Go (go/): see go/CLAUDE.md
 go vet ./... && go test ./...
 
-# Rust (rust/, a workspace of capsule-emit and capsule-emit-artifact). The
-# artifact store's sqlite and mysql backends build only with their features;
-# its MySQL tests need CAPSULE_STORAGE_TEST_MYSQL=127.0.0.1:3306.
+# Rust (rust/, a workspace of capsule-emit, capsule-emit-artifact,
+# capsule-emit-store and capsule-emit-store-interop). The artifact store's
+# sqlite, mysql and postgres backends build only with their features; its MySQL
+# tests need CAPSULE_STORAGE_TEST_MYSQL=127.0.0.1:3306 and its PostgreSQL tests
+# CAPSULE_STORAGE_TEST_POSTGRES=127.0.0.1:5432 (a disposable database).
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo clippy --locked -p capsule-emit-artifact --all-targets --all-features -- -D warnings
@@ -79,8 +81,8 @@ Follow [RELEASING.md](RELEASING.md). In short: run **Release · Prepare**, merge
 its pull request, and the Release · Tag workflow tags and publishes. Never
 create release tags by hand, except `go/v*`, which an admin pushes, and a
 crate's first version, which its crates.io owner publishes and tags as
-RELEASING.md describes. Do not rename `publish-python.yml`, `publish-ts.yml`
-or `publish-rust.yml`: the registries' trusted publishers name them, so
+RELEASING.md describes. Do not rename `publish-python.yml`,
+`publish-python-store.yml`, `publish-ts.yml` or `publish-rust.yml`: the registries' trusted publishers name them, so
 publishing breaks until the registry is updated first. `.github/release.py` is an identical copy shared
 with the other action-state-group repositories; change it in all of them
 together.

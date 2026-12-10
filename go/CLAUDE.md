@@ -101,7 +101,7 @@ SealInput → DigestJSON + Build/BuildComposition + Sign → Capsule + Envelope
 
 Use `github.com/stretchr/testify/assert` and `require`. Tests live beside source.
 Set `AAC_REPO` to an `agent-action-capsule` checkout to run frozen Capsule and
-Producer Envelope corpus tests locally; CI pins and supplies the upstream ref.
+Producer Envelope corpus tests locally; CI checks out `agent-action-capsule` at `main`.
 
 ## Optional artifact persistence
 
