@@ -620,3 +620,29 @@ func (d damagedEnvelopes) GetRecord(ctx context.Context, id string) (StoredRecor
 	}
 	return stored, err
 }
+
+// A pinned anchor's bundle is judged by what it carries: another key's record
+// after it does not refuse it, and one under it is refused before any write.
+func TestAPinnedBundleIsJudgedByWhatItCarries(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, "book-a", 1)
+	first, err := Open(ctx, mldsaConfig(t, f, mldsaIdentity(t, 1)))
+	require.NoError(t, err)
+	older := mustAppend(t, first, observation("s", `{"n":1}`))
+	early, err := first.Bundle(ctx, BundleRequest{Root: older.RecordID})
+	require.NoError(t, err)
+	require.NoError(t, first.Release())
+
+	middle, err := Open(ctx, mldsaConfig(t, f, mldsaIdentity(t, 2)))
+	require.NoError(t, err)
+	later := mustAppend(t, middle, observation("s", `{"n":2}`))
+	require.NoError(t, middle.Release())
+
+	book := openConfig(t, mldsaConfig(t, f, mldsaIdentity(t, 1)))
+	_, err = book.Bundle(ctx, BundleRequest{Root: older.RecordID, At: &early.Anchor})
+	require.NoError(t, err)
+	size := book.Size()
+	_, err = book.Bundle(ctx, BundleRequest{Root: later.RecordID})
+	assert.ErrorIs(t, err, ErrUnsupported)
+	assert.Equal(t, size, book.Size())
+}
