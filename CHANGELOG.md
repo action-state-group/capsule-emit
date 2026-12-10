@@ -23,6 +23,11 @@ An ML-DSA envelope that does not verify, including one whose key is not supplied
 "receipts sealed", the provenance breakdowns, "witnessed", "awaiting witness", "records awaiting checkpoint" and `--json` `capsule_count*` no longer count unsigned records or `log()` entries. Those are shown on the `record(s) not held as capsule, none verified evidence` line that `verify` and `ledger view` print, and in the new `--json` field `held_apart`. `--json` consumers: these values can be lower than before for the same ledger; the difference is in `held_apart`.
 ([#716](https://github.com/action-state-group/capsule-evidence/issues/716))
 
+### Fixed (go): a close/v1 Close may carry amends, disputes and resolves links
+
+`store.ReadClose` refused them; it now validates against agent-action-capsule's current close/v1 schema and gives the three no meaning.
+([#754](https://github.com/action-state-group/capsule-evidence/issues/754))
+
 ### Added (go): a store book can seal its records with ML-DSA, opt-in
 
 `store.Config.RecordIdentity` and `store.ShelfConfig.RecordIdentity` take an ML-DSA-65 or ML-DSA-87 signing identity for Producer Envelopes only. Everything else the book signs stays under `Signer`, and checkpoints stay Ed25519. Such a book cannot export Evidence Bundles or build reports, or be closed for windows, yet; records already sealed with ML-DSA stay unexportable if it is turned off.
