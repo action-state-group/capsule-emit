@@ -148,7 +148,16 @@ func (b *Book) Doctor(ctx context.Context, opts DoctorOptions) ([]DoctorFinding,
 		return nil, fmt.Errorf("%w: doctor --as is %q or %q, not %q", ErrInvalid, DoctorAsStranger, DoctorAsSigned, opts.As)
 	}
 	b.mu.Lock()
-	findings, latest, err := b.doctorLocked(ctx, opts)
+	var heldPolicy *DisclosurePolicy
+	if hasPolicy {
+		heldPolicy = &held
+	}
+	pack, _, err := effectivePolicy(b.responder, opts.Policy, heldPolicy)
+	if err != nil {
+		b.mu.Unlock()
+		return nil, err
+	}
+	findings, latest, err := b.doctorLocked(ctx, opts, pack)
 	if err == nil && hasPolicy {
 		for _, row := range held.Rows() {
 			findings = append(findings, DoctorFinding{Check: DoctorSettingPrefix + row.Setting, State: DoctorStateAnswered, Detail: row.Value + ": " + row.Sends})
@@ -165,15 +174,24 @@ func (b *Book) Doctor(ctx context.Context, opts DoctorOptions) ([]DoctorFinding,
 	// never asked to issue one.
 	one := uint64(1)
 	coverage := Coverage{MinFreshness: &Freshness{Size: &one}}
-	cards, err := target.probe(ctx, opts.Probe, DoctorProbeCheckpoints, EvidenceRequest{Subject: Subject{Kind: SubjectCheckpoints}, Coverage: coverage})
-	if err != nil {
-		return nil, err
+	// A form the member leaves off is refused as it says, so it is not asked.
+	for _, p := range []struct {
+		check, token string
+		req          EvidenceRequest
+	}{
+		{DoctorProbeCheckpoints, string(SubjectCheckpoints), EvidenceRequest{Subject: Subject{Kind: SubjectCheckpoints}, Coverage: coverage}},
+		{DoctorProbeHistoryCard, DerivationHistoryCard2, EvidenceRequest{Subject: Subject{Kind: SubjectCheckpoints}, Derivation: DerivationHistoryCard2, Coverage: coverage}},
+	} {
+		if !pack.answers(RelationshipStranger, p.token) {
+			findings = append(findings, DoctorFinding{Check: p.check, State: DoctorStateNotChecked, Detail: "the disclosure pack does not answer " + p.token + " to a stranger, so it was not asked"})
+			continue
+		}
+		finding, err := target.probe(ctx, opts.Probe, p.check, p.req)
+		if err != nil {
+			return nil, err
+		}
+		findings = append(findings, finding)
 	}
-	card, err := target.probe(ctx, opts.Probe, DoctorProbeHistoryCard, EvidenceRequest{Subject: Subject{Kind: SubjectCheckpoints}, Derivation: DerivationHistoryCard2, Coverage: coverage})
-	if err != nil {
-		return nil, err
-	}
-	findings = append(findings, cards, card)
 	if b.standardHistory != nil && opts.As != DoctorAsStranger {
 		std, err := b.doctorStandardCard(ctx, opts.Policy)
 		if err != nil {
@@ -327,7 +345,7 @@ func (t probeTarget) anchored(ctx context.Context, anchor string) (bool, error) 
 	return slices.ContainsFunc(cps, func(cp Checkpoint) bool { return anchorDigest(cp) == anchor }), nil
 }
 
-func (b *Book) doctorLocked(ctx context.Context, opts DoctorOptions) ([]DoctorFinding, *Checkpoint, error) {
+func (b *Book) doctorLocked(ctx context.Context, opts DoctorOptions, pack DisclosurePack) ([]DoctorFinding, *Checkpoint, error) {
 	view, err := b.view(ctx, b.logLocked(), nil)
 	if err != nil {
 		return nil, nil, err
@@ -409,6 +427,16 @@ func (b *Book) doctorLocked(ctx context.Context, opts DoctorOptions) ([]DoctorFi
 	if p.HistorySegments == "off" && p.RecordAtCompletion == "off" && p.Adjudications == "off" {
 		sharing = DoctorStateOff
 	}
+	if p.HistorySegments == "peers" {
+		switches += "; history_segments=peers was narrowed to counterparties: record bodies go only to the counterparty of every record a subject names"
+	}
+	if b.responder.Pack != nil {
+		digest, err := pack.Digest()
+		if err != nil {
+			return nil, nil, err
+		}
+		sharing, switches = DoctorStateOn, "answered under the host's disclosure pack, policy digest "+digest+"; the sharing switches do not change it"
+	}
 	findings = append(findings,
 		DoctorFinding{Check: DoctorSharing, State: sharing, Detail: switches},
 		DoctorFinding{Check: DoctorPolicyCommitment, State: DoctorStateNotChecked, Detail: "this book publishes no commitment document, so whether the policy digest is in one is not checked"},
@@ -421,8 +449,14 @@ func (b *Book) doctorLocked(ctx context.Context, opts DoctorOptions) ([]DoctorFi
 	case latest == nil:
 		stranger = "refusals only: checkpoints, history_card/1 and history_card/2 are public, but there is no checkpoint to answer with; every other subject is refused not_authorized"
 	}
+	if b.responder.Pack != nil && isCLL && latest != nil {
+		stranger = packView(pack, RelationshipStranger) + " (commitments only, no record)"
+	}
 	findings = append(findings, DoctorFinding{Check: DoctorStrangerView, State: DoctorStateAnswered, Detail: stranger})
 	identified := identifiedView(p, b.derivations, p.servesStandardHistory(b.standardHistory))
+	if b.responder.Pack != nil {
+		identified = packView(pack, RelationshipIdentified)
+	}
 	if !isCLL {
 		identified = "refusals only: this book serves no anchors, so every request is refused"
 	}
@@ -436,9 +470,7 @@ func (b *Book) doctorLocked(ctx context.Context, opts DoctorOptions) ([]DoctorFi
 func identifiedView(p SharePolicy, derivations map[string]derivationEntry, standardHistory bool) string {
 	var view string
 	switch p.HistorySegments {
-	case "peers":
-		view = "what a stranger receives, plus the records, exchanges and correlations it asks for"
-	case "counterparties", "prospective":
+	case "counterparties", "prospective", "peers":
 		view = "what a stranger receives; record, exchange and correlation subjects are refused until a record names it as counterparty, and then it receives those records"
 	default:
 		view = "what a stranger receives; record, exchange and correlation subjects are refused (history_segments=off)"
@@ -456,6 +488,19 @@ func identifiedView(p SharePolicy, derivations map[string]derivationEntry, stand
 		view += fmt.Sprintf("; %d recipient-specific derivations are answered to their named recipients only", granted)
 	}
 	return view
+}
+
+// packView names what a member answers tier, with the tiers below it.
+func packView(p DisclosurePack, tier string) string {
+	lists := [][]string{p.Tiers.Stranger.Answers, p.Tiers.Identified.Answers}
+	if tier == RelationshipStranger {
+		lists = lists[:1]
+	}
+	answers := slices.Concat(lists...)
+	if len(answers) == 0 {
+		return "refusals only: the disclosure pack lists nothing for this requester"
+	}
+	return "the disclosure pack answers " + strings.Join(answers, ", ")
 }
 
 // controllerBinding reports whether a controller binding names the signing

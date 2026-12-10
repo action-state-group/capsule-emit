@@ -139,18 +139,18 @@ func TestDoctorSharingOff(t *testing.T) {
 		t.Errorf("probe = %+v", f)
 	}
 
-	// history_segments=peers alone turns sharing on and widens the
-	// identified view.
+	// history_segments=peers alone turns sharing on, and doctor says it was
+	// narrowed to counterparties.
 	peers := policy
 	peers.HistorySegments = "peers"
 	findings, err = book.Doctor(ctx, DoctorOptions{Policy: peers})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f := findingOf(t, findings, DoctorSharing); f.State != DoctorStateOn {
+	if f := findingOf(t, findings, DoctorSharing); f.State != DoctorStateOn || !strings.Contains(f.Detail, "history_segments=peers was narrowed to counterparties") {
 		t.Errorf("sharing = %+v", f)
 	}
-	if f := findingOf(t, findings, DoctorIdentifiedView); !strings.Contains(f.Detail, "correlations it asks for") {
+	if f := findingOf(t, findings, DoctorIdentifiedView); !strings.Contains(f.Detail, "until a record names it as counterparty") {
 		t.Errorf("identified view = %+v", f)
 	}
 }
