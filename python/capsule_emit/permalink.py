@@ -67,8 +67,23 @@ def load_capsules_and_keys(
 ) -> tuple[list[dict], tuple[bytes, ...]]:
     """:func:`load_capsules`, with the producer keys a SQL ledger keeps beside
     its records, from the same read."""
+    found, keys = load_positions(capsule_files=capsule_files, ledger_path=ledger_path, from_run=from_run)
+    capsules = [position.record for position in found if position.record is not None]
+    if not capsules:
+        raise PermalinkError("no capsules found in the given source")
+    return capsules, keys
+
+
+def load_positions(
+    *,
+    capsule_files: list[str] | None = None,
+    ledger_path: str | None = None,
+    from_run: str | None = None,
+) -> tuple[list[Any], tuple[bytes, ...]]:
+    """:func:`load_capsules_and_keys` as ``_record_class.Listed`` positions:
+    each record with its class (``apart``), and the positions a SQL ledger
+    holds that no reader can take as a record."""
     from . import _record_class
-    from .ledger import capsule_records
 
     keys: tuple[bytes, ...] = ()
     given = [bool(capsule_files), bool(ledger_path), bool(from_run)]
@@ -77,33 +92,41 @@ def load_capsules_and_keys(
             "specify exactly one input: capsule JSON file(s), --ledger, or --from-run"
         )
 
+    def from_files(paths: Iterable[str | os.PathLike]) -> list[Any]:
+        records = [_load_json_file(p) for p in paths]
+        return [
+            _record_class.Listed(r.get("capsule_id"), r, _record_class.held_apart(r), None) for r in records
+        ]
+
+    def from_ledger(path: str | os.PathLike) -> tuple[list[Any], tuple[bytes, ...]]:
+        entries, stored, ledger_keys = _record_class.read(path)
+        return _record_class.classify(entries, stored, keys=ledger_keys), ledger_keys
+
     if capsule_files:
-        capsules = [_load_json_file(p) for p in capsule_files]
+        found = from_files(capsule_files)
     elif ledger_path:
-        entries, _, keys = _record_class.read(ledger_path)
-        capsules = capsule_records(entries)
+        found, keys = from_ledger(ledger_path)
     elif from_run:
         run_dir = Path(from_run)
         store_candidate = run_dir / "capsule-ledger"
         ledger_candidate = store_candidate if store_candidate.is_dir() else run_dir / "ledger.jsonl"
         if ledger_candidate.exists():
-            entries, _, keys = _record_class.read(ledger_candidate)
-            capsules = capsule_records(entries)
+            found, keys = from_ledger(ledger_candidate)
         else:
             json_files = sorted(run_dir.glob("*.json"))
             if not json_files:
                 raise PermalinkError(
                     f"--from-run {from_run}: no capsule-ledger/, no ledger.jsonl and no *.json capsule files found"
                 )
-            capsules = [_load_json_file(p) for p in json_files]
+            found = from_files(json_files)
     else:
         raise PermalinkError(
             "no capsules given — pass capsule JSON file(s), --ledger PATH, or --from-run DIR"
         )
 
-    if not capsules:
+    if not found:
         raise PermalinkError("no capsules found in the given source")
-    return capsules, keys
+    return found, keys
 
 
 def check_capsules(capsules: list[dict], *, keys: Iterable[bytes] = ()) -> list[Any]:

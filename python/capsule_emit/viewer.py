@@ -72,6 +72,11 @@ def _actor(
     return cap.get("developer", "agent")
 
 
+def _id_text(value: object) -> object:
+    """An id as text a table can cut: a ledger line may hold anything there."""
+    return value if value is None or isinstance(value, str) else repr(value)
+
+
 def _row(cap: dict, verify_ok: bool | None = None) -> dict:
     """Flatten a capsule dict into display fields."""
     effect_d: dict = cap.get("effect") or {}
@@ -83,7 +88,7 @@ def _row(cap: dict, verify_ok: bool | None = None) -> dict:
     disp_decision = disp_d.get("decision", "")
     verdict = disp_d.get("verdict_class", "") or disp_d.get("decision", "")
     chain_relation = chain_d.get("relation")
-    chain_parent = chain_d.get("parent_capsule_id")
+    chain_parent = _id_text(chain_d.get("parent_capsule_id"))
 
     category = _category(effect_type or "unknown", chain_relation, disp_decision)
     actor = _actor(cap, effect_status, disp_decision, chain_relation, chain_parent)
@@ -108,7 +113,7 @@ def _row(cap: dict, verify_ok: bool | None = None) -> dict:
         gate_checks = ca["gate_checks"]
 
     return {
-        "capsule_id": cap.get("capsule_id", "?"),
+        "capsule_id": _id_text(cap.get("capsule_id", "?")) or "?",
         "action": action,
         "action_id": action_id,
         "actor": actor,

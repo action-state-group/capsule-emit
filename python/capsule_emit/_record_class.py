@@ -14,7 +14,7 @@ from typing import Any
 
 from .signing import AuthorshipVerdict, verify_capsule_signature_tristate, verify_store_signed
 
-__all__ = ["Listed", "apart_line", "apart_summary", "classify", "listed", "mark_of", "read", "view_json"]
+__all__ = ["Listed", "apart_line", "apart_summary", "classify", "held_apart", "listed", "mark_of", "read", "view_json"]
 
 
 @dataclass(frozen=True)
@@ -63,6 +63,12 @@ def read(
         classes = {entry.get("capsule_id"): record_class for entry, record_class in classified}
         return entries, classes, (*keys, *stored_keys)
     return (reader or read_ledger_entries)(path), {}, keys
+
+
+def held_apart(record: dict, keys: Iterable[bytes] = ()) -> str | None:
+    """The class of a record no ledger stated one for: ``None`` for a signed
+    capsule."""
+    return _apart(record, None, keys)
 
 
 def classify(entries: list[dict], stored: dict[str, str], *, keys: Iterable[bytes] = ()) -> list[Listed]:

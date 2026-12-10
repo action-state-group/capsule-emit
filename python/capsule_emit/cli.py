@@ -640,11 +640,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _cmd_evidence(args: argparse.Namespace) -> int:
-    from .permalink import PermalinkError, load_capsules_and_keys
+    from ._record_class import apart_summary
+    from .permalink import PermalinkError, load_positions
     from .verification_comment import VerificationCommentError, build_verification_comment
 
     try:
-        capsules, keys = load_capsules_and_keys(
+        found, keys = load_positions(
             capsule_files=args.capsule_files or None,
             ledger_path=args.ledger,
             from_run=args.from_run,
@@ -652,6 +653,8 @@ def _cmd_evidence(args: argparse.Namespace) -> int:
     except PermalinkError as exc:
         print(f"evidence: {exc}", file=sys.stderr)
         return 1
+
+    records = [position for position in found if position.record is not None]
 
     bundle = None
     if args.bundle_file:
@@ -668,7 +671,9 @@ def _cmd_evidence(args: argparse.Namespace) -> int:
     ledger_name = Path(args.ledger).name if args.ledger and not is_url(args.ledger) else "capsule-ledger"
     try:
         markdown = build_verification_comment(
-            capsules,
+            [position.record for position in records],
+            classes=[position.apart for position in records],
+            unreadable=[position.capsule_id for position in found if position.record is None],
             bundle=bundle,
             issue_url=args.issue,
             title=args.title,
@@ -683,7 +688,12 @@ def _cmd_evidence(args: argparse.Namespace) -> int:
 
     if args.out:
         Path(args.out).write_text(markdown)
-        print(f"evidence: {len(capsules)}/{len(capsules)} capsule(s) VALID — wrote {args.out}")
+        counted = sum(1 for position in found if position.apart is None)
+        tally = f"{counted}/{counted} capsule(s) VALID" if counted else "no verified evidence"
+        print(f"evidence: {tally} — wrote {args.out}")
+        held = apart_summary(found)
+        if held:
+            print(held)
     else:
         print(markdown)
     return 0

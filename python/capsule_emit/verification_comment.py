@@ -23,6 +23,11 @@ its log proof), which must not be INVALID under strict verification, or else
 the capsules as agent-action-capsule's unproven bundle, and the comment says
 that link carries no log proof.
 
+A position held as ``unsigned_capsule`` or ``entry`` is not verified evidence:
+it is listed with that mark, as ``ledger view`` marks it, and no count includes
+it. It is still checked with the rest, so a failing one refuses the comment and
+a capsule whose parent it is keeps its parent.
+
 Honesty rules (spec §3.2 posture): the comment reports ``attestation_mode``
 exactly as each capsule carries it and makes **no anchoring claim of its own**
 — if the capsules were anchored, that evidence lives in the capsules; if not,
@@ -31,9 +36,11 @@ the comment doesn't imply otherwise.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Iterable, Sequence
 from typing import Any
 
+from ._record_class import apart_line, held_apart, mark_of
 from .permalink import (
     PermalinkError,
     build_url,
@@ -50,7 +57,9 @@ class VerificationCommentError(Exception):
 
 
 def _short(capsule_id: str) -> str:
-    return capsule_id[:8] if capsule_id else "?"
+    if not capsule_id:
+        return "?"
+    return (capsule_id if isinstance(capsule_id, str) else repr(capsule_id))[:8]
 
 
 def _action_name(capsule: dict) -> str:
@@ -59,7 +68,7 @@ def _action_name(capsule: dict) -> str:
     return action_id.split("/", 1)[0]
 
 
-def _row(index: int, capsule: dict) -> str:
+def _row(index: int, capsule: dict, status: str | None = None) -> str:
     disposition = capsule.get("disposition") or {}
     effect = capsule.get("effect") or {}
     return (
@@ -69,18 +78,17 @@ def _row(index: int, capsule: dict) -> str:
         f"| {disposition.get('verdict_class') or disposition.get('decision') or '?'} "
         f"| {effect.get('status') or '—'} "
         f"| `{_short(capsule.get('capsule_id') or '')}` |"
+        + ("" if status is None else f" {status} |")
     )
 
 
-def _unproven(capsules: list[dict[str, Any]]) -> dict[str, Any]:
-    """The capsules as an Evidence Bundle with no log proof, rooted at the
-    last one, closure deep enough to reach every one."""
+def _unproven(capsules: list[dict[str, Any]], root: str | None) -> dict[str, Any]:
+    """The capsules as an Evidence Bundle with no log proof, rooted at
+    ``root``, closure deep enough to reach every one it cites."""
     from agent_action_capsule.bundle import BundleBuildError, build_unproven_bundle
 
     try:
-        return build_unproven_bundle(
-            capsules, root=capsules[-1].get("capsule_id"), closure_depth=len(capsules)
-        )
+        return build_unproven_bundle(capsules, root=root, closure_depth=len(capsules))
     except BundleBuildError as exc:
         raise VerificationCommentError(str(exc)) from exc
 
@@ -133,6 +141,8 @@ def build_verification_comment(
     viewer_link: bool = True,
     ledger_name: str = "capsule-ledger",
     keys: Iterable[bytes] = (),
+    classes: Sequence[str | None] | None = None,
+    unreadable: Sequence[str | None] = (),
 ) -> str:
     """Build the Verification-stage markdown comment from verified capsules.
 
@@ -153,20 +163,29 @@ def build_verification_comment(
             commands remain either way).
         ledger_name: Ledger filename to show in the offline verify commands.
         keys: Raw public keys that resolve ML-DSA producer signatures.
+        classes: One class per capsule, ``None`` for a signed capsule, else the
+            class a ledger holds it as (``unsigned_capsule`` or ``entry``).
+            Without it each capsule is classed from its own signature.
+        unreadable: The ids of ``entry`` positions that carry no record.
 
     Raises:
         VerificationCommentError: if ``capsules`` is empty, any capsule fails
             local verification, or ``bundle`` is INVALID — a comment is never
             produced from records that don't verify.
     """
-    if not capsules:
+    if not capsules and not unreadable:
         raise VerificationCommentError("no capsules — an empty ledger has no evidence to show")
+    keys = tuple(keys)  # classing and checking both walk them
+    if classes is None:
+        classes = [held_apart(c, keys) for c in capsules]
+    elif len(classes) != len(capsules):
+        raise VerificationCommentError("classes must name one class per capsule")
 
     if viewer_link and bundle is None and any(_ml_dsa_signed(c) for c in capsules):
         raise VerificationCommentError(
             "a viewer link cannot carry an ML-DSA record yet -- pass viewer_link=False (--no-viewer-link)"
         )
-    results = check_capsules(capsules, keys=keys)
+    results = check_capsules(capsules, keys=keys) if capsules else []
     failures = [(c, r) for c, r in zip(capsules, results) if not r.ok]
     if failures:
         details = "; ".join(
@@ -179,24 +198,40 @@ def build_verification_comment(
             f"refusing to build a verification comment ({details})"
         )
 
+    counted = [c for c, apart in zip(capsules, classes) if apart is None]
+    held = Counter(apart for apart in classes if apart)
+    held.update("entry" for _ in unreadable)
     attestation_modes = sorted(
-        {(c.get("assurance") or {}).get("attestation_mode") or "unstated" for c in capsules}
+        {(c.get("assurance") or {}).get("attestation_mode") or "unstated" for c in counted}
     )
 
     lines: list[str] = [f"## {title}", ""]
     if issue_url:
         lines += [f"Implements: {issue_url}", ""]
+    lines.append(summarize(counted) if counted else "No verified evidence.")
+    if held:
+        lines += ["", apart_line(held)]
     lines += [
-        summarize(capsules),
         "",
-        "| # | action | type | verdict | effect | capsule_id |",
-        "|---|--------|------|---------|--------|------------|",
+        "| # | action | type | verdict | effect | capsule_id |" + (" status |" if held else ""),
+        "|---|--------|------|---------|--------|------------|" + ("--------|" if held else ""),
     ]
-    lines += [_row(i, c) for i, c in enumerate(capsules, start=1)]
+    for i, (capsule, apart) in enumerate(zip(capsules, classes), start=1):
+        status = None
+        if held:
+            status = f"checks_ok  {mark_of(apart)}" if apart else "—"
+        lines.append(_row(i, capsule, status))
     lines += [
-        "",
-        f"Attestation mode: {', '.join(attestation_modes)} — as carried by each capsule; "
-        "this comment adds no claims of its own.",
+        f"| {i} | `?` | ? | ? | — | `{_short(capsule_id or '')}` | {mark_of('entry')} |"
+        for i, capsule_id in enumerate(unreadable, start=len(capsules) + 1)
+    ]
+    if attestation_modes:
+        lines += [
+            "",
+            f"Attestation mode: {', '.join(attestation_modes)} — as carried by each capsule; "
+            "this comment adds no claims of its own.",
+        ]
+    lines += [
         "",
         "Verify offline (no network, no trust in this comment):",
         "",
@@ -211,15 +246,21 @@ def build_verification_comment(
                 "a viewer link needs the verify surface's base URL (--base-url, or base_url=); "
                 "there is no default -- or pass viewer_link=False"
             )
-        if bundle is None:
-            linked, note = _unproven(capsules), "this link carries no log proof"
+        linked = note = None
+        if bundle is not None:
+            linked, note = bundle, _proof_note(bundle, counted)
         else:
-            linked, note = bundle, _proof_note(bundle, capsules)
-        try:
-            url = build_url(linked, base_url=base_url)
-        except PermalinkError as exc:  # e.g. a ledger too large for an inline permalink
-            raise VerificationCommentError(str(exc)) from exc
-        lines += ["", f"[Open the Evidence Bundle in the verify viewer]({url}): {note}."]
+            # A held-apart record with no string id cannot be carried.
+            carried = [c for c in capsules if isinstance(c.get("capsule_id"), str)]
+            if carried:
+                roots = [c for c in counted if isinstance(c.get("capsule_id"), str)] or carried
+                linked, note = _unproven(carried, roots[-1]["capsule_id"]), "this link carries no log proof"
+        if linked is not None:
+            try:
+                url = build_url(linked, base_url=base_url)
+            except PermalinkError as exc:  # e.g. a ledger too large for an inline permalink
+                raise VerificationCommentError(str(exc)) from exc
+            lines += ["", f"[Open the Evidence Bundle in the verify viewer]({url}): {note}."]
     lines += [
         "",
         "<sub>Generated by `capsule-emit evidence`; every capsule re-verified "

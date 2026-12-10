@@ -497,7 +497,7 @@ def view(path: str | os.PathLike, *, out: Any = None) -> None:
     print("-" * len(header), file=out)
 
     for cap, apart in zip(records, classes):
-        cid = cap.get("capsule_id", "?")[:col_id]
+        cid = _id_text(cap.get("capsule_id", "?"))[:col_id]
         action_id = cap.get("action_id", "?")
         action = action_id.split("/")[0] if "/" in action_id else action_id
         action = action[:col_action]
@@ -515,7 +515,7 @@ def view(path: str | os.PathLike, *, out: Any = None) -> None:
         chain = cap.get("chain", {}) or {}
         chain_str = ""
         if chain:
-            parent = chain.get("parent_capsule_id", "")
+            parent = _id_text(chain.get("parent_capsule_id") or "")
             rel = chain.get("relation", "")
             chain_str = f"{rel}→{parent[:8]}…" if parent else ""
 
@@ -530,6 +530,11 @@ def view(path: str | os.PathLike, *, out: Any = None) -> None:
             file=out,
         )
     print(file=out)
+
+
+def _id_text(value: Any) -> str:
+    """An id as text a table can cut: a ledger line may hold anything there."""
+    return value if isinstance(value, str) else repr(value)
 
 
 def _listed(path: str | os.PathLike) -> tuple[list, list]:
@@ -580,12 +585,13 @@ def view_chains(path: str | os.PathLike, *, out: Any = None) -> None:
         print(f"ledger: {_shown(path)} — empty or not found", file=out)
         return
 
-    by_id: dict[str, dict] = {c["capsule_id"]: c for c in records if "capsule_id" in c}
+    # Only a string id can be a node; any other record is listed on its own.
+    by_id: dict[str, dict] = {c["capsule_id"]: c for c in records if isinstance(c.get("capsule_id"), str)}
     children: dict[str, list[str]] = {}
     for cap in records:
         chain = cap.get("chain") or {}
         parent = chain.get("parent_capsule_id")
-        if parent:
+        if parent and isinstance(parent, str) and isinstance(cap.get("capsule_id"), str):
             children.setdefault(parent, []).append(cap["capsule_id"])
 
     printed: set[str] = set()
@@ -630,12 +636,15 @@ def view_chains(path: str | os.PathLike, *, out: Any = None) -> None:
 
     classes = [position.apart for position in found if position.record is not None]
     # One node per id: it keeps a mark if any record under that id is held apart.
-    apart_by_id.update({c.get("capsule_id"): apart for c, apart in zip(records, classes) if apart})
+    apart_by_id.update(
+        {c["capsule_id"]: apart for c, apart in zip(records, classes) if apart and isinstance(c.get("capsule_id"), str)}
+    )
     print(f"\ncapsule-emit ledger (chains): {_shown(path)}  ({classes.count(None)} record(s))", file=out)
     _print_apart(found, out)
     print(file=out)
 
-    roots = [c["capsule_id"] for c in records if not (c.get("chain") or {}).get("parent_capsule_id") and "capsule_id" in c]
+    roots = [cid for cid, c in ((c.get("capsule_id"), c) for c in records)
+             if isinstance(cid, str) and not (c.get("chain") or {}).get("parent_capsule_id")]
     for root_id in roots:
         _print_node(root_id, 0)
 
@@ -644,6 +653,13 @@ def view_chains(path: str | os.PathLike, *, out: Any = None) -> None:
         print("\n[orphaned — parent not in ledger]", file=out)
         for cid in orphans:
             _print_node(cid, 1)
+
+    unusable = [(c, apart) for c, apart in zip(records, classes) if not isinstance(c.get("capsule_id"), str)]
+    if unusable:
+        print("\n[no usable capsule_id]", file=out)
+        for cap, apart in unusable:
+            cid = _id_text(cap.get("capsule_id"))[:12]
+            print(f"  {cid}  {_action(cap)}  {_verdict(cap)}{_marked(apart)}", file=out)
 
     print(file=out)
 

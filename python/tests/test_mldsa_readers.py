@@ -241,8 +241,8 @@ def test_append_record_carries_a_statement(tmp_path):
 
 
 def test_record_proof_and_disclosure(tmp_path, stub_ts, monkeypatch):  # noqa: F811
-    """The checkpoint here is an Ed25519 producer's: CLL checks no ML-DSA
-    checkpoint signature (checkpointed-local-log#221)."""
+    """The checkpoint here is an Ed25519 producer's: the pinned CLL 0.10 checks
+    no ML-DSA checkpoint signature."""
     monkeypatch.setenv("CAPSULE_WITNESS_CADENCE_ENTRIES", "2")
     signer = _signer(tmp_path)
     keys = [signer.public_key]
