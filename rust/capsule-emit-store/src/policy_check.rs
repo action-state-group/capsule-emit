@@ -724,7 +724,7 @@ fn read_request(raw: &[u8]) -> Option<CheckedRequest> {
         derivation,
         record,
         v1,
-        size: jcs(&Value::Object(object.clone())).ok()?.len(),
+        size: canonical(&Value::Object(object.clone()))?.len(),
     })
 }
 

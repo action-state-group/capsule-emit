@@ -302,6 +302,14 @@ fn the_request_and_the_member_are_read_strictly() {
         let open = with("/max_request_bytes", json!(131_072));
         assert_eq!(refused(open, &unreadable), NotChecked, "{unreadable}");
     }
+    // The request object and 127 arrays are the deepest it measures.
+    let nested = |n: usize| {
+        let x = format!("{}{}", "[".repeat(n), "]".repeat(n));
+        let request = format!(r#"{{"subject":{{"record":"r"}},{v1},"x":{x}}}"#);
+        refused(member(), &request)
+    };
+    assert_eq!(nested(127), Mismatch);
+    assert_eq!(nested(128), NotChecked);
     // A member that is not a pack: only "off" makes a record refusal match.
     let earlier = |policy: &str| {
         let policy: Value = serde_json::from_str(policy).unwrap();
