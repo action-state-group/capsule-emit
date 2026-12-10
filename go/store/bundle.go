@@ -5,6 +5,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
@@ -266,6 +267,27 @@ func (b *Book) bundleLocked(ctx context.Context, req BundleRequest) (Bundle, err
 		if err := b.refuseConductLocked(id, req); err != nil {
 			return Bundle{}, err
 		}
+	}
+	// Refused before the anchor, which may write: the records already in the
+	// bundle's range. Records the anchor adds are signed by this identity.
+	from := uint64(len(b.log)) + 1
+	for id := range selected {
+		from = min(from, b.records[id].Seq)
+	}
+	if req.handover {
+		from = 1
+	}
+	if from <= uint64(len(b.log)) {
+		if err := b.refuseBundleExport(ctx, b.recordIDsLocked(uint64(len(b.log)))[from-1:]); err != nil {
+			return Bundle{}, err
+		}
+	}
+	// Only a CLL book's bundle carries Producer Envelopes, so only it can
+	// carry ML-DSA records' signatures.
+	if _, ok := b.commitments.(interface {
+		proofSnapshot(context.Context, Checkpoint) (*proofSnapshot, error)
+	}); !ok && b.recordIdentity != nil {
+		return Bundle{}, fmt.Errorf("%w: this substrate's bundle carries no Producer Envelope, so ML-DSA records cannot be exported in it", ErrUnsupported)
 	}
 	anchor, err := b.anchorLocked(ctx, req.At)
 	if err != nil {
@@ -1020,25 +1042,37 @@ func (b *Book) boundMembersLocked(ctx context.Context, recordID string) (map[str
 	return members, nil
 }
 
-// refuseBundleExport refuses a bundle carrying an ML-DSA record that the
-// book's record identity did not sign: the bundle's producer needs the public
-// key of every such record, and the book holds only its own.
+// refuseBundleExport refuses a bundle carrying an ML-DSA record whose kid does
+// not name the book's record identity: the bundle's producer needs the public
+// key of every such record, and the book holds only its own. Whether the
+// signature verifies is the producer's check.
 func (b *Book) refuseBundleExport(ctx context.Context, carried []string) error {
 	for _, id := range carried {
 		stored, err := b.storedLocked(ctx, id)
 		if err != nil {
 			return err
 		}
-		alg, _, err := envelopeHeader(stored.Envelope)
+		alg, kid, err := envelopeHeader(stored.Envelope)
 		// An envelope that does not parse is not this rule's to judge.
 		if err != nil || (alg != emit.AlgorithmMLDSA65 && alg != emit.AlgorithmMLDSA87) {
 			continue
 		}
-		if b.recordIdentity == nil || b.signedByRecordPublicKey(id, stored.Envelope) != nil {
+		if !b.namesRecordKey(kid) {
 			return fmt.Errorf("%w: record %s is signed by an ML-DSA key other than the book's record identity, so it cannot be exported in an Evidence Bundle", ErrUnsupported, id)
 		}
 	}
 	return nil
+}
+
+// namesRecordKey reports whether kid is a thumbprint of the record identity's
+// public key: SHA-256, or SHA-384 under CNSA 2.0.
+func (b *Book) namesRecordKey(kid []byte) bool {
+	for _, key := range b.candidateKeys() {
+		if bytes.Equal(kid, cosekey.Thumbprint(key, crypto.SHA256)) || bytes.Equal(kid, cosekey.Thumbprint(key, crypto.SHA384)) {
+			return true
+		}
+	}
+	return false
 }
 
 // candidateKeys are the public keys the bundle producer needs to check the

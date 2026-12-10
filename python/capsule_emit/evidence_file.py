@@ -149,8 +149,6 @@ class EvidenceFileCheck:
     countersignatures: int = 0
     extensions: tuple[str, ...] = ()
     witness: Check | None = None
-    #: Thumbprints of the supplied public keys that records in the file name.
-    supplied_key_ids: tuple[str, ...] = ()
     """The witness-receipt check. Outside ``checks``: only a failing receipt
     gates the verdict (see the module docstring)."""
     witness_receipts: list[dict[str, Any]] = field(default_factory=list)
@@ -159,6 +157,8 @@ class EvidenceFileCheck:
     seconds since the epoch, or ``None``) with ``registration_time_reason``
     (why it is ``None``). Nothing here compares it with the checkpoint's
     ``timestamp`` or the current time."""
+    #: Thumbprints of the supplied public keys that verified a record.
+    supplied_key_ids: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -223,12 +223,13 @@ class EvidenceFileCheck:
 
 
 def _named_by_records(candidates: list, records: Any) -> tuple[str, ...]:
-    """The thumbprints of ``candidates`` that a record's ``key_id`` names."""
+    """The thumbprints of ``candidates`` that verified a record, matched to its
+    ``key_id`` by value: the hex may be in either case."""
     if not candidates:
         return ()
     from agent_action_capsule import cosekey
 
-    named = {r.key_id for r in records}
+    named = {r.key_id.lower() for r in records if r.signature == "authored" and r.key_id}
     found = (cosekey.thumbprint(key, alg).hex() for key in candidates for alg in ("sha256", "sha384"))
     return tuple(sorted(named.intersection(found)))
 

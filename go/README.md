@@ -179,7 +179,8 @@ and unavailability statements), and checkpoints stay Ed25519.
   that verify with that identity's public key
   (`bundle.Options.CandidateKeys`). A record another ML-DSA key sealed, such as
   one sealed before `RecordIdentity` was turned off or replaced, is not
-  exported: the book holds only its current public key (`ErrUnsupported`). A
+  exported: the book holds only its current public key (`ErrUnsupported`). A book on a SCITT
+  substrate exports no ML-DSA record, since its bundle carries no signature. A
   book with a `RecordIdentity` cannot be closed for windows
   (`CloseForWindows`) yet.
 - A window chain keeps one record key: turning ML-DSA on or off for an existing

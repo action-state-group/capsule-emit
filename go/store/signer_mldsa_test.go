@@ -357,8 +357,16 @@ func TestABookDoesNotExportAnotherMLDSAKeysRecords(t *testing.T) {
 	require.NoError(t, first.Release())
 
 	second := openConfig(t, mldsaConfig(t, f, mldsaIdentity(t, 2)))
+	size := second.Size()
+	checkpoints, err := second.Checkpoints(ctx)
+	require.NoError(t, err)
 	_, err = second.Bundle(ctx, BundleRequest{Root: record.RecordID})
 	assert.ErrorIs(t, err, ErrUnsupported)
+	// Refused before anything is written, an anchor included.
+	assert.Equal(t, size, second.Size())
+	after, err := second.Checkpoints(ctx)
+	require.NoError(t, err)
+	assert.Len(t, after, len(checkpoints))
 	for _, r := range second.log {
 		assert.NotEqual(t, RecordTypeDisclosure, r.Header.RecordType)
 	}
@@ -546,4 +554,69 @@ func TestAnMLDSABookBuildsAReportThatVerifiesWithItsKey(t *testing.T) {
 	}
 	assert.Equal(t, aacbundle.VerdictValid, strict(key).Verdict)
 	assert.NotEqual(t, aacbundle.VerdictValid, strict().Verdict)
+}
+
+// A SCITT book's bundle carries no Producer Envelope, so an ML-DSA record would
+// leave it unsigned.
+func TestAnMLDSASCITTBookExportsNoBundle(t *testing.T) {
+	book := scittBook(t)
+	record := mustAppend(t, book, observation("s", `{"n":1}`))
+	identity := mldsaIdentity(t, 1)
+	book.recordIdentity = &identity
+	size := book.Size()
+	_, err := book.Bundle(context.Background(), BundleRequest{Root: record.RecordID})
+	assert.ErrorIs(t, err, ErrUnsupported)
+	assert.Equal(t, size, book.Size())
+}
+
+func TestAnMLDSARequesterBuildsAWindowReportThatVerifies(t *testing.T) {
+	ctx := context.Background()
+	r := newWindowReport(t)
+	identity := mldsaIdentity(t, 1)
+	r.requester = openConfig(t, mldsaConfig(t, newFixture(t, "requester", 30), identity))
+	chain, err := r.holder.WindowChain(ctx, "2026-10", "2026-12", WindowChainOptions{})
+	require.NoError(t, err)
+	opts := VerifyChainOptions{CheckpointKey: r.keys.Checkpoint}
+	chainRecord, err := r.requester.RecordWindowChain(ctx, chain, opts)
+	require.NoError(t, err)
+	var responses []string
+	for i, label := range []string{"2026-10", "2026-11", "2026-12"} {
+		responses = append(responses, r.answer(t, label, i+1).RecordID)
+	}
+	report, err := r.requester.ReportFromWindows(ctx, chainRecord.RecordID, responses, evaluateWindows(responses),
+		ReportOptions{Derivation: r.pack}, VerifyChainOptions{})
+	require.NoError(t, err)
+
+	decoded, err := decodeJSON(report.Bundle.JSON)
+	require.NoError(t, err)
+	key := cosekey.Key{Kty: cosekey.KtyAKP, Alg: int64(identity.Algorithm()), Pub: identity.PublicKey()}
+	strict := aacbundle.VerifyStrict(decoded, aacbundle.StrictOptions{RequireSignature: true, Options: aacbundle.Options{CandidateKeys: []cosekey.Key{key}}})
+	assert.NotEqual(t, aacbundle.VerdictInvalid, strict.Verdict)
+	coverage, err := VerifyReportCoverage(report.Bundle.JSON, CoverageOptions{CheckpointKey: r.keys.Checkpoint})
+	require.NoError(t, err)
+	assert.Empty(t, coverage.Findings)
+}
+
+// A damaged signature under the book's own key is corruption, not a key change.
+func TestADamagedMLDSASignatureIsNotReportedAsAnotherKey(t *testing.T) {
+	ctx := context.Background()
+	book := openConfig(t, mldsaConfig(t, newFixture(t, "book-a", 1), mldsaIdentity(t, 1)))
+	record := mustAppend(t, book, observation("s", `{"n":1}`))
+	book.store = damagedEnvelopes{Store: book.store}
+	_, err := book.Bundle(ctx, BundleRequest{Root: record.RecordID})
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrUnsupported)
+}
+
+// damagedEnvelopes returns each record with the last byte of its envelope, a
+// signature byte, flipped.
+type damagedEnvelopes struct{ Store }
+
+func (d damagedEnvelopes) GetRecord(ctx context.Context, id string) (StoredRecord, error) {
+	stored, err := d.Store.GetRecord(ctx, id)
+	if err == nil && len(stored.Envelope) > 0 {
+		stored.Envelope = bytes.Clone(stored.Envelope)
+		stored.Envelope[len(stored.Envelope)-1] ^= 1
+	}
+	return stored, err
 }

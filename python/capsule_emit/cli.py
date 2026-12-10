@@ -732,8 +732,10 @@ def _cmd_verify_bundle(args: argparse.Namespace) -> int:
     for c in check.checks:
         # A key the reader brought resolves a signature and says nothing about
         # whose it is, so such a row is not shown as a plain pass.
-        by_supplied_key = c.name == "signatures" and c.status == "pass" and check.supplied_key_ids
-        mark = "\u2013        " if by_supplied_key else marks.get(c.status, c.status)
+        # A failed or incomplete row keeps its mark and still says which key
+        # verified the other records.
+        by_supplied_key = c.name == "signatures" and bool(check.supplied_key_ids)
+        mark = "\u2013        " if by_supplied_key and c.status == "pass" else marks.get(c.status, c.status)
         print(f"  {mark}  {c.plain}")
         if by_supplied_key:
             for key_id in check.supplied_key_ids:
