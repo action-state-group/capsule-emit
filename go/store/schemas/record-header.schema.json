@@ -82,7 +82,7 @@
       ]
     },
     "linkType": {
-      "description": "Closed set owned by draft-mih-agent-evidence-layer-01 (posted revision 01, https://datatracker.ietf.org/doc/draft-mih-agent-evidence-layer/), section 'Typed Links'; interim registry: agent-action-capsule spec/REGISTRY.md section 18. A store admits a link by token and target only; the draft's resolves target rule is the reader's check.",
+      "description": "Closed set owned by draft-mih-agent-evidence-layer-01 (posted revision 01, https://datatracker.ietf.org/doc/draft-mih-agent-evidence-layer/), section 'Typed Links'; interim registry: agent-action-capsule spec/REGISTRY.md section 18. A store admits amends, disputes and resolves by token and target only; the draft's resolves target rule is the reader's check.",
       "enum": ["cites", "adjudicates", "supersedes", "amends", "acknowledges", "rebuts", "disputes", "resolves", "closes"]
     },
     "retentionState": {
