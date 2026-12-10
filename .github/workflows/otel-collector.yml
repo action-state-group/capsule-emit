@@ -50,7 +50,7 @@ jobs:
       - name: Collector example, verification and parity
         run: PYTHON=python bash examples/otel-collector/run.sh
 
-  # The released versions the Collector pins, against the published release set
+  # The versions the Collector pins, against the published release set
   # release-set.pin names. A job of its own: it builds without the workspace.
   release-set:
     runs-on: ubuntu-latest
