@@ -122,11 +122,14 @@ const lineBufferSize = 64 << 10
 func readRawLine(r *bufio.Reader) ([]byte, error) {
 	line, err := r.ReadSlice('\n')
 	if errors.Is(err, bufio.ErrBufferFull) {
-		// A longer line gets its own copy, freed with the line.
-		head := bytes.Clone(line)
-		var rest []byte
-		rest, err = r.ReadBytes('\n')
-		line = append(head, rest...)
+		// A longer line gets its own copy, freed with the line. The next read
+		// overwrites each fragment, so keep a copy and join them once.
+		var parts [][]byte
+		for errors.Is(err, bufio.ErrBufferFull) {
+			parts = append(parts, bytes.Clone(line))
+			line, err = r.ReadSlice('\n')
+		}
+		line = bytes.Join(append(parts, line), nil)
 	}
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
