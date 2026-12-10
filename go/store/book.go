@@ -104,9 +104,9 @@ type Book struct {
 	signer         Signer
 	recordIdentity *emit.SigningIdentity
 
-	// unsignedAsks counts the asks of askers that do not sign, against the
-	// disclosure policy's weekly limit; a changed limit keeps the count.
-	unsignedAsks *WindowLimiter
+	// tierAsks counts asks against the disclosure policy's tier budgets;
+	// a changed budget keeps the count.
+	tierAsks *WindowLimiter
 
 	records map[string]Record
 	// log is the committed records in seq order, the one source of record
@@ -187,6 +187,12 @@ func Open(ctx context.Context, cfg Config) (*Book, error) {
 		store: cfg.Store, commitments: cfg.Substrate, originals: cfg.Originals, signer: cfg.Signer,
 		operational: cfg.Operational, index: cfg.Authenticated, discovery: cfg.Discovery,
 		records: make(map[string]Record), roots: make(map[string]IndexRoot),
+	}
+	if p := cfg.Responder.Pack; p != nil {
+		// The host's member as it was checked: a later change to it changes
+		// nothing the book answers.
+		pack := p.clone()
+		b.responder.Pack = &pack
 	}
 	if b.developer == "" {
 		b.developer = DefaultDeveloper

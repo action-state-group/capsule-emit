@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package store
+
+import (
+	"encoding/json"
+	"slices"
+
+	"github.com/action-state-group/agent-action-capsule/go/evidencerequest"
+)
+
+// The results of a refusal check (profile §6).
+const (
+	PolicyMatch      = "MATCH"
+	PolicyMismatch   = "MISMATCH"
+	PolicyNotChecked = "NOT_CHECKED"
+)
+
+// FindingPolicyMismatch is the finding a MISMATCH raises.
+const FindingPolicyMismatch = "policy_mismatch"
+
+// RetainedPolicy is what an asker's sealed evidence_request keeps of the
+// commitment it held when it asked. A later fetch never changes it.
+type RetainedPolicy struct {
+	// PolicyDigest is the file digest the commitment pins
+	// (lcap.policy_digest).
+	PolicyDigest string `json:"policy_digest"`
+	// Subjects are the subject forms the commitment says it answers.
+	Subjects []string `json:"subjects"`
+	// Policy is the file's `policy` member.
+	Policy json.RawMessage `json:"policy"`
+}
+
+// PolicyEvidence is what the asker holds itself. A tier is never taken from
+// a label.
+type PolicyEvidence struct {
+	// Authenticated reports that the asker signed the request it sealed.
+	Authenticated bool `json:"authenticated"`
+	// SubjectRecords are the records the request's subject names.
+	SubjectRecords []string `json:"subject_records,omitempty"`
+	// Records are the records the asker holds a counterparty half of.
+	Records []PolicyRecordProof `json:"records,omitempty"`
+}
+
+// PolicyRecordProof is a record signed by SignedBy that names Counterparty
+// as its counterparty; each is "asker", "responder" or another party. Only a
+// record signed by the responder naming the asker proves anything.
+type PolicyRecordProof struct {
+	Record       string `json:"record"`
+	SignedBy     string `json:"signed_by"`
+	Counterparty string `json:"counterparty"`
+}
+
+// PolicyCheckInput is one refusal to check against the policy in force when
+// the request was made.
+type PolicyCheckInput struct {
+	// Retained is nil when no commitment was held.
+	Retained *RetainedPolicy
+	// Request is the evidence request as sent, in JSON.
+	Request  json.RawMessage
+	Reason   string
+	Evidence PolicyEvidence
+	// KnownDefinitions are the derivation definition digests the checker can
+	// resolve.
+	KnownDefinitions []string
+	// RequestDigest and RefusalDigest name the request and the refusal in
+	// the finding.
+	RequestDigest string
+	RefusalDigest string
+}
+
+// PolicyMismatchFinding is the policy_mismatch finding: what an asker does
+// with it is its admission pack's to say.
+type PolicyMismatchFinding struct {
+	Finding       string `json:"finding"`
+	PolicyDigest  string `json:"policy_digest"`
+	RequestDigest string `json:"request_digest"`
+	RefusalDigest string `json:"refusal_digest"`
+}
+
+// PolicyCheckResult is MATCH, MISMATCH or NOT_CHECKED; Finding is set for a
+// MISMATCH only.
+type PolicyCheckResult struct {
+	Status  string                 `json:"status"`
+	Why     string                 `json:"why"`
+	Finding *PolicyMismatchFinding `json:"finding,omitempty"`
+}
+
+type checkedRequest struct {
+	subject    SubjectKind
+	derivation string
+	v1         bool
+	size       int
+}
+
+// earlierMaxRequestBytes is the Mesh plugin's request cap, which an earlier
+// member is checked under.
+const earlierMaxRequestBytes = 16 << 10
+
+// PolicyCheck checks a signed refusal against the retained policy (profile
+// §6, §8). It is a pure function of in.
+func PolicyCheck(in PolicyCheckInput) PolicyCheckResult {
+	notChecked := func(why string) PolicyCheckResult { return PolicyCheckResult{Status: PolicyNotChecked, Why: why} }
+	match := func(why string) PolicyCheckResult { return PolicyCheckResult{Status: PolicyMatch, Why: why} }
+	if in.Retained == nil {
+		return notChecked("no commitment was held when the request was made")
+	}
+	req, ok := readCheckedRequest(in.Request)
+	if !ok {
+		return notChecked("the request names no subject form")
+	}
+	var member struct {
+		Profile string `json:"profile"`
+	}
+	if json.Unmarshal(in.Retained.Policy, &member) != nil {
+		return notChecked("the retained policy member cannot be read")
+	}
+	var pack *DisclosurePack
+	limit := int64(earlierMaxRequestBytes)
+	if member.Profile != "" {
+		p, err := ParseDisclosurePack(in.Retained.Policy)
+		if err != nil {
+			return notChecked("the retained policy member cannot be read: " + err.Error())
+		}
+		pack, limit = &p, p.MaxRequestBytes
+	}
+	v1 := req.v1 && int64(req.size) <= limit
+	ambiguous := in.Reason == ReasonPolicyDeclined || in.Reason == ReasonNotAuthorized
+	switch {
+	case in.Reason == evidencerequest.ReasonCapacityExceeded:
+		return notChecked("the responder states a limit of its own, which no policy promises past")
+	case ambiguous && !v1:
+		return notChecked("an honest responder also sends this reason for limits no policy promises past")
+	case !ambiguous && in.Reason != ReasonDerivationUnsupported && in.Reason != ReasonNoSuchSubject:
+		return match("the refusal blames the request")
+	}
+	if !slices.Contains(in.Retained.Subjects, string(req.subject)) {
+		return match("the commitment does not answer this subject form")
+	}
+	mismatch := func(why string) PolicyCheckResult {
+		return PolicyCheckResult{Status: PolicyMismatch, Why: why, Finding: &PolicyMismatchFinding{Finding: FindingPolicyMismatch,
+			PolicyDigest: in.Retained.PolicyDigest, RequestDigest: in.RequestDigest, RefusalDigest: in.RefusalDigest}}
+	}
+	if pack == nil {
+		return checkEarlierPolicy(in, req, ambiguous, match, notChecked, mismatch)
+	}
+	return checkPack(*pack, in, req, match, notChecked, mismatch)
+}
+
+// checkEarlierPolicy is the Mesh plugin's check of a member without a
+// profile: only what stranger_safe lists is held against the responder.
+func checkEarlierPolicy(in PolicyCheckInput, req checkedRequest, ambiguous bool,
+	match, notChecked, mismatch func(string) PolicyCheckResult) PolicyCheckResult {
+	var m struct {
+		StrangerSafe []string `json:"stranger_safe"`
+		Segments     string   `json:"share_history_segments"`
+	}
+	// A member of another type than these keys' reads as saying nothing.
+	_ = json.Unmarshal(in.Retained.Policy, &m)
+	asked := ""
+	switch {
+	case req.derivation != "" && (req.subject == SubjectFullHistory || req.subject == SubjectCheckpoints):
+		asked = req.derivation
+	case req.derivation == "" && (req.subject == SubjectCheckpoints || req.subject == SubjectCheckpointRange):
+		asked = string(req.subject)
+	}
+	if asked != "" && slices.Contains(m.StrangerSafe, asked) {
+		return mismatch("the policy answers this to any asker, and the refusal withholds it by policy")
+	}
+	if ambiguous && req.derivation == "" && (req.subject == SubjectRange || req.subject == SubjectFullHistory || (recordSubject(req.subject) && m.Segments == "off")) {
+		return match("the policy answers record bodies of this subject to no one")
+	}
+	return notChecked("whether this is answered depends on who asks")
+}
+
+func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
+	match, notChecked, mismatch func(string) PolicyCheckResult) PolicyCheckResult {
+	token := req.derivation
+	if token == "" {
+		token = string(req.subject)
+	}
+	if isDigest(token) && !slices.Contains(in.KnownDefinitions, token) {
+		return notChecked("the derivation's definition document is not held")
+	}
+	tier, proven := provenTier(in.Evidence, req.subject)
+	// A record the asker cannot show the responder holds may not exist.
+	if in.Reason == ReasonNoSuchSubject && recordSubject(req.subject) && !proven {
+		return notChecked("no record the responder signed shows it holds this subject")
+	}
+	if (req.subject == SubjectRange || req.subject == SubjectFullHistory) && req.derivation == "" &&
+		slices.Contains(pack.Tiers.UnderContract.Answers, string(req.subject)) {
+		return notChecked("no contract is shown to name this subject")
+	}
+	if !pack.answers(tier, token) {
+		return match("the policy does not answer this to the asker's tier")
+	}
+	if in.Reason == ReasonPolicyDeclined {
+		budget := pack.budget(tier)
+		if budget != nil && budget.Asks != nil && !(tier == RelationshipStranger && pack.answers(tier, token)) {
+			return notChecked("a budget may have declined this ask, and the asker cannot know the count")
+		}
+	}
+	if len(pack.Judged) > 0 {
+		return notChecked("a judged row may have capped this request")
+	}
+	return mismatch("the policy answers this to the asker's tier, and the refusal withholds it")
+}
+
+// provenTier is the tier the asker's evidence shows for a subject of kind,
+// and whether it shows the responder holds the records the subject names: a
+// counterparty of a record subject holds a responder-signed record naming it
+// for every record the subject names, and of any other subject for some
+// record.
+func provenTier(e PolicyEvidence, kind SubjectKind) (string, bool) {
+	if !e.Authenticated {
+		return RelationshipStranger, false
+	}
+	held := func(id string) bool {
+		return slices.ContainsFunc(e.Records, func(r PolicyRecordProof) bool {
+			return r.Record == id && r.SignedBy == "responder" && r.Counterparty == "asker"
+		})
+	}
+	var proven bool
+	if recordSubject(kind) {
+		proven = len(e.SubjectRecords) > 0 && !slices.ContainsFunc(e.SubjectRecords, func(id string) bool { return !held(id) })
+	} else {
+		proven = slices.ContainsFunc(e.Records, func(r PolicyRecordProof) bool { return held(r.Record) })
+	}
+	if proven {
+		return RelationshipCounterparty, true
+	}
+	return RelationshipIdentified, false
+}
+
+func readCheckedRequest(raw json.RawMessage) (checkedRequest, bool) {
+	var r struct {
+		Subject    map[string]json.RawMessage `json:"subject"`
+		Derivation string                     `json:"derivation"`
+		Profile    string                     `json:"profile"`
+	}
+	if json.Unmarshal(raw, &r) != nil || len(r.Subject) != 1 {
+		return checkedRequest{}, false
+	}
+	req := checkedRequest{derivation: r.Derivation, v1: r.Profile == evidencerequest.ProfileIDv1}
+	for k := range r.Subject {
+		req.subject = SubjectKind(k)
+	}
+	canonical, err := canonicalJSON(raw)
+	if err != nil {
+		req.size = int(DefaultMaxRequestBytes) + 1
+		return req, true
+	}
+	req.size = len(canonical)
+	return req, true
+}

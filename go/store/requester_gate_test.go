@@ -81,7 +81,7 @@ func TestUnauthenticatedRequesterGetsOnlyPublicSubjects(t *testing.T) {
 // another requester is later served, and the record of its request is never
 // served at all.
 func TestEarlierRequesterIDAbsentFromLaterAnswers(t *testing.T) {
-	book, records := linkedBook(t)
+	book, records := linkedBookOf(t, "alice-private-handle")
 	const alice = "alice-private-handle"
 	peers := policyWith("peers")
 	_, statement := respondWith(t, book, jsonRequest(t, EvidenceRequest{Subject: Subject{Kind: SubjectRecord, Digest: records[0].RecordID}, Coverage: fresh()}),
@@ -95,9 +95,12 @@ func TestEarlierRequesterIDAbsentFromLaterAnswers(t *testing.T) {
 			answered = r.RecordID
 		}
 	}
+	// Bob's own deal: record bodies go only to their counterparty.
+	half := digestBytes([]byte("bob's half"))
+	mustAppend(t, book, named("bob", Entry{RecordType: "exchange", EpistemicType: ObservedEvent, Links: []Link{{Type: Cites, Target: half}}}))
 	// The floor makes bob's answer cover the record of alice's request.
 	covering := Coverage{MinFreshness: sizeFloor(uint64(len(book.log)))}
-	reply, _ := respondWith(t, book, jsonRequest(t, EvidenceRequest{Subject: Subject{Kind: SubjectExchange, Digest: records[0].RecordID}, Coverage: covering}),
+	reply, _ := respondWith(t, book, jsonRequest(t, EvidenceRequest{Subject: Subject{Kind: SubjectExchange, Digest: half}, Coverage: covering}),
 		RespondOptions{RequesterID: "bob", AuthenticatedRequester: "bob", Policy: peers})
 	e := mustEnvelope(t, reply)
 	for _, entry := range artifactRecords(t, e) {

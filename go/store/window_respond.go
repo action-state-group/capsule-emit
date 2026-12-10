@@ -23,6 +23,8 @@ import (
 // final tree, so a report over windows cannot use them until it closes. Book.Respond is
 // the rule for everything else.
 func (s *Shelf) Respond(ctx context.Context, request Message, opts RespondOptions) (Reply, Record, error) {
+	// One budget charge for the ask, however often it is answered.
+	opts.charged = new(bool)
 	for attempt := 0; ; attempt++ {
 		s.mu.Lock()
 		current, _, err := s.currentLocked(ctx)
@@ -30,7 +32,11 @@ func (s *Shelf) Respond(ctx context.Context, request Message, opts RespondOption
 			s.mu.Unlock()
 			return Reply{}, Record{}, err
 		}
-		answering, err := s.answeringBookLocked(ctx, request)
+		var answering *Book
+		// An oversized request is declined unread, so it pins no window.
+		if len(request.Octets) <= s.cfg.Responder.maxRequestBytes() {
+			answering, err = s.answeringBookLocked(ctx, request)
+		}
 		s.mu.Unlock()
 		if err != nil {
 			return Reply{}, Record{}, err
@@ -41,9 +47,9 @@ func (s *Shelf) Respond(ctx context.Context, request Message, opts RespondOption
 		reply, record, err := answering.respondInto(ctx, request, opts, false, current)
 		// A roll may close the window that was current between choosing it
 		// and recording the answer in it: answer once more in the next one.
-		// The retry counts the ask against the limiters again, so near a
-		// limit such an ask may be refused one early; it happens only when a
-		// roll lands mid-answer.
+		// The retry counts the ask against the host's Limiter again, so near
+		// its limit such an ask may be refused one early; it happens only
+		// when a roll lands mid-answer.
 		if errors.Is(err, ErrWindowClosed) && attempt == 0 {
 			continue
 		}

@@ -85,7 +85,7 @@ func TestRespondDoesNotHoldTheLockWhileAnswering(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = book.Release() })
-	mustAppend(t, book, observation("order-17", `{"status":"approved"}`))
+	mustAppend(t, book, named("peer-1", observation("order-17", `{"status":"approved"}`)))
 	anchorPin(t, book)
 
 	for _, c := range []struct {
@@ -148,7 +148,7 @@ func TestReleaseWaitsForAnswersInProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := mustAppend(t, book, observation("order-17", `{"status":"approved"}`))
+	record := mustAppend(t, book, named("peer-1", observation("order-17", `{"status":"approved"}`)))
 	anchorPin(t, book)
 	store.armed.Store(true)
 	release := sync.OnceFunc(func() { close(store.release) })
@@ -184,7 +184,7 @@ func TestReleaseWaitsForAnswersInProgress(t *testing.T) {
 // snapshot, never from a log that grew under it.
 func TestRespondAnswersStayConsistentWhileTheLogGrows(t *testing.T) {
 	ctx := context.Background()
-	book, records := linkedBook(t)
+	book, records := linkedBookOf(t, "peer-1")
 	anchorPin(t, book)
 	keys := responderKeys(book, 1)
 
@@ -374,7 +374,7 @@ func TestRespondFloodDoesNotStallSealing(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = book.Release() })
 			for i := range history {
-				mustAppend(t, book, observation(fmt.Sprintf("order-%d", i%10), `{"status":"approved"}`))
+				mustAppend(t, book, named("peer-1", observation(fmt.Sprintf("order-%d", i%10), `{"status":"approved"}`)))
 				if i%4 == 3 {
 					anchorPin(t, book)
 				}
@@ -525,9 +525,9 @@ func TestRespondRelationshipIsFromTheSnapshotItAnswersFrom(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = book.Release() })
-	record := mustAppend(t, book, observation("order-17", `{"status":"approved"}`))
+	record := mustAppend(t, book, named("peer-1", observation("order-17", `{"status":"approved"}`)))
 	anchorPin(t, book)
-	mustAppend(t, book, observation("order-18", `{"status":"held"}`))
+	mustAppend(t, book, named("peer-1", observation("order-18", `{"status":"held"}`)))
 	// A floor at the log's size, past the last anchor, needs an anchor
 	// issued; it is issued after the counterparty record lands.
 	request := jsonRequest(t, EvidenceRequest{Subject: Subject{Kind: SubjectRecord, Digest: record.RecordID}, Coverage: Coverage{MinFreshness: sizeFloor(book.Size())}})
@@ -610,9 +610,9 @@ func TestRespondIgnoresCheckpointsPastItsSnapshot(t *testing.T) {
 // first issues the anchor and the rest answer under it.
 func TestRespondIssuesOneAnchorForConcurrentFloors(t *testing.T) {
 	ctx := context.Background()
-	book, records := linkedBook(t)
+	book, records := linkedBookOf(t, "peer-1")
 	anchorPin(t, book)
-	mustAppend(t, book, observation("order-19", `{"status":"approved"}`))
+	mustAppend(t, book, named("peer-1", observation("order-19", `{"status":"approved"}`)))
 	before, err := book.Checkpoints(ctx)
 	if err != nil {
 		t.Fatal(err)

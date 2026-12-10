@@ -338,7 +338,7 @@ func TestRespondNeverServesAConductRecord(t *testing.T) {
 	})
 	payload := `{"order":17}`
 	inline, err := book.AppendCapsule(ctx, Entry{
-		RecordType: "observation", EpistemicType: ObservedEvent, SubjectRef: "asg/everyday-rules@1",
+		RecordType: "observation", EpistemicType: ObservedEvent, SubjectRef: "asg/everyday-rules@1", CounterpartyRef: "peer",
 		Statement: []byte(`{"text":"CONDUCT-ROW-TEXT-inline"}`),
 	}, boundPayload(payload), ownSealer(t, 15, payload, nil))
 	if err != nil {
@@ -382,8 +382,12 @@ func TestRespondNeverServesAConductRecord(t *testing.T) {
 
 	// Without the list the same requests are answered: the controls that show
 	// the refusals below come from ConductPacks and the leak checks can see.
-	if reply, _ := ask(Subject{Kind: SubjectRecord, Digest: inline.RecordID}, "", nil); reply.Envelope == nil || !holds(served(reply), "CONDUCT-ROW-TEXT-inline") {
-		t.Fatal("control: a caller-sealed record without ConductPacks should be served whole")
+	// A caller-sealed record that names a counterparty carries that name in
+	// its body, which no answer may disclose, so its text is read through a
+	// projection of the statement.
+	statement := withSubject("with-statement", "statement")
+	if reply, _ := ask(Subject{Kind: SubjectRecord, Digest: inline.RecordID}, statement, nil); reply.Envelope == nil || !holds(served(reply), "CONDUCT-ROW-TEXT-inline") {
+		t.Fatalf("control: a caller-sealed record's statement should be served without ConductPacks: %+v", reply.Refusal)
 	}
 	if reply, _ := ask(Subject{Kind: SubjectRecord, Digest: obs.RecordID}, projection, nil); reply.Envelope == nil || !holds(served(reply), "everyday-rules") {
 		t.Fatal("control: a projection declaring subject_ref should reveal the pack without ConductPacks")

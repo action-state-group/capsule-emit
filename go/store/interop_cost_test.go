@@ -25,9 +25,9 @@ func TestUniformRefusalPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = book.Release() })
-	held := mustAppend(t, book, observation("a", "x"))
+	held := mustAppend(t, book, named("peer-1", observation("a", "x")))
 	pin := anchorPin(t, book)
-	later := mustAppend(t, book, observation("b", "y"))
+	later := mustAppend(t, book, named("peer-1", observation("b", "y")))
 	for name, c := range map[string]struct {
 		requester string
 		subject   Subject
@@ -88,7 +88,7 @@ func TestResponderCostPolicy(t *testing.T) {
 		t.Cleanup(func() { _ = book.Release() })
 		half := digestBytes([]byte("a half many records cite"))
 		for range 3 {
-			mustAppend(t, book, Entry{RecordType: "exchange", EpistemicType: ObservedEvent, Links: []Link{{Type: Cites, Target: half}}})
+			mustAppend(t, book, named("peer-1", Entry{RecordType: "exchange", EpistemicType: ObservedEvent, Links: []Link{{Type: Cites, Target: half}}}))
 		}
 		pin := anchorPin(t, book)
 		mustRefusal(t, respondAs(t, book, jsonRequest(t, EvidenceRequest{Subject: Subject{Kind: SubjectExchange, Digest: half}, Coverage: Coverage{ExpectedPin: pin}, Profile: c.profile}), "peer-1"), c.want)
@@ -113,7 +113,7 @@ func TestResponderCostPolicy(t *testing.T) {
 func TestLapsedRetentionCommitmentIsRetentionExpired(t *testing.T) {
 	f := newFixture(t, "book-r", 5)
 	book := f.open(t)
-	mustAppend(t, book, observation("a", "x"))
+	mustAppend(t, book, named("peer-1", observation("a", "x")))
 	half := digestBytes([]byte("a half no record cites"))
 	until := f.clock.t.Add(time.Hour)
 	if _, err := book.CommitRetention(context.Background(), Subject{Kind: SubjectExchange, Digest: half}, until); err != nil {
@@ -147,7 +147,7 @@ func TestZeroValueRefusalPolicyIsUniform(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = book.Release() })
-		mustAppend(t, book, observation("a", "x"))
+		mustAppend(t, book, named("peer-1", observation("a", "x")))
 		pin := anchorPin(t, book)
 		req := jsonRequest(t, EvidenceRequest{Subject: Subject{Kind: SubjectRecord, Digest: digestBytes([]byte("never"))}, Coverage: Coverage{ExpectedPin: pin}})
 		mustRefusal(t, respondAs(t, book, req, "peer-1"), c.want)
@@ -179,7 +179,7 @@ func TestOnRefusalReportsDecidedReason(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = book.Release() })
-		held := mustAppend(t, book, observation("a", "x"))
+		held := mustAppend(t, book, named("peer-1", observation("a", "x")))
 		return book, anchorPin(t, book), held
 	}
 	wantSent := func(policy, decided string) string {

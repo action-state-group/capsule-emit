@@ -374,17 +374,21 @@ func TestPolicyRecordsAreNeverServedByAnyPath(t *testing.T) {
 func TestLoweredUnsignedLimitKeepsTheCount(t *testing.T) {
 	var b Book
 	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	ask := func(limit int64, at time.Time) bool {
+		pack := packFor(EarlierReading{StrangerBudget: strangerBudget(limit)})
+		return b.chargeLocked(pack, RelationshipStranger, "", string(SubjectRecord), at)
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for range 5 {
-		if !b.unsignedAllowLocked(5, now) {
+		if !ask(5, now) {
 			t.Fatal("an ask within the limit was refused")
 		}
 	}
-	if b.unsignedAllowLocked(3, now.Add(time.Hour)) {
+	if ask(3, now.Add(time.Hour)) {
 		t.Error("an ask after the limit was lowered below the count was answered")
 	}
-	if !b.unsignedAllowLocked(3, now.Add(8*24*time.Hour)) {
+	if !ask(3, now.Add(8*24*time.Hour)) {
 		t.Error("the week did not roll")
 	}
 }

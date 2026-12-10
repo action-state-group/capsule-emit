@@ -81,8 +81,8 @@ func TestCrossTenantTraversalIsRefused(t *testing.T) {
 
 // A correlation subject is an exact-key lookup, so it is answered under the
 // rule of a record or exchange (Steven's Q1 amendment on #114): by default
-// only to a counterparty every matching record names, under "peers" to any
-// authenticated peer, and to a stranger never.
+// only to a counterparty every matching record names ("peers" is narrowed to
+// that), and to a stranger never.
 func TestCorrelationIsAnsweredPerRecord(t *testing.T) {
 	book, _, _, _, _ := tenantsBook(t, nil)
 	for _, counterparty := range []string{"alice", "bob"} {
@@ -111,9 +111,10 @@ func TestCorrelationIsAnsweredPerRecord(t *testing.T) {
 			t.Run(tier+"/"+name, func(t *testing.T) { mustRefusal(t, ask(c.requester, tier, c.key), ReasonNotAuthorized) })
 		}
 	}
-	mustEnvelope(t, ask("mallory", "peers", "deal-both"))
+	// "peers" is narrowed to counterparties.
+	mustRefusal(t, ask("mallory", "peers", "deal-both"), ReasonNotAuthorized)
 	// The key matches exactly: a prefix of every key names nothing.
-	mustRefusal(t, ask("mallory", "peers", "deal-"), ReasonNoSuchSubject)
+	mustRefusal(t, ask("alice", "counterparties", "deal-"), ReasonNoSuchSubject)
 	mustRefusal(t, ask("alice", "off", "deal-alice"), ReasonNotAuthorized)
 	for _, tier := range []string{"off", "counterparties", "prospective", "peers"} {
 		mustRefusal(t, ask("", tier, "deal-alice"), ReasonNotAuthorized)

@@ -229,7 +229,7 @@ func (b *Book) doctorStandardCard(ctx context.Context, policy SharePolicy) (Doct
 		f.Detail = "standard_history/1 is served, but the book has no checkpoint to build the card at; a signed requester's ask would issue one, doctor does not"
 		return f, nil
 	}
-	g := gate{requester: "doctor-probe", relationship: view.relationship(""), policy: policy, standardHistory: true, refusalPolicy: b.responder.RefusalPolicy, cll: isCLL, named: view.named}
+	g := gate{requester: "doctor-probe", relationship: view.relationship(""), standardHistory: true, refusalPolicy: b.responder.RefusalPolicy, cll: isCLL, named: view.named}
 	// mayIssue is false: doctor never cuts a checkpoint.
 	d := decide(view, check, g, now, false)
 	switch {

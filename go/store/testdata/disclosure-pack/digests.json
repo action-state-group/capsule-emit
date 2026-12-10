@@ -1,0 +1,17 @@
+[
+ {
+  "file": "digests/base.json",
+  "file_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857",
+  "policy_digest": "354e44dd5cc1e66ff101c94f77cae14366de7c407cf4d67b54b5711e4d2eb472"
+ },
+ {
+  "file": "digests/resigned.json",
+  "file_digest": "dee633d6ea6e2de7f95420fa839171a785a7ee7dd8d2a6ec0a7f40087b896009",
+  "policy_digest": "354e44dd5cc1e66ff101c94f77cae14366de7c407cf4d67b54b5711e4d2eb472"
+ },
+ {
+  "file": "digests/changed.json",
+  "file_digest": "d00747570d9dd476740efef0f18bcb4673f5064a7e28b28d20fd2bbe64da959c",
+  "policy_digest": "c6f08e1ec99155718a8667e8de27ae2d73676741b9c0809c6a4cbfad4b9c2e3a"
+ }
+]

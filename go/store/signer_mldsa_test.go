@@ -197,7 +197,7 @@ func TestAnMLDSARecordIsRequestedAndTheReplyKept(t *testing.T) {
 	ctx := context.Background()
 	identity := mldsaIdentity(t, 1)
 	responder := openConfig(t, mldsaConfig(t, newFixture(t, "responder", 9), identity))
-	record := mustAppend(t, responder, observation("s", `{"n":1}`))
+	record := mustAppend(t, responder, named("requester", observation("s", `{"n":1}`)))
 	f := newFixture(t, "requester", 31)
 	mine := mldsaIdentity(t, 3)
 	requester, err := Open(ctx, mldsaConfig(t, f, mine))
