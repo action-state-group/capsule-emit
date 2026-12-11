@@ -195,6 +195,7 @@ def test_a_stamp_with_no_statement_reads_incomplete(tmp_path, capsys):
 def _database(tmp_path, kind):
     """A SQL ledger holding a checkpoint: its own (``native``), or the stamps
     copied from a ledger directory (``imported``)."""
+    tmp_path.mkdir(exist_ok=True)
     if kind == "native":
         ledger = tmp_path / "sql"
         SqlLedger.open(ledger).close()
@@ -274,3 +275,40 @@ def test_sql_positions_with_a_gap_fail(tmp_path, capsys):
     capsys.readouterr()
     code, out = _verify(ledger, capsys)
     assert code == 1, out
+
+
+def test_a_statement_with_no_key_to_check_it_reads_incomplete(tmp_path, capsys):
+    """A COSE_Sign1 with no ``kid``: not checked, so neither passed nor failed."""
+    ledger = _build(tmp_path, "directory")
+
+    def unsigned(lines):
+        out = []
+        for line in lines:
+            value = json.loads(line)
+            if "checkpoint_cose" in value:
+                value["checkpoint_cose"] = "d28441a0a04040"
+            out.append(json.dumps(value, separators=(",", ":")))
+        return out
+
+    _rewrite(ledger, unsigned)
+    code, out = _verify(ledger, capsys)
+    assert code == 0, out
+    assert "INCOMPLETE: 2 checkpoint(s) whose signature cannot be checked here" in out
+
+
+@pytest.mark.parametrize("change", [{"capsule_id": "f" * 64}, {"mmr_size": "7"}])
+def test_an_entry_the_reader_would_not_take_as_a_stamp_is_not_one(tmp_path, capsys, change):
+    source = _build(tmp_path, "directory")
+    stamp = [e for e in read_ledger_entries(source) if e.get("kind") == "checkpoint_stamp"][-1]
+    ledger = _database(tmp_path / "native", "native")
+    line = {**stamp, "checkpoint_cose": "zz"}
+    row_id = line["capsule_id"]
+    if "mmr_size" in change:
+        line["checkpoint"] = {**line["checkpoint"], **change}
+    else:
+        line.update(change)
+    with SqlLedger.open(ledger, create=False) as opened:
+        opened.append(Record(row_id, json.dumps(line, separators=(",", ":")).encode(), b"", record_class=ENTRY))
+    capsys.readouterr()
+    code, out = _verify(ledger, capsys)
+    assert "ledger: the first 4 entries match the signed checkpoint" in out, out

@@ -12,11 +12,10 @@ import contextlib
 import json
 import os
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from cll.checkpoint.emit import CheckpointRecord
 from cll.log import MAX_SCAN_LIMIT, CllState
 from cll.log import CorruptError as LogCorruptError
 
@@ -209,12 +208,16 @@ def _loaded(ledger: SqlLedger, seq: int, capsule_id: str) -> dict:
     return found
 
 
-def _binds_checkpoint(line: dict, capsule_id: str) -> bool:
-    """Whether the line's checkpoint hashes to the id it is stored under."""
-    try:
-        return CheckpointRecord.from_dict(line["checkpoint"]).entry_digest() == capsule_id
-    except Exception:  # whatever does not parse is not a checkpoint stamp
+def _is_stamp(record: Record, line: dict) -> bool:
+    """Whether the entry is a well-formed checkpoint stamp bound to its id,
+    whatever its ``checkpoint_cose``, which is checked apart. An entry is
+    opaque bytes: anything else is not a stamp."""
+    if record.record_class != ENTRY or line.get("kind") != CHECKPOINT_STAMP_KIND:
         return False
+    if line.get("capsule_id") != record.capsule_id:
+        return False
+    stamp = {name: value for name, value in line.items() if name != "checkpoint_cose"}
+    return _is_bookkeeping(replace(record, capsule=json.dumps(stamp, separators=(",", ":")).encode()))
 
 
 class ProofLog:
@@ -267,37 +270,32 @@ class ProofLog:
                 if entry.seq != len(values) + 1:
                     raise LogCorruptError(f"positions are not dense after {len(values)}")
                 values.append(entry.value)
-                stored = self._entry_line(entry.value.hex())
-                kind = stored.get("kind") if stored is not None else None
-                # An entry is opaque bytes: only one bound to its id is a stamp.
-                if kind == CHECKPOINT_STAMP_KIND and _binds_checkpoint(stored, entry.value.hex()):
-                    statements.append(stamp_statement(stored))
+                record, line = self._stored(entry.value.hex())
+                if record is not None and _is_stamp(record, line):
+                    statements.append(stamp_statement(line))
                 records.append(
-                    kind not in NON_CAPSULE_KINDS
-                    and (stored is None or stored.get("record_type") != PADDING_RECORD_TYPE)
+                    line.get("kind") not in NON_CAPSULE_KINDS and line.get("record_type") != PADDING_RECORD_TYPE
                 )
             after = page[-1].seq
         if state.checkpoint is not None:
             statements.append(state.checkpoint.bytes)
         return LedgerLeaves(values, records, statements)
 
-    def _entry_line(self, capsule_id: str) -> dict | None:
-        """The stored JSON object of an ``entry``; ``None`` for a capsule."""
+    def _stored(self, capsule_id: str) -> tuple[Record | None, dict]:
+        """The record and its stored JSON object (empty when it is not one)."""
         try:
             record = self._ledger.get(capsule_id)
         except ArtifactError as exc:
             # A signed record whose ML-DSA key was purged: comparing roots
-            # needs only its id, and an entry carries no signature to resolve.
+            # needs only its id.
             if "envelope_key_unresolved" in str(exc):
-                return None
+                return None, {}
             raise
-        if record.record_class != ENTRY:
-            return None
         try:
             value = decode_strict_json(record.capsule)
         except _StrictJSONError:
-            return None
-        return value if isinstance(value, dict) else None
+            return record, {}
+        return record, value if isinstance(value, dict) else {}
 
     def get(self, capsule_id: str) -> Record:
         from .legacy_ledger import _is_record, checked_record

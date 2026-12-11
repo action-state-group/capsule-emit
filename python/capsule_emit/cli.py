@@ -65,6 +65,7 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -890,11 +891,13 @@ def _record_name(record: dict, index: int) -> str:
     return cid if isinstance(cid, str) and _CAPSULE_ID_RE.fullmatch(cid) else f"record {index}"
 
 
-def _checkpoint_line(path: str) -> tuple[str, bool]:
+def _checkpoint_line(path: str) -> tuple[Callable[[int], str], bool]:
     """What the ledger's own checkpoints say about the ledger as a whole, and
     whether that fails ``verify --store``: records changed, removed or
     reordered under a signed checkpoint. A ledger with no checkpoint does not
-    fail; the line says deletion and reordering were not checked."""
+    fail; the line says deletion and reordering were not checked. The line
+    takes the number of records listed, so those a checkpoint does not cover
+    are counted from the same read as the listing."""
     from cll.log import CllError
 
     from . import sql_ledger_read
@@ -904,7 +907,7 @@ def _checkpoint_line(path: str) -> tuple[str, bool]:
 
     unchecked = "deletion and reordering were not checked"
     if not sql_ledger_read.is_sql_ledger(path) and not Path(path).exists():
-        return f"ledger: INCOMPLETE: no signed checkpoint; {unchecked}", False
+        return lambda _: f"ledger: INCOMPLETE: no signed checkpoint; {unchecked}", False
     try:
         if sql_ledger_read.is_sql_ledger(path):
             log = sql_ledger_read.ProofLog(path)
@@ -916,27 +919,34 @@ def _checkpoint_line(path: str) -> tuple[str, bool]:
             log.close()
         check = check_checkpoints(leaves)
     except LedgerArchivedError as exc:
-        return f"ledger: INCOMPLETE: {exc}; {unchecked}", False
+        message = f"ledger: INCOMPLETE: {exc}; {unchecked}"
+        return lambda _: message, False
     except (CllError, ArtifactError, sql_ledger_read.CorruptLedgerError, ValueError, OSError) as exc:
-        return f"ledger: INVALID: the ledger cannot be compared with its checkpoints: {exc}", True
+        message = f"ledger: INVALID: the ledger cannot be compared with its checkpoints: {exc}"
+        return lambda _: message, True
     if check.error:
-        return f"ledger: INVALID: {check.error}", True
+        return lambda _: f"ledger: INVALID: {check.error}", True
     if check.invalid:
-        return f"ledger: INVALID: {LEDGER_MISMATCH} (a checkpoint statement does not verify)", True
-    after = sum(leaves.records[check.covered or 0 :])
-    if check.covered is None:
-        why = (
-            "no signed checkpoint"
-            if not check.unchecked
-            else f"{check.unchecked} checkpoint(s) whose signature cannot be checked here"
+        return lambda _: f"ledger: INVALID: {LEDGER_MISMATCH} (a checkpoint statement does not verify)", True
+    covered = sum(leaves.records[: check.covered or 0])
+
+    def passing(listed_records: int) -> str:
+        after = max(listed_records - covered, 0)
+        if check.covered is None:
+            why = (
+                "no signed checkpoint"
+                if not check.unchecked
+                else f"{check.unchecked} checkpoint(s) whose signature cannot be checked here"
+            )
+            return f"ledger: INCOMPLETE: {why}; {unchecked}; {after} record(s) are not covered"
+        skipped = f"; {check.unchecked} checkpoint(s) could not be checked here" if check.unchecked else ""
+        return (
+            f"ledger: the first {check.covered} entries match the signed checkpoint; "
+            f"{after} record(s) after the newest checkpoint are not covered{skipped}. "
+            "This does not show that nothing is missing: whoever can delete records can delete a checkpoint too."
         )
-        return f"ledger: INCOMPLETE: {why}; {unchecked}; {after} record(s) are not covered", False
-    skipped = f"; {check.unchecked} checkpoint(s) could not be checked here" if check.unchecked else ""
-    return (
-        f"ledger: the first {check.covered} entries match the signed checkpoint; "
-        f"{after} record(s) after the newest checkpoint are not covered{skipped}. "
-        "This does not show that nothing is missing: whoever can delete records can delete a checkpoint too."
-    ), False
+
+    return passing, False
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
@@ -965,7 +975,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         print(f"verify: {_shown(path)} — empty or not found")
         # Every record gone with a checkpoint left behind still says so.
         if failed:
-            print(line)
+            print(line(0))
         return 1
     records = [position.record for position in checked]
     results = [position.result for position in checked]
@@ -1032,7 +1042,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             "(producer_signature_unclaimed)"
         )
     # Last, so a count of VALID records is never the last word on the ledger.
-    print(line)
+    print(line(len(checked)))
     return 1 if failed or fail_count else 0
 
 
