@@ -45,10 +45,10 @@ That's it. You sealed an action.
   byte later and this fingerprint won't match. That mismatch *is* the tamper-evidence.
 - **`#logged @ leaf 1`** means this capsule already has a position in your ledger.
   It is **self-attested** so far: nothing has left your machine. To have it
-  **witnessed**, name a witness (set `CAPSULE_WITNESS_URL`); then every ~100 entries
-  (or 15 minutes, whichever comes first) a signed checkpoint over the whole ledger
-  is registered with that witness's public log
-  ([docs/checkpoint.md](../checkpoint.md)). There's also a legacy, off-by-default
+  **witnessed**, name a witness (set `CAPSULE_WITNESS_URL`); then a signed
+  checkpoint over the whole ledger is registered with that witness's public log
+  every ~100 entries, at the first `seal()` after 15 minutes have passed, or when
+  you call `push()` ([docs/checkpoint.md](../checkpoint.md)). There's also a legacy, off-by-default
   per-capsule anchor channel (`seal(..., anchor=True)`).
 
 > Note: `total` above is a **string**, `"1240.19"`, not a bare float. Any non-integer
