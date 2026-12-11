@@ -351,8 +351,10 @@ CHECKS += [
     case("plugin: capacity_exceeded under /0", P, CARD, "capacity_exceeded", "NOT_CHECKED"),
     case("plugin: capacity_exceeded under /1", P, CARD_V1, "capacity_exceeded", "NOT_CHECKED"),
     case("plugin: request_unauthenticated blames the request", P, CARD_V1, "request_unauthenticated", "MATCH"),
-    case("plugin: policy_declined of a request over the size limit", P, {**CARD_V1, "nonce": "x" * 16384},
-         "policy_declined", "NOT_CHECKED"),
+    # Pinned and proven, so only the size limit keeps it from a MISMATCH.
+    case("plugin: policy_declined of a request over the size limit", of_log(P),
+         {**pinned(CARD_V1), "nonce": "x" * 16384}, "policy_declined", "NOT_CHECKED",
+         checkpoints=[signed_checkpoint()]),
     case("plugin: a record refused under /1 depends on who asks", P, request("record", H, v1=True), "not_authorized",
          "NOT_CHECKED"),
     *[case(f"plugin: {r} blames the request", P, CARD, r, "MATCH")
