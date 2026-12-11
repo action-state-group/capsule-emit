@@ -83,7 +83,15 @@ from .numbers import CANONICALIZATION_ID
 if TYPE_CHECKING:
     from .artifact import Store
 
-__all__ = ["NOT_STORED", "UNDECLARED", "Disclosure", "DiscloseError", "disclose", "verify_disclosure"]
+__all__ = [
+    "NOT_STORED",
+    "UNDECLARED",
+    "Disclosure",
+    "DiscloseError",
+    "disclose",
+    "verify_disclosure",
+    "verify_disclosure_detailed",
+]
 
 _PAYLOAD_MODES = ("all", "selected")
 
@@ -706,6 +714,15 @@ def _same_json(a: Any, b: Any) -> bool:
 def verify_disclosure(
     d: Disclosure, *, trust_anchor: dict[str, bytes | str] | None = None, keys: Iterable[bytes] = ()
 ) -> tuple[bool, list[str]]:
+    """:func:`verify_disclosure_detailed` without its notices: ``(ok, errors)``.
+    ``errors`` holds only what made the check fail, so it is empty iff ``ok``."""
+    ok, errors, _ = verify_disclosure_detailed(d, trust_anchor=trust_anchor, keys=keys)
+    return ok, errors
+
+
+def verify_disclosure_detailed(
+    d: Disclosure, *, trust_anchor: dict[str, bytes | str] | None = None, keys: Iterable[bytes] = ()
+) -> tuple[bool, list[str], list[str]]:
     """Pure, offline, total verification of a standalone :class:`Disclosure`
     — no reader, no network, never raises. ``trust_anchor``
     is forwarded unchanged to every
@@ -723,15 +740,18 @@ def verify_disclosure(
     committed on that record's receipt — a tampered payload names itself
     exactly the way a tampered bundle does.
 
-    Returns ``(ok, errors)`` — ``errors`` is empty iff ``ok``.
+    Returns ``(ok, errors, notices)``: ``errors`` holds only what made the
+    check fail, so it is empty iff ``ok``; ``notices`` holds what each
+    record's proof also reports, which fails nothing.
     """
     errors: list[str] = []
+    notices: list[str] = []
     try:
         keys = tuple(keys)
         from agent_action_capsule.canonical import FloatInDigestError, json_digest
 
         from .disclosure import DISCLOSURE_ELIGIBLE_FIELDS
-        from .record_proof import verify_record_proof
+        from .record_proof import verify_record_proof_detailed
         from .signing import verify_capsule_signature
 
         if not verify_capsule_signature(d.disclosure_record, keys=keys):
@@ -763,9 +783,9 @@ def verify_disclosure(
             if b is None:
                 errors.append(f"{cid}: missing bundle")
                 continue
-            ok, berrors = verify_record_proof(b, trust_anchor=trust_anchor, keys=keys)
-            if not ok:
-                errors.extend(f"{cid}: {e}" for e in berrors)
+            _, berrors, bnotices = verify_record_proof_detailed(b, trust_anchor=trust_anchor, keys=keys)
+            errors.extend(f"{cid}: {e}" for e in berrors)
+            notices.extend(f"{cid}: {n}" for n in bnotices)
 
             if b.capsule_id != cid:
                 errors.append(f"{cid}: the proof filed under this id is for {b.capsule_id}")
@@ -789,6 +809,6 @@ def verify_disclosure(
                     errors.append(f"{cid}: {field} payload does not match its committed digest")
     except Exception as exc:  # noqa: BLE001 — pure verifier, never raises
         errors.append(f"unexpected error: {exc}")
-        return False, errors
+        return False, errors, notices
 
-    return not errors, errors
+    return not errors, errors, notices

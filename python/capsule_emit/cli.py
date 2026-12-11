@@ -737,7 +737,7 @@ def _disclosure_file(path: str) -> bytes | None:
 
 def _cmd_verify_disclosure(args: argparse.Namespace, data: bytes) -> int:
     from .artifact.record import decode_strict_json
-    from .disclose import Disclosure, verify_disclosure
+    from .disclose import Disclosure, verify_disclosure_detailed
     from .keys import load_public_key
     from .ledger import DISCLOSURE_RECORD_KIND
 
@@ -750,6 +750,7 @@ def _cmd_verify_disclosure(args: argparse.Namespace, data: bytes) -> int:
     except (ValueError, OSError) as err:
         print(f"verify: {err}")
         return 1
+    notices: list[str] = []
     try:
         # Strict: a repeated member would show one reader a value never checked.
         value = decode_strict_json(data)
@@ -758,12 +759,12 @@ def _cmd_verify_disclosure(args: argparse.Namespace, data: bytes) -> int:
             errors = [f"disclosure_record.kind is not {DISCLOSURE_RECORD_KIND!r}"]
         else:
             disclosure = Disclosure.from_dict(value)
-            errors = verify_disclosure(disclosure, keys=keys)[1]
+            _, errors, notices = verify_disclosure_detailed(disclosure, keys=keys)
     except Exception as err:  # noqa: BLE001 - any shape of a hand-edited file
         errors = [f"not a readable disclosure: {type(err).__name__}: {err}"]
     verdict = "INVALID" if errors else "VALID"
     if args.as_json:
-        print(json.dumps({"kind": "disclosure", "verdict": verdict, "errors": errors}, indent=2))
+        print(json.dumps({"kind": "disclosure", "verdict": verdict, "errors": errors, "notices": notices}, indent=2))
         return _VERDICT_EXIT[verdict]
     if errors:
         for error in errors:
@@ -773,6 +774,9 @@ def _cmd_verify_disclosure(args: argparse.Namespace, data: bytes) -> int:
         print(f"  PASS       {len(disclosure.record_ids)} record(s), each proven under a signed checkpoint")
         print("  PASS       every disclosed payload matches the digest its record commits to")
         print("  NOT SHOWN  who signed, any witness receipt, or that no other record exists")
+    # After every FAIL line: what is only a notice never reads as a failure.
+    for notice in notices:
+        print(f"  NOTICE     {notice}")
     print(verdict)
     return _VERDICT_EXIT[verdict]
 

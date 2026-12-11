@@ -48,7 +48,10 @@ def test_a_disclosure_file_verifies(disclosure_file, capsys):
 def test_json_output(disclosure_file, capsys):
     code, out = _verify(disclosure_file, capsys, "--json")
     assert code == 0
-    assert json.loads(out) == {"kind": "disclosure", "verdict": "VALID", "errors": []}
+    report = json.loads(out)
+    notices = report.pop("notices")
+    assert report == {"kind": "disclosure", "verdict": "VALID", "errors": []}
+    assert all(isinstance(n, str) for n in notices)
 
 
 def test_a_tampered_payload_is_invalid(disclosure_file, capsys):

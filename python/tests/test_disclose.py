@@ -30,7 +30,13 @@ from _stub_receipt import (
 
 from capsule_emit import ledger as ledger_mod
 from capsule_emit import seal, witness
-from capsule_emit.disclose import DiscloseError, Disclosure, disclose, verify_disclosure
+from capsule_emit.disclose import (
+    DiscloseError,
+    Disclosure,
+    disclose,
+    verify_disclosure,
+    verify_disclosure_detailed,
+)
 from capsule_emit.record_proof import RecordProofError, record_proof
 
 # ---------------------------------------------------------------------------
@@ -805,9 +811,9 @@ def test_verify_disclosure_trusts_no_built_in_witness_key(three_record_ledger, s
     two = replace(b, checkpoint=replace(b.checkpoint, witnesses=[good, bad]))
     d2 = replace(d, bundles={**d.bundles, cid: two})
 
-    ok, errors = verify_disclosure(d2)
+    ok, errors, notices = verify_disclosure_detailed(d2)
     assert not ok
-    assert any(f"witnessed by {ts_url}, pin not supplied" in e for e in errors), errors
+    assert any(f"witnessed by {ts_url}, pin not supplied" in n for n in errors + notices), notices
     assert any("none verify as authentic TS Receipts" in e for e in errors), errors
 
     ok, errors = verify_disclosure(d2, trust_anchor={ts_url: TEST_TS_PUBLIC_KEY_PEM})
