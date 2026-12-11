@@ -77,6 +77,9 @@ type ShelfConfig struct {
 	// AllowPlacement lets every book of the shelf take placed entries
 	// (Config.AllowPlacement, evidencebook#1325). A windowed shelf takes none.
 	AllowPlacement bool
+	// Responder is every book's Config.Responder. Its budgets are counted
+	// across the shelf's books, so a window roll resets none.
+	Responder ResponderPolicy
 }
 
 // HeldLock is a writer lock a host holds on the shelf's store. Held reports
@@ -100,6 +103,8 @@ type HeldLock interface {
 // the shelf's mutex.
 type Shelf struct {
 	mu sync.Mutex
+	// budgets is every book's (ShelfConfig.Responder).
+	budgets askBudgets
 	// receiveMu serializes Receive and Forget, which call the receive
 	// profile outside mu so the profile may read the shelf.
 	receiveMu sync.Mutex
@@ -159,6 +164,12 @@ func OpenSQLiteShelf(ctx context.Context, cfg ShelfConfig) (*Shelf, error) {
 		return nil, err
 	}
 	cfg.RecordIdentity = identity
+	if err := cfg.Responder.validate(); err != nil {
+		return nil, err
+	}
+	if cfg.Responder.Pack, err = clonePack(cfg.Responder.Pack); err != nil {
+		return nil, err
+	}
 	if identity != nil && cfg.Window != nil && cfg.Window.Predecessor != nil {
 		return nil, fmt.Errorf("%w: a window predecessor cannot continue under an ML-DSA record key", ErrInvalid)
 	}
@@ -370,11 +381,12 @@ func (s *Shelf) openLocked(ctx context.Context, logID string) (*Book, error) {
 		BookID: logID, Operator: s.cfg.Operator, Developer: s.cfg.Developer,
 		Store: &sqliteStore{db: s.db, bookID: logID, kind: storeKind}, Substrate: substrate,
 		Originals: s.cfg.Originals, Signer: s.cfg.Signer, RecordIdentity: s.cfg.RecordIdentity, Now: s.cfg.Now,
-		Authenticated: s.authenticated(logID), AllowPlacement: s.cfg.AllowPlacement,
+		Authenticated: s.authenticated(logID), AllowPlacement: s.cfg.AllowPlacement, Responder: s.cfg.Responder,
 	})
 	if err != nil {
 		return nil, errors.Join(err, substrate.Release())
 	}
+	book.budgets = &s.budgets
 	if err := s.attachWindow(ctx, book, logID); err != nil {
 		return nil, errors.Join(err, book.Release())
 	}

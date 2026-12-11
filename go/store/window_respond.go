@@ -30,7 +30,12 @@ func (s *Shelf) Respond(ctx context.Context, request Message, opts RespondOption
 			s.mu.Unlock()
 			return Reply{}, Record{}, err
 		}
-		answering, err := s.answeringBookLocked(ctx, request)
+		// A request over the size limit is not read to pick a window: the
+		// current one refuses it.
+		var answering *Book
+		if len(request.Octets) <= s.cfg.Responder.maxRequestBytes() {
+			answering, err = s.answeringBookLocked(ctx, request)
+		}
 		s.mu.Unlock()
 		if err != nil {
 			return Reply{}, Record{}, err
@@ -41,10 +46,11 @@ func (s *Shelf) Respond(ctx context.Context, request Message, opts RespondOption
 		reply, record, err := answering.respondInto(ctx, request, opts, false, current)
 		// A roll may close the window that was current between choosing it
 		// and recording the answer in it: answer once more in the next one.
-		// The retry counts the ask against the limiters again, so near a
-		// limit such an ask may be refused one early; it happens only when a
-		// roll lands mid-answer.
+		// The ask is counted once: the rate limiter skips the retry, and a
+		// budget count is taken back when the answer is not recorded, so the
+		// retry is held to the budget of the window that does record it.
 		if errors.Is(err, ErrWindowClosed) && attempt == 0 {
+			opts.readmitted = true
 			continue
 		}
 		return reply, record, err

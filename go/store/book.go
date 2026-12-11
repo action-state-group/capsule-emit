@@ -107,6 +107,9 @@ type Book struct {
 	// unsignedAsks counts the asks of askers that do not sign, against the
 	// disclosure policy's weekly limit; a changed limit keeps the count.
 	unsignedAsks *WindowLimiter
+	// budgets counts the asks under a host member's budgets
+	// (ResponderPolicy.Pack); a shelf's books share one.
+	budgets *askBudgets
 
 	records map[string]Record
 	// log is the committed records in seq order, the one source of record
@@ -172,6 +175,11 @@ func Open(ctx context.Context, cfg Config) (*Book, error) {
 	if err := cfg.Responder.validate(); err != nil {
 		return nil, err
 	}
+	pack, err := clonePack(cfg.Responder.Pack)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Responder.Pack = pack
 	if err := cfg.StandardHistory.validate(); err != nil {
 		return nil, err
 	}
@@ -182,7 +190,8 @@ func Open(ctx context.Context, cfg Config) (*Book, error) {
 	b := &Book{
 		recordIdentity: identity,
 		responder:      cfg.Responder, standardHistory: cfg.StandardHistory, derivations: make(map[string]derivationEntry),
-		id: cfg.BookID, operator: cfg.Operator, developer: cfg.Developer,
+		budgets: &askBudgets{},
+		id:      cfg.BookID, operator: cfg.Operator, developer: cfg.Developer,
 		checkpointEvery: cfg.CheckpointEvery, now: cfg.Now, reproduction: cfg.Reproduction, allowPlacement: cfg.AllowPlacement,
 		store: cfg.Store, commitments: cfg.Substrate, originals: cfg.Originals, signer: cfg.Signer,
 		operational: cfg.Operational, index: cfg.Authenticated, discovery: cfg.Discovery,

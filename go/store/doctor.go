@@ -155,6 +155,11 @@ func (b *Book) Doctor(ctx context.Context, opts DoctorOptions) ([]DoctorFinding,
 		}
 	}
 	b.mu.Unlock()
+	pack := b.responder.Pack
+	if err == nil && pack != nil {
+		_, isCLL := b.commitments.(cllMaterialSource)
+		err = packDoctor(*pack, findings, isCLL, opts.Policy.servesStandardHistory(b.standardHistory))
+	}
 	if err != nil || opts.Probe == nil {
 		return findings, err
 	}
@@ -165,15 +170,23 @@ func (b *Book) Doctor(ctx context.Context, opts DoctorOptions) ([]DoctorFinding,
 	// never asked to issue one.
 	one := uint64(1)
 	coverage := Coverage{MinFreshness: &Freshness{Size: &one}}
-	cards, err := target.probe(ctx, opts.Probe, DoctorProbeCheckpoints, EvidenceRequest{Subject: Subject{Kind: SubjectCheckpoints}, Coverage: coverage})
-	if err != nil {
-		return nil, err
+	for _, ask := range []struct {
+		check, token string
+		request      EvidenceRequest
+	}{
+		{DoctorProbeCheckpoints, string(SubjectCheckpoints), EvidenceRequest{Subject: Subject{Kind: SubjectCheckpoints}, Coverage: coverage}},
+		{DoctorProbeHistoryCard, DerivationHistoryCard2, EvidenceRequest{Subject: Subject{Kind: SubjectCheckpoints}, Derivation: DerivationHistoryCard2, Coverage: coverage}},
+	} {
+		if pack != nil && !pack.answers(RelationshipStranger, ask.token) {
+			findings = append(findings, DoctorFinding{Check: ask.check, State: DoctorStateOff, Detail: "the disclosure pack does not answer " + ask.token + " to a stranger, so it was not asked"})
+			continue
+		}
+		finding, err := target.probe(ctx, opts.Probe, ask.check, ask.request)
+		if err != nil {
+			return nil, err
+		}
+		findings = append(findings, finding)
 	}
-	card, err := target.probe(ctx, opts.Probe, DoctorProbeHistoryCard, EvidenceRequest{Subject: Subject{Kind: SubjectCheckpoints}, Derivation: DerivationHistoryCard2, Coverage: coverage})
-	if err != nil {
-		return nil, err
-	}
-	findings = append(findings, cards, card)
 	if b.standardHistory != nil && opts.As != DoctorAsStranger {
 		std, err := b.doctorStandardCard(ctx, opts.Policy)
 		if err != nil {

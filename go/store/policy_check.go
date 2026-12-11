@@ -225,15 +225,19 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 	if !pack.answers(tier, token) {
 		return match("the policy does not answer this to the asker's tier")
 	}
+	ambiguous := in.Reason == ReasonPolicyDeclined || in.Reason == ReasonNotAuthorized
+	// A windowed responder knows an asker from the records of one window's
+	// log, so the log that answered may not name a counterparty that another
+	// window's record proves.
+	if ambiguous && evidence.Authenticated && !pack.answers(RelationshipIdentified, token) {
+		return notChecked("only a counterparty is answered this, and the asker cannot show that the log that answered names it as one")
+	}
 	if in.Reason == ReasonPolicyDeclined {
-		// A signed asker with no proof may still be a counterparty of the
-		// book, and counted as one.
+		// For the same reason a signed asker may have been counted in either
+		// signed tier, whatever its evidence shows.
 		tiers := []string{tier}
-		if tier == RelationshipIdentified {
-			tiers = append(tiers, RelationshipCounterparty)
-		}
-		if proven {
-			tiers = []string{RelationshipCounterparty}
+		if evidence.Authenticated {
+			tiers = []string{RelationshipIdentified, RelationshipCounterparty}
 		}
 		for _, t := range tiers {
 			budget := pack.budget(t)
