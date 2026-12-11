@@ -828,7 +828,10 @@ d = disclose("capsule-ledger", capsule_id, policy_text=policy_json, recipient="c
 
 A selection that names no record (such as `,`) is refused and appends
 nothing. `disclose` never deletes the `--out` file: if recording or writing
-fails after it was created, the message says it is incomplete. The disclosure record is appended before `--out` is written, because
+fails after it was created, the message says it is incomplete. An append can
+fail after its record has landed; the message gives the command that shows
+whether it did, and running `disclose` again then records the disclosure a
+second time. The disclosure record is appended before `--out` is written, because
 the record is the act and the file is a copy of it: if the write fails,
 `disclose` exits 1 and says which record the ledger already holds. `--out`
 never overwrites: a path that already exists is refused before anything is

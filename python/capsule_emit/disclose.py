@@ -406,7 +406,7 @@ def disclose(
     store: Store | None = None,
     policy_text: str | None = None,
     recipient: str | None = None,
-    _before_record: Callable[[], None] | None = None,
+    _before_record: Callable[[str], None] | None = None,
 ) -> Disclosure:
     """Build and seal a :class:`Disclosure` for ``selector`` against the
     JSONL ledger at ``path``: bundle + selected payload content +
@@ -631,7 +631,7 @@ def disclose(
     # Every check has passed. The CLI creates its output file here, so a
     # refused disclosure leaves none; if this raises, nothing is recorded.
     if _before_record is not None:
-        _before_record()
+        _before_record(record["capsule_id"])
     append_to_ledger(record, path, keys=keys)
 
     return Disclosure(

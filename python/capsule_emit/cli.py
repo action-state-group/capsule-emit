@@ -1621,12 +1621,13 @@ def _open_out(out: str) -> tuple[int, bool]:
         return fd, False
 
 
-def _find_disclosures(ledger: str) -> str:
-    """The command that prints a ledger's disclosure records, which ``ledger
-    view`` does not list. ``ledger export`` does not read a flat file."""
+def _find_record(ledger: str, record_id: str) -> str:
+    """The command that prints the ledger line of one disclosure record, which
+    ``ledger view`` does not list. ``ledger export`` does not read a flat
+    file."""
     if os.path.isfile(ledger):
-        return f"grep disclosure_record {shlex.quote(ledger)}"
-    return f"capsule-emit ledger export --jsonl {shlex.quote(ledger)} | grep disclosure_record"
+        return f"grep {record_id} {shlex.quote(ledger)}"
+    return f"capsule-emit ledger export --jsonl {shlex.quote(ledger)} | grep {record_id}"
 
 
 def _is_open_on(stream: Any, target: os.stat_result) -> bool:
@@ -1684,7 +1685,8 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
     # stays, and the message says it is incomplete.
     opened: dict[str, Any] = {}
 
-    def open_out() -> None:
+    def open_out(record_id: str) -> None:
+        opened["record_id"] = record_id
         try:
             opened["fd"], opened["created"] = _open_out(args.out)
         except OSError as exc:
@@ -1720,8 +1722,9 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
             # The append can fail after its line has landed (the read back, a
             # lost database connection), so this never says it did not.
             print(
-                f"disclose: could not record the disclosure: {exc}.{incomplete()} The disclosure may not "
-                f"have been recorded; check with: {_find_disclosures(args.path)}",
+                f"disclose: could not record the disclosure: {exc}. It may or may not be on the ledger; "
+                f"to see, run: {_find_record(args.path, opened['record_id'])}"
+                + (f"\n{incomplete().strip()}" if incomplete() else ""),
                 file=sys.stderr,
             )
         else:
