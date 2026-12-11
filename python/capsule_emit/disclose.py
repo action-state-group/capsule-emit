@@ -496,8 +496,9 @@ def disclose(
         raise DiscloseError(f"{_shown(path)}: empty or not found")
 
     selected, records_mode = _resolve_selector(records, selector)
-    if policy_mode and not selected:
-        raise DiscloseError(f"{selector!r} selects no record, so there is nothing to build an envelope for")
+    if not selected:
+        # A disclosure of nothing is not one, and would still be recorded.
+        raise DiscloseError(f"{selector!r} selects no record, so there is nothing to disclose")
     selected_ids = {r["capsule_id"] for r in selected}
 
     reveal = reveal or {}

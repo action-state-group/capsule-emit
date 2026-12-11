@@ -643,7 +643,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     disclose_p.add_argument("--json", dest="as_json", action="store_true", help="raw JSON output")
     disclose_p.add_argument(
-        "--out", metavar="FILE.json", default=None, help="write the disclosure to FILE.json"
+        "--out",
+        metavar="FILE.json",
+        default=None,
+        help="write the disclosure to FILE.json. The disclosure is recorded on the ledger first; "
+        "if the write fails, the record stays and the command exits 1",
     )
 
     return parser
@@ -1639,7 +1643,17 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
         return 1
 
     if args.out:
-        Path(args.out).write_text(json.dumps(d.to_dict(), indent=2, default=str))
+        # The ledger record is written first, on purpose: it is the act, and
+        # the file is a copy of it.
+        try:
+            Path(args.out).write_text(json.dumps(d.to_dict(), indent=2, default=str))
+        except OSError as exc:
+            print(
+                f"disclose: could not write {args.out}: {exc.strerror or exc}. The disclosure is "
+                f"already recorded on the ledger as {d.disclosure_record['capsule_id']}.",
+                file=sys.stderr,
+            )
+            return 1
 
     if args.as_json:
         print(json.dumps(d.to_dict(), indent=2, default=str))

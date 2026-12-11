@@ -1356,6 +1356,34 @@ def test_policy_mode_empty_selection_is_refused(three_record_ledger, tmp_path, c
     assert _ledger_entries(ledger_path) == before
 
 
+@pytest.mark.parametrize("payloads", ["all", "selected"])
+def test_an_empty_selection_is_refused_and_appends_nothing(three_record_ledger, payloads):
+    ledger_path, _caps, _payloads = three_record_ledger
+    before = _ledger_entries(ledger_path)
+    with pytest.raises(DiscloseError, match="selects no record, so there is nothing to disclose"):
+        disclose(ledger_path, ",", audience="x", payloads=payloads)
+    assert _ledger_entries(ledger_path) == before
+
+
+def test_a_failed_out_write_says_the_disclosure_is_already_recorded(three_record_ledger, tmp_path, capsys):
+    from capsule_emit.cli import main
+
+    ledger_path, caps, _payloads = three_record_ledger
+    before = len(ledger_mod.read_ledger_entries(ledger_path))
+    out_dir = tmp_path / "a-directory"
+    out_dir.mkdir()
+    cid = caps[0]["capsule_id"]
+    rc = main(
+        ["disclose", str(ledger_path), cid, "--audience", "a", "--payloads", "selected", "--out", str(out_dir)]
+    )
+    captured = capsys.readouterr()
+    assert rc == 1 and captured.out == ""
+    entries = ledger_mod.read_ledger_entries(ledger_path)
+    assert len(entries) == before + 1
+    assert f"disclose: could not write {out_dir}" in captured.err
+    assert f"already recorded on the ledger as {entries[-1]['capsule_id']}" in captured.err
+
+
 @pytest.mark.parametrize("flag", ["--recipient", "--policy"])
 def test_policy_options_may_be_given_only_once(three_record_ledger, tmp_path, capsys, flag):
     from capsule_emit.cli import main

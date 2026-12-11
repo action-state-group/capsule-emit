@@ -826,6 +826,11 @@ d = disclose("capsule-ledger", capsule_id, policy_text=policy_json, recipient="c
   `--out` or stdout and no disclosure record is appended; the check runs on
   every selected record before anything is sealed.
 
+A selection that names no record (such as `,`) is refused and appends
+nothing. The disclosure record is appended before `--out` is written, because
+the record is the act and the file is a copy of it: if the write fails,
+`disclose` exits 1 and says which record the ledger already holds.
+
 **The act seals its own receipt.** `disclose()` builds one
 `capsule_emit.disclosure.build_disclosure_envelope` per selected record
 (the existing single-capsule payload primitive — see `disclosure.py`), then
