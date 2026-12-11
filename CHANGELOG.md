@@ -6,6 +6,11 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Added (go/store): `EarlierReading.Pack()`
+
+It writes the `disclosure-pack/0` member that an earlier `policy` member reads as, such as capsulectl's `stranger_safe` and `share_deal_half`. It refuses a reading it could not write in full: holder settings, a stranger budget, or anything under contract.
+([evidencebook#1138](https://github.com/action-state-group/evidencebook/issues/1138))
+
 ### Changed (python, breaking): `verify --store` fails a ledger its checkpoints contradict
 
 `capsule-emit verify --store` checked records one at a time, so it reported VALID after a record was deleted or two were swapped. It now also compares the ledger with every checkpoint the ledger holds and ends with a `ledger:` line. A run that exited 0 can now exit 1: when records were changed, removed or reordered under a checkpoint, when a checkpoint covers more entries than the ledger holds, or when a checkpoint's signature does not verify. A checkpoint whose signature cannot be checked here is reported as not checked, not as a failure. A ledger with no signed checkpoint reads `INCOMPLETE` and still exits 0. `bundle` refuses a contradicted ledger instead of using an older checkpoint. A passing line does not show that nothing is missing: whoever can delete records can delete a checkpoint too.
