@@ -96,6 +96,7 @@ cannot hold other bytes for the same JSON value.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -143,6 +144,7 @@ from .artifact.record import (
     valid_name,
 )
 from .canonicalization import (
+    CANONICALIZATION_JCS,
     UnsupportedCanonicalizationError,
     compute_capsule_id,
 )
@@ -346,6 +348,150 @@ def check_checkpoints(leaves: LedgerLeaves) -> CheckpointCheck:
                 invalid=invalid,
             )
     return CheckpointCheck(covered=covered, newest=signed[-1][1], unchecked=unchecked, invalid=invalid)
+
+
+#: What a bookkeeping line is called in ``verify --store`` output.
+BOOKKEEPING_NAMES = {
+    _ledger.CHECKPOINT_STAMP_KIND: "checkpoint stamp",
+    _ledger.WITNESS_BACKFILL_KIND: "witness backfill",
+    _ledger.DISCLOSURE_RECORD_KIND: "disclosure record",
+    PADDING_RECORD_TYPE: "padding record",
+}
+#: Kinds a reader makes up for a position it cannot read. No writer stores
+#: them, and readers leave a line carrying one out of the records.
+_READER_ONLY_KINDS = (_ledger.ARCHIVED_SEGMENT_KIND, _ledger.UNREADABLE_ENTRY_KIND)
+
+
+@dataclass(frozen=True)
+class LineContent:
+    """One bookkeeping line's content against the id it is filed under.
+    ``problem`` says why it fails; ``unchecked`` why it could not be checked;
+    with neither, the content its id covers matches the id."""
+
+    where: str
+    kind: str
+    problem: str | None = None
+    unchecked: str | None = None
+
+
+def line_kinds(raw: bytes) -> tuple[list[str], dict | None]:
+    """The bookkeeping kinds a stored line names, and the line as a lenient
+    reader takes it. Every top-level ``kind`` counts, so a second ``kind``
+    member cannot hide the first. A line with no such kind that calls itself a
+    padding record names that: readers leave it out of the records too. A line
+    that is not a JSON object names none."""
+    outermost: list = []
+
+    def keep(pairs: list) -> dict:
+        outermost[:] = pairs  # the outermost object is decoded last
+        return dict(pairs)
+
+    try:
+        value = json.loads(raw, object_pairs_hook=keep)
+    except (ValueError, RecursionError):
+        return [], None
+    if not isinstance(value, dict):
+        return [], None
+    known = (*BOOKKEEPING_NAMES, *_READER_ONLY_KINDS)
+    kinds = [v for name, v in outermost if name == "kind" and isinstance(v, str) and v in known]
+    if not kinds and ("record_type", PADDING_RECORD_TYPE) in outermost:
+        kinds = [PADDING_RECORD_TYPE]
+    return kinds, value
+
+
+def check_line(where: str, raw: bytes, capsule_id: Any) -> LineContent | None:
+    """``raw``, filed under ``capsule_id``, checked if it is a bookkeeping
+    line; ``None`` if it is not one, or is a padding record that checks out."""
+    kinds, line = line_kinds(raw)
+    if not kinds or line is None:
+        return None
+    kind = kinds[-1]
+    try:
+        line = decode_strict_json(raw)
+    except ValueError as exc:
+        return LineContent(where, kind, problem=f"the line does not read one way only ({exc})")
+    if kind in _READER_ONLY_KINDS:
+        return LineContent(where, kind, problem=f"no writer stores a line of kind {kind!r}")
+    if line.get("capsule_id") != capsule_id:
+        return LineContent(where, kind, problem="the line names another id than the one it is filed under")
+    if kind == PADDING_RECORD_TYPE:
+        if set(line) <= {"capsule_id", "record_type"}:
+            return None  # a bare padding leaf has no content to check
+        try:
+            _verify_padding(capsule_id, {k: v for k, v in line.items() if k not in ("signature", "key_id")})
+        except (InvalidError, ValueError, TypeError) as exc:
+            return LineContent(where, kind, problem=str(exc))
+        return None
+    try:
+        if kind == _ledger.DISCLOSURE_RECORD_KIND:
+            return _check_disclosure_line(where, line, capsule_id)
+        if kind == _ledger.CHECKPOINT_STAMP_KIND:
+            covered = line["checkpoint"]
+        else:
+            covered = {name: line[name] for name in ("checkpoint_entry_digest", "witness")}
+        # The id as the writer computes it: CheckpointRecord.entry_digest()
+        # for a stamp, witness._backfill_entry for a backfill.
+        computed = hashlib.sha256(json.dumps(covered, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    except KeyError as exc:
+        return LineContent(where, kind, problem=f"the member {exc} is missing")
+    if computed != capsule_id:
+        return LineContent(where, kind, problem="its content does not match its id")
+    return LineContent(where, kind)
+
+
+def _check_disclosure_line(where: str, line: dict, capsule_id: str) -> LineContent:
+    kind = _ledger.DISCLOSURE_RECORD_KIND
+    declared = line.get("canonicalization_id")
+
+    def matches(value: dict) -> bool:
+        try:
+            return compute_capsule_id(value) == capsule_id
+        except (ValueError, TypeError, RecursionError):
+            return False
+
+    if declared == CANONICALIZATION_JCS:
+        if matches(line):
+            return LineContent(where, kind)
+    elif declared is None or declared == "jcs-n":
+        # Older releases computed this id with jcs-n, since withdrawn. A
+        # current record whose declaration was removed still matches under jcs.
+        if matches({**line, "canonicalization_id": CANONICALIZATION_JCS}):
+            return LineContent(where, kind, problem="its canonicalization_id was removed or changed")
+        return LineContent(
+            where,
+            kind,
+            unchecked="it declares no id method this release computes (releases up to 0.15.0 wrote it that way; "
+            "an edited record can look the same), so its content is not checked",
+        )
+    return LineContent(where, kind, problem="its content does not match its id")
+
+
+def _stored_lines(path: Path) -> Iterator[tuple[str, bytes]]:
+    """Every line of a flat ledger or ledger store as stored, with where it
+    is. An archived segment is passed over; the mounted ones are still read."""
+    if path.is_dir():
+        if not (path / _store.MANIFEST_FILENAME).is_file():
+            return
+        segments, _ = _store._read_manifest(path)
+        files = [(f"{s.name} line", path / "segments" / s.name) for s in segments if s.mounted]
+    else:
+        files = [("line", path)] if path.is_file() else []
+    for label, file in files:
+        with open(file, "rb") as fh:
+            for number, raw in enumerate(fh, 1):
+                if raw.strip():
+                    yield f"{label} {number}", raw.strip()
+
+
+def check_line_content(path: str | os.PathLike) -> list[LineContent]:
+    """Every bookkeeping line of a flat ledger or ledger store, checked."""
+    found = []
+    for where, raw in _stored_lines(Path(path)):
+        _, line = line_kinds(raw)
+        result = check_line(where, raw, line.get("capsule_id")) if line is not None else None
+        if result is not None:
+            found.append(result)
+    return found
 
 
 def _is_record(obj: dict) -> bool:

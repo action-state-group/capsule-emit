@@ -121,7 +121,7 @@ def test_build_capsule_refuses_exactly_what_would_fail_verification(effect):
 @pytest.mark.parametrize("action_type", ["fyi", "decide"])
 @pytest.mark.parametrize(
     "attestation,verdict_class",
-    [("runtime_claimed", "denied"), ("runtime_claimed", "blocked"), (0, None)],
+    [("runtime_claimed", "denied"), ("runtime_claimed", "blocked")],
 )
 def test_an_unlisted_status_that_would_fail_for_another_reason_is_refused(action_type, attestation, verdict_class):
     disposition = None

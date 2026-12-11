@@ -286,15 +286,16 @@ JSONL line:
 This is not a re-issue of any capsule and does not change any capsule's
 `capsule_id` — it is a distinct entry that becomes an MMR leaf the *next*
 checkpoint's `mmr.sync()` folds in. The leaf is addressed by
-`CheckpointRecord.entry_digest()` — a hash over the *entire* persisted entry
-(`to_dict()`: signing body, `signature`, and `witnesses` alike) — not
+`CheckpointRecord.entry_digest()` — a hash over the whole `checkpoint`
+object (`to_dict()`: signing body, `signature`, and `witnesses` alike) — not
 `CheckpointRecord.digest()` (the signing-body-only value registered with the
 TS). That is what "checkpoint N's stamp is covered by checkpoint N+1" means
-in practice: the history carries the evidence of its own witnessing, so
-flipping or deleting a byte of a persisted stamp's `witnesses` changes its
-leaf and breaks the covering checkpoint's root, rather than that evidence
-living only in the `CheckpointRecord.witnesses` list of a process-local
-object a restart discards. Stamp entries never wake the cadence/idle
+in practice: the history carries the evidence of its own witnessing, rather
+than that evidence living only in the `CheckpointRecord.witnesses` list of a
+process-local object a restart discards. The covering checkpoint fixes the
+stamp's id, and `verify --store` recomputes that id from the stored
+`checkpoint` object (below), so changing a byte of a stamp's `witnesses` fails
+it. Stamp entries never wake the cadence/idle
 timer — they aren't written through `core._emit_capsule()`, so they never touch
 `witness.maybe_checkpoint`'s per-sealing-call counter *or* its age clock;
 persisting a stamp neither advances the entry count nor resets (nor starts)
@@ -309,6 +310,33 @@ unaffected by this change. Use `capsule_emit.ledger.read_ledger_entries` to
 read the raw file, stamps included — that's what the checkpoint layer's own
 MMR indexing (`capsule_emit.witness._JsonlLogSource.scan`) does, so stamp
 entries are indexed as leaves too.
+
+### What `verify --store` checks in a bookkeeping line
+
+A checkpoint compares the ids, order and count of the entries it covers, not
+their content. So `verify --store` also recomputes the id of every checkpoint
+stamp, witness backfill and disclosure record it can read, and of every padding
+record that has content, and exits 1 naming the line when the content under an
+id has changed, or when such a line repeats a JSON member. A bare padding leaf,
+only `capsule_id` and `record_type`, has no content and is not checked.
+
+| Line | Its id covers | Its id does not cover |
+|---|---|---|
+| checkpoint stamp | the `checkpoint` object | `kind`, `v`, `checkpoint_cose` (a signed statement, compared with the ledger on the `ledger:` line) |
+| witness backfill | `checkpoint_entry_digest` and `witness` | any other member; the witness receipt is not verified here |
+| disclosure record | every member but `capsule_id`, `signature` and `key_id` | `signature`, `key_id`; the signature is not verified here |
+
+Releases up to 0.15.0 computed a disclosure record's id with `jcs-n`, which
+has since been withdrawn. Such a record reads `NOT CHECKED` and does not fail
+the run. A current record whose `canonicalization_id` was removed or changed
+fails; one that was changed in that way *and* otherwise edited cannot be told
+from an old one, and reads `NOT CHECKED`. In a SQL ledger, an opaque entry that
+only names one of these kinds, with no content under it, is not checked.
+
+A matching id does not show who wrote a line: whoever can rewrite a line can
+also rewrite its id. A signed checkpoint that covers the line catches that only
+if it was not removed or replaced along with the line, such as one a witness or
+the reader holds.
 
 ## Checking status — `capsule-emit status`
 

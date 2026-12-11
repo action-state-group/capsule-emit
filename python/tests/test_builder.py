@@ -279,3 +279,11 @@ def test_emit_simple_capsule_tamper_changes_id():
 def test_emit_tool_name_in_action_id():
     capsule = emit(operator="ACME-CO", developer="agent@v1", tool_name="search_web")
     assert "search_web" in capsule["action_id"]
+
+
+@pytest.mark.parametrize("attestation", [0, True, 1.5, b"runtime_claimed", ["runtime_claimed"], {"by": "me"}])
+@pytest.mark.parametrize("status", ["planned", "dispatched", "approved"])
+def test_emit_rejects_a_non_string_effect_attestation(status, attestation):
+    effect = EffectRecord(type="claim", status=status, effect_attestation=attestation)
+    with pytest.raises(InvariantError, match="effect_attestation must be a string"):
+        emit(action_type="decide", operator="o", developer="d", effect=effect)

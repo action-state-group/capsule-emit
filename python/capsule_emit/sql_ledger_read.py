@@ -32,7 +32,13 @@ from .artifact.record import (
     valid_id,
 )
 from .keys import producer_key_id, verify_producer
-from .ledger import CHECKPOINT_STAMP_KIND, NON_CAPSULE_KINDS, UNREADABLE_ENTRY_KIND, WITNESS_BACKFILL_KIND
+from .ledger import (
+    CHECKPOINT_STAMP_KIND,
+    DISCLOSURE_RECORD_KIND,
+    NON_CAPSULE_KINDS,
+    UNREADABLE_ENTRY_KIND,
+    WITNESS_BACKFILL_KIND,
+)
 from .sql_ledger import DATABASE_FILE, CorruptLedgerError, RefusedError, SqlLedger, _is_bookkeeping
 
 if TYPE_CHECKING:
@@ -41,6 +47,7 @@ if TYPE_CHECKING:
 __all__ = [
     "ProofLog",
     "Row",
+    "check_line_content",
     "decode_row",
     "display",
     "is_sql_ledger",
@@ -139,6 +146,42 @@ def decode_row(row: Row) -> dict | None:
     if kind in (CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND) and not _is_bookkeeping(row.record):
         return None
     return value
+
+
+def check_line_content(locator: str | os.PathLike, *, keys: Iterable[bytes] = ()) -> list:
+    """Every bookkeeping position's content against its id
+    (``legacy_ledger.LineContent``). An opaque entry that only names a kind,
+    with no content under it, is not bookkeeping. Reads the stored bytes, so
+    no record's signature is verified a second time."""
+    from .legacy_ledger import check_line, line_kinds
+
+    found = []
+    with open_for_read(locator, keys=keys) as ledger:
+        bound, after = ledger.count(), 0
+        while after < bound:
+            page = ledger.entries(after, min(MAX_SCAN_LIMIT, bound - after))
+            if not page:
+                break
+            for position in page:
+                record = position.record
+                kinds, line = line_kinds(record.capsule)
+                if not kinds or line is None or _opaque(kinds, line):
+                    continue
+                result = check_line(f"position {position.seq}", record.capsule, record.capsule_id)
+                if result is None:
+                    continue
+                row = Row(position.seq, record.capsule_id, record, record.capsule)
+                if result.problem is None and decode_row(row) is None:
+                    result = replace(result, problem="it is malformed or its signature does not bind its content")
+                found.append(result)
+            after = page[-1].seq
+    return found
+
+
+def _opaque(kinds: list, line: dict) -> bool:
+    """Whether an entry only names a bookkeeping kind, with none of its content."""
+    named = all(kind in (CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND, DISCLOSURE_RECORD_KIND) for kind in kinds)
+    return named and set(line) <= {"kind", "capsule_id", "checkpoint_cose"}
 
 
 def read_entries(locator: str | os.PathLike) -> list[dict]:
