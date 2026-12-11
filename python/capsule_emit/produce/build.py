@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from agent_action_capsule.canonical import compute_capsule_id, jcs
+from agent_action_capsule.contracts import EFFECT_STATUSES
 
 from .constants import (
     CANONICALIZATION_ID,
@@ -65,13 +66,6 @@ _BASE_MEMBERS = frozenset(
     }
 )
 
-_EFFECT_STATUSES = (
-    EffectStatus.PLANNED,
-    EffectStatus.DISPATCHED,
-    EffectStatus.CONFIRMED,
-    EffectStatus.FAILED,
-    EffectStatus.REVERTED,
-)
 _APPROVERS = (Approver.HUMAN, Approver.POLICY, Approver.COUNTERPARTY)
 
 
@@ -242,7 +236,7 @@ def _validate_disposition(disposition: Disposition) -> None:
 def _validate_effect(effect: Effect) -> None:
     if not effect.type or not effect.type.strip():
         raise ValueError("effect type is required")
-    if effect.status not in _EFFECT_STATUSES:
+    if not isinstance(effect.status, str) or effect.status not in EFFECT_STATUSES:
         raise ValueError(f"unsupported effect status {json.dumps(effect.status)}")
     if not effect.irreversibility_class:
         raise ValueError("effect irreversibility class is required")

@@ -24,6 +24,7 @@ from typing import Any
 
 from agent_action_capsule.canonical import CANONICALIZATION_JCS
 from agent_action_capsule.contracts import (
+    EFFECT_STATUSES,
     AssuranceBlock,
     Chain,
     ConstraintRecord,
@@ -37,6 +38,7 @@ from agent_action_capsule.contracts import (
     derive_effect_mode,
 )
 from agent_action_capsule.parse import Capsule
+from agent_action_capsule.verify import verify
 from agent_action_capsule.versions import DEFAULT_FORMAT_VERSION, DEFAULT_SPEC_VERSION
 
 __all__ = ["build_capsule"]
@@ -95,7 +97,11 @@ def build_capsule(
         timestamp: ISO-8601 / RFC 3339 UTC string; defaults to now.
         compute_attestation: Best-effort compute context. Committed to
             ``capsule_id`` when ``model_id`` + ``provider`` are also present.
-        effect: Optional effect record (rung 2 may/did binding).
+        effect: Optional effect record (rung 2 may/did binding). Its ``status``
+            must be one of ``agent_action_capsule.contracts.EFFECT_STATUSES``
+            unless the record verifies with it (which takes the caller's own
+            ``effect_attestation``), and a ``planned`` one carries no
+            attestation; otherwise ``InvariantError``.
         prior_capsule_id: 64-hex capsule_id of the capsule this one follows.
         chain_relation: Registry-governed chain.relation value (default
             ``"follows"``). Ignored when ``prior_capsule_id`` is None.
@@ -148,6 +154,10 @@ def build_capsule(
         raise InvariantError(
             "build_capsule() creates only format_version '4'; format_version '2' (jcs-n) is withdrawn"
         )
+
+    # Verification refuses an attestation on an effect that has not run.
+    if effect is not None and effect.status == "planned" and effect.effect_attestation is not None:
+        raise InvariantError("effect.status 'planned' takes no effect_attestation: nothing has been done to attest")
 
     # ModelAttestation: with model identity when both are given; compute-only
     # when only compute_attestation is present (commits I/O digests without model).
@@ -221,4 +231,13 @@ def build_capsule(
         constraints=constraints,
         references=references,
     )
-    return capsule.seal()
+    sealed = capsule.seal()
+    # The status set is extensible, so another status can make a record that
+    # verifies (with the caller's own effect_attestation). Ask the verifier:
+    # without that check such a record could be written and then fail it.
+    if effect is not None and effect.status not in EFFECT_STATUSES and not verify(sealed).ok:
+        raise InvariantError(
+            f"effect.status {effect.status!r} is not an effect status; use one of "
+            f"{', '.join(sorted(EFFECT_STATUSES))} (put your own business status in the sealed payload)"
+        )
+    return sealed
