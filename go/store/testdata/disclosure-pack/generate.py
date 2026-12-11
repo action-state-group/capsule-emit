@@ -542,6 +542,12 @@ for label, derivation, applies in APPLIES:
 CHECKS += [
     *[case(f"{card} over a checkpoint range, refused no_such_subject", K, over("checkpoint_range", card),
            "no_such_subject", "MATCH") for card in ["history_card/1", "history_card/2"]],
+    # The same asks as the MISMATCH cases above of a record the responder signed, with a history card
+    # on them: the card answers no record, so the responder must refuse it.
+    *[case(f"counterparty of the subject: {card} over that record, refused {reason}", K,
+           {**REC, "derivation": card}, reason, "MATCH", **COUNTERPARTY_OF)
+      for card in ["history_card/1", "history_card/2"]
+      for reason in ["no_such_subject", "derivation_unsupported"]],
     case("an earlier member: a subject form name sent as a derivation", P,
          request("checkpoints", derivation="checkpoint_range", v1=True), "derivation_unsupported", "MATCH"),
     case("exchange_corroboration/1 over full_history, which it does not answer", retained(NODE),
