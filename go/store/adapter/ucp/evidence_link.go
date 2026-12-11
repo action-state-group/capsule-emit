@@ -437,7 +437,13 @@ func (e *elCheck) signature(id string, m map[string]any, x map[string]string) {
 	// ML-DSA key, so its signature is unchecked, not invalid, unless key_id
 	// cannot name the key the envelope does (bundle draft, Local members of a
 	// record).
-	if len(res.Findings) > 0 && res.Findings[0].Code == "envelope_key_unresolved" && keyIDMayName(keyHex, data) {
+	if len(res.Findings) > 0 && res.Findings[0].Code == "envelope_key_unresolved" {
+		if !keyIDMayName(keyHex, data) {
+			e.add(PropELSignature, adapter.Fail, methodELSignature, "key_id cannot name the key the envelope's kid names", x)
+			e.add(PropELKeyID, adapter.Fail, methodELKeyID, "key_id cannot name the key the envelope's kid names", x)
+			e.add(PropELAttribution, adapter.NotChecked, methodELAttribution, "signature invalid", x)
+			return
+		}
 		e.add(PropELSignature, adapter.NotChecked, methodELSignature, "unresolved: no key for the envelope's kid (envelope_key_unresolved)", x)
 		e.add(PropELKeyID, adapter.NotChecked, methodELKeyID, "no verified key", x)
 		e.add(PropELAttribution, adapter.NotChecked, methodELAttribution, "signature not checked", x)

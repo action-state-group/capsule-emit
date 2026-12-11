@@ -120,10 +120,7 @@ func ForeignBundleWithKeys(ctx context.Context, checkpoint []byte, records []For
 	built, err := aacbundle.BuildEvidenceBundle(ctx, foreignProofSource{snapshot: snapshot, records: stored}, opts)
 	var refused *aacbundle.BuildError
 	if errors.As(err, &refused) {
-		if missing := missingKey(leaves, records, candidateKeys); missing != nil {
-			return nil, missing
-		}
-		return nil, fmt.Errorf("%w: %v", ErrInvalid, refused)
+		return nil, fmt.Errorf("%w: %v%s", ErrInvalid, refused, missingKey(leaves, records, candidateKeys))
 	}
 	if err != nil {
 		return nil, err
@@ -142,17 +139,17 @@ func ForeignBundleWithKeys(ctx context.Context, checkpoint []byte, records []For
 	return data, nil
 }
 
-// missingKey explains a refusal by the producer, which calls an envelope it
+// missingKey adds to a refusal by the producer, which calls an envelope it
 // has no key for one that does not verify: it names the first record whose
-// ML-DSA key is not among candidateKeys, nil when every key is there.
-func missingKey(leaves [][]byte, records []ForeignRecord, candidateKeys []cosekey.Key) error {
+// ML-DSA key is not among candidateKeys, and is empty when every key is there.
+func missingKey(leaves [][]byte, records []ForeignRecord, candidateKeys []cosekey.Key) string {
 	for i, record := range records {
 		id := hex.EncodeToString(leaves[i])
 		if res := envelope.VerifyWithKeys(id, record.Envelope, candidateKeys); len(res.Findings) > 0 && res.Findings[0].Code == "envelope_key_unresolved" {
-			return fmt.Errorf("%w: record %s is signed with ML-DSA and no candidate key matches its kid: give its signer's public key to ForeignBundleWithKeys", ErrInvalid, id)
+			return fmt.Sprintf(" (record %s is signed with ML-DSA and no candidate key matches its kid: give its signer's public key to ForeignBundleWithKeys)", id)
 		}
 	}
-	return nil
+	return ""
 }
 
 // snapshotOfLeaves is the proof snapshot of a log given its leaves through

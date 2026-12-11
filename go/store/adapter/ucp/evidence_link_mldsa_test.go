@@ -97,6 +97,7 @@ func TestExtensionMLDSAKeyID(t *testing.T) {
 			}
 			rs := checkBody(t, w.held, w.policy(t, true))
 			assert.Equal(t, tc.want, status(t, rs, PropELSignature, "terms"))
+			assert.Equal(t, tc.want, status(t, rs, PropELKeyID, "terms"))
 			assert.Equal(t, adapter.NotChecked, status(t, rs, PropELAttribution, "terms"))
 		})
 	}
