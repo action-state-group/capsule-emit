@@ -1058,7 +1058,7 @@ func evidenceLinkProperties() []adapter.Property {
 		{PropELChain, methodELChain, "order.id, checkout_id and deal_id agree with a held completed checkout (NOT_CHECKED without one)"},
 		{PropELResolved, methodELResolved, "the caller supplied the capsule a reference names (NOT_CHECKED: unresolved)"},
 		{PropELCapsuleID, methodELCapsuleID, "the supplied capsule recomputes to the reference's digest"},
-		{PropELSignature, methodELSignature, "the producer envelope verifies over the recomputed capsule_id (NOT_CHECKED: an ML-DSA envelope no record key matches, unless key_id cannot name its signer: FAIL)"},
+		{PropELSignature, methodELSignature, "the producer envelope verifies over the recomputed capsule_id (NOT_CHECKED: an ML-DSA envelope no record key matches, unless key_id cannot name the key its signature names: FAIL)"},
 		{PropELKeyID, methodELKeyID, "key_id names the key the envelope verified under"},
 		{PropELAttribution, methodELAttribution, "that key is one of config.record_kids in the retained profile (NOT_CHECKED: signed by a key the profile does not name; FAIL: key_id was rewritten)"},
 		{PropELTermsOrigin, methodELTerms, "a per-buyer reference is on the merchant's checkout origin (NOT_CHECKED: unresolved)"},
