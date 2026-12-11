@@ -25,10 +25,10 @@ verifiable capsules). Then you'll verify both yourself, from the bytes alone.
 ## Set up (once)
 
 ```console
-$ pip install capsule-emit==0.18.0
+$ pip install capsule-emit
 ```
 
-That pulls `agent-action-capsule` (0.19.0 at the time of writing) — the
+That pulls `agent-action-capsule` — the
 independent verifier — as a dependency. The two sample ledgers live in this repo under
 [`fixtures/`](fixtures/); everything below reads them straight from there.
 
