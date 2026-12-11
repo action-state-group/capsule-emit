@@ -108,6 +108,19 @@ func TestForeignBundleWithKeysRefusesABadSignature(t *testing.T) {
 	assert.ErrorContains(t, err, "does not verify")
 }
 
+// An envelope of another record is refused as such, not as a missing key.
+func TestForeignBundleReportsAnotherRecordsEnvelope(t *testing.T) {
+	identity := mldsaIdentity(t, 1)
+	records, statement, recs := mldsaForeign(t, identity)
+	var err error
+	// Signed over the first record's id, by a key that is not given.
+	records[1].Envelope, err = emit.Sign(emit.BuiltPayload{CapsuleID: recs[0].RecordID, JSON: records[0].Capsule}, mldsaIdentity(t, 2))
+	require.NoError(t, err)
+	_, err = ForeignBundleWithKeys(context.Background(), statement, records, recs[0].RecordID, []cosekey.Key{candidateKey(identity)})
+	assert.ErrorIs(t, err, ErrInvalid)
+	assert.ErrorContains(t, err, "does not verify")
+}
+
 // An Ed25519 log needs no key, and one it does not need changes nothing.
 func TestForeignBundleWithKeysLeavesEd25519Alone(t *testing.T) {
 	ctx := context.Background()

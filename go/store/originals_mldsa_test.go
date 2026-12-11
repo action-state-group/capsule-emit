@@ -54,21 +54,24 @@ func TestOpenOriginalsFileWithOptionsTrustsMLDSA(t *testing.T) {
 func TestOpenOriginalsFileWithOptionsRefusesAKeyItDoesNotTrust(t *testing.T) {
 	ctx := context.Background()
 	identity := mldsaIdentity(t, 1)
-	for name, opts := range map[string][]artifact.Option{
-		"no option":      nil,
-		"resolve only":   {artifact.ResolveKeys(identity.PublicKey())},
-		"another signer": {artifact.TrustMLDSA(mldsaIdentity(t, 2).PublicKey())},
+	for name, tc := range map[string]struct {
+		opts []artifact.Option
+		want error
+	}{
+		"no option":      {nil, artifact.ErrInvalid},
+		"resolve only":   {[]artifact.Option{artifact.ResolveKeys(identity.PublicKey())}, artifact.ErrUntrustedSigner},
+		"another signer": {[]artifact.Option{artifact.TrustMLDSA(mldsaIdentity(t, 2).PublicKey())}, artifact.ErrInvalid},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, "book-a", 1)
 			cfg := f.config(t)
-			originals, err := OpenOriginalsFileWithOptions(ctx, filepath.Join(f.dir, "o.jsonl"), "book", []ed25519.PublicKey{cfg.Signer.PublicKey()}, opts...)
+			originals, err := OpenOriginalsFileWithOptions(ctx, filepath.Join(f.dir, "o.jsonl"), "book", []ed25519.PublicKey{cfg.Signer.PublicKey()}, tc.opts...)
 			require.NoError(t, err)
 			cfg.Originals, cfg.RecordIdentity = originals, &identity
 			book := openConfig(t, cfg)
 			payload := `{"order":17}`
 			_, err = book.AppendCapsule(ctx, publishedEntry(), boundPayload(payload), callerSealer(t, payload, identity))
-			assert.Error(t, err)
+			assert.ErrorIs(t, err, tc.want)
 			assert.Zero(t, book.Size())
 		})
 	}

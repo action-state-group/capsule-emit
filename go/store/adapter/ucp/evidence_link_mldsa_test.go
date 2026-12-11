@@ -5,6 +5,7 @@ package ucp
 import (
 	"crypto/mldsa"
 	"encoding/hex"
+	"strings"
 	"testing"
 
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
@@ -52,6 +53,23 @@ func TestExtensionMLDSASignatureIsUnresolved(t *testing.T) {
 	assert.Equal(t, adapter.NotChecked, status(t, rs, PropELKeyID, "terms"))
 	assert.Equal(t, adapter.NotChecked, status(t, rs, PropELAttribution, "terms"))
 	assert.Equal(t, adapter.Pass, status(t, rs, PropELCapsuleID, "terms"))
+}
+
+// A key_id that is not the envelope's kid is wrong whatever the key is.
+func TestExtensionMLDSARewrittenKeyIDFails(t *testing.T) {
+	for name, keyID := range map[string]string{"another thumbprint": strings.Repeat("0", 64), "not hexadecimal": "zz", "empty": ""} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			resignMLDSA(t, w)
+			for _, c := range w.capsules {
+				c.(map[string]any)["key_id"] = keyID
+			}
+			rs := checkBody(t, w.held, w.policy(t, true))
+			assert.Equal(t, adapter.NotChecked, status(t, rs, PropELSignature, "terms"))
+			assert.Equal(t, adapter.Fail, status(t, rs, PropELKeyID, "terms"))
+			assert.Equal(t, adapter.Fail, status(t, rs, PropELAttribution, "terms"))
+		})
+	}
 }
 
 // A malformed ML-DSA envelope is still a failure.

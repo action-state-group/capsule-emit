@@ -55,8 +55,9 @@ func OpenOriginalsFile(ctx context.Context, path, namespace string, trusted ...e
 
 // OpenOriginalsFileWithOptions is OpenOriginalsFile with the artifact
 // store's options. A book that seals its records with ML-DSA
-// (Config.RecordIdentity) needs artifact.TrustMLDSA with that public key,
-// beside its Signer's key in trusted. A key given in trusted or in
+// (Config.RecordIdentity) needs artifact.TrustMLDSA with that public key;
+// trusted may then be empty, and needs the Signer's key only when the file
+// also holds records that key sealed. A key given in trusted or in
 // artifact.TrustMLDSA authorizes its signer, so take it from your own
 // configuration, never from a key a record carries; artifact.ResolveKeys only
 // resolves a signature and authorizes nothing. artifact.AnySigner accepts any

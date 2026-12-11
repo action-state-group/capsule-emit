@@ -13,7 +13,7 @@ import (
 	aacbundle "github.com/action-state-group/agent-action-capsule/go/bundle"
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
 	"github.com/action-state-group/agent-action-capsule/go/cosekey"
-	emit "github.com/action-state-group/capsule-emit/go"
+	"github.com/action-state-group/agent-action-capsule/go/envelope"
 	"github.com/action-state-group/checkpointed-local-log/go/mmr"
 )
 
@@ -80,12 +80,10 @@ func ForeignBundleWithKeys(ctx context.Context, checkpoint []byte, records []For
 			return nil, fmt.Errorf("%w: record %s appears twice", ErrInvalid, c.CapsuleID)
 		}
 		// The producer would call an envelope with no key one that does not
-		// verify, so say that the key is missing. An envelope that does not
-		// parse is the producer's to refuse.
-		if alg, kid, err := envelopeHeader(records[i].Envelope); err == nil && (alg == emit.AlgorithmMLDSA65 || alg == emit.AlgorithmMLDSA87) {
-			if _, found := cosekey.Select(kid, candidateKeys); !found {
-				return nil, fmt.Errorf("%w: record %s is signed with ML-DSA and no candidate key matches its kid: give its signer's public key to ForeignBundleWithKeys", ErrInvalid, c.CapsuleID)
-			}
+		// verify, so say that the key is missing. Every other fault is the
+		// producer's to refuse.
+		if res := envelope.VerifyWithKeys(c.CapsuleID, records[i].Envelope, candidateKeys); len(res.Findings) > 0 && res.Findings[0].Code == "envelope_key_unresolved" {
+			return nil, fmt.Errorf("%w: record %s is signed with ML-DSA and no candidate key matches its kid: give its signer's public key to ForeignBundleWithKeys", ErrInvalid, c.CapsuleID)
 		}
 		stored[c.CapsuleID] = aacbundle.StoredRecord{Capsule: records[i].Capsule, ProducerEnvelope: records[i].Envelope}
 		if c.CapsuleID == root {

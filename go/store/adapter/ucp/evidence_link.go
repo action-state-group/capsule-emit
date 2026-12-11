@@ -435,6 +435,13 @@ func (e *elCheck) signature(id string, m map[string]any, x map[string]string) {
 	// discovery).
 	if len(res.Findings) > 0 && res.Findings[0].Code == "envelope_key_unresolved" {
 		e.add(PropELSignature, adapter.NotChecked, methodELSignature, "unresolved: no key for the envelope's kid (envelope_key_unresolved)", x)
+		// An ML-DSA record's key_id is the envelope's kid, which needs no
+		// key to compare.
+		if keyHex != hex.EncodeToString(envelope.ProtectedKID(data)) {
+			e.add(PropELKeyID, adapter.Fail, methodELKeyID, "key_id is not the envelope's kid", x)
+			e.add(PropELAttribution, adapter.Fail, methodELAttribution, "not attributable: key_id was rewritten", x)
+			return
+		}
 		e.add(PropELKeyID, adapter.NotChecked, methodELKeyID, "no verified key", x)
 		e.add(PropELAttribution, adapter.NotChecked, methodELAttribution, "signature not checked", x)
 		return
