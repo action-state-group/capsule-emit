@@ -6,15 +6,16 @@ you're putting our stuff on a **public** log?"*, you'll want to be able to answe
 calmly. This page is that answer, in plain English. Skim the parts you need.
 
 *(Followed the `*` next to "public log" in the README? This is it — the one-line version
-is in [What's actually on it?](#whats-actually-on-it-the-important-part) below: only a
-fingerprint and a timestamp are logged, never your data.)*
+is in [What's actually on it?](#whats-actually-on-it-the-important-part) below: hashes,
+sizes, times and key ids are logged, never your data.)*
 
 ## What is the "public log"?
 
 It's a **transparency log** — an append-only, tamper-evident list that anyone can
 read and check, run by an operator but built so the operator **can't cheat**. The
 same kind of log secures HTTPS (Certificate Transparency logs record every TLS
-certificate so a sneaky one can't hide). Ours records **capsule fingerprints**.
+certificate so a sneaky one can't hide). Ours records **fingerprints of your
+ledger**.
 
 Two properties make it special:
 - **Append-only.** Entries can be *added*, never edited or deleted. History can't be
@@ -29,18 +30,30 @@ can prove an entry is in it, and prove the notary never tore a page out.
 
 ## What's actually on it? (the important part)
 
-**Only a fingerprint and a time.** When you `seal()` (or `received()`), the only thing sent to the log
-is the capsule's **SHA-256 digest** (its `capsule_id`) — a fixed-length, one-way hash.
+**Checkpoints, not records.** Nothing is sent until you name a witness. Then,
+every ~100 records or when you call `push()`, `capsule-emit` sends it a signed
+**checkpoint** of your ledger ([the format](checkpoint.md)):
 
-The log learns: *"some record with fingerprint `9fddfcec…` existed at 18:01 UTC."* It
-learns **nothing** about what that record contains. Your vendors, amounts, operator,
-prompts, and outputs **never leave your machine.**
+- the ledger's size, and a hash commitment to everything in it;
+- the size and commitment at the previous checkpoint, with a proof that the new
+  one extends it;
+- the time;
+- your signing key's id, and an identifier that stays the same for one ledger (a
+  hash of its path), so the witness can tell your checkpoints belong together.
 
-| On the public log | Stays with you (in the capsule you hold) |
+The witness learns that a log under your key had a certain size at a certain
+time, and how fast it grows. It learns **nothing** about what any record
+contains. Your vendors, amounts, operator, prompts, and outputs **never leave
+your machine.**
+
+| On the public log | Stays with you (in the ledger you hold) |
 |---|---|
-| the digest (`capsule_id`) | the action, operator, developer |
-| the time it was logged | the input/output (themselves stored as hashes) |
-| the inclusion receipt | the effect, verdict, chain links |
+| the signed checkpoint described above | every capsule, and so each `capsule_id` |
+| the time it was logged | the action, operator, developer |
+| the inclusion receipt | the effect, verdict, chain links, input and output digests |
+
+The older per-capsule anchor, off unless you turn it on (`seal(..., anchor=True)`),
+sends each capsule's `capsule_id` (a SHA-256 digest) instead.
 
 So "public log" ≠ "public data." It's a public list of **opaque fingerprints**. A
 fingerprint can confirm a record you're *shown* is the real one; it can't reveal a
@@ -54,7 +67,7 @@ pairs, hash those pairs, and so on up to a single **root hash**. The root is one
 
 Two things fall out of that, and they're the whole point:
 
-- **Inclusion proof ("I'm in the log").** To prove your capsule is in a log of
+- **Inclusion proof ("I'm in the log").** To prove your checkpoint is in a log of
   millions, you don't download the log — you get a **receipt**: your leaf plus a
   handful of sibling hashes (about log₂(N) of them — ~20 for a million entries). Anyone
   can re-hash those up to the root and check it matches the log's signed root. *Like
@@ -73,9 +86,9 @@ standard) specifies, and it's what `agent-action-capsule verify` checks.
 
 There are levels of disclosure, and **you control how far up you go, per party:**
 
-1. **The receipt only** — proves *a* record existed at time T. Reveals nothing about
-   contents. (Hand this to someone who just needs to know "something happened, on the
-   record.")
+1. **The receipt and the checkpoint** — proves your ledger had a certain size and
+   content commitment at time T. Reveals nothing about contents. (Hand this to someone
+   who just needs to know "this was on the record by then.")
 2. **The capsule itself** (`cap.capsule`) — proves *what happened and that it was
    authorized*: the action, operator/developer, the may/did verdict, the effect, the
    chain. It's **already content-private** — your inputs and outputs are in it only as
@@ -96,8 +109,8 @@ trust or need grows — to exactly the parties who need it.**
 
 ## How to explain it in one sentence
 
-> "We don't put our data anywhere public — only a one-way fingerprint of each action
-> goes to a shared, append-only log, so anyone we choose to show the record to can
+> "We don't put our data anywhere public — only signed, one-way fingerprints of our
+> ledger go to a shared, append-only log, so anyone we choose to show a record to can
 > confirm it's real and unaltered, without trusting us, and without us exposing
 > anything we didn't mean to."
 
@@ -106,12 +119,12 @@ trust or need grows — to exactly the parties who need it.**
 ## FAQ
 
 **Is our private/customer data on a public log?**
-No. Only a SHA-256 digest is logged. The content stays with you. The log is a list of
-fingerprints, not records.
+No. Only signed checkpoints are logged: hashes, sizes, times and key ids. The content
+stays with you. The log is a list of fingerprints, not records.
 
 **What if the log operator is malicious — can they fake or hide things?**
 They can't rewrite history (consistency proofs catch it) and can't forge your entry
-(it's your capsule's hash, and the receipt is checked against a signed root). The
+(it's a checkpoint you signed, and the receipt is checked against a signed root). The
 worst a bad operator can do is refuse service or try to show different roots to
 different people ("split-view") — which independent monitors are designed to catch,
 and which is exactly why the log must be **shared/independent**, not one you run for
@@ -119,7 +132,7 @@ yourself.
 
 **Can someone forge a receipt?**
 No — a receipt only verifies if the sibling hashes actually recompute the log's signed
-root for your exact capsule. Wrong capsule or tampered receipt → verification fails.
+root for your exact entry. Wrong entry or tampered receipt → verification fails.
 
 **What about GDPR / "right to be forgotten" on an append-only log?**
 Only digests are on the log, and a one-way hash of data you hold isn't the personal

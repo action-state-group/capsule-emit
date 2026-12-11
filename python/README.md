@@ -60,7 +60,7 @@ Your **logs** are your own word. They're mutable, they live in your database, an
 
 A **capsule** is different: its content is committed to a hash the moment the action happens, and, once you name a witness, capsule-emit sends checkpoints over your ledger (every ~100 records, or when you call `push()`) to that witness's public append-only log; a checkpoint counts as witnessed once its registration succeeds.\* Anyone can verify it offline, from the bytes alone; with a witness, without trusting you that the log wasn't rewritten.
 
-> **\* "Public log" ≠ public data.** Only a one-way fingerprint (a SHA-256 digest) and a timestamp are logged — your prompts, payloads, vendors, and amounts never leave your machine. [What's on the log, and what isn't →](https://github.com/action-state-group/capsule-emit/blob/main/docs/the-public-log-explained.md)
+> **\* "Public log" ≠ public data.** A witness receives signed checkpoints, never your records: your log's size and a hash commitment to it, now and at the previous checkpoint (with a proof that one extends the other), the time, your signing key's id, and an identifier that stays the same for one ledger (a hash of its path), so a witness can tell your checkpoints belong together. Your prompts, payloads, vendors and amounts never leave your machine. [What's on the log, and what isn't →](https://github.com/action-state-group/capsule-emit/blob/main/docs/the-public-log-explained.md)
 
 ## Why your existing stack can't do this
 
@@ -272,7 +272,6 @@ New here? Written to be read top-to-bottom, no standards background needed:
 
 | Path | What it is |
 |---|---|
-| `skills/openclaw/` | an agent skill (`SKILL.md`) and its small HTTP sealing server (`seal_server.py`): `POST /seal` at dispatch and on outcome, `GET /verify` |
 | `examples/` | one runnable example per adapter, plus worked examples (approval, bilateral, cross-record references, verified invoice, the gate, A2A, multi-anchor receipts and others); most have a README, the rest a single runnable script |
 | `flows/` | a sample `manifest.md` for the declare-now, enforce-later pattern |
 | `test-vectors/` | vector sets the tests pin: bilateral payloads, evidence files, permalink bundles, the producer envelope, settlement records, slot composition, and a Go oracle |
