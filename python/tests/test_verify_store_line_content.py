@@ -307,3 +307,25 @@ def test_a_real_padding_record_passes(tmp_path, capsys, layout):
     _, out = _verify(ledger, capsys)
     assert "padding record:" not in out, out
     assert "bookkeeping: 2/2 line(s) match their ids" in out, out
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        {"kind": "unreadable_entry"},
+        {"kind": "archived_segment"},
+        {"record_type": "padding", "checkpoint_cose": "00"},
+    ],
+    ids=["unreadable", "archived", "padding"],
+)
+def test_a_sql_entry_with_a_reserved_kind_or_a_padding_body_is_checked(tmp_path, capsys, members):
+    ledger = tmp_path / "sql"
+    SqlLedger.open(ledger).close()
+    _seal(ledger, 0)
+    line = json.dumps({"capsule_id": "ef" * 32, **members}).encode()
+    with SqlLedger.open(ledger, create=False) as opened:
+        opened.append(Record("ef" * 32, line, b"", record_class=ENTRY))
+    capsys.readouterr()
+    code, out = _verify(ledger, capsys)
+    assert code == 1, out
+    assert "INVALID  position 2: " in out, out

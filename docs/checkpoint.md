@@ -315,9 +315,10 @@ entries are indexed as leaves too.
 
 A checkpoint compares the ids, order and count of the entries it covers, not
 their content. So `verify --store` also recomputes the id of every checkpoint
-stamp, witness backfill, disclosure record and padding record it can read, and
-exits 1 naming the line when the content under an id has changed, or when such
-a line repeats a JSON member.
+stamp, witness backfill and disclosure record it can read, and of every padding
+record that has content, and exits 1 naming the line when the content under an
+id has changed, or when such a line repeats a JSON member. A bare padding leaf,
+only `capsule_id` and `record_type`, has no content and is not checked.
 
 | Line | Its id covers | Its id does not cover |
 |---|---|---|

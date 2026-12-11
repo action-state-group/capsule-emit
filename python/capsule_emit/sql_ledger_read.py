@@ -34,6 +34,7 @@ from .artifact.record import (
 from .keys import producer_key_id, verify_producer
 from .ledger import (
     CHECKPOINT_STAMP_KIND,
+    DISCLOSURE_RECORD_KIND,
     NON_CAPSULE_KINDS,
     UNREADABLE_ENTRY_KIND,
     WITNESS_BACKFILL_KIND,
@@ -164,7 +165,7 @@ def check_line_content(locator: str | os.PathLike, *, keys: Iterable[bytes] = ()
             for position in page:
                 record = position.record
                 kinds, line = line_kinds(record.capsule)
-                if not kinds or line is None or set(line) <= _LABELS:
+                if not kinds or line is None or _opaque(kinds, line):
                     continue
                 result = check_line(f"position {position.seq}", record.capsule, record.capsule_id)
                 if result is None:
@@ -177,8 +178,10 @@ def check_line_content(locator: str | os.PathLike, *, keys: Iterable[bytes] = ()
     return found
 
 
-#: The members that name a line's kind and id without being its content.
-_LABELS = frozenset({"kind", "record_type", "capsule_id", "checkpoint_cose"})
+def _opaque(kinds: list, line: dict) -> bool:
+    """Whether an entry only names a bookkeeping kind, with none of its content."""
+    named = all(kind in (CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND, DISCLOSURE_RECORD_KIND) for kind in kinds)
+    return named and set(line) <= {"kind", "capsule_id", "checkpoint_cose"}
 
 
 def read_entries(locator: str | os.PathLike) -> list[dict]:
