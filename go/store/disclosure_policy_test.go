@@ -541,3 +541,63 @@ func TestAPublicFormWithAnUnknownDerivationIsNotCounted(t *testing.T) {
 	mustRefusal(t, send(probe), ReasonPolicyDeclined)
 	mustRefusal(t, send(unknown), ReasonDerivationUnsupported)
 }
+
+func TestEarlierReadingPack(t *testing.T) {
+	const budget = `{"asks":null,"per":"P7D","placeholder":true}`
+	member := func(stranger, identified, counterparty string) string {
+		return `{"profile":"disclosure-pack/0","baseline":"disclosure-baseline@1",` +
+			`"private":["amounts","counterparty_identities","exact_timestamps","free_text","other_customers","payload_content","reasoning"],` +
+			`"tiers":{"stranger":{"answers":` + stranger + `,"budget":` + budget + `},` +
+			`"identified":{"answers":` + identified + `,"budget":` + budget + `},` +
+			`"counterparty":{"answers":` + counterparty + `,"budget":` + budget + `},` +
+			`"under_contract":{"answers":[]}},"judged":[],"max_request_bytes":65536}`
+	}
+	for _, tc := range []struct{ name, policy, want string }{
+		{
+			"loop join.sh default SharePolicy",
+			`{"adjudications":"deliver_to_subjects","history_segments":"counterparties","record_at_completion":"counterparty"}`,
+			member(`["checkpoints","checkpoint_range","history_card/1","history_card/2"]`, `["standard_history/5"]`,
+				`["record","exchange","correlation","deal_half","adjudication"]`),
+		},
+		{
+			"capsulectl sharing its deal half",
+			`{"stranger_safe":["history_card/2"],"share_deal_half":"counterparty"}`,
+			member(`["history_card/2"]`, `[]`, `["deal_half"]`),
+		},
+		{
+			"capsulectl sharing no deal half",
+			`{"stranger_safe":["history_card/1"]}`,
+			member(`["history_card/1"]`, `[]`, `[]`),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := ReadEarlierPolicy([]byte(tc.policy), EarlierDefinitions{})
+			require.NoError(t, err)
+			m, err := r.Pack()
+			require.NoError(t, err)
+			require.NoError(t, m.Adoptable(nil))
+			got, err := json.Marshal(m)
+			require.NoError(t, err)
+			assert.JSONEq(t, tc.want, string(got))
+		})
+	}
+}
+
+func TestEarlierReadingPackRefusesWhatItWouldDrop(t *testing.T) {
+	for _, policy := range []string{
+		`{"holder":"person","window":"P90D","round":1}`,
+		`{"stranger_safe":["history_card/1"],"witness":"on"}`,
+		`{"stranger_safe":["history_card/1"],"advertise_evidence_requests":"on"}`,
+		`{"stranger_safe":["not a form"]}`,
+	} {
+		r, err := ReadEarlierPolicy([]byte(policy), EarlierDefinitions{})
+		require.NoError(t, err, policy)
+		_, err = r.Pack()
+		assert.ErrorIs(t, err, ErrInvalid, policy)
+	}
+}
+
+func TestEarlierReadingPackRefusesSomethingUnderContract(t *testing.T) {
+	_, err := EarlierReading{UnderContract: &[]string{"range"}}.Pack()
+	assert.ErrorIs(t, err, ErrInvalid)
+}
