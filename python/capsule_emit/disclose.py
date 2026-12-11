@@ -89,8 +89,9 @@ _UNCOVERED = "is not yet covered by any checkpoint"
 _COVER_IT_HINT = (
     ". To cover it now: set CAPSULE_WITNESS_URL to a witness (and unset CAPSULE_WITNESS if "
     "it is off or stub), call capsule_emit.push() with this ledger, then run disclose again. "
-    "A database ledger sends to a witness only with CAPSULE_WITNESS_DIRECTORY set. To try "
-    "it with no witness, set CAPSULE_WITNESS=stub instead: the disclosure is then self-attested."
+    "A database ledger also needs CAPSULE_SIGNING_KEY_PATH, and CAPSULE_WITNESS_DIRECTORY "
+    "naming a witnesses.json with that witness's key. To try it with no witness, set "
+    "CAPSULE_WITNESS=stub instead: the disclosure is then self-attested."
 )
 
 #: Why a store could not supply an original, besides the store's own
