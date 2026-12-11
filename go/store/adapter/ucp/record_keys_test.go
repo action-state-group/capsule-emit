@@ -366,7 +366,7 @@ func TestRecordKeyEd25519ThatMayNotVerify(t *testing.T) {
 			mixed.publish([]any{ed25519Kid, "pq"}, akpJWK(t, "pq", "ML-DSA-65", 0))
 			rs = checkBody(t, mixed.returned, mixed.policy(t, true))
 			assert.Equal(t, adapter.Pass, rowOf(t, rs, PropELProfile, "").Status)
-			recordRows(t, rs, adapter.Pass, adapter.Pass, adapter.Fail)
+			recordRows(t, rs, adapter.Pass, adapter.Pass, adapter.NotChecked)
 
 			rotated := signedByMLDSA(t, mldsaIdentity(t, mldsa.MLDSA65()))
 			rotated.profile = mixed.profile
@@ -382,5 +382,5 @@ func TestRecordKeyBadEd25519X(t *testing.T) {
 	w.publish([]any{"bad"}, bad)
 	rs := checkBody(t, w.returned, w.policy(t, true))
 	assert.Equal(t, adapter.Pass, rowOf(t, rs, PropELProfile, "").Status)
-	assert.Equal(t, adapter.Fail, rowOf(t, rs, PropELAttribution, "deal").Status)
+	assert.Equal(t, adapter.NotChecked, rowOf(t, rs, PropELAttribution, "deal").Status)
 }

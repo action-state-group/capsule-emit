@@ -8,8 +8,10 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ### Changed (go/store): the UCP adapter attributes ML-DSA records
 
-A merchant profile whose `config.record_kids` names an ML-DSA-65 or ML-DSA-87 key (an RFC 9964 public JWK, `kty` `AKP`) failed the `ucp.evidence_link.profile` check. The key is now used: a record signed with it is verified and attributed to it. An ML-DSA record no listed key matches reads `NOT_CHECKED`, or `FAIL` when its `key_id` cannot name the key its signature names. A `record_kids` entry that is not a record key, such as an EC key or an ML-DSA entry carrying `priv`, no longer fails the profile; it is passed over and the check's explanation (`-explain`) says why. An empty `record_kids` member now fails the profile ([#818](https://github.com/action-state-group/capsule-evidence/issues/818)). Otherwise a profile that names only Ed25519 keys reads as before.
-([#815](https://github.com/action-state-group/capsule-evidence/issues/815))
+A merchant profile whose `config.record_kids` names an ML-DSA-65 or ML-DSA-87 key (an RFC 9964 public JWK, `kty` `AKP`) failed the `ucp.evidence_link.profile` check. The key is now used: a record signed with it is verified and attributed to it. An ML-DSA record no listed key matches reads `NOT_CHECKED`, or `FAIL` when its `key_id` cannot name the key its signature names. A `record_kids` entry that is not a record key, such as an EC key or an ML-DSA entry carrying `priv`, no longer fails the profile; it is passed over and the check's explanation (`-explain`) says why. ([#815](https://github.com/action-state-group/capsule-evidence/issues/815))
+
+**Changed result:** an Ed25519 record whose signature and `key_id` verify, under a key the profile does not name, now reads attribution `NOT_CHECKED` instead of `FAIL`. A gate that stops only on `FAIL`, such as the exit status of `adapt ucp`, no longer stops on it: require attribution `PASS` to accept a record as the merchant's. An empty `record_kids` member now fails the profile.
+([#818](https://github.com/action-state-group/capsule-evidence/issues/818))
 
 ### Added (go/store): `EarlierReading.Pack()`
 

@@ -470,7 +470,8 @@ func (e *elCheck) signature(id string, m map[string]any, x map[string]string) {
 		e.add(PropELAttribution, adapter.Pass, methodELAttribution, "record key "+quote(kid), x)
 		return
 	}
-	e.add(PropELAttribution, adapter.Fail, methodELAttribution, "signature valid but not attributable: the key it verified under, "+verified+", is not a record_kids key of the profile", x)
+	// No binding for the key is unattributed, not failed (§6).
+	e.add(PropELAttribution, adapter.NotChecked, methodELAttribution, "signature valid but not attributable: signed by a key this profile does not name, "+verified, x)
 }
 
 // mldsaSigner reports the rows of an ML-DSA envelope that verified. Only the
@@ -1059,7 +1060,7 @@ func evidenceLinkProperties() []adapter.Property {
 		{PropELCapsuleID, methodELCapsuleID, "the supplied capsule recomputes to the reference's digest"},
 		{PropELSignature, methodELSignature, "the producer envelope verifies over the recomputed capsule_id (NOT_CHECKED: an ML-DSA envelope no record key matches, unless key_id cannot name its signer: FAIL)"},
 		{PropELKeyID, methodELKeyID, "key_id names the key the envelope verified under"},
-		{PropELAttribution, methodELAttribution, "that key is one of config.record_kids in the retained profile (FAIL: signature valid but not attributable)"},
+		{PropELAttribution, methodELAttribution, "that key is one of config.record_kids in the retained profile (NOT_CHECKED: signed by a key the profile does not name; FAIL: key_id was rewritten)"},
 		{PropELTermsOrigin, methodELTerms, "a per-buyer reference is on the merchant's checkout origin (NOT_CHECKED: unresolved)"},
 		{PropELTermsRole, methodELTerms, "the terms capsule has the effect-table shape of ucp.terms"},
 		{PropELTermsStanding, methodELTerms, "the terms reference is the profile's sealed_terms, or a per-buyer capsule citing it"},

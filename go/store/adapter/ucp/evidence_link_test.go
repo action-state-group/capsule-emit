@@ -338,9 +338,14 @@ func TestExtensionNegatives(t *testing.T) {
 		cfg["record_kids"] = []any{"other-2026"}
 		rs := order(w2)
 		assert.Equal(t, adapter.Pass, status(t, rs, PropELSignature, rec))
+		assert.Equal(t, adapter.Pass, status(t, rs, PropELKeyID, rec))
 		a := rowOf(t, rs, PropELAttribution, rec)
-		assert.Equal(t, adapter.Fail, a.Status)
-		assert.Contains(t, a.Detail, "signature valid but not attributable")
+		assert.Equal(t, adapter.NotChecked, a.Status)
+		assert.Contains(t, a.Detail, "signed by a key this profile does not name")
+		// A requirement that rests on the attribution is not met.
+		ev := adapter.Evaluate(rs, adapter.Requirement{ID: "merchant-record", Relation: adapter.IsTheCheck, DependsOn: []string{PropELAttribution}})
+		assert.Equal(t, "UNKNOWN", ev.Status)
+		assert.Equal(t, "not_evaluable", ev.Verdict)
 	})
 
 	t.Run("a record_kids key of another kind is passed over and attributes nothing", func(t *testing.T) {
@@ -352,7 +357,7 @@ func TestExtensionNegatives(t *testing.T) {
 		assert.Equal(t, adapter.Pass, profile.Status)
 		assert.Contains(t, profile.Detail, `passed over: "rfc7515-appendix-a3" (kty "EC" crv "P-256" is not a record key type`)
 		assert.Equal(t, adapter.Pass, status(t, rs, PropELSignature, rec))
-		assert.Equal(t, adapter.Fail, status(t, rs, PropELAttribution, rec))
+		assert.Equal(t, adapter.NotChecked, status(t, rs, PropELAttribution, rec))
 	})
 
 	t.Run("a capsule whose recomputed id differs", func(t *testing.T) {

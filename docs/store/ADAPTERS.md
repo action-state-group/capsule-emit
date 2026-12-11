@@ -727,10 +727,12 @@ under a listed key:
 | the signature's `kid` names no listed key | `NOT_CHECKED` | `NOT_CHECKED` | `NOT_CHECKED` |
 | the signature's `kid` names no listed key, and `key_id` cannot name the key it does name (such as the thumbprint of a listed key) | `FAIL` | `FAIL` | `NOT_CHECKED` |
 
-An Ed25519 record signed by a key that is not listed has a valid signature and
-an attribution of `FAIL`. This differs from the extension's design note, which
-calls such a record unattributed, not failed
-([#818](https://github.com/action-state-group/capsule-evidence/issues/818)).
+A record signed by a key that the profile does not name is unattributed, not
+failed. For an Ed25519 record the signature and `key_id` are `PASS` and
+attribution is `NOT_CHECKED`; an ML-DSA record reads as the table says.
+Removing a key from `keys[]` revokes it, and a record signed with a removed key
+reads the same way, because one profile cannot tell a revoked key from one it
+never listed. A reader who needs to tell them apart keeps the earlier profiles.
 
 The examples and vectors are in
 `adapter/ucp/testdata/ucp-extension`, and `adapter/ucp/evidence_link_test.go`
