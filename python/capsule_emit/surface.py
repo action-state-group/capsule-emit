@@ -597,16 +597,30 @@ def push(
 
     A thin call into the existing checkpoint layer (``capsule_emit.witness``)
     — see that module's ``push()`` for the full contract (synchronous,
-    cadence-independent, no-op when there is nothing new to checkpoint or
-    when witnessing is off). Re-exported here so the write-verb family
+    cadence-independent, no-op when there is nothing new to checkpoint, when
+    witnessing is off or when no witness is configured; the last two say so on
+    stderr). Re-exported here so the write-verb family
     (``seal``, ``push``) lives on one import line, per the public API's
     §5 verb table.
     """
     import os
+    import sys
 
     from . import ledger_layout as _layout
     from . import witness as _witness
 
     # push() writes only checkpoint stamps, which never warn or stop.
     path = _layout.resolve_ledger(ledger).path
+    mode = _witness.witness_mode(witness)
+    if mode == "off":
+        print("capsule-emit: push() sent nothing: witnessing is off.", file=sys.stderr)
+        return None
+    if mode != "stub" and not _witness.resolved_witness_urls(ts_url):
+        print(
+            "capsule-emit: push() sent nothing: no witness is configured. "
+            "Set CAPSULE_WITNESS_URL or pass ts_url= to name one.",
+            file=sys.stderr,
+        )
+        # Going on would add the first-use notice, which says the same.
+        return None
     return _witness.push(os.fspath(path), ts_url=ts_url, witness=witness)

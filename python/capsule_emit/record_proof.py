@@ -64,7 +64,13 @@ from cll.checkpoint.bundle import BundleError as RecordProofError
 
 from ._locator import display as _shown
 
-__all__ = ["RecordProof", "RecordProofError", "record_proof", "verify_record_proof"]
+__all__ = [
+    "RecordProof",
+    "RecordProofError",
+    "record_proof",
+    "verify_record_proof",
+    "verify_record_proof_detailed",
+]
 
 
 def record_proof(path, capsule_id: str) -> RecordProof:
@@ -128,31 +134,47 @@ def verify_record_proof(
     Returns ``(ok, errors)`` — ``ok`` is false iff a FATAL problem was
     found; ``errors`` also carries non-fatal notices, in the order: this
     module's step-1 findings, then ``cll``'s step 2–6 findings.
+    :func:`verify_record_proof_detailed` returns the two apart.
     """
-    from cll.checkpoint.bundle import verify_bundle_log_integrity
+    ok, _, _, merged = _check_record_proof(b, trust_anchor=trust_anchor, keys=keys)
+    return ok, merged
+
+
+def verify_record_proof_detailed(
+    b: RecordProof, *, trust_anchor: dict[str, bytes | str] | None = None, keys: Iterable[bytes] = ()
+) -> tuple[bool, list[str], list[str]]:
+    """:func:`verify_record_proof` as ``(ok, errors, notices)``: ``errors``
+    holds only what made the check fail, so it is empty iff ``ok``;
+    ``notices`` holds everything else."""
+    ok, errors, notices, _ = _check_record_proof(b, trust_anchor=trust_anchor, keys=keys)
+    return ok, errors, notices
+
+
+def _check_record_proof(
+    b: RecordProof, *, trust_anchor: dict[str, bytes | str] | None, keys: Iterable[bytes]
+) -> tuple[bool, list[str], list[str], list[str]]:
+    """``(ok, errors, notices, both in the order verify_record_proof lists them)``."""
+    from cll.checkpoint.bundle import verify_bundle_log_integrity_detailed
 
     from .canonicalization import compute_capsule_id
     from .signing import AuthorshipVerdict, verify_capsule_signature_tristate
 
     step1_errors: list[str] = []
-    step1_ok = True
+    step1_notices: list[str] = []
     try:
         if b.receipt.get("capsule_id") != b.capsule_id:
             step1_errors.append("receipt.capsule_id does not match bundle.capsule_id")
-            step1_ok = False
 
         try:
             recomputed_capsule_id = compute_capsule_id(b.receipt)
         except Exception as exc:
             step1_errors.append(f"receipt {b.capsule_id} content could not be hashed: {exc}")
-            step1_ok = False
         else:
             if recomputed_capsule_id != b.receipt.get("capsule_id"):
                 step1_errors.append(
                     f"receipt {b.capsule_id} does not hash to its own capsule_id -- "
                     "receipt body was tampered"
                 )
-                step1_ok = False
 
         # Three-state, not two:
         # UNCLAIMED (no signature/key_id at all -- a log() entry) is a
@@ -161,13 +183,14 @@ def verify_record_proof(
         verdict, verdict_messages = verify_capsule_signature_tristate(b.receipt, keys=keys)
         if verdict is AuthorshipVerdict.INVALID:
             step1_errors.extend(verdict_messages)
-            step1_ok = False
         elif verdict is AuthorshipVerdict.UNCLAIMED:
-            step1_errors.append(
-                f"receipt {b.capsule_id}: log-verified, authorship not claimed"
-            )
+            step1_notices.append(f"receipt {b.capsule_id}: log-verified, authorship not claimed")
     except Exception as exc:  # noqa: BLE001 — pure verifier, never raises
-        return False, step1_errors + [f"unexpected error: {exc}"]
+        errors = step1_errors + [f"unexpected error: {exc}"]
+        return False, errors, step1_notices, step1_notices + errors
 
-    log_ok, log_messages = verify_bundle_log_integrity(b, trust_anchor=trust_anchor)
-    return step1_ok and log_ok, step1_errors + log_messages
+    log_ok, log_errors, log_notices = verify_bundle_log_integrity_detailed(b, trust_anchor=trust_anchor)
+    errors = step1_errors + log_errors
+    # The unclaimed-authorship notice is step 1's last line, as it always was.
+    merged = step1_errors + step1_notices + log_errors + log_notices
+    return not step1_errors and log_ok, errors, step1_notices + log_notices, merged

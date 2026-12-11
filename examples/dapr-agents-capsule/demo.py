@@ -15,12 +15,14 @@ Shows the full chain with real anchor inclusion evidence:
     effect.status="planned" (the action was gated; it never dispatched).
     Chained to capsule 1 via prior_capsule_id.
 
-  Capsule 3 — fyi (escalation, chained past the denial)
-    Produced by @emitter.tool(prior_capsule_id=...) after the denial — the
-    agent escalates to a manager instead of retrying the blocked payment.
-    Chained to capsule 2, proving the chain continues past a blocked action.
+  Capsule 3 — fyi (escalation of the denied payment)
+    Produced by emitter.emit_capsule(verdict="escalated") after the denial —
+    the agent escalates to a manager instead of retrying. The payment is
+    blocked, then escalated to the manager, and still open there: capsule 3
+    supersedes capsule 2 (chain.relation="supersedes") and carries its
+    action_id.
 
-Both fyi capsules and the decide capsule are:
+All three capsules are:
   - sealed offline (capsule_id committed)
   - submitted synchronously to the live SCITT anchor (POST /v1/digest)
   - confirmed via GET /v1/inclusion/<capsule_id> -> HTTP 200
@@ -233,26 +235,42 @@ def run_demo() -> dict:
         records.append(_seal_and_anchor("2 decide/approve_payment(REJECTED)", decide_id, decide_cap, log_pem, ledger))
         print(f"  [2] chained to  : {decide_cap['chain']['parent_capsule_id']}")
 
-        # ── Capsule 3: fyi (escalation, chained past the denial) ─────────
-        _section("Step 3 — seal fyi capsule (tool call: escalate_to_manager)")
+        # ── Capsule 3: fyi (escalation of the denied payment) ────────────
+        _section("Step 3 — seal fyi capsule (escalate the blocked payment to a manager)")
 
-        @emitter.tool("escalate_to_manager", prior_capsule_id=decide_id)
-        def escalate_to_manager(invoice_id: str, reason: str) -> dict:
-            return {
-                "invoice_id": invoice_id,
-                "escalated_to": "ap-manager@acme.com",
-                "reason": reason,
-            }
-
-        escalate_to_manager(
-            invoice_id="INV-2026-002",
-            reason="payment blocked at approval gate; routing for manager review",
+        escalation = emitter.emit_capsule(
+            "approve_payment",
+            tool_input={
+                "invoice_id": "INV-2026-002",
+                "reason": "payment blocked at approval gate; routing for manager review",
+            },
+            tool_output={"invoice_id": "INV-2026-002", "escalated_to": "ap-manager@acme.com"},
+            # "escalated": the payment is routed to a higher authority and stays
+            # an open item there. It seals no Effect Record (the notice to the
+            # manager is in tool_output); a capsule on the chain without one
+            # passes the parent's effect commitment through unchanged (spec -06,
+            # deferral binding rule).
+            verdict="escalated",
+            action_type="fyi",
+            runtime="dapr_agents",
+            prior_capsule_id=decide_id,
+            # The escalation supersedes the blocked capsule (registered terminal
+            # relation), so it must be about the same action: it carries the
+            # blocked capsule's action_id (agent-action-capsule spec -06,
+            # deferral binding rule).
+            relation="supersedes",
+            action_id=decide_cap["action_id"],
         )
-        fyi3 = emitter.last
-        fyi3_id = fyi3.capsule_id
-        assert fyi3.capsule["chain"]["parent_capsule_id"] == decide_id
-        records.append(_seal_and_anchor("3 fyi/escalate_to_manager", fyi3_id, fyi3.capsule, log_pem, ledger))
-        print(f"  [3] chained to  : {fyi3.capsule['chain']['parent_capsule_id']}")
+        escalation_id = escalation.capsule_id
+        assert escalation.capsule["chain"]["parent_capsule_id"] == decide_id
+        assert escalation.capsule["chain"]["relation"] == "supersedes"
+        assert escalation.capsule["action_id"] == decide_cap["action_id"]
+        assert escalation.capsule["disposition"]["verdict_class"] == "escalated"
+        assert "effect" not in escalation.capsule  # seals no Effect Record
+        records.append(
+            _seal_and_anchor("3 fyi/escalate(approve_payment)", escalation_id, escalation.capsule, log_pem, ledger)
+        )
+        print(f"  [3] chained to  : {escalation.capsule['chain']['parent_capsule_id']}")
 
         # ── Summary ──────────────────────────────────────────────────────
         _section("Summary")

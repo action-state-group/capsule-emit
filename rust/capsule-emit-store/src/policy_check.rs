@@ -498,6 +498,34 @@ pub struct PolicyEvidence {
     pub checkpoints: Vec<PolicyCheckpointProof>,
 }
 
+/// What the asker can show about the log that answered, beside its
+/// [`PolicyEvidence`]: what [`policy_check_with_log`] needs to hold a
+/// `policy_declined` of a counterparty-only answer against the responder.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PolicyLogEvidence {
+    /// The records the asker verified, by an inclusion proof, to be in the log
+    /// of one of the evidence's checkpoints.
+    pub included: Vec<PolicyInclusion>,
+    /// The carriage that took this request to the responder authenticated it
+    /// as the asker those records name. `PolicyEvidence::authenticated` does
+    /// not say so: a request the asker signed can still be sent
+    /// unauthenticated, and is then answered as a stranger's. Set it only when
+    /// the transport did authenticate the asker. A mismatch under this rule
+    /// rests on the asker's own statement that its carriage authenticated the
+    /// request, which no third party can check.
+    pub carriage_authenticated: bool,
+}
+
+/// `record` is in the log of `checkpoint`, one of the evidence's checkpoints.
+/// Fill it only from an inclusion proof that verified under that checkpoint.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PolicyInclusion {
+    pub record: String,
+    pub checkpoint: String,
+}
+
 /// A checkpoint, named by the digest a request pins, of the log `log_id` and
 /// signed by `signed_by`. Only one signed by `responder` proves anything.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -609,8 +637,17 @@ fn record_subject(subject: &str) -> bool {
     )
 }
 
-/// Checks a signed refusal against the retained policy (profile §6, §8).
+/// Checks a signed refusal against the retained policy (profile §6, §8), with
+/// nothing shown about the log that answered. See [`policy_check_with_log`].
 pub fn policy_check(input: &PolicyCheckInput) -> PolicyCheckResult {
+    policy_check_with_log(input, &PolicyLogEvidence::default())
+}
+
+/// [`policy_check`] with what the asker can show about the log that answered.
+pub fn policy_check_with_log(
+    input: &PolicyCheckInput,
+    log: &PolicyLogEvidence,
+) -> PolicyCheckResult {
     let Some(retained) = &input.retained else {
         return not_checked("no commitment was held when the request was made");
     };
@@ -658,7 +695,7 @@ pub fn policy_check(input: &PolicyCheckInput) -> PolicyCheckResult {
     }
     let checked = match pack {
         None => check_earlier(input, retained, &member, &request, ambiguous),
-        Some(pack) => check_pack(&pack, input, retained, &request),
+        Some(pack) => check_pack(&pack, input, retained, &request, log),
     };
     if checked.status == PolicyStatus::Mismatch
         && !request.derivation.is_empty()
@@ -827,6 +864,7 @@ fn check_pack(
     input: &PolicyCheckInput,
     retained: &RetainedPolicy,
     request: &CheckedRequest,
+    log: &PolicyLogEvidence,
 ) -> PolicyCheckResult {
     let subject = request.subject.as_str();
     let token = if request.derivation.is_empty() {
@@ -859,14 +897,22 @@ fn check_pack(
     // A windowed responder knows an asker from the records of one window's
     // log, so the log that answered may not name a counterparty that another
     // window's record proves. It answers uniformly, so it says so with
-    // policy_declined.
+    // policy_declined. A record shown to be in the log that answered, with a
+    // request the carriage authenticated, leaves it no such reason.
     if input.reason == Reason::PolicyDeclined.token()
         && input.evidence.authenticated
         && !pack.answers(Tier::Identified, token)
     {
-        return not_checked(
-            "only a counterparty is answered this, and the asker cannot show that the log that answered names it as one",
-        );
+        if !record_in_answering_log(retained, &input.evidence, log) {
+            return not_checked(
+                "only a counterparty is answered this, and the asker did not show a record naming it in the log that answered",
+            );
+        }
+        if !log.carriage_authenticated {
+            return not_checked(
+                "only a counterparty is answered this, and the asker did not show that the request reached the responder authenticated as it",
+            );
+        }
     }
     if input.reason == Reason::PolicyDeclined.token() {
         // For the same reason a signed asker may have been counted in either
@@ -906,11 +952,40 @@ fn check_pack(
             "only the asker's own list says which records the subject names, and the responder may hold one that names someone else",
         );
     }
+    // The same condition as the carriage check above, which this passed.
+    let rests_on_the_asker = input.reason == Reason::PolicyDeclined.token()
+        && input.evidence.authenticated
+        && !pack.answers(Tier::Identified, token);
     mismatch(
         input,
         retained,
-        "the policy answers this to the asker's tier, and the refusal withholds it",
+        if rests_on_the_asker {
+            "the policy answers this to the asker's tier, and the refusal withholds it; this rests on the asker's own statement that its carriage authenticated the request"
+        } else {
+            "the policy answers this to the asker's tier, and the refusal withholds it"
+        },
     )
+}
+
+/// Whether a record the responder signed, naming the asker, is in the log the
+/// retained commitment's checkpoint is of, under a checkpoint of that log the
+/// responder signed. [`only_policy_declines`] requires that log to be the one
+/// the request pins, so it is the one that answered.
+fn record_in_answering_log(
+    retained: &RetainedPolicy,
+    evidence: &PolicyEvidence,
+    log: &PolicyLogEvidence,
+) -> bool {
+    !retained.log_id.is_empty()
+        && log.included.iter().any(|shown| {
+            evidence.records.iter().any(|r| {
+                r.record == shown.record && r.signed_by == "responder" && r.counterparty == "asker"
+            }) && evidence.checkpoints.iter().any(|c| {
+                c.checkpoint == shown.checkpoint
+                    && c.signed_by == "responder"
+                    && c.log_id == retained.log_id
+            })
+        })
 }
 
 /// Whether nothing but policy explains a `policy_declined` (profile §6). The

@@ -63,7 +63,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import shlex
+import stat
 import sys
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -643,7 +646,13 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     disclose_p.add_argument("--json", dest="as_json", action="store_true", help="raw JSON output")
     disclose_p.add_argument(
-        "--out", metavar="FILE.json", default=None, help="write the disclosure to FILE.json"
+        "--out",
+        metavar="FILE.json",
+        default=None,
+        help="write the disclosure to FILE.json, a new file: a path that already exists is refused "
+        "and nothing is recorded. The disclosure is recorded on the ledger before the file is "
+        "written; if that write fails, the record stays and the command exits 1. "
+        "/dev/stdout or a pipe carries the JSON alone",
     )
 
     return parser
@@ -735,9 +744,15 @@ def _disclosure_file(path: str) -> bytes | None:
     return None
 
 
+def _printable(text: str) -> str:
+    """``text`` with every unprintable character escaped: a line quoting the
+    file, such as a witness URL, can never add or overwrite a report line."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+
+
 def _cmd_verify_disclosure(args: argparse.Namespace, data: bytes) -> int:
     from .artifact.record import decode_strict_json
-    from .disclose import Disclosure, verify_disclosure
+    from .disclose import Disclosure, verify_disclosure_detailed
     from .keys import load_public_key
     from .ledger import DISCLOSURE_RECORD_KIND
 
@@ -750,6 +765,7 @@ def _cmd_verify_disclosure(args: argparse.Namespace, data: bytes) -> int:
     except (ValueError, OSError) as err:
         print(f"verify: {err}")
         return 1
+    notices: list[str] = []
     try:
         # Strict: a repeated member would show one reader a value never checked.
         value = decode_strict_json(data)
@@ -758,27 +774,30 @@ def _cmd_verify_disclosure(args: argparse.Namespace, data: bytes) -> int:
             errors = [f"disclosure_record.kind is not {DISCLOSURE_RECORD_KIND!r}"]
         else:
             disclosure = Disclosure.from_dict(value)
-            errors = verify_disclosure(disclosure, keys=keys)[1]
+            _, errors, notices = verify_disclosure_detailed(disclosure, keys=keys)
     except Exception as err:  # noqa: BLE001 - any shape of a hand-edited file
         errors = [f"not a readable disclosure: {type(err).__name__}: {err}"]
     verdict = "INVALID" if errors else "VALID"
     if args.as_json:
-        print(json.dumps({"kind": "disclosure", "verdict": verdict, "errors": errors}, indent=2))
+        print(json.dumps({"kind": "disclosure", "verdict": verdict, "errors": errors, "notices": notices}, indent=2))
         return _VERDICT_EXIT[verdict]
     if errors:
         for error in errors:
-            print(f"  FAIL       {error}")
+            print(f"  FAIL       {_printable(error)}")
     else:
         print(f"  PASS       the disclosure record's signature verifies, for audience {disclosure.audience!r}")
         print(f"  PASS       {len(disclosure.record_ids)} record(s), each proven under a signed checkpoint")
         print("  PASS       every disclosed payload matches the digest its record commits to")
         print("  NOT SHOWN  who signed, any witness receipt, or that no other record exists")
+    # After every FAIL line: what is only a notice never reads as a failure.
+    for notice in notices:
+        print(f"  NOTICE     {_printable(notice)}")
     print(verdict)
     return _VERDICT_EXIT[verdict]
 
 
 def _cmd_verify_bundle(args: argparse.Namespace) -> int:
-    from .evidence_file import check_evidence_file, load_evidence_file
+    from .evidence_file import CHECKPOINT_CLAIMS_ORDER, check_evidence_file, load_evidence_file
     from .keys import load_public_key
 
     disclosure = _disclosure_file(args.bundle_path)
@@ -849,6 +868,9 @@ def _cmd_verify_bundle(args: argparse.Namespace) -> int:
             f"\n{len(check.records)} record(s) in log {check.checkpoint.get('log_id')}, "
             f"under a checkpoint signed {check.checkpoint.get('timestamp')}{signer}"
         )
+    elif any(CHECKPOINT_CLAIMS_ORDER in c.findings for c in check.checks):
+        # The signature holds here: the check's own line says why it is refused.
+        print(f"\n{len(check.records)} record(s); not tied to any log")
     elif any(c.name == "checkpoint" and c.status == "fail" for c in check.checks):
         print(f"\n{len(check.records)} record(s); the checkpoint does not match its signature: not tied to any log")
     else:
@@ -1005,6 +1027,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     from ._record_class import apart_summary, listed, mark_of
     from .keys import load_public_key
     from .otel.block import OTEL_BLOCK_KEY, block_problems
+    from .otel_grouping import SpanGroups
     from .status import MODE_GROUPS, mode_group, provenance_label
 
     path = args.store_path
@@ -1042,6 +1065,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     # is grouped by its provenance mode and by the provenance it declares.
     by_mode: dict[str, list[bool]] = {}
     by_provenance: dict[str, list[bool]] = {}
+    spans = SpanGroups(keys)
     for index, (record, r, apart) in enumerate(zip(records, results, classes), 1):
         status = ("checks_ok" if apart else "VALID") if r.ok else "INVALID"
         mode = mode_group(record)
@@ -1050,12 +1074,23 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             by_mode.setdefault(mode, []).append(r.ok)
             by_provenance.setdefault(provenance, []).append(r.ok)
         findings = [
-            f"{f.detail}" if f.check is None else f"{f.check}: {f.detail}"
+            f"{f.detail}" if f.check is None else f"check {f.check}: {f.detail}"
             for f in r.findings
             if f.severity == "error"
         ]
+        if not r.ok:
+            spans.add_failed()
+        elif not apart:
+            spans.add(record, f"{_record_name(record, index)} [provenance {provenance}]")
         group = "unrecognized mode" if mode == "unrecognized" else mode
-        notes = ([mark_of(apart)] if apart else []) + findings[:1]
+        notes = [mark_of(apart)] if apart else []
+        if not r.ok:
+            # Its position and id, so `ledger show <id>` finds it.
+            cid = _record_name(record, index)
+            name = f"record {index}" if cid == f"record {index}" else f"record {index} {cid}"
+            notes.append(f"{name}: {findings[0]}" if findings else name)
+        else:
+            notes += findings[:1]
         print(f"  {status}  [{group}; provenance {provenance}]  {'  '.join(notes)}".rstrip())
         # A malformed trace context block is not used; it never changes the
         # verdict above (capsule-emit#582). Only the problem codes are
@@ -1085,6 +1120,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     print("by declared provenance:")
     for provenance in sorted(by_provenance, key=lambda k: (k == "not declared", k)):
         print(f"  {provenance}: {_tally(by_provenance[provenance])}")
+    for text in spans.lines():
+        print(text)
     unclaimed_count = sum(
         1
         for r in results
@@ -1570,6 +1607,41 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
     return 0
 
 
+def _open_out(out: str) -> tuple[int, bool]:
+    """A descriptor to write ``out`` through, and whether this call created the
+    file. It never writes into an existing file: ``out`` is created, or is a
+    pipe or device such as ``/dev/stdout``. An existing regular file, the
+    ledger under any name included, raises ``FileExistsError`` untouched."""
+    try:
+        return os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666), True
+    except FileExistsError:
+        # No O_CREAT or O_TRUNC, and what it is, is read from the open
+        # descriptor, so it cannot change between the check and the write.
+        fd = os.open(out, os.O_WRONLY)
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            raise
+        return fd, False
+
+
+def _find_record(ledger: str, record_id: str) -> str:
+    """The command that prints the ledger line of one disclosure record, which
+    ``ledger view`` does not list. ``ledger export`` does not read a flat
+    file."""
+    if os.path.isfile(ledger):
+        return f"grep {record_id} {shlex.quote(ledger)}"
+    return f"capsule-emit ledger export --jsonl {shlex.quote(ledger)} | grep {record_id}"
+
+
+def _is_open_on(stream: Any, target: os.stat_result) -> bool:
+    """Whether ``stream`` writes to the file ``target`` describes."""
+    try:
+        held = os.fstat(stream.fileno())
+    except (AttributeError, OSError, ValueError):
+        return False
+    return (held.st_dev, held.st_ino) == (target.st_dev, target.st_ino)
+
+
 def _cmd_disclose(args: argparse.Namespace) -> int:
     from .disclose import DiscloseError
     from .disclose import disclose as _disclose_fn
@@ -1611,6 +1683,22 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
                 print(f"  {m}", file=sys.stderr)
             return 1
 
+    # --out is created once every check has passed, just before the ledger
+    # append. Nothing at --out is ever deleted: after a later failure the file
+    # stays, and the message says it is incomplete.
+    opened: dict[str, Any] = {}
+
+    def open_out(record_id: str) -> None:
+        opened["record_id"] = record_id
+        try:
+            opened["fd"], opened["created"] = _open_out(args.out)
+        except OSError as exc:
+            opened["refused"] = exc
+            raise
+
+    def incomplete() -> str:
+        return f" {args.out} is incomplete; delete it or choose another name." if opened["created"] else ""
+
     try:
         d = _disclose_fn(
             args.path,
@@ -1621,13 +1709,54 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
             policy_text=policy_text,
             recipient=args.recipient,
             **({"payloads": args.payloads} if args.payloads is not None else {}),
+            **({"_before_record": open_out} if args.out else {}),
         )
     except DiscloseError as exc:
         print(f"disclose: {exc}", file=sys.stderr)
         return 1
+    except Exception as exc:
+        refused = opened.get("refused")
+        if isinstance(refused, FileExistsError):
+            print(f"disclose: {args.out} already exists; choose another name. Nothing was recorded.", file=sys.stderr)
+        elif refused is not None:
+            print(f"disclose: cannot write {args.out}: {refused.strerror or refused}. Nothing was recorded.", file=sys.stderr)
+        elif "fd" in opened:
+            os.close(opened["fd"])
+            # The append can fail after its line has landed (the read back, a
+            # lost database connection), so this never says it did not.
+            print(
+                f"disclose: could not record the disclosure: {exc}. It may or may not be on the ledger; "
+                f"to see, run: {_find_record(args.path, opened['record_id'])}"
+                + (f"\n{incomplete().strip()}" if incomplete() else ""),
+                file=sys.stderr,
+            )
+        else:
+            raise
+        return 1
 
+    streamed, report = False, sys.stdout
     if args.out:
-        Path(args.out).write_text(json.dumps(d.to_dict(), indent=2, default=str))
+        streamed = not opened["created"]
+        target = os.fstat(opened["fd"])
+        # The ledger record is written first, on purpose: it is the act, and
+        # the file is a copy of it.
+        try:
+            with os.fdopen(opened["fd"], "w") as file:
+                file.write(json.dumps(d.to_dict(), indent=2, default=str))
+        except OSError as exc:
+            print(
+                f"disclose: could not write {args.out}: {exc.strerror or exc}.{incomplete()} The disclosure is "
+                f"already recorded on the ledger as {d.disclosure_record['capsule_id']}.",
+                file=sys.stderr,
+            )
+            return 1
+        if streamed:
+            # A pipe or /dev/stdout carries the disclosure alone: the report
+            # goes to a standard stream that is not that one, if there is one.
+            report = next((s for s in (sys.stderr, sys.stdout) if not _is_open_on(s, target)), None)
+
+    if streamed and (args.as_json or report is None):
+        return 0
 
     if args.as_json:
         print(json.dumps(d.to_dict(), indent=2, default=str))
@@ -1636,13 +1765,14 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
     n_fields = sum(len(env.get("disclosures") or {}) for env in d.envelopes.values())
     print(
         f"disclose: {len(d.record_ids)} record(s) → audience={d.audience!r}  "
-        f"{n_fields} payload field(s) disclosed"
+        f"{n_fields} payload field(s) disclosed",
+        file=report,
     )
-    print(f"  records:  {d.completeness['records_note']}")
-    print(f"  payloads: {d.completeness['payloads_note']}")
-    print(f"  disclosure record: {d.disclosure_record['capsule_id']}")
+    print(f"  records:  {d.completeness['records_note']}", file=report)
+    print(f"  payloads: {d.completeness['payloads_note']}", file=report)
+    print(f"  disclosure record: {d.disclosure_record['capsule_id']}", file=report)
     if args.out:
-        print(f"  wrote {args.out}")
+        print(f"  wrote {args.out}", file=report)
     return 0
 
 

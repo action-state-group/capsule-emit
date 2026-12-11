@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -106,10 +107,12 @@ type A2AResponse struct {
 // URL and their authentication.
 type A2AServer struct {
 	book     *Book
-	manifest json.RawMessage
+	manifest ManifestOptions
 	policy   SharePolicy
 	conduct  []string
-	card     []byte
+	// card is the Agent Card without the extension's params, which AgentCard
+	// fills with the manifest in force.
+	card map[string]any
 }
 
 // A2A returns the A2A carriage of this book's responder.
@@ -126,8 +129,9 @@ func (b *Book) A2A(opts A2AOptions) (*A2AServer, error) {
 	if err := checkConductPacks(opts.ConductPacks); err != nil {
 		return nil, err
 	}
-	manifest, err := b.Manifest(opts.Manifest)
-	if err != nil {
+	opts.Manifest.Bindings = slices.Clone(opts.Manifest.Bindings)
+	// Built once here to refuse bad options; each AgentCard builds it again.
+	if _, err := b.carriageManifest(opts.Manifest, opts.Policy); err != nil {
 		return nil, err
 	}
 	description, version := opts.Description, opts.Version
@@ -148,7 +152,7 @@ func (b *Book) A2A(opts A2AOptions) (*A2AServer, error) {
 		"capabilities": map[string]any{
 			"streaming": false, "pushNotifications": false, "extendedAgentCard": false,
 			"extensions": []any{map[string]any{
-				"uri": A2AExtensionURI, "description": a2aDescription, "required": false, "params": json.RawMessage(manifest),
+				"uri": A2AExtensionURI, "description": a2aDescription, "required": false,
 			}},
 		},
 		"defaultInputModes":  modes,
@@ -156,14 +160,33 @@ func (b *Book) A2A(opts A2AOptions) (*A2AServer, error) {
 		// No AgentSkill: the extension entry advertises the exchange (P-37).
 		"skills": []any{},
 	}
-	return &A2AServer{book: b, manifest: manifest, policy: opts.Policy, conduct: opts.ConductPacks, card: mcpMarshal(card)}, nil
+	return &A2AServer{book: b, manifest: opts.Manifest, policy: opts.Policy, conduct: opts.ConductPacks, card: card}, nil
 }
 
 // AgentCard returns the Agent Card to serve at the host's well-known URL. It
 // is the same for every caller (§11.4.2, §11.4.3): it carries the manifest
 // as the extension's params and nothing about what the book holds. A host
-// that adds security schemes adds them to this JSON.
-func (s *A2AServer) AgentCard() []byte { return slices.Clone(s.card) }
+// that adds security schemes adds them to this JSON. The manifest follows the
+// disclosure policy in force, so a host serves each request a fresh call. If
+// the held policy cannot be read, the card lists no standard_history/1.
+func (s *A2AServer) AgentCard() []byte {
+	manifest, err := s.book.carriageManifest(s.manifest, s.policy)
+	if err != nil {
+		// The options were accepted by A2A, so only reading the held policy
+		// can fail here.
+		manifest, err = s.book.manifest(s.manifest, false)
+		if err != nil {
+			return nil
+		}
+	}
+	card := maps.Clone(s.card)
+	capabilities := maps.Clone(card["capabilities"].(map[string]any))
+	extension := maps.Clone(capabilities["extensions"].([]any)[0].(map[string]any))
+	extension["params"] = json.RawMessage(manifest)
+	capabilities["extensions"] = []any{extension}
+	card["capabilities"] = capabilities
+	return mcpMarshal(card)
+}
 
 // Handle answers one JSON-RPC message received over A2A.
 //

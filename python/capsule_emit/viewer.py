@@ -171,6 +171,12 @@ _COL_VERDICT = 12
 _COL_EFFECT = 20
 
 
+def _failure(result: Any) -> str:
+    """Why a record failed, in the words that follow its ✗."""
+    codes = {f.code for f in getattr(result, "findings", ())}
+    return "changed after sealing" if "capsule_id_mismatch" in codes else "failed verification"
+
+
 def render_table(
     capsules: list[dict],
     *,
@@ -206,6 +212,9 @@ def render_table(
     if found is not None:
         # By position: two records may carry one capsule_id and differ in result.
         rows = [_row(position.record, position.ok) for position in records]
+        for row, position in zip(rows, records):
+            if not position.ok:
+                row["failure"] = _failure(position.result)
     else:
         vmap = _verify_map(capsules, verify_results)
         rows = [_row(cap, vmap.get(cap.get("capsule_id", ""))) for cap in capsules]
@@ -238,6 +247,8 @@ def render_table(
         chain = row["chain_label"]
         vok = row["verify_ok"]
         v_str = "✓" if vok is True else ("✗" if vok is False else "—")
+        if vok is False:
+            v_str = f"✗ {row.get('failure', 'failed verification')}"
         if apart:
             v_str = f"{'checks_ok' if vok is True else v_str}  {mark_of(apart)}"
         marker = "⊛" if row["is_refusal"] else " "

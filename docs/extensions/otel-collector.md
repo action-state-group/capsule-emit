@@ -160,17 +160,19 @@ and this exporter) for trying it out. Install it, and the verifier for its
 records, with Go 1.27 or later; the binaries land in `GOBIN`, or `$(go env GOPATH)/bin`:
 
 ```bash
-go install github.com/action-state-group/capsule-emit/go/otelcollector/cmd/otelcol-capsule@v0.1.0
-go install github.com/action-state-group/capsule-emit/go/otelcollector/cmd/capsule-verify-records@v0.1.0
+go install github.com/action-state-group/capsule-emit/go/otelcollector/cmd/otelcol-capsule@latest
+go install github.com/action-state-group/capsule-emit/go/otelcollector/cmd/capsule-verify-records@latest
 ```
 
-Run the installed Collector with v0.1.0's
-[`config.yaml`](https://github.com/action-state-group/capsule-evidence/blob/go/otelcollector/v0.1.0/examples/otel-collector/config.yaml),
-which reads three environment variables. In an empty directory, fetch it and
-make a signing key (see [Configuration](#configuration) for which `openssl`):
+Run the installed Collector with the `config.yaml` of the same release
+([`examples/otel-collector/config.yaml`](../../examples/otel-collector/config.yaml)
+at its tag), which reads three environment variables. In an empty directory,
+fetch it and make a signing key (see [Configuration](#configuration) for which
+`openssl`):
 
 ```bash
-curl -sSfO https://raw.githubusercontent.com/action-state-group/capsule-evidence/refs/tags/go/otelcollector/v0.1.0/examples/otel-collector/config.yaml
+VERSION=$(go list -m -f '{{.Version}}' github.com/action-state-group/capsule-emit/go/otelcollector@latest)
+curl -sSfO "https://raw.githubusercontent.com/action-state-group/capsule-evidence/refs/tags/go/otelcollector/$VERSION/examples/otel-collector/config.yaml"
 openssl genpkey -algorithm ed25519 -out key.pem
 openssl pkey -in key.pem -pubout -out pub.pem
 export OTLP_HTTP_ENDPOINT=127.0.0.1:4318
@@ -181,7 +183,7 @@ otelcol-capsule --config config.yaml
 
 To add the exporter to your own distribution, import
 `github.com/action-state-group/capsule-emit/go/otelcollector/capsuleexporter`,
-run `go get github.com/action-state-group/capsule-emit/go/otelcollector@v0.1.0`
+run `go get github.com/action-state-group/capsule-emit/go/otelcollector@latest`
 and then `go mod tidy` (the module requires
 `github.com/action-state-group/capsule-emit/go` v0.6.0, and is built against
 Collector v1.72.0 / v0.166.0, so `go mod tidy` raises an older distribution to

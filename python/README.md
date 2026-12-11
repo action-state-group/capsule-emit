@@ -9,6 +9,7 @@ The published packages keep the `capsule-emit` name: PyPI `capsule-emit`, npm `@
 capsule-emit records each consequential action your AI agent takes as a **capsule**: a signed, content-addressed record that anyone can check offline, from the bytes alone. `seal()` is the one call you make.
 
 ```bash
+python3 -m venv .venv && source .venv/bin/activate
 pip install capsule-emit
 ```
 

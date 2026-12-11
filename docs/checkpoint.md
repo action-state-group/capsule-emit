@@ -826,6 +826,20 @@ d = disclose("capsule-ledger", capsule_id, policy_text=policy_json, recipient="c
   `--out` or stdout and no disclosure record is appended; the check runs on
   every selected record before anything is sealed.
 
+A selection that names no record (such as `,`) is refused and appends
+nothing. `disclose` never deletes the `--out` file: if recording or writing
+fails after it was created, the message says it is incomplete. An append can
+fail after its record has landed; the message gives the command that shows
+whether it did, and running `disclose` again then records the disclosure a
+second time. The disclosure record is appended before `--out` is written, because
+the record is the act and the file is a copy of it: if the write fails,
+`disclose` exits 1 and says which record the ledger already holds. `--out`
+never overwrites: a path that already exists is refused before anything is
+recorded, so the ledger cannot be written over under any of its names. A pipe,
+or `/dev/stdout` when it is a pipe or a terminal, receives the disclosure alone
+(the summary goes to stderr); to redirect into a file, use `--json` without
+`--out`.
+
 **The act seals its own receipt.** `disclose()` builds one
 `capsule_emit.disclosure.build_disclosure_envelope` per selected record
 (the existing single-capsule payload primitive — see `disclosure.py`), then

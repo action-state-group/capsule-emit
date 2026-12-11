@@ -35,9 +35,50 @@ type ManifestOptions struct {
 // no count, digest, anchor, time, principal, counterparty or history card
 // (profile §11.4.3), and it is the same for every caller. The book's
 // discovery index (Discover) is never part of it. With a host member
-// (ResponderPolicy.Pack), the derivations listed are those the member
-// answers.
+// (ResponderPolicy.Pack), the history cards listed are those the member
+// answers. standard_history/1 is listed only when the book serves it and the
+// disclosure policy it holds, if any, does not switch it off. The MCP and
+// A2A carriages also apply their own SharePolicy, which a held policy
+// overrides, as in Respond.
 func (b *Book) Manifest(opts ManifestOptions) ([]byte, error) {
+	standard, err := b.listsStandardHistory(SharePolicy{})
+	if err != nil {
+		return nil, err
+	}
+	return b.manifest(opts, standard)
+}
+
+// listsStandardHistory reports whether Respond, called with share, serves
+// standard_history/1 now: the policy the book holds overrides share.
+func (b *Book) listsStandardHistory(share SharePolicy) (bool, error) {
+	if b.standardHistory == nil {
+		return false, nil
+	}
+	b.mu.Lock()
+	log := b.logLocked()
+	b.mu.Unlock()
+	held, ok, err := policyInForce(log)
+	if err != nil {
+		return false, err
+	}
+	if ok {
+		share = held.overlay(share)
+	}
+	return share.servesStandardHistory(b.standardHistory), nil
+}
+
+// carriageManifest is the manifest a carriage that answers with share serves
+// now.
+func (b *Book) carriageManifest(opts ManifestOptions, share SharePolicy) ([]byte, error) {
+	standard, err := b.listsStandardHistory(share)
+	if err != nil {
+		return nil, err
+	}
+	return b.manifest(opts, standard)
+}
+
+// manifest encodes Manifest, listing standard_history/1 when standard.
+func (b *Book) manifest(opts ManifestOptions, standard bool) ([]byte, error) {
 	bindings := slices.Clone(opts.Bindings)
 	slices.Sort(bindings)
 	bindings = slices.Compact(bindings)
@@ -69,26 +110,15 @@ func (b *Book) Manifest(opts ManifestOptions) ([]byte, error) {
 	// A registered derivation is never listed: one names its recipient.
 	// standard_history/1 is a registered token, the same for everyone.
 	derivations := []any{DerivationHistoryCard, DerivationHistoryCard2}
-	standard := b.standardHistory != nil
 	if pack := b.responder.Pack; pack != nil {
 		// Only the cards some tier of the host's member lists. This comes
-		// from the member and the holder's switch, never from what the log
-		// holds, so it is the same for every caller.
+		// from the member, never from what the log holds, so it is the same
+		// for every caller.
 		derivations = []any{}
 		for _, card := range []string{DerivationHistoryCard, DerivationHistoryCard2} {
 			if pack.answers(RelationshipCounterparty, card) {
 				derivations = append(derivations, card)
 			}
-		}
-		if standard {
-			b.mu.Lock()
-			log := b.logLocked()
-			b.mu.Unlock()
-			held, ok, err := policyInForce(log)
-			if err != nil {
-				return nil, err
-			}
-			standard = !ok || held.StandardHistory != "off"
 		}
 	}
 	if standard {

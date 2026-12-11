@@ -164,6 +164,13 @@ Applications that also need checkpointed inclusion install the independent CLL
 package, store the full Capsule and Producer Envelope in application storage,
 and append only the verified 32-byte Capsule ID to CLL.
 
+CLL installs no storage driver of its own, so name the one you use beside it.
+For the MySQL store below:
+
+```sh
+npm install @action-state-group/cll mysql2@3
+```
+
 ```ts
 import { build, verifyCapsule } from "@action-state-group/capsule-emit";
 import { MysqlStore } from "@action-state-group/cll/mysql";

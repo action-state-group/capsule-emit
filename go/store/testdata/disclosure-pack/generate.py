@@ -586,6 +586,46 @@ CHECKS += [
          "policy_declined", "NOT_CHECKED", authenticated=True, **HELD),
 ]
 
+# The asker shows what puts the question past the windows (capsule-evidence#823): a record naming
+# it is in the log that answered, under a checkpoint of that log the responder signed, and the
+# carriage authenticated this request as it. Each case below removes one of the three things that
+# have to hold: that record, that authentication, or no budget that could explain the refusal.
+LATER = "cd" * 32  # a later checkpoint of the same log than the pinned one
+COUNTERPARTY_CARD_BUDGETED = of_log(retained(edit(json.loads(json.dumps(COUNTERPARTY_CARD["policy"])),
+                                                  put("tiers", "identified", "budget", budget(10)))))
+
+
+def included(checkpoint=PIN, record=H):
+    return [{"record": record, "checkpoint": checkpoint}]
+
+
+def shown(name, expect, kept=COUNTERPARTY_CARD, checkpoints=None, carriage=True, inclusion=None):
+    evidence = {**COUNTERPARTY_OF, "checkpoints": checkpoints or [signed_checkpoint()],
+                "included": included() if inclusion is None else inclusion}
+    if carriage:
+        evidence["carriage_authenticated"] = True
+    return case("a card only a counterparty is answered, " + name, kept, pinned(CARD2), "policy_declined",
+                expect, **evidence)
+
+
+CHECKS += [
+    shown("its record is under the pinned checkpoint", "MISMATCH"),
+    shown("its record is under a later checkpoint of the log that answered", "MISMATCH",
+          checkpoints=[signed_checkpoint(), signed_checkpoint(checkpoint=LATER)], inclusion=included(LATER)),
+    shown("no record is shown in the log", "NOT_CHECKED", inclusion=[]),
+    shown("the carriage did not authenticate the request", "NOT_CHECKED", carriage=False),
+    shown("the identified budget could explain it", "NOT_CHECKED", kept=COUNTERPARTY_CARD_BUDGETED),
+    shown("its record is under a checkpoint of another log", "NOT_CHECKED",
+          checkpoints=[signed_checkpoint(), signed_checkpoint(checkpoint=LATER, log_id="2b" * 32)],
+          inclusion=included(LATER)),
+    shown("its record is under a checkpoint the asker signed", "NOT_CHECKED",
+          checkpoints=[signed_checkpoint(), signed_checkpoint("asker", checkpoint=LATER)],
+          inclusion=included(LATER)),
+    shown("its record is under a checkpoint the asker does not hold", "NOT_CHECKED", inclusion=included(LATER)),
+    shown("the record in the log is not one naming the asker", "NOT_CHECKED",
+          inclusion=included(record="12" * 32)),
+]
+
 
 def write(name, doc):
     (OUT / name).write_text(json.dumps(doc, indent=1) + "\n")
