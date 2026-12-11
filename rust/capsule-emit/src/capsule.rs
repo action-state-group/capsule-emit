@@ -11,11 +11,17 @@
 //! never interprets them. Their order is kept, so a producer that builds the
 //! same extensions gets the same bytes.
 //!
+//! Neither path returns a record that Agent Action Capsule Class 1
+//! verification refuses ([`SealError::Class1`]). Sealing has no store of other
+//! records, so a check that needs one, such as whether the chain parent exists,
+//! can still fail when a reader verifies the record against theirs.
+//!
 //! Both seal paths draw nothing the caller cannot pin except
 //! [`seal_local_record`]'s store nonce and minute timestamp, which the record
 //! kind requires to be fresh.
 
 use crate::jcs::compute_capsule_id;
+use crate::produce::Class1Error;
 use serde_json::{json, Map, Value};
 
 pub const SPEC_VERSION: &str = "draft-mih-scitt-agent-action-capsule-05";
@@ -176,6 +182,24 @@ pub enum SealError {
     /// A caller's timestamp is not an RFC 3339 time at the minute.
     #[error("timestamp {0:?} is not a UTC minute, YYYY-MM-DDTHH:MM:00Z")]
     Timestamp(String),
+    /// The sealed record fails Agent Action Capsule Class 1 verification,
+    /// e.g. an `action_type` other than `fyi` or `decide`. The findings are
+    /// the verifier's.
+    #[error(transparent)]
+    Class1(Class1Error),
+}
+
+/// Refuses a sealed record that Class 1 verification refuses. Without a store,
+/// so what needs one (whether the chain parent exists) is left to the reader.
+fn check_class1(record: &Value) -> Result<(), SealError> {
+    let result = agent_action_capsule::verify::verify(record, None);
+    if result.ok {
+        Ok(())
+    } else {
+        Err(SealError::Class1(Class1Error {
+            findings: result.findings,
+        }))
+    }
 }
 
 /// AAC-05 §5.2's confirmed-effect invariant, status/digest table and the
@@ -227,7 +251,8 @@ fn check_extensions(extensions: &Map<String, Value>) -> Result<(), SealError> {
 }
 
 /// Build and seal a capsule: returns the capsule object with `capsule_id`
-/// computed over its canonical form (§5.1).
+/// computed over its canonical form (§5.1). A capsule that fails Class 1
+/// verification is refused ([`SealError::Class1`]).
 pub fn seal(input: &CapsuleInput) -> Result<Value, SealError> {
     finish_seal(seal_body(input)?)
 }
@@ -235,7 +260,8 @@ pub fn seal(input: &CapsuleInput) -> Result<Value, SealError> {
 /// Everything [`seal`] commits to, before `capsule_id` is computed. Public so
 /// a record kind that adds top-level blocks to an exchange record commits
 /// them under the same id computation (add them, then call [`finish_seal`]),
-/// never by editing a sealed capsule.
+/// never by editing a sealed capsule. The body is a draft, with no
+/// `capsule_id`: [`finish_seal`] verifies it once it is sealed.
 pub fn seal_body(input: &CapsuleInput) -> Result<Map<String, Value>, SealError> {
     check_effect(input)?;
     if !is_hex64(&input.store_nonce) {
@@ -344,7 +370,8 @@ pub fn seal_body(input: &CapsuleInput) -> Result<Map<String, Value>, SealError> 
 }
 
 /// Compute `capsule_id` over a finished body and lay the sealed capsule out
-/// as [`seal`] does: version fields, then the id, then the body.
+/// as [`seal`] does: version fields, then the id, then the body. A capsule
+/// that fails Class 1 verification is refused ([`SealError::Class1`]).
 pub fn finish_seal(body: Map<String, Value>) -> Result<Value, SealError> {
     let capsule_id = compute_capsule_id(&Value::Object(body.clone()))?;
     let mut sealed = Map::new();
@@ -354,7 +381,9 @@ pub fn finish_seal(body: Map<String, Value>) -> Result<Value, SealError> {
     for (k, v) in body {
         sealed.entry(k).or_insert(v);
     }
-    Ok(Value::Object(sealed))
+    let sealed = Value::Object(sealed);
+    check_class1(&sealed)?;
+    Ok(sealed)
 }
 
 /// Why [`attach_producer_envelope`] refused.
@@ -465,7 +494,8 @@ pub struct LocalRecordHeader<'a> {
 /// caller's `compute_attestation` blocks (in order) plus a fresh store nonce,
 /// the minute timestamp, optional `references[]` and `chain`. The inline
 /// producer envelope is attached with `signing_key`; the caller writes the
-/// detached statement.
+/// detached statement. A record that fails Class 1 verification is refused
+/// ([`SealError::Class1`]) and not signed.
 pub fn seal_local_record(
     header: &LocalRecordHeader<'_>,
     action_id: String,
@@ -511,9 +541,11 @@ pub fn seal_local_record_with_members(
 }
 
 /// Header and disposition values a caller sets on a local record, each in
-/// place of the value [`seal_local_record_with_members`] writes: the caller's
-/// own vocabulary passes through as given (an unregistered value is the
-/// verifier's informational finding, never this crate's to refuse or name).
+/// place of the value [`seal_local_record_with_members`] writes. The caller's
+/// own vocabulary passes through where Class 1 verification allows it (an
+/// unregistered `verdict_class` is its informational finding); a value it
+/// refuses, such as an `action_type` other than `fyi` or `decide`, is
+/// [`SealError::Class1`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LocalRecordOptions<'a> {
     /// `action_type`, default `fyi`.
@@ -624,6 +656,7 @@ pub fn seal_local_record_with_options(
         sealed.entry(k).or_insert(v);
     }
     let mut capsule = Value::Object(sealed);
+    check_class1(&capsule)?;
     attach_producer_envelope(&mut capsule, signing_key)
         .expect("a sealed record always carries a hex capsule_id");
     Ok(capsule)

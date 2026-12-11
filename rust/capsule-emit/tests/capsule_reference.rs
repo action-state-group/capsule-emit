@@ -3,9 +3,10 @@
 
 use agent_action_capsule::verify::verify;
 use capsule_emit::capsule::{
-    capsule_reference, seal_local_record, ChainLink, LocalRecordHeader, CHAIN_RELATION_FOLLOWS,
-    CITATION_PURPOSE_COUNTERPARTY_HALF, REFERENCE_TYPE_CAPSULE,
+    capsule_reference, seal_local_record, ChainLink, LocalRecordHeader, SealError,
+    CHAIN_RELATION_FOLLOWS, CITATION_PURPOSE_COUNTERPARTY_HALF, REFERENCE_TYPE_CAPSULE,
 };
+use capsule_emit::jcs::compute_capsule_id;
 use capsule_emit::ledger::{counterparty_citation_keys, counterparty_half_key};
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Map, Value};
@@ -26,7 +27,7 @@ fn old_reference(capsule_id: &str) -> Value {
     })
 }
 
-fn seal(reference: Value, chain_parent: Option<String>) -> Value {
+fn try_seal(reference: Value, chain_parent: Option<String>) -> Result<Value, SealError> {
     let header = LocalRecordHeader {
         operator: "op",
         developer: "dev",
@@ -45,7 +46,10 @@ fn seal(reference: Value, chain_parent: Option<String>) -> Value {
         chain,
         &SigningKey::from_bytes(&[9u8; 32]),
     )
-    .unwrap()
+}
+
+fn seal(reference: Value, chain_parent: Option<String>) -> Value {
+    try_seal(reference, chain_parent).unwrap()
 }
 
 #[test]
@@ -68,8 +72,9 @@ fn the_capsule_constant_keeps_its_value() {
 }
 
 /// The verifier compares a reference with the chain parent only under the type
-/// it resolves, so the duplicate shows that it reads the new value. Each case
-/// is sealed as it stands, so no finding comes from editing a sealed record.
+/// it resolves, so the duplicate shows that it reads the new value. The sealer
+/// refuses the duplicate, so that record is built by moving the chain parent of
+/// a sealed one and computing its id again.
 #[test]
 fn the_verifier_resolves_the_new_type_and_not_the_old_one() {
     let new = capsule_reference(&cited(), CITATION_PURPOSE_COUNTERPARTY_HALF);
@@ -77,7 +82,14 @@ fn the_verifier_resolves_the_new_type_and_not_the_old_one() {
     let elsewhere = verify(&seal(new.clone(), Some("3".repeat(64))), None);
     assert!(elsewhere.ok, "{:?}", elsewhere.findings);
 
-    let duplicate = verify(&seal(new, Some(cited())), None);
+    assert!(matches!(
+        try_seal(new.clone(), Some(cited())),
+        Err(SealError::Class1(err)) if err.findings.iter().any(|f| f.code == DUPLICATE)
+    ));
+    let mut record = seal(new, Some("3".repeat(64)));
+    record["chain"]["parent_capsule_id"] = json!(cited());
+    record["capsule_id"] = json!(compute_capsule_id(&record).unwrap());
+    let duplicate = verify(&record, None);
     assert!(!duplicate.ok);
     assert!(duplicate.findings.iter().any(|f| f.code == DUPLICATE));
 
