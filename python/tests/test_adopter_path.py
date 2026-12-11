@@ -78,3 +78,14 @@ def test_push_says_why_it_sent_nothing_on_stderr(ledger, monkeypatch, capsys, en
     captured = capsys.readouterr()
     assert said in captured.err and captured.out == ""
     assert len(captured.err.strip().splitlines()) == 1, "said once"
+
+
+def test_a_checkpoint_refused_for_its_claim_order_is_not_called_a_bad_signature(capsys):
+    from capsule_emit.evidence_file import CHECKPOINT_CLAIMS_ORDER_LINE
+
+    pytest.importorskip("cll.checkpoint.index")
+    vector = ROOT / "test-vectors" / "evidence-file" / "two-node-provider.json"
+    out = _run(["verify", "--bundle", str(vector)], capsys)
+    assert CHECKPOINT_CLAIMS_ORDER_LINE in out
+    assert "record(s); not tied to any log" in out
+    assert "does not match its signature" not in out

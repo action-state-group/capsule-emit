@@ -797,7 +797,7 @@ def _cmd_verify_disclosure(args: argparse.Namespace, data: bytes) -> int:
 
 
 def _cmd_verify_bundle(args: argparse.Namespace) -> int:
-    from .evidence_file import check_evidence_file, load_evidence_file
+    from .evidence_file import CHECKPOINT_CLAIMS_ORDER, check_evidence_file, load_evidence_file
     from .keys import load_public_key
 
     disclosure = _disclosure_file(args.bundle_path)
@@ -868,6 +868,9 @@ def _cmd_verify_bundle(args: argparse.Namespace) -> int:
             f"\n{len(check.records)} record(s) in log {check.checkpoint.get('log_id')}, "
             f"under a checkpoint signed {check.checkpoint.get('timestamp')}{signer}"
         )
+    elif any(CHECKPOINT_CLAIMS_ORDER in c.findings for c in check.checks):
+        # The signature holds here: the check's own line says why it is refused.
+        print(f"\n{len(check.records)} record(s); not tied to any log")
     elif any(c.name == "checkpoint" and c.status == "fail" for c in check.checks):
         print(f"\n{len(check.records)} record(s); the checkpoint does not match its signature: not tied to any log")
     else:
