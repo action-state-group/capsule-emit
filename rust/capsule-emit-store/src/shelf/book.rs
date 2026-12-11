@@ -21,7 +21,7 @@ use crate::retention::RetentionState;
 use crate::seal::{self, Producer, DEFAULT_DEVELOPER};
 use crate::store::{CheckpointedLog, ConsistencyParts, Record, RecordSource};
 use crate::subject::{
-    correlation_ids, SubjectCloseStatement, SubjectRootStatement, Subjects,
+    correlation_values, SubjectCloseStatement, SubjectRootStatement, Subjects,
     RECORD_TYPE_SUBJECT_CLOSE, RECORD_TYPE_SUBJECT_ROOT, SUBJECT_ID_INDEX_NAME,
 };
 use crate::substrate::{Checkpoint as LogCheckpoint, StatedCheckpoint, SubstrateError};
@@ -959,7 +959,7 @@ impl RecordSource for ShelfBook {
             .lock()
             .records
             .iter()
-            .filter(|r| correlation_ids(&r.header, key).contains(&id))
+            .filter(|r| correlation_values(&r.header, key).contains(&Some(id)))
             .map(|r| r.seq - 1)
             .collect()
     }

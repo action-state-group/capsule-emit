@@ -538,13 +538,24 @@ impl Subjects {
 /// `cites` link is no correlation member, so citing a `subject_root` puts a
 /// record under nothing.
 pub fn correlation_ids<'a>(header: &'a Map<String, Value>, key: Option<&str>) -> Vec<&'a str> {
+    let [subject_ref, member] = correlation_values(header, key);
+    subject_ref
+        .into_iter()
+        .chain(member.filter(|m| Some(*m) != subject_ref))
+        .collect()
+}
+
+/// The two values [`correlation_ids`] reads, without allocating, for a scan
+/// of a whole book.
+pub(crate) fn correlation_values<'a>(
+    header: &'a Map<String, Value>,
+    key: Option<&str>,
+) -> [Option<&'a str>; 2] {
     let text = |v: Option<&'a Value>| v.and_then(Value::as_str).filter(|s| !s.is_empty());
-    let mut ids: Vec<&str> = text(header.get("subject_ref")).into_iter().collect();
-    let member = key.and_then(|k| header.get("correlation")?.get(k));
-    if let Some(id) = text(member).filter(|id| !ids.contains(id)) {
-        ids.push(id);
-    }
-    ids
+    [
+        text(header.get("subject_ref")),
+        text(key.and_then(|k| header.get("correlation")?.get(k))),
+    ]
 }
 
 /// A record read from a verified bundle (Go `PeerRecord`), as
