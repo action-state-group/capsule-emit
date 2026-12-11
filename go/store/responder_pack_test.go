@@ -75,7 +75,8 @@ func TestOpenRefusesAMemberItCannotEnforce(t *testing.T) {
 		"a judged row": {func(p *DisclosurePack) {
 			p.Judged = []JudgedRow{{ID: "r", Pack: "p", Version: "1", Digest: strings.Repeat("ab", 32)}}
 		}, []string{"judged"}},
-		"a member the schema refuses": {func(p *DisclosurePack) { p.Baseline = "other" }, nil},
+		"a request limit too large to hold to": {func(p *DisclosurePack) { p.MaxRequestBytes = maxHostRequestBytes + 1 }, []string{"max_request_bytes"}},
+		"a member the schema refuses":          {func(p *DisclosurePack) { p.Baseline = "other" }, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := newFixture(t, "book-pack", 3).config(t)
@@ -194,6 +195,54 @@ func TestBudgetsAreCountedByTier(t *testing.T) {
 	// The period passes.
 	setClock(clock, clock.Now().Add(24*time.Hour))
 	assert.NotNil(t, askBook(t, book, "someone", cardAsk).Envelope)
+}
+
+// A listed subject form does not make a card the stranger tier does not list
+// free.
+func TestAnUnlistedCardOverAListedFormIsCounted(t *testing.T) {
+	pack := hostPack(t, func(p *DisclosurePack) {
+		p.Tiers.Stranger = PackTier{Answers: []string{"checkpoints"}, Budget: &PackBudget{Asks: ptr(int64(1)), Per: "P1D", Placeholder: true, Shared: true}}
+	})
+	book, _, _ := packBook(t, pack, nil)
+	anchorPin(t, book)
+	mustRefusal(t, askBook(t, book, "", cardAsk), ReasonNotAuthorized)
+	mustRefusal(t, askBook(t, book, "", cardAsk), ReasonPolicyDeclined)
+	assert.NotNil(t, askBook(t, book, "", EvidenceRequest{Subject: Subject{Kind: SubjectCheckpoints}}).Envelope, "the listed form stays free")
+}
+
+// Asks made in a tier with no limit count once the requester is in one with.
+func TestAsksCountWhateverTierMadeThem(t *testing.T) {
+	p := hostPack(t, func(p *DisclosurePack) { p.Tiers.Identified.Budget = budgeted(2) })
+	var counts askBudgets
+	now := time.Date(2026, 10, 19, 0, 0, 0, 0, time.UTC)
+	for range 2 {
+		_, ok := counts.admit(*p, RelationshipCounterparty, "a", now)
+		require.True(t, ok)
+	}
+	_, ok := counts.admit(*p, RelationshipIdentified, "a", now)
+	assert.False(t, ok)
+	_, ok = counts.admit(*p, RelationshipCounterparty, "a", now)
+	assert.True(t, ok, "the unlimited tier stays unlimited")
+}
+
+// A window that ended between being chosen and refusing for its budget hands
+// the ask back to the shelf.
+func TestABudgetRefusalFromAnEndedWindowIsAskedAgain(t *testing.T) {
+	ctx := context.Background()
+	f := newWindowFixture(t)
+	f.cfg.Responder = ResponderPolicy{Pack: hostPack(t, func(p *DisclosurePack) { p.Tiers.Identified.Budget = budgeted(0) })}
+	shelf := f.open(t)
+	october, _, err := shelf.Current(ctx)
+	require.NoError(t, err)
+	req := cardAsk
+	req.Coverage = fresh()
+	opts := RespondOptions{AuthenticatedRequester: "someone", Policy: DefaultSharePolicy()}
+	reply, _, err := october.Respond(ctx, jsonRequest(t, req), opts)
+	require.NoError(t, err)
+	mustRefusal(t, reply, ReasonPolicyDeclined)
+	setClock(f.clock, utc(2026, 11, 2))
+	_, _, err = october.Respond(ctx, jsonRequest(t, req), opts)
+	assert.ErrorIs(t, err, ErrWindowClosed)
 }
 
 func TestBudgetPeriod(t *testing.T) {

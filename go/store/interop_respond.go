@@ -319,6 +319,12 @@ func (b *Book) respondInto(ctx context.Context, request Message, opts RespondOpt
 		a.policyFrom = into
 	}
 	reply, err := a.run()
+	if err == nil && a.overBudget && into.windowEnded() {
+		// The tier that was over was read from a window that has since ended,
+		// and a refusal seals nothing that would show it: the shelf asks
+		// again in the window open now.
+		return Reply{}, Record{}, fmt.Errorf("%w: the budget was read from a window that has ended", ErrWindowClosed)
+	}
 	if err != nil || !a.seal {
 		if err != nil {
 			a.refundBudget()
@@ -386,6 +392,8 @@ type answer struct {
 	policyFrom *Book
 	// refund takes back the budget count this answer made, if it made one.
 	refund func()
+	// overBudget: a host member's budget refused this ask.
+	overBudget bool
 }
 
 func (a *answer) refundBudget() {
@@ -630,6 +638,11 @@ func (a *answer) run() (Reply, error) {
 	// every other ask of an unauthenticated requester counts against the one
 	// bucket they share.
 	unlisted := !pack.answers(RelationshipStranger, string(req.Subject.Kind)) && !pack.answers(RelationshipStranger, req.Derivation)
+	if hostPack {
+		// What is asked for is the derivation when there is one: a listed
+		// subject form does not make an unlisted card free.
+		unlisted = !pack.answers(RelationshipStranger, askToken(req))
+	}
 	if hostPack && !a.own && (a.opts.AuthenticatedRequester != "" || unlisted) {
 		// The tier charged is the requester's alone, in the log that records
 		// the answer: never whether this subject exists or whose it is, so a
@@ -637,6 +650,7 @@ func (a *answer) run() (Reply, error) {
 		tier := relationshipIn(policyLog, a.opts.AuthenticatedRequester)
 		refund, ok := b.budgets.admit(pack, tier, a.opts.AuthenticatedRequester, a.now)
 		if !ok {
+			a.overBudget = true
 			return a.refuse(ReasonPolicyDeclined, "")
 		}
 		a.refund = refund

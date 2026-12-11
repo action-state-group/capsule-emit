@@ -149,7 +149,9 @@ func (b *Book) Doctor(ctx context.Context, opts DoctorOptions) ([]DoctorFinding,
 	}
 	b.mu.Lock()
 	findings, latest, err := b.doctorLocked(ctx, opts)
-	if err == nil && hasPolicy {
+	// The settings rows say what each switch sends, which a host's member
+	// overrides.
+	if err == nil && hasPolicy && b.responder.Pack == nil {
 		for _, row := range held.Rows() {
 			findings = append(findings, DoctorFinding{Check: DoctorSettingPrefix + row.Setting, State: DoctorStateAnswered, Detail: row.Value + ": " + row.Sends})
 		}

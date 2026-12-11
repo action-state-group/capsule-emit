@@ -187,6 +187,13 @@ func (w *bookWindow) admits(h Header, at time.Time, checkpointing bool) error {
 	return fmt.Errorf("%w: %s is outside window %s [%s, %s)", ErrWindowClosed, at.Format(time.RFC3339Nano), w.Label, windowTime(w.Start), windowTime(w.End))
 }
 
+// windowEnded reports whether b is a window book whose window is over.
+func (b *Book) windowEnded() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.window != nil && (b.window.closed || b.window.bounded || !b.now().Before(b.window.End))
+}
+
 // heldForClose checks that a held_bundle is one a Close relies on, the one
 // kind of held_bundle a window takes in its grace.
 func heldForClose(h Header) error {

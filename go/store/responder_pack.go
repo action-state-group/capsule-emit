@@ -17,12 +17,19 @@ import (
 // What a host's disclosure-pack/0 member (ResponderPolicy.Pack) is held to,
 // and the budgets the responder counts under it (profile §3, §4).
 
+// maxHostRequestBytes bounds a member's max_request_bytes, so that MCP's and
+// A2A's message bound, twice it and a margin, fits an int everywhere.
+const maxHostRequestBytes = 256 << 20
+
 // checkHostPack refuses a member this responder could not enforce as written:
 // the signer's refusals, a derivation it cannot compute and a private class
 // it does not know.
 func checkHostPack(p DisclosurePack) error {
 	if err := p.Validate(); err != nil {
 		return err
+	}
+	if p.MaxRequestBytes > maxHostRequestBytes {
+		return fmt.Errorf("%w: disclosure pack: max_request_bytes %d is over the %d this responder can hold to", ErrInvalid, p.MaxRequestBytes, maxHostRequestBytes)
 	}
 	// A member lists only what its book answers (§3). This responder computes
 	// no standard_history/5 and executes no definition a digest names.
@@ -78,7 +85,7 @@ func clonePack(p *DisclosurePack) (*DisclosurePack, error) {
 // apply: the host member's when one is given.
 func (p ResponderPolicy) maxRequestBytes() int {
 	if p.Pack != nil {
-		return int(min(p.Pack.MaxRequestBytes, math.MaxInt32))
+		return int(p.Pack.MaxRequestBytes) // checkHostPack bounds it
 	}
 	if p.MaxRequestBytes == 0 {
 		return DefaultMaxRequestBytes
@@ -121,26 +128,37 @@ type askBudgets struct {
 }
 
 // admit counts one ask of requester, in tier of member p, and reports whether
-// it is within that tier's budget. An ask refused at the limit is not counted.
-// refund takes the count back, for an answer that was never recorded.
+// it is within that tier's budget. An ask is counted even in a tier with no
+// limit, since the requester may move to one that has: a budget is of asks in
+// its period, whatever tier made them. An ask refused at the limit is not
+// counted. refund takes the count back, for an answer that was never recorded.
 func (c *askBudgets) admit(p DisclosurePack, tier, requester string, now time.Time) (refund func(), ok bool) {
-	budget := p.budget(tier)
-	if budget == nil || budget.Asks == nil {
-		return func() {}, true
+	// The tiers this requester can be in: strangers stay strangers, and a
+	// signed requester moves between the other two.
+	tiers := []string{RelationshipIdentified, RelationshipCounterparty}
+	if requester == "" {
+		tiers = []string{RelationshipStranger}
 	}
-	// checkHostPack read every finite budget's period.
-	per, err := budgetPeriod(budget.Per)
-	if err != nil {
-		return func() {}, false
-	}
-	// A requester's tier can change, so keep what any tier's period reaches.
-	keep := per
-	for _, t := range []string{RelationshipStranger, RelationshipIdentified, RelationshipCounterparty} {
+	var keep time.Duration
+	for _, t := range tiers {
 		if b := p.budget(t); b != nil && b.Asks != nil {
+			// checkHostPack read every finite budget's period.
 			if d, err := budgetPeriod(b.Per); err == nil {
 				keep = max(keep, d)
 			}
 		}
+	}
+	if keep == 0 {
+		return func() {}, true
+	}
+	budget := p.budget(tier)
+	var per time.Duration
+	if budget != nil && budget.Asks != nil {
+		d, err := budgetPeriod(budget.Per)
+		if err != nil {
+			return func() {}, false
+		}
+		per = d
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -155,7 +173,7 @@ func (c *askBudgets) admit(p DisclosurePack, tier, requester string, now time.Ti
 			within++
 		}
 	}
-	if within >= *budget.Asks {
+	if per != 0 && within >= *budget.Asks {
 		return func() {}, false
 	}
 	c.asked[requester] = append(kept, now)
