@@ -33,7 +33,7 @@ It used to append a disclosure record of nothing. `--out` is opened before anyth
 
 ### Changed (python, breaking): `disclose --out` never overwrites a file
 
-**Breaking:** `--out` refuses a path that already exists (`… choose another name. Nothing was recorded.`) and records nothing. Before, it overwrote any file, the ledger itself included. A pipe or `/dev/stdout` still works.
+**Breaking:** `--out` refuses a path that already exists (`… choose another name. Nothing was recorded.`) and records nothing. Before, it overwrote any file, the ledger itself included. A pipe, or `/dev/stdout` to a pipe or terminal, still works; to write to a file by redirection use `--json` without `--out`.
 ([#831](https://github.com/action-state-group/capsule-evidence/issues/831))
 
 ### Changed (python): the adopter path says what happened
