@@ -728,7 +728,9 @@ under a listed key:
 | no listed key matches, and `key_id` cannot name the signing key (such as the thumbprint of a listed key that did not sign) | `FAIL` | `FAIL` | `NOT_CHECKED` |
 
 An Ed25519 record signed by a key that is not listed has a valid signature and
-an attribution of `FAIL`.
+an attribution of `FAIL`. This differs from the extension's design note, which
+calls such a record unattributed, not failed
+([#818](https://github.com/action-state-group/capsule-evidence/issues/818)).
 
 The examples and vectors are in
 `adapter/ucp/testdata/ucp-extension`, and `adapter/ucp/evidence_link_test.go`
