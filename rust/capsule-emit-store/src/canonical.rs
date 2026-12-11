@@ -56,7 +56,13 @@ fn unsafe_integer(v: &Value) -> Option<i128> {
             .map(i128::from)
             .or_else(|| n.as_u64().map(i128::from)),
         Value::Array(items) => items.iter().find_map(unsafe_integer),
-        Value::Object(map) => map.values().find_map(unsafe_integer),
+        // In the serializer's member order (UTF-16), so it names the one
+        // that was refused.
+        Value::Object(map) => {
+            let mut members: Vec<(&String, &Value)> = map.iter().collect();
+            members.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+            members.into_iter().find_map(|(_, v)| unsafe_integer(v))
+        }
         _ => None,
     }
 }
@@ -111,6 +117,16 @@ mod tests {
     #[test]
     fn jcs_names_the_unsafe_integer() {
         let v = json!({"a": [1, 9_007_199_254_740_992u64]});
+        assert!(matches!(
+            jcs(&v),
+            Err(JcsError::UnsafeInteger(9_007_199_254_740_992))
+        ));
+    }
+
+    #[test]
+    fn jcs_names_the_first_unsafe_integer_in_utf16_key_order() {
+        let v =
+            json!({"\u{e000}": 9_007_199_254_740_993u64, "\u{10000}": 9_007_199_254_740_992u64});
         assert!(matches!(
             jcs(&v),
             Err(JcsError::UnsafeInteger(9_007_199_254_740_992))

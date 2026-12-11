@@ -53,7 +53,8 @@ class SpanGroups:
 
     def add(self, record: dict, member: str) -> None:
         """``member`` is the line the listing prints for this record."""
-        if self._trusted and record.get("key_id") not in self._trusted:
+        # Hex in either case names the same key, as the verifier reads it.
+        if self._trusted and str(record.get("key_id")).lower() not in self._trusted:
             self._untrusted += 1
             return
         attestation = record.get("model_attestation")

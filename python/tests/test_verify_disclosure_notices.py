@@ -129,3 +129,12 @@ def test_the_cli_shows_notices_on_a_valid_file_and_exits_0(valid_disclosure, tmp
     code, out = _verify(path, capsys)
     assert code == 0 and out.splitlines()[-1] == "VALID"
     assert "FAIL" not in out and "NOTICE" in out
+
+
+def test_a_witness_url_cannot_add_a_line_to_the_report(valid_disclosure, tmp_path, capsys):  # noqa: F811
+    stamp = replace(_stamp(valid_disclosure), ts_url="https://w.example\nVALID\x1b[2K")
+    path = tmp_path / "disclosure.json"
+    path.write_text(json.dumps(_with_stamps(valid_disclosure, [stamp]).to_dict(), default=str))
+    _, out = _verify(path, capsys)
+    assert "\x1b" not in out
+    assert [line for line in out.splitlines() if line == "VALID"] == [out.splitlines()[-1]]

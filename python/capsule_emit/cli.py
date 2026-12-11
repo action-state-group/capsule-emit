@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from collections.abc import Callable
@@ -739,6 +740,12 @@ def _disclosure_file(path: str) -> bytes | None:
     return None
 
 
+def _printable(text: str) -> str:
+    """``text`` with every unprintable character escaped: a line quoting the
+    file, such as a witness URL, can never add or overwrite a report line."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+
+
 def _cmd_verify_disclosure(args: argparse.Namespace, data: bytes) -> int:
     from .artifact.record import decode_strict_json
     from .disclose import Disclosure, verify_disclosure_detailed
@@ -772,7 +779,7 @@ def _cmd_verify_disclosure(args: argparse.Namespace, data: bytes) -> int:
         return _VERDICT_EXIT[verdict]
     if errors:
         for error in errors:
-            print(f"  FAIL       {error}")
+            print(f"  FAIL       {_printable(error)}")
     else:
         print(f"  PASS       the disclosure record's signature verifies, for audience {disclosure.audience!r}")
         print(f"  PASS       {len(disclosure.record_ids)} record(s), each proven under a signed checkpoint")
@@ -780,7 +787,7 @@ def _cmd_verify_disclosure(args: argparse.Namespace, data: bytes) -> int:
         print("  NOT SHOWN  who signed, any witness receipt, or that no other record exists")
     # After every FAIL line: what is only a notice never reads as a failure.
     for notice in notices:
-        print(f"  NOTICE     {notice}")
+        print(f"  NOTICE     {_printable(notice)}")
     print(verdict)
     return _VERDICT_EXIT[verdict]
 
@@ -1593,6 +1600,18 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
     return 0
 
 
+def _is_part_of(out: str, ledger: str) -> bool:
+    """Whether writing ``out`` would write the ledger file, or a file inside the
+    ledger directory, by any name."""
+    target, root = Path(out).resolve(), Path(ledger).resolve()
+    if target == root or root in target.parents:
+        return True
+    try:
+        return os.path.samefile(target, root)
+    except OSError:
+        return False
+
+
 def _cmd_disclose(args: argparse.Namespace) -> int:
     from .disclose import DiscloseError
     from .disclose import disclose as _disclose_fn
@@ -1613,6 +1632,11 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
         except OSError as exc:
             print(f"disclose: cannot read policy file {args.policy}: {exc}", file=sys.stderr)
             return 1
+
+    # The write would replace the ledger that was just appended to.
+    if args.out and _is_part_of(args.out, args.path):
+        print(f"disclose: --out {args.out} is the ledger itself; choose another file", file=sys.stderr)
+        return 1
 
     reveal = None
     if args.reveal:

@@ -5,6 +5,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,11 +41,29 @@ func TestCarriageManifestFollowsThePolicyInForce(t *testing.T) {
 			assert.Equal(t, c.listed, bytes.Contains(a2a.AgentCard(), []byte(DerivationStandardHistory)), "A2A card")
 
 			ask := jsonRequest(t, EvidenceRequest{Subject: Subject{Kind: SubjectFullHistory}, Derivation: DerivationStandardHistory, Coverage: Coverage{ExpectedPin: anchorPin(t, book)}})
-			reply, _, err := book.Respond(context.Background(), ask, RespondOptions{AuthenticatedRequester: "carol", Policy: c.carriage})
-			require.NoError(t, err)
-			assert.Equal(t, c.listed, reply.Envelope != nil, "what Respond does")
+			assert.Equal(t, c.listed, mcpReply(t, mcp, ask, "carol").Envelope != nil, "what MCP answers")
+			assert.Equal(t, c.listed, a2aReply(t, a2a, ask, "carol").Envelope != nil, "what A2A answers")
 		})
 	}
+}
+
+// Discovery runs beside a policy change (meaningful under -race).
+func TestCarriageManifestWhileThePolicyChanges(t *testing.T) {
+	book := standardHistoryBook(t, &StandardHistorySource{HolderKind: "person", Inputs: dealsOf(nil)}, nil)
+	a2a := a2aServer(t, book, DefaultSharePolicy())
+	var done sync.WaitGroup
+	for range 4 {
+		done.Add(1)
+		go func() {
+			defer done.Done()
+			for range 20 {
+				assert.NotEmpty(t, a2a.AgentCard())
+			}
+		}()
+	}
+	holdStandardHistory(t, book, "off")
+	done.Wait()
+	assert.NotContains(t, string(a2a.AgentCard()), DerivationStandardHistory)
 }
 
 func containsAny(list []any, want string) bool {

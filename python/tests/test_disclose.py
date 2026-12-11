@@ -1384,6 +1384,22 @@ def test_a_failed_out_write_says_the_disclosure_is_already_recorded(three_record
     assert f"already recorded on the ledger as {entries[-1]['capsule_id']}" in captured.err
 
 
+def test_out_naming_the_ledger_is_refused_before_anything_is_written(three_record_ledger, tmp_path, capsys):
+    from capsule_emit.cli import main
+
+    ledger_path, caps, _payloads = three_record_ledger
+    alias = tmp_path / "alias.json"
+    alias.symlink_to(ledger_path)
+    for out in (ledger_path, alias):
+        before = ledger_path.read_bytes()
+        rc = main(
+            ["disclose", str(ledger_path), caps[0]["capsule_id"], "--audience", "a", "--payloads", "selected", "--out", str(out)]
+        )
+        assert rc == 1
+        assert "is the ledger itself" in capsys.readouterr().err
+        assert ledger_path.read_bytes() == before
+
+
 @pytest.mark.parametrize("flag", ["--recipient", "--policy"])
 def test_policy_options_may_be_given_only_once(three_record_ledger, tmp_path, capsys, flag):
     from capsule_emit.cli import main

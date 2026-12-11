@@ -72,3 +72,12 @@ def test_a_malformed_block_is_never_grouped():
     spans.add(_record("not-an-id", "x"), "a")
     spans.add(_record("not-an-id", "x"), "b")
     assert spans.groups() == []
+
+
+def test_a_key_id_in_upper_case_hex_is_the_same_key():
+    key = bytes(range(32))
+    spans = SpanGroups([key])
+    record = {**_record("a" * 64, "b" * 64), "key_id": key.hex().upper()}
+    spans.add(record, "a")
+    spans.add({**record, "key_id": key.hex()}, "b")
+    assert [members for _, members in spans.groups()] == [["a", "b"]]
