@@ -165,7 +165,7 @@ func (c *askBudgets) admit(p DisclosurePack, tier, requester string, now time.Ti
 	if c.asked == nil {
 		c.asked = map[string][]time.Time{}
 	}
-	// The times are in the order counted, so the expired ones lead.
+	// The times are kept sorted, so the expired ones lead.
 	kept := c.asked[requester]
 	for len(kept) > 0 && now.Sub(kept[0]) >= keep {
 		kept = kept[1:]
@@ -180,7 +180,10 @@ func (c *askBudgets) admit(p DisclosurePack, tier, requester string, now time.Ti
 			return func() {}, false
 		}
 	}
-	c.asked[requester] = append(kept, now)
+	// Each ask read the clock before taking this lock, so a later one may
+	// already be here.
+	at, _ := slices.BinarySearchFunc(kept, now, time.Time.Compare)
+	c.asked[requester] = slices.Insert(kept, at, now)
 	return func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()

@@ -225,6 +225,24 @@ func TestAsksCountWhateverTierMadeThem(t *testing.T) {
 	assert.True(t, ok, "the unlimited tier stays unlimited")
 }
 
+// Concurrent asks reach the count in another order than they read the clock.
+func TestAsksCountedOutOfOrderAreAllCounted(t *testing.T) {
+	p := hostPack(t, func(p *DisclosurePack) {
+		p.Tiers.Identified.Budget = &PackBudget{Asks: ptr(int64(2)), Per: "PT60S", Placeholder: true}
+	})
+	var counts askBudgets
+	start := time.Date(2026, 10, 19, 0, 0, 0, 0, time.UTC)
+	admit := func(second int) bool {
+		_, ok := counts.admit(*p, RelationshipIdentified, "a", start.Add(time.Duration(second)*time.Second))
+		return ok
+	}
+	require.True(t, admit(50))
+	require.True(t, admit(0))
+	// At second 65 the ask of second 0 has expired and that of second 50 has not.
+	assert.True(t, admit(65))
+	assert.False(t, admit(66))
+}
+
 // movingLimiter moves the clock while the first ask is being admitted.
 type movingLimiter struct{ move func() }
 
