@@ -113,40 +113,25 @@ two swapped, can still pass. A proof of a single record
 (`capsule-emit bundle --record`, `record_proof()`) shows that record's place in
 the log and says nothing about the others.
 
-**A signed checkpoint can**, because it fixes the entries it covers and their
-order. It shows a deletion or a move only among those entries, and only to a
-reader who trusts that checkpoint independently of the producer: one the reader
-kept earlier, or one held by a witness that checks each new checkpoint against
-the one before. Records after the last checkpoint are not covered. A witness that
-only records that a checkpoint existed at a time does not make that comparison.
+**Comparing the log with a signed checkpoint can**, because a checkpoint fixes
+the entries it covers and their order. It shows a deletion or a move only among
+those entries, and only to a reader who trusts that checkpoint independently of
+the producer: one the reader kept earlier, or one held by a witness that checks
+each new checkpoint against the one before. Records after the last checkpoint are
+not covered. A witness that only records that a checkpoint existed at a time does
+not make that comparison.
 
-This command rebuilds the log from the ledger, and refuses if it does not match
-the checkpoint it uses:
-
-```bash
-capsule-emit bundle ./capsule-ledger --all --out all.json
-```
-
-Its success does not show that nothing was deleted. The producer holds the
-signing key and can sign a new checkpoint over what is left. And if the ledger
-has become shorter than its newest checkpoint covers, `bundle` falls back to an
-older one. `capsule-emit` does not compare either result with a checkpoint you
-kept.
-
-Someone without the ledger runs `capsule-emit verify --bundle all.json`. Only the
-line `The records are one unbroken stretch of the log under the signed
-checkpoint` shows that nothing is missing between the records in the file. When
-`bundle` prints `no range`, the file shows that each record is in the log, not
-that none is missing between them.
+So a bundle or a disclosure that verifies does not by itself show that nothing
+was deleted: the producer holds the signing key and chooses what to send.
 
 ## Disclosing a record needs a checkpoint
 
 `capsule-emit disclose` refuses a record that no checkpoint covers yet. To cover
 it, set `CAPSULE_WITNESS_URL` to a witness (and unset `CAPSULE_WITNESS` if it is
 `off` or `stub`), call `capsule_emit.push()` with the ledger, and run `disclose`
-again. A database ledger also needs `CAPSULE_SIGNING_KEY_PATH` set to its signing
-key, and sends to a witness only if `CAPSULE_WITNESS_DIRECTORY` names a
-`witnesses.json` holding that witness's key.
+again. With a database URL, also set `CAPSULE_SIGNING_KEY_PATH` to the ledger's
+signing key. A database ledger sends to a witness only if
+`CAPSULE_WITNESS_DIRECTORY` names a `witnesses.json` holding that witness's key.
 
 To try this with no witness, set `CAPSULE_WITNESS=stub` instead. No witness is
 contacted, and the disclosure is self-attested. The
