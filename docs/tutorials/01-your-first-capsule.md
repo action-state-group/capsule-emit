@@ -1,6 +1,6 @@
 # Your first capsule
 
-**Goal:** seal one action, see it land in your **witnessed ledger**, and verify it —
+**Goal:** seal one action, see it land in your **ledger**, and verify it —
 the full day-1 loop. ~5 minutes.
 
 ## 1. Install
@@ -43,14 +43,13 @@ That's it. You sealed an action.
 
 - **`sealed:`** is the `capsule_id` — a fingerprint of the whole capsule. Change any
   byte later and this fingerprint won't match. That mismatch *is* the tamper-evidence.
-- **`#logged @ leaf 1`** is the witnessed story: this capsule already has a position
-  in your ledger, ambiently, no opt-in required. There's also a legacy, off-by-default
-  per-capsule anchor channel (`seal(..., anchor=True)`) that this repr no longer
-  surfaces by default — by default `seal()` instead folds this capsule into your
-  ledger's **witness stream** —
-  every ~100 entries (or 15 minutes, whichever comes first) a signed checkpoint over
-  the whole ledger is registered with a public log, no opt-in code required. More on
-  that in the next section, and in depth in [docs/checkpoint.md](../checkpoint.md).
+- **`#logged @ leaf 1`** means this capsule already has a position in your ledger.
+  It is **self-attested** so far: nothing has left your machine. To have it
+  **witnessed**, name a witness (set `CAPSULE_WITNESS_URL`); then every ~100 entries
+  (or 15 minutes, whichever comes first) a signed checkpoint over the whole ledger
+  is registered with that witness's public log
+  ([docs/checkpoint.md](../checkpoint.md)). There's also a legacy, off-by-default
+  per-capsule anchor channel (`seal(..., anchor=True)`).
 
 > Note: `total` above is a **string**, `"1240.19"`, not a bare float. Any non-integer
 > number inside a digest-bearing field (`agent_input`/`agent_output`/`effect`) has to
@@ -58,11 +57,11 @@ That's it. You sealed an action.
 > rejected (`FloatInDigestError`) rather than silently hashed inconsistently. Integers
 > are fine as-is.
 
-## 3. See your witnessed ledger
+## 3. See your ledger
 
 Here's the part that matters: that `seal()` didn't just make one record — it
 **appended to your ledger**. Every `seal()` adds a line to the ledger directory `./capsule-ledger/`, building
-the running, witnessed trail of everything your agent does. Look at it:
+the running trail of everything your agent does. Look at it:
 
 ```console
 $ capsule-emit ledger view ./capsule-ledger
@@ -79,7 +78,7 @@ yet. This output is from `main`; the 0.21.0 release on PyPI prints `applied` for
 dispatched effect too.
 
 Run `first.py` again and you'll see **2 records**, then 3 — the ledger grows by one
-per action. **This trail, witnessed, is the product:** a verifiable record of what
+per action. **This trail, once witnessed, is the product:** a verifiable record of what
 your agent did, that you keep and that anyone can check. (Reading it in depth —
 chains and `--json` — is [tutorial 3](03-reading-your-ledger.md).)
 
@@ -131,8 +130,9 @@ witness (not just your own file) is what makes that true for an outsider:
 
 ## You just
 
-Sealed a real action, **watched it land in a witnessed ledger for free**, and
-proved anyone can verify it — in one call.
+Sealed a real action in one call, **watched it land in your ledger**, and
+checked it with the independent verifier. Name a witness when someone else
+needs to rely on it.
 
 **Don't want to wire this by hand?** If you use MCP, LangChain, or CrewAI, an
 adapter does it for you — see [docs/adapters](../adapters/). Or paste this to your
