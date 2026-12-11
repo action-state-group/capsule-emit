@@ -490,7 +490,7 @@ def view(path: str | os.PathLike, *, out: Any = None) -> None:
         f"{'chain'}"
     )
     classes = [position.apart for position in found if position.record is not None]
-    print(f"\ncapsule-emit ledger: {_shown(path)}  ({classes.count(None)} record(s))", file=out)
+    print(f"\ncapsule-emit ledger: {_shown(path)}  ({_count_phrase(classes)})", file=out)
     _print_apart(found, out)
     print(file=out)
     print(header, file=out)
@@ -551,6 +551,12 @@ def _print_apart(found: list, out: Any) -> None:
     held = apart_summary(found)
     if held:
         print(held, file=out)
+
+
+def _count_phrase(classes: list) -> str:
+    from ._record_class import count_phrase
+
+    return count_phrase(classes)
 
 
 def _marked(apart: str | None) -> str:
@@ -639,7 +645,7 @@ def view_chains(path: str | os.PathLike, *, out: Any = None) -> None:
     apart_by_id.update(
         {c["capsule_id"]: apart for c, apart in zip(records, classes) if apart and isinstance(c.get("capsule_id"), str)}
     )
-    print(f"\ncapsule-emit ledger (chains): {_shown(path)}  ({classes.count(None)} record(s))", file=out)
+    print(f"\ncapsule-emit ledger (chains): {_shown(path)}  ({_count_phrase(classes)})", file=out)
     _print_apart(found, out)
     print(file=out)
 
@@ -723,6 +729,7 @@ def show(
             break
     leaf_str = f"  #logged @ leaf {seq}" if seq is not None else ""
     print(f"\n── capsule {cid} ──{leaf_str}\n", file=out)
+    _print_verification(path, cap, out)
 
     # Tier 1: top-level identity fields
     _field(out, "format_version", cap.get("format_version"))
@@ -752,6 +759,24 @@ def show(
 
     print(file=out)
     return True
+
+
+def _print_verification(path: str | os.PathLike, cap: dict, out: Any) -> None:
+    """Say, before any field, whether the record shown fails verification or is
+    held apart: a changed record must never read as a sound one. By position,
+    since two records may carry one id and differ in result."""
+    from ._record_class import listed, mark_of
+    from .viewer import _failure
+
+    position = next((p for p in listed(path) if p.record == cap), None)
+    if position is None:
+        return
+    if not position.ok:
+        print(f"  \u2717 {_failure(position.result)}: this record fails verification", file=out)
+    if position.apart:
+        print(f"  {mark_of(position.apart)}", file=out)
+    if not position.ok or position.apart:
+        print(file=out)
 
 
 def _field(out: Any, label: str, value: Any) -> None:

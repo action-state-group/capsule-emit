@@ -6,6 +6,11 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Fixed (python): `ledger view` heads a changed record truthfully, and `ledger show` says it fails verification
+
+A ledger whose only record was changed after sealing was headed `(0 record(s))` over a table that listed it. `ledger view` (and `--chains`) now heads `(N record(s) held as capsule, M listed apart)` when a listed record is held apart, and keeps `(N record(s))` otherwise. `ledger show <id>` prints `✗ changed after sealing: this record fails verification` (or `failed verification`) and its class before any field of a record that fails or is held apart. The exit codes are unchanged. `examples/dapr-agents-capsule/README.md` now describes the three-capsule run `demo.py` makes, with no printed link.
+([#830](https://github.com/action-state-group/capsule-evidence/issues/830))
+
 ### Added (python): `verify_settlements` takes `keys` for ML-DSA legs
 
 `capsule_emit.settlement.verify_settlements(..., keys=[cosekey.Key, ...])` passes candidate keys to agent-action-capsule's settlement check, so an ML-DSA leg verifies instead of reading `envelope_key_unresolved`; a key policy names such a key by `cosekey.thumbprint(key, "sha256").hex()`. It needs agent-action-capsule 0.21.0 or later, and raises `RuntimeError` naming that version with an earlier one; a call without `keys` is unchanged.

@@ -19,7 +19,7 @@ from typing import Any
 
 from agent_action_capsule.contracts import derive_effect_mode
 
-from ._record_class import Listed, apart_summary, mark_of
+from ._record_class import Listed, apart_summary, count_phrase, mark_of
 
 __all__ = ["render_table"]
 
@@ -198,10 +198,8 @@ def render_table(
         capsules = [position.record for position in records]
         classes = [position.apart for position in records]
         held = apart_summary(found)
-        counted = sum(1 for position in found if position.apart is None)
     else:
         classes = [None] * len(capsules)
-        counted = len(capsules)
 
     if not capsules:
         if held:
@@ -219,7 +217,7 @@ def render_table(
         vmap = _verify_map(capsules, verify_results)
         rows = [_row(cap, vmap.get(cap.get("capsule_id", ""))) for cap in capsules]
 
-    print(f"\ncapsule ledger: {label}  ({counted} record(s))", file=out)
+    print(f"\ncapsule ledger: {label}  ({count_phrase(classes)})", file=out)
     if held:
         print(held, file=out)
     print(file=out)
