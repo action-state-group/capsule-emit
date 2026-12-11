@@ -29,6 +29,9 @@ type RetainedPolicy struct {
 	Subjects []string `json:"subjects"`
 	// Policy is the file's `policy` member.
 	Policy json.RawMessage `json:"policy"`
+	// LogID is the log of the checkpoint carried by the commitment the
+	// asker fetched for this ask, never by an older cached one.
+	LogID string `json:"log_id,omitempty"`
 }
 
 // PolicyEvidence is what the asker holds itself. A tier is never taken from
@@ -42,6 +45,18 @@ type PolicyEvidence struct {
 	SubjectRecords []string `json:"subject_records,omitempty"`
 	// Records are the records the asker holds a counterparty half of.
 	Records []PolicyRecordProof `json:"records,omitempty"`
+	// Checkpoints are the checkpoints the asker held when it asked. A
+	// policy_declined is read as policy only with the one the request pins.
+	Checkpoints []PolicyCheckpointProof `json:"checkpoints,omitempty"`
+}
+
+// PolicyCheckpointProof is a checkpoint, named by the digest a request pins,
+// of the log LogID and signed by SignedBy. Only one signed by "responder"
+// proves anything.
+type PolicyCheckpointProof struct {
+	Checkpoint string `json:"checkpoint"`
+	SignedBy   string `json:"signed_by"`
+	LogID      string `json:"log_id"`
 }
 
 // PolicyRecordProof is a record signed by SignedBy that names Counterparty
@@ -151,8 +166,13 @@ func PolicyCheck(in PolicyCheckInput) PolicyCheckResult {
 	return checkPack(*pack, in, req, match, notChecked, mismatch)
 }
 
+// whyDeclinedUnread is the NOT_CHECKED of a policy_declined that something
+// other than policy may explain.
+const whyDeclinedUnread = "policy_declined does not say why, and the asker cannot show that only policy explains it"
+
 // checkEarlierPolicy is the Mesh plugin's check of a member without a
-// profile: only what stranger_safe lists is held against the responder.
+// profile: only what stranger_safe lists is held against the responder, and a
+// policy_declined of it only as onlyPolicyDeclines reads one.
 func checkEarlierPolicy(in PolicyCheckInput, req checkedRequest, ambiguous bool,
 	match, notChecked, mismatch func(string) PolicyCheckResult) PolicyCheckResult {
 	var m struct {
@@ -169,6 +189,9 @@ func checkEarlierPolicy(in PolicyCheckInput, req checkedRequest, ambiguous bool,
 		asked = string(req.subject)
 	}
 	if asked != "" && slices.Contains(m.StrangerSafe, asked) {
+		if in.Reason == ReasonPolicyDeclined && !onlyPolicyDeclines(*in.Retained, in.Request, req, in.Evidence) {
+			return notChecked(whyDeclinedUnread)
+		}
 		return mismatch("the policy answers this to any asker, and the refusal withholds it by policy")
 	}
 	if ambiguous && req.derivation == "" && (req.subject == SubjectRange || req.subject == SubjectFullHistory || (recordSubject(req.subject) && m.Segments == "off")) {
@@ -222,7 +245,43 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 	if len(pack.Judged) > 0 {
 		return notChecked("a judged row may have capped this request")
 	}
+	if in.Reason == ReasonPolicyDeclined && !onlyPolicyDeclines(*in.Retained, in.Request, req, in.Evidence) {
+		return notChecked(whyDeclinedUnread)
+	}
 	return mismatch("the policy answers this to the asker's tier, and the refusal withholds it")
+}
+
+// onlyPolicyDeclines reports that nothing but policy explains a
+// policy_declined (profile §6). The reason also stands for coverage the
+// responder cannot meet, a subject it does not hold and what a derivation's
+// definition requires. None of those fits a request for checkpoints or a
+// history card pinned to a checkpoint the responder signed, of the log it
+// answers from. The request is read as the responder reads it (exact member
+// names, exactly one coverage member), and must say what read, which chose
+// the tier's answer, took it to say: read also takes a name written in
+// another case.
+func onlyPolicyDeclines(kept RetainedPolicy, request json.RawMessage, read checkedRequest, e PolicyEvidence) bool {
+	check := evidencerequest.ParseRequest(evidencerequest.Message{MediaType: evidencerequest.MediaTypeJSON, Octets: request})
+	pin, subject := check.Request.Coverage.ExpectedPin, check.Request.Subject.Kind
+	if check.Reason != "" || check.Request.Profile != evidencerequest.ProfileIDv1 || pin == "" || kept.LogID == "" ||
+		subject != read.subject || check.Request.Derivation != read.derivation {
+		return false
+	}
+	switch check.Request.Derivation {
+	case "":
+		if subject != SubjectCheckpoints {
+			return false
+		}
+	case DerivationHistoryCard, DerivationHistoryCard2:
+		if subject != SubjectCheckpoints && subject != SubjectFullHistory {
+			return false
+		}
+	default:
+		return false
+	}
+	return slices.ContainsFunc(e.Checkpoints, func(c PolicyCheckpointProof) bool {
+		return c.Checkpoint == pin && c.SignedBy == "responder" && c.LogID == kept.LogID
+	})
 }
 
 // provenTier is the tier the asker's evidence shows for a subject of kind,

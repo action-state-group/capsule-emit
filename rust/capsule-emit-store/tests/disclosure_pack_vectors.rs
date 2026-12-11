@@ -87,6 +87,7 @@ fn input_of(case: &Value) -> PolicyCheckInput {
             policy_digest: str_of(&r["policy_digest"]),
             subjects: items(&r["subjects"]).iter().map(str_of).collect(),
             policy: serde_json::to_vec(&r["policy"]).unwrap(),
+            log_id: r["log_id"].as_str().unwrap_or_default().into(),
         });
     PolicyCheckInput {
         retained,
@@ -105,7 +106,7 @@ fn input_of(case: &Value) -> PolicyCheckInput {
 fn every_check_case_gets_its_expected_status_and_finding() {
     let cases = vector("check-cases.json");
     let cases = items(&cases["cases"]);
-    assert_eq!(cases.len(), 54);
+    assert_eq!(cases.len(), 77);
     for case in cases {
         let name = str_of(&case["name"]);
         let input = input_of(case);
@@ -258,6 +259,7 @@ fn refused(policy: Value, request: &str) -> PolicyStatus {
             policy_digest: "p".into(),
             subjects: vec!["record".into(), "checkpoints".into()],
             policy: serde_json::to_vec(&policy).unwrap(),
+            log_id: String::new(),
         }),
         request: request.as_bytes().to_vec(),
         reason: "not_authorized".into(),

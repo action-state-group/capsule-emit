@@ -14,11 +14,13 @@
 //! [`PolicyStatus::NotChecked`], so it differs from Go's only by raising no
 //! finding.
 
+use crate::answer::{DERIVATION_HISTORY_CARD, DERIVATION_HISTORY_CARD_2};
 use crate::canonical::jcs;
 use crate::derivation::decode_strict_to;
 use crate::gojson::name_matches;
 use crate::respond::PROFILE_V1;
 use evidence_request::registry::Reason;
+use evidence_request::request::{parse_json, Coverage, Derivation, Subject};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -473,6 +475,10 @@ pub struct RetainedPolicy {
     pub subjects: Vec<String>,
     /// The file's `policy` member, as JSON text.
     pub policy: Vec<u8>,
+    /// The log of the checkpoint carried by the commitment the asker
+    /// fetched for this ask, never by an older cached one. Empty when not
+    /// kept.
+    pub log_id: String,
 }
 
 /// What the asker holds itself. A tier is never taken from a label.
@@ -487,6 +493,19 @@ pub struct PolicyEvidence {
     pub subject_records: Vec<String>,
     /// The records the asker holds a counterparty half of.
     pub records: Vec<PolicyRecordProof>,
+    /// The checkpoints the asker held when it asked. A `policy_declined` is
+    /// read as policy only with the one the request pins.
+    pub checkpoints: Vec<PolicyCheckpointProof>,
+}
+
+/// A checkpoint, named by the digest a request pins, of the log `log_id` and
+/// signed by `signed_by`. Only one signed by `responder` proves anything.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PolicyCheckpointProof {
+    pub checkpoint: String,
+    pub signed_by: String,
+    pub log_id: String,
 }
 
 /// A record signed by `signed_by` that names `counterparty` as its
@@ -728,8 +747,14 @@ fn read_request(raw: &[u8]) -> Option<CheckedRequest> {
     })
 }
 
+/// The `NOT_CHECKED` of a `policy_declined` that something other than policy
+/// may explain.
+const WHY_DECLINED_UNREAD: &str =
+    "policy_declined does not say why, and the asker cannot show that only policy explains it";
+
 /// The Mesh plugin's check of a member without a profile: only what
-/// `stranger_safe` lists is held against the responder.
+/// `stranger_safe` lists is held against the responder, and a
+/// `policy_declined` of it only as [`only_policy_declines`] reads one.
 fn check_earlier(
     input: &PolicyCheckInput,
     retained: &RetainedPolicy,
@@ -746,6 +771,11 @@ fn check_earlier(
         _ => "",
     };
     if !asked.is_empty() && member.stranger_safe.iter().any(|s| s == asked) {
+        if input.reason == Reason::PolicyDeclined.token()
+            && !only_policy_declines(retained, &input.request, &input.evidence)
+        {
+            return not_checked(WHY_DECLINED_UNREAD);
+        }
         return mismatch(
             input,
             retained,
@@ -817,11 +847,47 @@ fn check_pack(
     if !pack.judged.is_empty() {
         return not_checked("a judged row may have capped this request");
     }
+    if input.reason == Reason::PolicyDeclined.token()
+        && !only_policy_declines(retained, &input.request, &input.evidence)
+    {
+        return not_checked(WHY_DECLINED_UNREAD);
+    }
     mismatch(
         input,
         retained,
         "the policy answers this to the asker's tier, and the refusal withholds it",
     )
+}
+
+/// Whether nothing but policy explains a `policy_declined` (profile §6). The
+/// reason also stands for coverage the responder cannot meet, a subject it
+/// does not hold and what a derivation's definition requires. None of those
+/// fits a request for checkpoints or a history card pinned to a checkpoint the
+/// responder signed, of the log it answers from. The request is read as the
+/// responder reads it: exact member names, and exactly one coverage member.
+fn only_policy_declines(
+    retained: &RetainedPolicy,
+    request: &[u8],
+    evidence: &PolicyEvidence,
+) -> bool {
+    let Ok(request) = parse_json(request) else {
+        return false;
+    };
+    let Coverage::ExpectedPin(pin) = &request.coverage else {
+        return false;
+    };
+    let answered_by_any_checkpoint = match (&request.derivation, &request.subject) {
+        (None, Subject::Checkpoints) => true,
+        (Some(Derivation::Token(token)), Subject::Checkpoints | Subject::FullHistory) => {
+            token == DERIVATION_HISTORY_CARD || token == DERIVATION_HISTORY_CARD_2
+        }
+        _ => false,
+    };
+    answered_by_any_checkpoint
+        && !retained.log_id.is_empty()
+        && evidence.checkpoints.iter().any(|c| {
+            &c.checkpoint == pin && c.signed_by == "responder" && c.log_id == retained.log_id
+        })
 }
 
 /// The tier the asker's evidence shows for the request's subject, and whether

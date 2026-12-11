@@ -511,9 +511,15 @@ func TestPolicyCheckBindsTheProofToTheRecordAsked(t *testing.T) {
 	limited, err := json.Marshal(testPack(t, func(p *DisclosurePack) { p.Tiers.Counterparty.Budget = asks(1) }))
 	require.NoError(t, err)
 	in.Retained.Policy = limited
-	in.Request = json.RawMessage(`{"subject":{"checkpoints":null},"profile":"evidence-interop/1"}`)
-	in.Reason, in.Evidence = ReasonPolicyDeclined, PolicyEvidence{Authenticated: true}
+	pin, log := strings.Repeat("ef", 32), strings.Repeat("1a", 32)
+	in.Retained.LogID = log
+	in.Request = json.RawMessage(`{"subject":{"checkpoints":null},"coverage":{"expected_pin":"` + pin + `"},"profile":"evidence-interop/1"}`)
+	in.Reason, in.Evidence = ReasonPolicyDeclined, PolicyEvidence{Authenticated: true,
+		Checkpoints: []PolicyCheckpointProof{{Checkpoint: pin, SignedBy: "responder", LogID: log}}}
 	assert.Equal(t, PolicyNotChecked, PolicyCheck(in).Status)
+	// Without that budget the same refusal is held against the responder.
+	in.Retained.Policy = member
+	assert.Equal(t, PolicyMismatch, PolicyCheck(in).Status)
 }
 
 // A public subject form stays uncounted whatever derivation it names, before
