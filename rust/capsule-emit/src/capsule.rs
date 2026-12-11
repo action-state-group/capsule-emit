@@ -12,7 +12,9 @@
 //! same extensions gets the same bytes.
 //!
 //! Neither path returns a record that Agent Action Capsule Class 1
-//! verification refuses ([`SealError::Class1`]).
+//! verification refuses ([`SealError::Class1`]). Sealing has no store of other
+//! records, so a check that needs one, such as whether the chain parent exists,
+//! can still fail when a reader verifies the record against theirs.
 //!
 //! Both seal paths draw nothing the caller cannot pin except
 //! [`seal_local_record`]'s store nonce and minute timestamp, which the record

@@ -9,6 +9,7 @@ use capsule_emit::capsule::{
     seal_local_record_with_options, CapsuleInput, LocalRecordHeader, LocalRecordOptions, SealError,
     CITATION_PURPOSE_COUNTERPARTY_HALF,
 };
+use capsule_emit::jcs::JcsError;
 use capsule_emit::settlement::{amount, build_leg, seal_leg, SealLegError};
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Map, Value};
@@ -175,14 +176,17 @@ fn warnings_and_informational_findings_do_not_refuse() {
     unregistered.disposition_verdict_class = "example-verdict".into();
     let mut dishonest = input();
     dishonest.disposition_human_disposed = true;
-    for i in [unregistered, dishonest] {
+    for (i, code, severity) in [
+        (unregistered, "unknown_registry_value", "info"),
+        (dishonest, "dishonest_human_disposed", "warning"),
+    ] {
         let result = verify(&seal(&i).unwrap(), None);
         assert!(result.ok);
         assert!(
             result
                 .findings
                 .iter()
-                .any(|f| f.severity != "error" && f.code != "chain_parent_unresolvable"),
+                .any(|f| f.code == code && f.severity == severity),
             "{:?}",
             result.findings
         );
@@ -268,8 +272,18 @@ fn a_record_nested_deeper_than_the_verifier_reads_is_refused() {
 
 /// Numbers JCS cannot carry keep their own error.
 #[test]
-fn a_float_is_still_a_canonicalization_error() {
-    let mut i = input();
-    i.runtime = json!({"name": "runtime", "x": 1.5});
-    assert!(matches!(seal(&i), Err(SealError::Jcs(_))));
+fn a_number_jcs_cannot_carry_is_still_a_canonicalization_error() {
+    let sealed = |x: Value| {
+        let mut i = input();
+        i.runtime = json!({"name": "runtime", "x": x});
+        seal(&i)
+    };
+    assert!(matches!(
+        sealed(json!(1.5)),
+        Err(SealError::Jcs(JcsError::FloatInDigest))
+    ));
+    assert!(matches!(
+        sealed(json!(9_007_199_254_740_992_u64)),
+        Err(SealError::Jcs(JcsError::UnsafeInteger))
+    ));
 }
