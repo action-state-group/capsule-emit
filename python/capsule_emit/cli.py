@@ -1005,6 +1005,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     from ._record_class import apart_summary, listed, mark_of
     from .keys import load_public_key
     from .otel.block import OTEL_BLOCK_KEY, block_problems
+    from .otel_grouping import SpanGroups
     from .status import MODE_GROUPS, mode_group, provenance_label
 
     path = args.store_path
@@ -1042,6 +1043,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     # is grouped by its provenance mode and by the provenance it declares.
     by_mode: dict[str, list[bool]] = {}
     by_provenance: dict[str, list[bool]] = {}
+    spans = SpanGroups(keys)
     for index, (record, r, apart) in enumerate(zip(records, results, classes), 1):
         status = ("checks_ok" if apart else "VALID") if r.ok else "INVALID"
         mode = mode_group(record)
@@ -1054,6 +1056,10 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             for f in r.findings
             if f.severity == "error"
         ]
+        if not r.ok:
+            spans.add_failed()
+        elif not apart:
+            spans.add(record, f"{_record_name(record, index)} [provenance {provenance}]")
         group = "unrecognized mode" if mode == "unrecognized" else mode
         notes = ([mark_of(apart)] if apart else []) + findings[:1]
         print(f"  {status}  [{group}; provenance {provenance}]  {'  '.join(notes)}".rstrip())
@@ -1085,6 +1091,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     print("by declared provenance:")
     for provenance in sorted(by_provenance, key=lambda k: (k == "not declared", k)):
         print(f"  {provenance}: {_tally(by_provenance[provenance])}")
+    for text in spans.lines():
+        print(text)
     unclaimed_count = sum(
         1
         for r in results
