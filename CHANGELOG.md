@@ -6,6 +6,11 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Breaking (python): `verify --bundle` refuses a checkpoint with claims out of order, and says why
+
+A checkpoint whose signature holds but whose claims are not in deterministic CBOR order is refused with its own finding, `checkpoint_claims_not_deterministic`, instead of reading as a bad signature: "Not valid: the signature holds, but the checkpoint's claims are not in deterministic CBOR order, as the format requires. checkpointed-local-log (Rust) 0.2.0 and earlier wrote this order. Nothing here shows the content was changed after signing." The sentence naming checkpointed-local-log appears only for the order that writer used; any other order gets the line without it. Such a file is INVALID with every `checkpointed-local-log` version, including those that accepted it before. capsule-emit decides this itself until `checkpointed-local-log` names the refusal ([checkpointed-local-log#299](https://github.com/action-state-group/checkpointed-local-log/issues/299)), when this local check goes away.
+([#828](https://github.com/action-state-group/capsule-evidence/pull/828), [checkpointed-local-log#299](https://github.com/action-state-group/checkpointed-local-log/issues/299))
+
 ### Added (go/store): the responder enforces a host's `disclosure-pack/0` member
 
 Set `ResponderPolicy.Pack` (on a shelf, `ShelfConfig.Responder`) to the member the host's commitment pins. Its tiers decide what is answered, and neither a derivation grant nor a record permission widens it; `standard_history/1` keeps its own switch. Its budgets are counted per requester in memory, charged by who asks and never by what the subject holds, once per recorded answer across a window roll. Its `max_request_bytes` holds on `Respond`, MCP and A2A; the manifest and `Doctor` describe it. `Open` refuses a member that lists a derivation digest or `standard_history/5`, naming them, since this responder computes neither, or a private class it does not know. Without `Pack`, answers are unchanged. A windowed shelf refuses `RefusalPolicySpecific`.

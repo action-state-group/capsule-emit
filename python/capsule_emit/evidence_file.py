@@ -35,6 +35,13 @@ no row or no key for its witness, ``fail`` when one does not verify. The draft d
 only a failing receipt changes the verdict (to INVALID); a file without one
 is judged as before.
 
+One refusal is decided here rather than by the verifier, until
+checkpointed-local-log names it (checkpointed-local-log#299): a checkpoint
+whose signature holds but whose claims map is not in deterministic CBOR order.
+Its ``checkpoint`` check fails with :data:`CHECKPOINT_CLAIMS_ORDER`, and the
+rest of the file is read as it would be with no signed checkpoint, so the
+result is the same whichever library version is installed.
+
 Public API
 ----------
 check_evidence_file(bundle, *, require_signature=False, witness_directory=None, keys=()) -> EvidenceFileCheck
@@ -42,7 +49,9 @@ load_evidence_file(path) -> dict
 """
 from __future__ import annotations
 
+import base64
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -50,12 +59,31 @@ from typing import Any
 from .keys import cose_keys
 
 __all__ = [
+    "CHECKPOINT_CLAIMS_ORDER",
+    "CHECKPOINT_CLAIMS_ORDER_LINE",
     "Check",
     "EvidenceFileCheck",
     "RecordCheck",
     "check_evidence_file",
     "load_evidence_file",
 ]
+
+#: The finding on a ``checkpoint`` check refused only for the order of its signed claims.
+CHECKPOINT_CLAIMS_ORDER = "checkpoint_claims_not_deterministic"
+_ORDER_REASON = (
+    "Not valid: the signature holds, but the checkpoint's claims are not in deterministic CBOR order, "
+    "as the format requires."
+)
+_ORDER_REASSURANCE = " Nothing here shows the content was changed after signing."
+#: The line for claims in the order checkpointed-local-log (Rust) 0.2.0 and
+#: earlier wrote. Any other order gets it without naming a writer.
+CHECKPOINT_CLAIMS_ORDER_LINE = (
+    _ORDER_REASON + " checkpointed-local-log (Rust) 0.2.0 and earlier wrote this order." + _ORDER_REASSURANCE
+)
+_RUST_0_2_0_ORDER = ["kind", "log_size", "commitment", "prev_size", "prev_commitment", "issued_at"]
+
+# The signed checkpoint fields a Bundle's unsigned copy may repeat.
+_SIGNED_COPIES = ("log_id", "mmr_size", "root", "key_id", "timestamp", "prev_size", "prev_root")
 
 # One plain sentence per claim status; `verify --bundle` and capsule-viewer's
 # evidence report both read these.
@@ -106,9 +134,13 @@ class Check:
     name: str
     status: str  # pass | withheld | fail
     findings: tuple[str, ...] = ()
+    #: A sentence that replaces the usual one for this status.
+    said: str = ""
 
     @property
     def plain(self) -> str:
+        if self.said:
+            return self.said
         if "selection_not_checkable" in self.findings:
             return (
                 "Producer-selected file; this verifier cannot check its selection. Each record's own "
@@ -234,6 +266,106 @@ def _named_by_records(candidates: list, records: Any) -> tuple[str, ...]:
     return tuple(sorted(named.intersection(found)))
 
 
+def _claims_order_line(bundle: Any) -> str | None:
+    """The line to show when ``bundle``'s signed checkpoint is wrong in one way
+    only, its claims map's keys not being in deterministic order; else
+    ``None``. Never raises.
+
+    The signature must hold under the checkpoint's own Ed25519 key. Whether
+    anything else is wrong with the claims is checkpointed-local-log's to say:
+    the same claims, only reordered, are signed with a throwaway key and the
+    library verifies that statement. The throwaway signature proves nothing and
+    never leaves this function. The unsigned copies must then agree with what
+    the library read, by agent-action-capsule's strict rules."""
+    try:
+        from cll.cbor import check_structure, loads
+        from cll.checkpoint import verify_checkpoint_cose_offline
+        from cll.ed25519 import acceptable_signature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import (
+            Encoding,
+            NoEncryption,
+            PrivateFormat,
+            PublicFormat,
+        )
+        from scitt_cose.cose_sign1 import sign_sign1, verify_sign1
+
+        stated = bundle["checkpoint"]
+        encoded = stated["cose"]
+        # Unpadded base64url only, as agent-action-capsule reads it.
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", encoded):
+            return None
+        statement = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+        check_structure(statement, 18)
+        parts = loads(statement).value
+        protected = loads(parts[0])
+        kid = protected[4]
+        if protected[1] != -8 or len(kid) != 32:
+            return None
+        # Refuses small-order keys, which some backends verify anything under.
+        if not acceptable_signature(kid, parts[3]):
+            return None
+        payload = verify_sign1(
+            statement, cose_key={1: 1, -1: 6, -2: kid}, understood_labels=frozenset(protected)
+        ).payload
+        check_structure(payload)
+        claims = loads(payload)
+        # Re-encoding as given reproduces the bytes only with shortest forms
+        # and no repeated key, so sorting is then the one thing left to differ.
+        ordered = _encoded(claims, sort=True)
+        if _encoded(claims, sort=False) != payload or ordered == payload:
+            return None
+
+        throwaway = Ed25519PrivateKey.generate()
+        public = throwaway.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        reordered = sign_sign1(
+            ordered,
+            alg="EdDSA",
+            private_key_pem=throwaway.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()),
+            protected={**protected, 4: public},
+            unprotected=parts[1],
+        )
+        read = verify_checkpoint_cose_offline(reordered)
+        if not read.ok:
+            return None
+
+        values = {name: getattr(read.decoded, name) for name in _SIGNED_COPIES}
+        values["key_id"] = kid.hex()
+        if not all(name in stated for name in ("log_id", "mmr_size", "root")):
+            return None
+        # type() as well: 1, 1.0 and true are different JSON values.
+        if any(
+            name in stated and (type(stated[name]) is not type(value) or stated[name] != value)
+            for name, value in values.items()
+        ):
+            return None
+        certificate = bundle.get("completeness_certificate")
+        if isinstance(certificate, dict) and "log_id" in certificate and certificate["log_id"] != values["log_id"]:
+            return None
+        return CHECKPOINT_CLAIMS_ORDER_LINE if list(claims) == _RUST_0_2_0_ORDER else _ORDER_REASON + _ORDER_REASSURANCE
+    except Exception:  # noqa: BLE001 -- anything unreadable is left to the verifier
+        return None
+
+
+def _encoded(value: Any, *, sort: bool) -> bytes:
+    """``value`` in shortest-form CBOR (floats too), each map's keys in the
+    order given or, with ``sort``, in the order of their encodings."""
+    import cbor2
+
+    def head(major: int, count: int) -> bytes:
+        encoded = cbor2.dumps(count)
+        return bytes([encoded[0] | major << 5]) + encoded[1:]
+
+    if isinstance(value, dict):
+        pairs = [(cbor2.dumps(k, canonical=True), _encoded(v, sort=sort)) for k, v in value.items()]
+        if sort:
+            pairs.sort()
+        return head(5, len(pairs)) + b"".join(k + v for k, v in pairs)
+    if isinstance(value, list):
+        return head(4, len(value)) + b"".join(_encoded(item, sort=sort) for item in value)
+    return cbor2.dumps(value, canonical=True)
+
+
 def load_evidence_file(path: str | Path) -> Any:
     """Parse ``path`` as JSON. Raises ``ValueError`` for a file that is not."""
     try:
@@ -254,7 +386,7 @@ def check_evidence_file(
     ``witnesses.json`` naming the witnesses and keys to accept; ``None``
     accepts none, so every receipt is ``withheld``. ``keys`` are the raw
     public keys of ML-DSA records; they resolve signatures only."""
-    from agent_action_capsule.bundle import verify_bundle
+    from agent_action_capsule.bundle import bundle_digest, verify_bundle
 
     if not isinstance(bundle, dict):
         return EvidenceFileCheck(
@@ -264,14 +396,26 @@ def check_evidence_file(
             checks=[Check("records", "fail", ("not_an_evidence_bundle_v2",))],
         )
     candidates = cose_keys(keys)
+    order_line = _claims_order_line(bundle)
+    read = bundle
+    if order_line:
+        # No library version is asked to verify the statement: nothing is
+        # credited to it, and every other failure keeps its own check.
+        read = {**bundle, "checkpoint": {k: v for k, v in bundle["checkpoint"].items() if k != "cose"}}
     result = verify_bundle(
-        bundle,
+        read,
         strict=True,
         require_signature=require_signature,
         witness_directory=witness_directory,
         **({"candidate_keys": candidates} if candidates else {}),
     )
+    digest = result.bundle_digest
+    if order_line and digest is not None:
+        digest = bundle_digest(bundle)  # the file's own, statement included
     checks = [Check(name, claim.status, tuple(claim.findings)) for name, claim in result.claims]
+    if order_line:
+        refused = Check("checkpoint", "fail", (CHECKPOINT_CLAIMS_ORDER,), order_line)
+        checks = [refused if c.name == "checkpoint" else c for c in checks]
     if not result.kind_ok:
         return EvidenceFileCheck(kind_ok=False, bundle_digest=None, root=None, checks=checks)
 
@@ -282,7 +426,7 @@ def check_evidence_file(
     extensions = bundle.get("extensions") if isinstance(bundle.get("extensions"), dict) else {}
     return EvidenceFileCheck(
         kind_ok=True,
-        bundle_digest=result.bundle_digest,
+        bundle_digest=digest,
         root=bundle.get("root") if isinstance(bundle.get("root"), str) else None,
         checks=checks,
         records=[

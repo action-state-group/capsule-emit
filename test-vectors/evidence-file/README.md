@@ -13,14 +13,19 @@ Each file carries:
 - a range proof over the log as it stood just after the record (`range_root`, size 1), bound to the
   checkpoint (size 63) by a consistency proof (`completeness_certificate.consistency_proof`).
 
-`python/tests/test_evidence_file_vectors.py` runs `check_evidence_file` on both:
+**Both are negative vectors.** Each checkpoint's signature holds, but its
+claims map is not in deterministic CBOR order, as the checkpoint format
+requires: `checkpointed-local-log` (Rust) 0.2.0 and earlier wrote this order.
+A verifier refuses them for that, and nothing in them shows the content was
+changed after signing.
 
-- **Checks today:** the record, its producer signature, citation closure, and the signed checkpoint.
-  `checkpointed-local-log`'s Python verifier accepts this producer's COSE checkpoint.
-- **Coverage and membership:** these need an `agent-action-capsule` that accepts a range root bound
-  to the checkpoint by a consistency proof, which the bundle draft allows. Until then they fail with
-  `completeness_certificate_invalid`, and the file is INVALID. Once AAC accepts it, both pass, with
-  `checkpoint_leaves_after_interval:31`, and the file is VALID. The test accepts exactly those two
-  states and nothing else.
+`python/tests/test_evidence_file_vectors.py` runs `check_evidence_file` on both
+and expects:
+
+- the `checkpoint` check to fail with `checkpoint_claims_not_deterministic`;
+- the record, its producer signature and citation closure to pass;
+- coverage and membership not to pass, since nothing ties them to an accepted
+  checkpoint;
+- the verdict INVALID.
 
 The files are byte-for-byte as the producer saved them.

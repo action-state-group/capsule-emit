@@ -5,16 +5,18 @@ witness directory's keys: pass under a known key, withheld when the file
 carries none or no key is known, fail when one does not verify. Only a
 failing receipt changes the verdict.
 
-The receipts here are real COSE receipts minted over a live evidence file's
-signed checkpoint with this suite's test-only witness key
+The receipts here are real COSE receipts minted over a freshly built evidence
+file's signed checkpoint with this suite's test-only witness key
 (``_stub_receipt``); the witness at ``WITNESS`` is listed in a directory
 under that key."""
 from __future__ import annotations
 
 import base64
+import functools
 import json
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -36,11 +38,10 @@ from cryptography.hazmat.primitives.serialization import (  # noqa: E402
     PublicFormat,
     load_pem_public_key,
 )
+from test_evidence_file import build_bundle  # noqa: E402
 
 from capsule_emit.evidence_file import check_evidence_file  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[2]
-VECTOR = ROOT / "test-vectors" / "evidence-file" / "two-node-provider.json"
 WITNESS = "https://witness.example"
 
 
@@ -52,9 +53,20 @@ def _directory(endpoint: str = WITNESS) -> dict:
     }
 
 
+@functools.cache
+def _file_text() -> str:
+    with tempfile.TemporaryDirectory() as directory:
+        return json.dumps(build_bundle(Path(directory)))
+
+
+def _file() -> dict:
+    """A fresh evidence file with a signed checkpoint and no receipts."""
+    return json.loads(_file_text())
+
+
 def _witnessed() -> dict:
-    """The live file, its checkpoint carrying one receipt minted over it."""
-    bundle = json.loads(VECTOR.read_text())
+    """The file, its checkpoint carrying one receipt minted over it."""
+    bundle = _file()
     cose = bundle["checkpoint"]["cose"]
     signed = checkpoint_dict_from_cose(base64.urlsafe_b64decode(cose + "=" * (-len(cose) % 4)))
     entry_hash = checkpoint_entry_hash(signed)
@@ -71,7 +83,7 @@ def _witnessed() -> dict:
 
 
 def test_a_receipt_verifies_under_a_known_witness_key():
-    without = check_evidence_file(json.loads(VECTOR.read_text()), witness_directory=_directory())
+    without = check_evidence_file(_file(), witness_directory=_directory())
     check = check_evidence_file(_witnessed(), witness_directory=_directory())
     assert check.witness.status == "pass"
     assert check.witness.findings == ()
@@ -105,11 +117,11 @@ def test_a_row_with_no_keys_is_withheld_not_failed():
     assert check.witness.status == "withheld"
     assert check.witness.findings == (f"witness_unverified:{WITNESS}",)
     assert check.witness_receipts[0]["reason"] == "not checked: no key in the directory row for this witness"
-    assert check.verdict == check_evidence_file(json.loads(VECTOR.read_text())).verdict
+    assert check.verdict == check_evidence_file(_file()).verdict
 
 
 def test_a_file_without_receipts_is_judged_as_before():
-    check = check_evidence_file(json.loads(VECTOR.read_text()))
+    check = check_evidence_file(_file())
     assert check.witness.status == "withheld"
     assert check.witness.findings == ("witness_receipt_absent",)
     assert check.ok == all(c.status != "fail" for c in check.checks)  # withheld never gates
@@ -193,7 +205,7 @@ def _times(check) -> list[tuple]:
 def test_a_passing_receipt_reports_the_iat_the_witness_signed():
     bundle = _witnessed()
     # 90 seconds after the checkpoint: the time comes from the receipt, never the checkpoint.
-    stamp = json.loads(VECTOR.read_text())["checkpoint"]["timestamp"]
+    stamp = _file()["checkpoint"]["timestamp"]
     iat = int(datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()) + 90
     check = check_evidence_file(_with_iat(bundle, iat), witness_directory=_directory())
     assert check.witness.status == "pass"
