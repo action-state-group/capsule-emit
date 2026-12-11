@@ -717,11 +717,17 @@ every named entry is an Ed25519 key, an entry marked `use: "enc"`, or with
 `key_ops` without `verify`, fails it too.
 
 An ML-DSA signature does not carry its public key, so it can be checked only
-under a listed key. When none matches, the record's signature, `key_id` and
-attribution are `NOT_CHECKED`. When the record's `key_id` cannot name the key
-that signed it, for example because it is the thumbprint of a listed key that
-did not, the signature and `key_id` are `FAIL` instead. An Ed25519 record signed by a key that is not
-listed has a valid signature and an attribution of `FAIL`.
+under a listed key:
+
+| ML-DSA record | signature | `key_id` | attribution |
+|---|---|---|---|
+| a listed key signed it, and `key_id` names that key | `PASS` | `PASS` | `PASS` |
+| a listed key signed it, and `key_id` does not name that key | `PASS` | `FAIL` | `FAIL` |
+| no listed key matches the signature | `NOT_CHECKED` | `NOT_CHECKED` | `NOT_CHECKED` |
+| no listed key matches, and `key_id` cannot name the signing key (such as the thumbprint of a listed key that did not sign) | `FAIL` | `FAIL` | `NOT_CHECKED` |
+
+An Ed25519 record signed by a key that is not listed has a valid signature and
+an attribution of `FAIL`.
 
 The examples and vectors are in
 `adapter/ucp/testdata/ucp-extension`, and `adapter/ucp/evidence_link_test.go`
