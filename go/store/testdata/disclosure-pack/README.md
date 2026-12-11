@@ -1,9 +1,11 @@
 # Disclosure pack profile v0 vectors
 
-Written by `generate.py` from [the profile](../../docs/disclosure-pack-profile-v0.md):
-`python3 testdata/disclosure-pack/generate.py testdata/disclosure-pack` (needs
-`cryptography` and `rfc8785`). Expected results are written by hand; only digests
-and signatures are computed.
+Written by `generate.py` from [the profile](https://github.com/action-state-group/evidencebook/blob/main/docs/disclosure-pack-profile-v0.md),
+which evidencebook keeps with its own copy of these vectors. From the repository
+root:
+`python3 go/store/testdata/disclosure-pack/generate.py go/store/testdata/disclosure-pack`
+(needs `cryptography` and `rfc8785`). Expected results are written by hand; only
+digests and signatures are computed.
 
 | File | Contents |
 |---|---|
@@ -12,7 +14,7 @@ and signatures are computed.
 | `shapes.json` | each earlier `policy` shape, its digest, and what the profile's migration table reads from it (`reads` states only what the table does) |
 | `check-cases.json` | `policy_mismatch` cases: what the asker retained, its request, the refusal reason, the evidence it holds (for `policy_declined`, `retained.log_id` and `evidence.checkpoints`), and the expected result |
 
-`python/tests/test_disclosure_pack_vectors.py` checks the schema against these.
-It does not evaluate the migration or the check cases; capsule-evidence's Go and
-Rust tests (`disclosure_pack_vectors_test.go`, `disclosure_pack_vectors.rs`) do,
-over their own copies.
+Here `go/store/disclosure_pack_vectors_test.go` runs all of them, and
+`rust/capsule-emit-store/tests/disclosure_pack_vectors.rs` reads the members,
+digests and check cases from this directory; Rust has no migration reader, so it
+does not read `shapes.json`.
