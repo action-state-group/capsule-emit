@@ -26,6 +26,7 @@ print(capsule.capsule_id, capsule.signature)   # sealed and signed; witnessed on
 ```
 
 ```bash
+python3 -m venv .venv && source .venv/bin/activate
 pip install capsule-emit
 ```
 

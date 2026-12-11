@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The adopter path as a person walks it (capsule-evidence#611)."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from capsule_emit import push, seal
+from capsule_emit.cli import main
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def ledger(tmp_path, monkeypatch):
+    monkeypatch.setenv("CAPSULE_WITNESS", "off")
+    path = tmp_path / "ledger.jsonl"
+    ids = [
+        seal({"n": i}, action="write_order", operator="acme-co", developer="po-agent@v1", ledger=path).capsule_id
+        for i in range(2)
+    ]
+    return path, ids
+
+
+def _run(argv, capsys):
+    try:
+        main(argv)
+    except SystemExit:
+        pass
+    return capsys.readouterr().out
+
+
+def _tamper(path):
+    lines = path.read_text().split("\n")
+    lines[1] = lines[1].replace("po-agent@v1", "po-agent@v2", 1)
+    path.write_text("\n".join(lines))
+
+
+@pytest.mark.parametrize("doc", ["README.md", "python/README.md", "docs/start-here.md"])
+def test_the_first_install_is_into_a_virtual_environment(doc):
+    # A stock Mac has no `pip`, and its Python refuses a system install.
+    text = (ROOT / doc).read_text()
+    first = text.index("pip install capsule-emit")
+    assert 0 <= text.find("python3 -m venv .venv && source .venv/bin/activate") < first
+
+
+def test_ledger_view_marks_a_changed_record_in_words(ledger, capsys):
+    path, ids = ledger
+    _tamper(path)
+    out = _run(["ledger", "view", str(path)], capsys)
+    (changed,) = [line for line in out.splitlines() if ids[1][:14] in line]
+    assert "✗ changed after sealing" in changed
+
+
+def test_verify_names_the_failed_record_by_position_and_id(ledger, capsys):
+    path, ids = ledger
+    _tamper(path)
+    out = _run(["verify", "--store", str(path)], capsys)
+    (failed,) = [line for line in out.splitlines() if line.startswith("  INVALID")]
+    assert f"record 2 {ids[1]}: check 2: recomputed" in failed
+
+
+@pytest.mark.parametrize(
+    ("env", "said"),
+    [
+        ({}, "push() sent nothing: no witness is configured. Set CAPSULE_WITNESS_URL or pass ts_url="),
+        ({"CAPSULE_WITNESS": "off"}, "push() sent nothing: witnessing is off."),
+    ],
+)
+def test_push_says_why_it_sent_nothing_on_stderr(ledger, monkeypatch, capsys, env, said):
+    monkeypatch.delenv("CAPSULE_WITNESS", raising=False)
+    monkeypatch.delenv("CAPSULE_WITNESS_URL", raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    capsys.readouterr()
+    assert push(ledger[0]) is None
+    captured = capsys.readouterr()
+    assert said in captured.err and captured.out == ""

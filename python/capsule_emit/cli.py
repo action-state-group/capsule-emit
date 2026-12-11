@@ -1060,7 +1060,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             by_mode.setdefault(mode, []).append(r.ok)
             by_provenance.setdefault(provenance, []).append(r.ok)
         findings = [
-            f"{f.detail}" if f.check is None else f"{f.check}: {f.detail}"
+            f"{f.detail}" if f.check is None else f"check {f.check}: {f.detail}"
             for f in r.findings
             if f.severity == "error"
         ]
@@ -1069,7 +1069,14 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         elif not apart:
             spans.add(record, f"{_record_name(record, index)} [provenance {provenance}]")
         group = "unrecognized mode" if mode == "unrecognized" else mode
-        notes = ([mark_of(apart)] if apart else []) + findings[:1]
+        notes = [mark_of(apart)] if apart else []
+        if not r.ok:
+            # Its position and id, so `ledger show <id>` finds it.
+            cid = _record_name(record, index)
+            name = f"record {index}" if cid == f"record {index}" else f"record {index} {cid}"
+            notes.append(f"{name}: {findings[0]}" if findings else name)
+        else:
+            notes += findings[:1]
         print(f"  {status}  [{group}; provenance {provenance}]  {'  '.join(notes)}".rstrip())
         # A malformed trace context block is not used; it never changes the
         # verdict above (capsule-emit#582). Only the problem codes are
