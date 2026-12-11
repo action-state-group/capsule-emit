@@ -657,6 +657,16 @@ CHECKS += [
     case("a derivation no policy promises over this subject, the carriage not shown", COUNTERPARTY_CARD,
          request("record", H, derivation="history_card/2", v1=True), "not_authorized", "MATCH", **COUNTERPARTY_OF),
 ]
+# The same for an identified-tier answer refused with policy_declined: no counterparty record is
+# needed, only the carriage.
+IDENT_CARD = of_log(retained(edit(edit(PERSON, put("tiers", "stranger", "answers", ["checkpoints"])),
+                                  put("tiers", "identified", "answers", ["standard_history/5", "history_card/2"]))))
+CHECKS += [
+    case("policy_declined of a card an identified asker is answered", IDENT_CARD, pinned(CARD2), "policy_declined",
+         "MISMATCH", authenticated=True, carriage_authenticated=True, **HELD),
+    case("policy_declined of a card an identified asker is answered, the carriage did not authenticate", IDENT_CARD,
+         pinned(CARD2), "policy_declined", "NOT_CHECKED", authenticated=True, **HELD),
+]
 
 
 def write(name, doc):

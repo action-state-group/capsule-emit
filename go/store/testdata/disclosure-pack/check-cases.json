@@ -16373,6 +16373,206 @@
      }
     ]
    }
+  },
+  {
+   "name": "policy_declined of a card an identified asker is answered",
+   "retained": {
+    "policy_digest": "30627d40b36e6d4f79d971c7a36032a653c9fba6eeb0d209a5e411140461f6bc",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "full_history": null
+    },
+    "coverage": {
+     "expected_pin": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+    },
+    "derivation": "history_card/2",
+    "profile": "evidence-interop/1"
+   },
+   "reason": "policy_declined",
+   "expect": "MISMATCH",
+   "finding": {
+    "policy_digest": "30627d40b36e6d4f79d971c7a36032a653c9fba6eeb0d209a5e411140461f6bc"
+   },
+   "evidence": {
+    "authenticated": true,
+    "carriage_authenticated": true,
+    "checkpoints": [
+     {
+      "checkpoint": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "signed_by": "responder",
+      "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+     }
+    ]
+   }
+  },
+  {
+   "name": "policy_declined of a card an identified asker is answered, the carriage did not authenticate",
+   "retained": {
+    "policy_digest": "30627d40b36e6d4f79d971c7a36032a653c9fba6eeb0d209a5e411140461f6bc",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "full_history": null
+    },
+    "coverage": {
+     "expected_pin": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+    },
+    "derivation": "history_card/2",
+    "profile": "evidence-interop/1"
+   },
+   "reason": "policy_declined",
+   "expect": "NOT_CHECKED",
+   "evidence": {
+    "authenticated": true,
+    "checkpoints": [
+     {
+      "checkpoint": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "signed_by": "responder",
+      "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+     }
+    ]
+   }
   }
  ]
 }

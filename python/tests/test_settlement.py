@@ -556,6 +556,10 @@ def _candidate(signer):
     return cosekey.Key(cosekey.KTY_AKP, -49, 0, signer.public_key)
 
 
+@pytest.mark.skipif(
+    "keys" not in __import__("inspect").signature(__import__("agent_action_capsule.settlement", fromlist=["x"]).verify_settlements).parameters,
+    reason="needs agent-action-capsule 0.21.0",
+)
 def test_an_mldsa_leg_reads_key_unresolved_without_the_key_and_verifies_with_it(tmp_path):
     from agent_action_capsule import cosekey
 

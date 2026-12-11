@@ -1,8 +1,10 @@
 # Dapr Agents Capsule Demo
 
-A runnable example: a Dapr Agents tool call, a human approver's rejection of the payment it
-leads to, and the agent's escalation of that payment, each sealed into a verifiable Agent Action
-Capsule and anchored to a public transparency log.
+A runnable example: a Dapr Agents tool call, a scripted approver's rejection of the payment it
+leads to, and the agent's scripted escalation of that payment, each sealed into a verifiable Agent
+Action Capsule and anchored to a public transparency log. The approval and the escalation are
+simulated by the script (no person is asked and no manager is notified); the log registers the
+digests of these capsules.
 
 ```
 examples/dapr-agents-capsule/
@@ -27,7 +29,7 @@ prints a summary of one line per capsule, ending with
 ## What gets recorded
 
 1. `fyi`, the tool call `check_invoice`, from `@emitter.tool()`: verdict `executed`.
-2. `decide`, the approver's rejection of `approve_payment`, from `emitter.record_hitl(...,
+2. `decide`, the scripted rejection of `approve_payment` by the approver `bob@acme.com`, from `emitter.record_hitl(...,
    decision="reject")`: verdict `blocked`, effect status `planned` (the payment was gated and never
    dispatched), chained to capsule 1 with `chain.parent_capsule_id`.
 3. `fyi`, the escalation of the blocked payment to a manager, from `emitter.emit_capsule(...,
@@ -43,8 +45,9 @@ the process.
 The demo's ledger is a temporary directory that is removed when the script exits, and the run prints
 no verify link. To keep what a run produced, set `DAPR_DEMO_DUMP` to a path: the script writes every
 record there as JSON (capsule, leaf index, tree size, root hash, audit path and receipt). To seal
-into a ledger you keep, pass your own `ledger=` to `DaprAgentsCapsuleEmitter` in a copy of the script,
-then build a link from it:
+into a ledger you keep, edit a copy of the script: in `run_demo()`, replace the temporary-directory
+`ledger` path (the one passed to `DaprAgentsCapsuleEmitter` and read back for verification) with a
+directory you keep. Then build a link from it:
 
 ```bash
 capsule-emit evidence --ledger <your ledger directory> \

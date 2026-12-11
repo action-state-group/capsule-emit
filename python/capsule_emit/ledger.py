@@ -695,14 +695,17 @@ def show(
     if out is None:
         out = sys.stdout
 
-    records = read_ledger(path)
-    cap = None
-    for rec in records:
-        rid = rec.get("capsule_id")
+    # One read picks the record and its check result, so the line below always
+    # describes the record shown.
+    found, _ = _listed(path)
+    position = None
+    for candidate in found:
+        rid = (candidate.record or {}).get("capsule_id")
         # A line may hold anything there; one with no string id is no match.
         if isinstance(rid, str) and rid.startswith(capsule_id):
-            cap = rec
+            position = candidate
             break
+    cap = position.record if position is not None else None
 
     if cap is None:
         archived = [r for r in read_ledger_entries(path) if r.get("kind") == ARCHIVED_SEGMENT_KIND]
@@ -729,7 +732,7 @@ def show(
             break
     leaf_str = f"  #logged @ leaf {seq}" if seq is not None else ""
     print(f"\n── capsule {cid} ──{leaf_str}\n", file=out)
-    _print_verification(path, cap, out)
+    _print_verification(position, out)
 
     # Tier 1: top-level identity fields
     _field(out, "format_version", cap.get("format_version"))
@@ -761,16 +764,12 @@ def show(
     return True
 
 
-def _print_verification(path: str | os.PathLike, cap: dict, out: Any) -> None:
+def _print_verification(position: Any, out: Any) -> None:
     """Say, before any field, whether the record shown fails verification or is
-    held apart: a changed record must never read as a sound one. By position,
-    since two records may carry one id and differ in result."""
-    from ._record_class import listed, mark_of
+    held apart: a changed record must never read as a sound one."""
+    from ._record_class import mark_of
     from .viewer import _failure
 
-    position = next((p for p in listed(path) if p.record == cap), None)
-    if position is None:
-        return
     if not position.ok:
         print(f"  \u2717 {_failure(position.result)}: this record fails verification", file=out)
     if position.apart:
