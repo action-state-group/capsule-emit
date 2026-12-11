@@ -63,10 +63,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
-import tempfile
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1601,34 +1599,6 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
     return 0
 
 
-def _is_part_of(out: str, ledger: str) -> bool:
-    """Whether ``out`` names the ledger, or a path inside the ledger directory."""
-    target, root = Path(out).resolve(), Path(ledger).resolve()
-    return target == root or root in target.parents
-
-
-def _write_by_replacing(out: str, text: str) -> None:
-    """Write ``text`` to ``out`` by renaming a new file over it, so a file
-    ``out`` is another name of (a hard link into the ledger) is never written
-    into. A device or pipe cannot be replaced, and is written to."""
-    target = Path(out)
-    if target.exists() and not target.is_file() and not target.is_dir():
-        target.write_text(text)
-        return
-    handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(handle, "w") as file:
-            file.write(text)
-        # mkstemp makes the file private; give it the mode a plain write would.
-        umask = os.umask(0)
-        os.umask(umask)
-        os.chmod(temporary, 0o666 & ~umask)
-        os.replace(temporary, target)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
-
-
 def _cmd_disclose(args: argparse.Namespace) -> int:
     from .disclose import DiscloseError
     from .disclose import disclose as _disclose_fn
@@ -1649,11 +1619,6 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
         except OSError as exc:
             print(f"disclose: cannot read policy file {args.policy}: {exc}", file=sys.stderr)
             return 1
-
-    # The write would replace the ledger that was just appended to.
-    if args.out and _is_part_of(args.out, args.path):
-        print(f"disclose: --out {args.out} is the ledger itself; choose another file", file=sys.stderr)
-        return 1
 
     reveal = None
     if args.reveal:
@@ -1694,7 +1659,7 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
         # The ledger record is written first, on purpose: it is the act, and
         # the file is a copy of it.
         try:
-            _write_by_replacing(args.out, json.dumps(d.to_dict(), indent=2, default=str))
+            Path(args.out).write_text(json.dumps(d.to_dict(), indent=2, default=str))
         except OSError as exc:
             print(
                 f"disclose: could not write {args.out}: {exc.strerror or exc}. The disclosure is "

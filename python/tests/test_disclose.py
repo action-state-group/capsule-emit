@@ -15,7 +15,6 @@ from __future__ import annotations
 import copy
 import http.server
 import json
-import os
 import threading
 import time
 from dataclasses import replace
@@ -1383,38 +1382,6 @@ def test_a_failed_out_write_says_the_disclosure_is_already_recorded(three_record
     assert len(entries) == before + 1
     assert f"disclose: could not write {out_dir}" in captured.err
     assert f"already recorded on the ledger as {entries[-1]['capsule_id']}" in captured.err
-
-
-def test_out_naming_the_ledger_is_refused_before_anything_is_written(three_record_ledger, tmp_path, capsys):
-    from capsule_emit.cli import main
-
-    ledger_path, caps, _payloads = three_record_ledger
-    alias = tmp_path / "alias.json"
-    alias.symlink_to(ledger_path)
-    for out in (ledger_path, alias):
-        before = ledger_path.read_bytes()
-        rc = main(
-            ["disclose", str(ledger_path), caps[0]["capsule_id"], "--audience", "a", "--payloads", "selected", "--out", str(out)]
-        )
-        assert rc == 1
-        assert "is the ledger itself" in capsys.readouterr().err
-        assert ledger_path.read_bytes() == before
-
-
-def test_out_hard_linked_to_the_ledger_leaves_the_ledger_whole(three_record_ledger, tmp_path):
-    from capsule_emit.cli import main
-
-    ledger_path, caps, _payloads = three_record_ledger
-    link = tmp_path / "out.json"
-    os.link(ledger_path, link)
-    before = ledger_path.read_bytes()
-    cid = caps[0]["capsule_id"]
-    rc = main(["disclose", str(ledger_path), cid, "--audience", "a", "--payloads", "selected", "--out", str(link)])
-    assert rc == 0
-    # The ledger only grew by its disclosure record; the link is now its own file.
-    assert ledger_path.read_bytes().startswith(before)
-    assert json.loads(link.read_text())["record_ids"] == [cid]
-    assert not list(tmp_path.glob(".out.json.*"))
 
 
 @pytest.mark.parametrize("flag", ["--recipient", "--policy"])
