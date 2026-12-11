@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# Version updates for the ASG libraries this repository pins by exact version
+# Version updates for the ASG libraries this repository requires
 # (agent-action-capsule, capsule-*, checkpointed-local-log, evidencebook).
 # Dependabot opens one pull request per run for Go and Rust, one per library for
 # the Python packages, and one for the OTel Collector; nothing else is watched,
@@ -42,11 +42,11 @@ updates:
         - "github.com/action-state-group/capsule-emit/go"
     allow:
       - dependency-name: "github.com/action-state-group/capsule-emit/go"
-  # The Python packages' ranges on the ASG libraries (python/pyproject.toml,
-  # python-store/pyproject.toml): Dependabot raises them with each release, so a
-  # change that needs a newer entry point lands with CI on main and the range
-  # follows the next release. One entry for both directories, and a group per
-  # library, because both packages are installed together in CI: a
+  # The Python packages' ranges on agent-action-capsule and
+  # checkpointed-local-log (python/pyproject.toml, python-store/pyproject.toml):
+  # the weekly run moves them to include the latest release. One entry for both
+  # directories, with a group per library so one pull request moves both
+  # manifests: CI installs the two packages together, so a
   # checkpointed-local-log bump in one alone cannot resolve. It is outside
   # asg-libraries so that a red bump there holds back neither.
   - package-ecosystem: "pip"
