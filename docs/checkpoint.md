@@ -334,7 +334,9 @@ from an old one, and reads `NOT CHECKED`. In a SQL ledger, an opaque entry that
 only names one of these kinds, with no content under it, is not checked.
 
 A matching id does not show who wrote a line: whoever can rewrite a line can
-also rewrite its id. A checkpoint that covers the line catches that.
+also rewrite its id. A signed checkpoint that covers the line catches that only
+if it was not removed or replaced along with the line, such as one a witness or
+the reader holds.
 
 ## Checking status — `capsule-emit status`
 

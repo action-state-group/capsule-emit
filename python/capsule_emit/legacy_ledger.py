@@ -460,8 +460,8 @@ def _check_disclosure_line(where: str, line: dict, capsule_id: str) -> LineConte
         return LineContent(
             where,
             kind,
-            unchecked="it declares no id method this release computes (releases up to 0.15.0 wrote it that way), "
-            "so its content is not checked",
+            unchecked="it declares no id method this release computes (releases up to 0.15.0 wrote it that way; "
+            "an edited record can look the same), so its content is not checked",
         )
     return LineContent(where, kind, problem="its content does not match its id")
 

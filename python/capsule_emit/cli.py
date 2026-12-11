@@ -994,7 +994,7 @@ def _bookkeeping_lines(path: str, keys: list[bytes]) -> tuple[list[str], bool]:
     counts += f"; {unchecked} not checked" if unchecked else ""
     left_out = [text for kind, text in _NOT_COVERED.items() if any(line.kind == kind for line in matched)]
     if left_out:
-        counts += ". An id does not cover " + "; or ".join(left_out)
+        counts += ". No id covers: " + "; ".join(left_out)
     out.append(counts)
     return out, bool(bad)
 
