@@ -1016,8 +1016,10 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     # Compared with its checkpoints before the records are read: the ledger
     # only grows, so every record a checkpoint covers is then checked below.
     line, failed = _checkpoint_line(path)
-    bookkeeping, bad_line = _bookkeeping_lines(path, keys)
     found = listed(path, require_signature=args.require_signature, keys=keys)
+    # Read after the records, so every line before a record counted below is
+    # checked, however the ledger grows between the two reads.
+    bookkeeping, bad_line = _bookkeeping_lines(path, keys)
     checked = [position for position in found if position.record is not None]
     summary = apart_summary(found)
     if not checked:

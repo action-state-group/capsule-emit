@@ -17,7 +17,7 @@ from test_sql_ledger_read import _copy
 from test_verify_store_truncation import _build, _lines_file, _rewrite, _seal, _verify
 
 import capsule_emit
-from capsule_emit import witness
+from capsule_emit import _record_class, witness
 from capsule_emit.artifact.record import ENTRY, Record, storage_checksum
 from capsule_emit.canonicalization import compute_capsule_id
 from capsule_emit.disclose import disclose
@@ -329,3 +329,25 @@ def test_a_sql_entry_with_a_reserved_kind_or_a_padding_body_is_checked(tmp_path,
     code, out = _verify(ledger, capsys)
     assert code == 1, out
     assert "INVALID  position 2: " in out, out
+
+
+def test_a_bad_line_appended_before_the_records_are_read_is_checked(tmp_path, capsys, monkeypatch):
+    """A record counted VALID never follows a bookkeeping line left unchecked."""
+    ledger = tmp_path / "sql"
+    SqlLedger.open(ledger).close()
+    _seal(ledger, 0)
+    read = _record_class.listed
+
+    def grow_then_read(*args, **kwargs):
+        line = json.dumps({"capsule_id": "ef" * 32, "kind": "unreadable_entry"}).encode()
+        with SqlLedger.open(ledger, create=False) as opened:
+            opened.append(Record("ef" * 32, line, b"", record_class=ENTRY))
+        _seal(ledger, 1)
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(_record_class, "listed", grow_then_read)
+    capsys.readouterr()
+    code, out = _verify(ledger, capsys)
+    assert "2/2 VALID" in out, out
+    assert code == 1, out
+    assert "INVALID  position 2: " in out
