@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# Version updates for the ASG libraries this repository pins by exact version
+# Version updates for the ASG libraries this repository requires
 # (agent-action-capsule, capsule-*, checkpointed-local-log, evidencebook).
-# Dependabot opens one grouped pull request per run, plus one for the OTel
-# Collector; nothing else is watched, so a third-party bump stays a deliberate
-# change.
+# Dependabot opens one pull request per run for Go and Rust, one per library for
+# the Python packages, and one for the OTel Collector; nothing else is watched,
+# so a third-party bump stays a deliberate change.
 # The ASG libraries are excluded from the default cooldown, so the next run
 # takes a release without waiting.
 version: 2
@@ -42,35 +42,38 @@ updates:
         - "github.com/action-state-group/capsule-emit/go"
     allow:
       - dependency-name: "github.com/action-state-group/capsule-emit/go"
-  # The Python package's floor on agent-action-capsule (python/pyproject.toml):
-  # Dependabot raises it with each release, so a change that needs a newer entry
-  # point lands with CI on main and the floor follows the next release.
+  # The Python packages' ranges on agent-action-capsule and
+  # checkpointed-local-log (python/pyproject.toml, python-store/pyproject.toml):
+  # the weekly run moves them to include the latest release. One entry for both
+  # directories, with a group per library so one pull request moves both
+  # manifests: CI installs the two packages together, so a
+  # checkpointed-local-log bump in one alone cannot resolve. It is outside
+  # asg-libraries so that a red bump there holds back neither.
   - package-ecosystem: "pip"
-    directory: "/python"
-    multi-ecosystem-group: "asg-libraries"
-    # The manifest holds a floor (>=), so raise the floor rather than only widen.
+    directories:
+      - "/python"
+      - "/python-store"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+    # The manifests hold floors and bounded ranges, so move them to include the
+    # new release rather than only widen.
     versioning-strategy: "increase"
-    patterns:
-      - "agent-action-capsule"
+    groups:
+      python-checkpointed-local-log:
+        patterns:
+          - "checkpointed-local-log"
+      python-agent-action-capsule:
+        patterns:
+          - "agent-action-capsule"
     cooldown:
       exclude:
         - "agent-action-capsule"
+        - "checkpointed-local-log"
     allow:
       - dependency-name: "agent-action-capsule"
-  # The store core's range on agent-action-capsule (python-store/pyproject.toml,
-  # an upper bound included): Dependabot widens it with each release.
-  - package-ecosystem: "pip"
-    directory: "/python-store"
-    multi-ecosystem-group: "asg-libraries"
-    # The manifest holds a bounded range, so move it to include the new release.
-    versioning-strategy: "increase"
-    patterns:
-      - "agent-action-capsule"
-    cooldown:
-      exclude:
-        - "agent-action-capsule"
-    allow:
-      - dependency-name: "agent-action-capsule"
+      - dependency-name: "checkpointed-local-log"
   # The Rust workspace's ASG library requirements (rust/*/Cargo.toml). Declare
   # each under its package name: Dependabot skips a renamed dependency.
   - package-ecosystem: "cargo"
