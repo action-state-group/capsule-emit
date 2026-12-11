@@ -6,6 +6,32 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Added (go/store): the responder enforces a host's `disclosure-pack/0` member
+
+Set `ResponderPolicy.Pack` (on a shelf, `ShelfConfig.Responder`) to the member the host's commitment pins. Its tiers decide what is answered, and neither a derivation grant nor a record permission widens it; `standard_history/1` keeps its own switch. Its budgets are counted per requester in memory, charged by who asks and never by what the subject holds, once per recorded answer across a window roll. Its `max_request_bytes` holds on `Respond`, MCP and A2A; the manifest and `Doctor` describe it. `Open` refuses a member that lists a derivation digest or `standard_history/5`, naming them, since this responder computes neither, or a private class it does not know. Without `Pack`, answers are unchanged. A windowed shelf refuses `RefusalPolicySpecific`.
+([#789](https://github.com/action-state-group/capsule-evidence/issues/789))
+
+### Changed (go/store, breaking): a member lists `standard_history/5` only for a book that answers it
+
+`ReadEarlierPolicy` listed `standard_history/5` whenever the switch was on. It now does so only when `EarlierDefinitions.StandardHistory` is set; a host whose responder has a standard-history source must set it. `SharePolicy.Pack` and `DisclosurePolicy.Pack` take the same `EarlierDefinitions` as an optional argument, and the holder's switch is kept in the member's `settings`.
+([evidencebook#1558](https://github.com/action-state-group/evidencebook/issues/1558))
+
+### Fixed (go/store, rust/capsule-emit-store): `policy_check` no longer reads these honest refusals as `policy_mismatch`; results change
+
+- A derivation over a subject it does not apply to, such as a history card over a `checkpoint_range` or a `record`, now reads `MATCH`: no policy promises that answer. History cards apply to `full_history` and `checkpoints`, `standard_history` and Service History to `full_history`, `exchange_corroboration/1` to `correlation`.
+- A signed asker's `policy_declined` of an answer only a counterparty gets, or when either signed tier has a finite budget, now reads `NOT_CHECKED`: a windowed responder may not know the asker, or have counted it, as the asker's evidence suggests.
+
+([#820](https://github.com/action-state-group/capsule-evidence/issues/820), [#789](https://github.com/action-state-group/capsule-evidence/issues/789))
+
+### Changed (python, breaking): `ledger view` no longer shows a dispatched effect as `applied`
+
+An effect sealed `dispatched` now reads `dispatched_unconfirmed`, the verifier's word for it; only a confirmed effect reads `applied`. A script that matches `:applied` no longer matches unconfirmed effects. The effect column widens to fit.
+([#610](https://github.com/action-state-group/capsule-evidence/issues/610), [#569](https://github.com/action-state-group/capsule-evidence/issues/569))
+
+### Fixed (python): `ledger show` passes over a line whose `capsule_id` is not a string
+
+It raised instead of finding the record asked for. ([#769](https://github.com/action-state-group/capsule-evidence/issues/769))
+
 ### Fixed (go/store): `PolicyCheck` no longer reads an honest `policy_declined` as `policy_mismatch`; results change
 
 A `policy_declined` of a listed answer was a `MISMATCH`, although a responder also sends that reason for a pin or freshness floor it cannot meet, a subject it does not hold, and what a derivation's definition requires. It is now a `MISMATCH` only when the request pins a checkpoint the responder signed, that the asker held when it asked, of the log named by the commitment the asker fetched for this ask, and asks for `checkpoints` or a history card; every other one is `NOT_CHECKED`, including some that read `MISMATCH` before. An asker supplies the new `RetainedPolicy.LogID` and `PolicyEvidence.Checkpoints` (`PolicyCheckpointProof`); without them it gets `NOT_CHECKED`. This applies to every member shape, so members without a profile now raise fewer findings: their `policy_declined` needs the same proof. Their other refusal reasons read as before.
