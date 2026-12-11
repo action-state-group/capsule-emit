@@ -511,7 +511,9 @@ pub struct PolicyLogEvidence {
     /// as the asker those records name. `PolicyEvidence::authenticated` does
     /// not say so: a request the asker signed can still be sent
     /// unauthenticated, and is then answered as a stranger's. Set it only when
-    /// the transport did authenticate the asker.
+    /// the transport did authenticate the asker. A mismatch under this rule
+    /// rests on the asker's own statement that its carriage authenticated the
+    /// request, which no third party can check.
     pub carriage_authenticated: bool,
 }
 

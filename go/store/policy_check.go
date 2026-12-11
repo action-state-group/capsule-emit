@@ -56,7 +56,9 @@ type PolicyEvidence struct {
 	// to the responder authenticated it as the asker those records name.
 	// Authenticated does not say so: a request the asker signed can still be
 	// sent unauthenticated, and is then answered as a stranger's. Set it only
-	// when the transport did authenticate the asker.
+	// when the transport did authenticate the asker. A MISMATCH under this rule
+	// rests on the asker's own statement that its carriage authenticated the
+	// request, which no third party can check.
 	CarriageAuthenticated bool `json:"carriage_authenticated,omitempty"`
 }
 

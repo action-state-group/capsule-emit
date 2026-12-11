@@ -18,7 +18,7 @@ A checkpoint whose signature holds but whose claims are not in deterministic CBO
 
 ### Fixed (go/store, rust/capsule-emit-store): `policy_check` reads a broken promise to a counterparty as `MISMATCH` again where the asker can show it
 
-A `policy_declined` of an answer only a counterparty gets is a `MISMATCH` when the asker shows a record naming it in the log that answered (`PolicyEvidence.Included`; Rust `PolicyLogEvidence` with `policy_check_with_log`) and that the carriage authenticated the request as it (`CarriageAuthenticated`), and no budget could explain the refusal. Without those it stays `NOT_CHECKED`, and the reason says which was not shown.
+A `policy_declined` of an answer only a counterparty gets is a `MISMATCH` when the asker shows a record naming it in the log that answered (`PolicyEvidence.Included`; Rust `PolicyLogEvidence` with `policy_check_with_log`) and that the carriage authenticated the request as it (`CarriageAuthenticated`), and no budget could explain the refusal. Without those it stays `NOT_CHECKED`, and the reason says which was not shown. Unlike the inclusion proof, a `MISMATCH` under this rule rests on the asker's own statement that its carriage authenticated the request: no third party can check that, so a result shown to anyone else says so.
 ([#823](https://github.com/action-state-group/capsule-evidence/issues/823))
 
 ### Fixed (go/store): the MCP and A2A manifest lists `standard_history/1` only when it is answered
@@ -46,7 +46,7 @@ It used to append a disclosure record of nothing. `--out` is opened before anyth
 When two verified records name one span, it lists them by trace and span id digest, as `capsule-verify-records` does.
 ([#651](https://github.com/action-state-group/capsule-evidence/issues/651))
 
-### Changed (rust/capsule-emit-store): JCS is agent-action-capsule's
+### Changed (rust/capsule-emit-store, breaking): JCS is agent-action-capsule's
 
 The crate's copied serializer is gone. Output is the same, except that a value nested more than 128 levels deep is now refused, as in the other implementations.
 ([#664](https://github.com/action-state-group/capsule-evidence/issues/664))
