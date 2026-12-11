@@ -830,9 +830,11 @@ A selection that names no record (such as `,`) is refused and appends
 nothing. The disclosure record is appended before `--out` is written, because
 the record is the act and the file is a copy of it: if the write fails,
 `disclose` exits 1 and says which record the ledger already holds. `--out`
-never overwrites: a path that already holds a file is refused before anything
-is recorded, so the ledger cannot be written over under any of its names. A
-pipe or `/dev/stdout` is written to.
+never overwrites: a path that already exists is refused before anything is
+recorded, so the ledger cannot be written over under any of its names. A pipe,
+or `/dev/stdout` when it is a pipe or a terminal, receives the disclosure alone
+(the summary goes to stderr); to redirect into a file, use `--json` without
+`--out`.
 
 **The act seals its own receipt.** `disclose()` builds one
 `capsule_emit.disclosure.build_disclosure_envelope` per selected record

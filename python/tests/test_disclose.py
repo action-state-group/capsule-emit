@@ -1367,23 +1367,35 @@ def test_an_empty_selection_is_refused_and_appends_nothing(three_record_ledger, 
     assert _ledger_entries(ledger_path) == before
 
 
-def test_a_failed_out_write_says_the_disclosure_is_already_recorded(three_record_ledger, tmp_path, capsys):
-    from capsule_emit.cli import main
-
+def test_a_failed_out_write_says_the_disclosure_is_already_recorded(three_record_ledger, tmp_path, capsys, monkeypatch):
     ledger_path, caps, _payloads = three_record_ledger
     before = len(ledger_mod.read_ledger_entries(ledger_path))
-    out_dir = tmp_path / "a-directory"
-    out_dir.mkdir()
-    cid = caps[0]["capsule_id"]
-    rc = main(
-        ["disclose", str(ledger_path), cid, "--audience", "a", "--payloads", "selected", "--out", str(out_dir)]
-    )
+    out = tmp_path / "out.json"
+    real_fdopen = os.fdopen
+
+    def full_disk(fd, mode="r", *args, **kwargs):
+        if mode != "w" or kwargs or args:
+            return real_fdopen(fd, mode, *args, **kwargs)
+        os.close(fd)
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "fdopen", full_disk)
+    assert _disclose_to(ledger_path, caps[0]["capsule_id"], out) == 1
+    monkeypatch.undo()
     captured = capsys.readouterr()
-    assert rc == 1 and captured.out == ""
+    assert captured.out == "" and not out.exists()
     entries = ledger_mod.read_ledger_entries(ledger_path)
     assert len(entries) == before + 1
-    assert f"disclose: could not write {out_dir}" in captured.err
+    assert f"disclose: could not write {out}: No space left on device" in captured.err
     assert f"already recorded on the ledger as {entries[-1]['capsule_id']}" in captured.err
+
+
+def test_an_out_that_cannot_be_opened_records_nothing(three_record_ledger, tmp_path, capsys):
+    ledger_path, caps, _payloads = three_record_ledger
+    before = ledger_path.read_bytes()
+    assert _disclose_to(ledger_path, caps[0]["capsule_id"], tmp_path) == 1
+    assert "Nothing was recorded." in capsys.readouterr().err
+    assert ledger_path.read_bytes() == before
 
 
 def _disclose_to(ledger_path, cid, out):
@@ -1411,18 +1423,15 @@ def test_out_never_writes_into_an_existing_file(three_record_ledger, tmp_path, c
     before = ledger_path.read_bytes(), out.read_bytes()
 
     assert _disclose_to(ledger_path, caps[0]["capsule_id"], out) == 1
-    assert f"disclose: {out} already exists; choose another name" in capsys.readouterr().err
+    assert f"disclose: {out} already exists; choose another name. Nothing was recorded." in capsys.readouterr().err
     assert (ledger_path.read_bytes(), out.read_bytes()) == before
 
 
-def test_a_file_that_appears_after_the_check_is_not_written_into(tmp_path):
-    from capsule_emit.cli import _write_new
-
+def test_a_refused_disclosure_leaves_no_out_file(three_record_ledger, tmp_path):
+    ledger_path, _caps, _payloads = three_record_ledger
     out = tmp_path / "out.json"
-    out.write_text("keep me")
-    with pytest.raises(FileExistsError):
-        _write_new(str(out), "new")
-    assert out.read_text() == "keep me"
+    assert _disclose_to(ledger_path, ",", out) == 1
+    assert not out.exists()
 
 
 def test_a_new_out_file_gets_the_usual_mode(three_record_ledger, tmp_path):
@@ -1443,7 +1452,8 @@ def test_out_to_dev_stdout_writes_to_the_pipe(three_record_ledger):
         text=True,
         check=True,
     )
-    assert json.JSONDecoder().raw_decode(run.stdout)[0]["record_ids"] == [caps[0]["capsule_id"]]
+    assert json.loads(run.stdout)["record_ids"] == [caps[0]["capsule_id"]]
+    assert "disclosure record:" in run.stderr
 
 
 @pytest.mark.parametrize("flag", ["--recipient", "--policy"])

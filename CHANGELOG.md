@@ -28,12 +28,12 @@ The manifest ignored a carriage's `SharePolicy` switch and was built once, so it
 
 ### Changed (python, breaking): `disclose` refuses a selection that names no record
 
-It used to append a disclosure record of nothing. The ledger record is still appended before `--out` is written; if that write fails, the command now exits 1 and names the record the ledger holds.
+It used to append a disclosure record of nothing. `--out` is opened before anything is recorded; the ledger record is still appended before the file is written, and if that write then fails, the command exits 1 and names the record the ledger holds.
 ([#600](https://github.com/action-state-group/capsule-evidence/issues/600))
 
 ### Changed (python, breaking): `disclose --out` never overwrites a file
 
-A second run to the same path is refused (`<path> already exists; choose another name`) and records nothing. Before, `--out` overwrote any file, the ledger itself included. A pipe or `/dev/stdout` still works.
+**Breaking:** `--out` refuses a path that already exists (`… choose another name. Nothing was recorded.`) and records nothing. Before, it overwrote any file, the ledger itself included. A pipe or `/dev/stdout` still works.
 ([#831](https://github.com/action-state-group/capsule-evidence/issues/831))
 
 ### Changed (python): the adopter path says what happened

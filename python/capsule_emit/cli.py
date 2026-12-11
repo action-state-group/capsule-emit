@@ -648,9 +648,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "--out",
         metavar="FILE.json",
         default=None,
-        help="write the disclosure to FILE.json, a new file: an existing one is never overwritten. "
-        "The disclosure is recorded on the ledger first; if the write fails, the record stays "
-        "and the command exits 1",
+        help="write the disclosure to FILE.json, a new file: a path that already exists is refused "
+        "and nothing is recorded. The disclosure is recorded on the ledger before the file is "
+        "written; if that write fails, the record stays and the command exits 1",
     )
 
     return parser
@@ -1602,13 +1602,13 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
     return 0
 
 
-def _write_new(out: str, text: str) -> None:
-    """Write ``text`` to ``out`` without ever writing into an existing file:
-    ``out`` is created, or is a pipe or device such as ``/dev/stdout``. An
-    existing regular file, the ledger under any name included, raises
-    ``FileExistsError`` untouched."""
+def _open_out(out: str) -> tuple[int, bool]:
+    """A descriptor to write ``out`` through, and whether this call created the
+    file. It never writes into an existing file: ``out`` is created, or is a
+    pipe or device such as ``/dev/stdout``. An existing regular file, the
+    ledger under any name included, raises ``FileExistsError`` untouched."""
     try:
-        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+        return os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666), True
     except FileExistsError:
         # No O_CREAT or O_TRUNC, and what it is, is read from the open
         # descriptor, so it cannot change between the check and the write.
@@ -1616,8 +1616,7 @@ def _write_new(out: str, text: str) -> None:
         if stat.S_ISREG(os.fstat(fd).st_mode):
             os.close(fd)
             raise
-    with os.fdopen(fd, "w") as file:
-        file.write(text)
+        return fd, False
 
 
 def _cmd_disclose(args: argparse.Namespace) -> int:
@@ -1641,11 +1640,6 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
             print(f"disclose: cannot read policy file {args.policy}: {exc}", file=sys.stderr)
             return 1
 
-    # Refused here so that nothing is recorded; _write_new refuses it again.
-    if args.out and os.path.isfile(args.out):
-        print(f"disclose: {args.out} already exists; choose another name", file=sys.stderr)
-        return 1
-
     reveal = None
     if args.reveal:
         try:
@@ -1666,48 +1660,76 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
                 print(f"  {m}", file=sys.stderr)
             return 1
 
-    try:
-        d = _disclose_fn(
-            args.path,
-            args.selector,
-            audience=args.audience,
-            reveal=reveal,
-            suppress=args.suppress,
-            policy_text=policy_text,
-            recipient=args.recipient,
-            **({"payloads": args.payloads} if args.payloads is not None else {}),
-        )
-    except DiscloseError as exc:
-        print(f"disclose: {exc}", file=sys.stderr)
-        return 1
-
+    # Opened before anything is recorded, so a path that cannot be written, or
+    # already holds a file, leaves the ledger as it was.
+    out_fd, created = None, False
     if args.out:
-        # The ledger record is written first, on purpose: it is the act, and
-        # the file is a copy of it.
         try:
-            _write_new(args.out, json.dumps(d.to_dict(), indent=2, default=str))
+            out_fd, created = _open_out(args.out)
+        except FileExistsError:
+            print(f"disclose: {args.out} already exists; choose another name. Nothing was recorded.", file=sys.stderr)
+            return 1
         except OSError as exc:
-            print(
-                f"disclose: could not write {args.out}: {exc.strerror or exc}. The disclosure is "
-                f"already recorded on the ledger as {d.disclosure_record['capsule_id']}.",
-                file=sys.stderr,
-            )
+            print(f"disclose: cannot write {args.out}: {exc.strerror or exc}. Nothing was recorded.", file=sys.stderr)
             return 1
 
+    written = False
+    try:
+        try:
+            d = _disclose_fn(
+                args.path,
+                args.selector,
+                audience=args.audience,
+                reveal=reveal,
+                suppress=args.suppress,
+                policy_text=policy_text,
+                recipient=args.recipient,
+                **({"payloads": args.payloads} if args.payloads is not None else {}),
+            )
+        except DiscloseError as exc:
+            print(f"disclose: {exc}", file=sys.stderr)
+            return 1
+
+        if out_fd is not None:
+            # The ledger record is written first, on purpose: it is the act, and
+            # the file is a copy of it.
+            fd, out_fd = out_fd, None
+            try:
+                with os.fdopen(fd, "w") as file:
+                    file.write(json.dumps(d.to_dict(), indent=2, default=str))
+            except OSError as exc:
+                print(
+                    f"disclose: could not write {args.out}: {exc.strerror or exc}. The disclosure is "
+                    f"already recorded on the ledger as {d.disclosure_record['capsule_id']}.",
+                    file=sys.stderr,
+                )
+                return 1
+            written = True
+    finally:
+        if out_fd is not None:
+            os.close(out_fd)
+        # Only a file this run made, and did not finish, is taken away.
+        if created and not written:
+            Path(args.out).unlink(missing_ok=True)
+
+    # A pipe or /dev/stdout given as --out carries the disclosure alone.
+    report = sys.stderr if args.out and not created else sys.stdout
+
     if args.as_json:
-        print(json.dumps(d.to_dict(), indent=2, default=str))
+        print(json.dumps(d.to_dict(), indent=2, default=str), file=report)
         return 0
 
     n_fields = sum(len(env.get("disclosures") or {}) for env in d.envelopes.values())
     print(
         f"disclose: {len(d.record_ids)} record(s) → audience={d.audience!r}  "
-        f"{n_fields} payload field(s) disclosed"
+        f"{n_fields} payload field(s) disclosed",
+        file=report,
     )
-    print(f"  records:  {d.completeness['records_note']}")
-    print(f"  payloads: {d.completeness['payloads_note']}")
-    print(f"  disclosure record: {d.disclosure_record['capsule_id']}")
+    print(f"  records:  {d.completeness['records_note']}", file=report)
+    print(f"  payloads: {d.completeness['payloads_note']}", file=report)
+    print(f"  disclosure record: {d.disclosure_record['capsule_id']}", file=report)
     if args.out:
-        print(f"  wrote {args.out}")
+        print(f"  wrote {args.out}", file=report)
     return 0
 
 
