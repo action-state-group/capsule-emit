@@ -1636,6 +1636,109 @@
       "signed_by": "responder",
       "counterparty": "asker"
      }
+    ],
+    "carriage_authenticated": true
+   }
+  },
+  {
+   "name": "counterparty of the subject: no_such_subject it signed, the carriage did not authenticate",
+   "retained": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints",
+        "checkpoint_range",
+        "history_card/1",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "record": "abababababababababababababababababababababababababababababababab"
+    },
+    "coverage": {
+     "min_freshness": 1
+    },
+    "profile": "evidence-interop/1"
+   },
+   "reason": "no_such_subject",
+   "expect": "NOT_CHECKED",
+   "evidence": {
+    "authenticated": true,
+    "subject_records": [
+     "abababababababababababababababababababababababababababababababab"
+    ],
+    "records": [
+     {
+      "record": "abababababababababababababababababababababababababababababababab",
+      "signed_by": "responder",
+      "counterparty": "asker"
+     }
     ]
    }
   },
@@ -13843,7 +13946,239 @@
       "signed_by": "responder",
       "counterparty": "asker"
      }
+    ],
+    "checkpoints": [
+     {
+      "checkpoint": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "signed_by": "responder",
+      "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+     }
+    ],
+    "included": [
+     {
+      "record": "abababababababababababababababababababababababababababababababab",
+      "checkpoint": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+     }
+    ],
+    "carriage_authenticated": true
+   }
+  },
+  {
+   "name": "a record subject names itself: not_authorized, the carriage did not authenticate",
+   "retained": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints",
+        "checkpoint_range",
+        "history_card/1",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "record": "abababababababababababababababababababababababababababababababab"
+    },
+    "coverage": {
+     "min_freshness": 1
+    },
+    "profile": "evidence-interop/1"
+   },
+   "reason": "not_authorized",
+   "expect": "NOT_CHECKED",
+   "evidence": {
+    "authenticated": true,
+    "subject_records": [
+     "abababababababababababababababababababababababababababababababab"
+    ],
+    "records": [
+     {
+      "record": "abababababababababababababababababababababababababababababababab",
+      "signed_by": "responder",
+      "counterparty": "asker"
+     }
+    ],
+    "checkpoints": [
+     {
+      "checkpoint": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "signed_by": "responder",
+      "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+     }
+    ],
+    "included": [
+     {
+      "record": "abababababababababababababababababababababababababababababababab",
+      "checkpoint": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+     }
     ]
+   }
+  },
+  {
+   "name": "a record subject names itself: not_authorized, no record shown in the log that answered",
+   "retained": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints",
+        "checkpoint_range",
+        "history_card/1",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "record": "abababababababababababababababababababababababababababababababab"
+    },
+    "coverage": {
+     "min_freshness": 1
+    },
+    "profile": "evidence-interop/1"
+   },
+   "reason": "not_authorized",
+   "expect": "NOT_CHECKED",
+   "evidence": {
+    "authenticated": true,
+    "subject_records": [
+     "abababababababababababababababababababababababababababababababab"
+    ],
+    "records": [
+     {
+      "record": "abababababababababababababababababababababababababababababababab",
+      "signed_by": "responder",
+      "counterparty": "asker"
+     }
+    ],
+    "carriage_authenticated": true
    }
   },
   {
@@ -14055,7 +14390,237 @@
       "signed_by": "responder",
       "counterparty": "asker"
      }
+    ],
+    "checkpoints": [
+     {
+      "checkpoint": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "signed_by": "responder",
+      "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+     }
+    ],
+    "included": [
+     {
+      "record": "abababababababababababababababababababababababababababababababab",
+      "checkpoint": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+     }
+    ],
+    "carriage_authenticated": true
+   }
+  },
+  {
+   "name": "not_authorized of a card only a counterparty is answered, the carriage did not authenticate",
+   "retained": {
+    "policy_digest": "274758d0545845b974c856fafc007eb304e66f78aa1a3bb5dfe813047b4393ad",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "full_history": null
+    },
+    "coverage": {
+     "min_freshness": 1
+    },
+    "derivation": "history_card/2",
+    "profile": "evidence-interop/1"
+   },
+   "reason": "not_authorized",
+   "expect": "NOT_CHECKED",
+   "evidence": {
+    "authenticated": true,
+    "subject_records": [
+     "abababababababababababababababababababababababababababababababab"
+    ],
+    "records": [
+     {
+      "record": "abababababababababababababababababababababababababababababababab",
+      "signed_by": "responder",
+      "counterparty": "asker"
+     }
+    ],
+    "checkpoints": [
+     {
+      "checkpoint": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "signed_by": "responder",
+      "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+     }
+    ],
+    "included": [
+     {
+      "record": "abababababababababababababababababababababababababababababababab",
+      "checkpoint": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+     }
     ]
+   }
+  },
+  {
+   "name": "not_authorized of a card only a counterparty is answered, no record shown in the log that answered",
+   "retained": {
+    "policy_digest": "274758d0545845b974c856fafc007eb304e66f78aa1a3bb5dfe813047b4393ad",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "full_history": null
+    },
+    "coverage": {
+     "min_freshness": 1
+    },
+    "derivation": "history_card/2",
+    "profile": "evidence-interop/1"
+   },
+   "reason": "not_authorized",
+   "expect": "NOT_CHECKED",
+   "evidence": {
+    "authenticated": true,
+    "subject_records": [
+     "abababababababababababababababababababababababababababababababab"
+    ],
+    "records": [
+     {
+      "record": "abababababababababababababababababababababababababababababababab",
+      "signed_by": "responder",
+      "counterparty": "asker"
+     }
+    ],
+    "carriage_authenticated": true
    }
   },
   {
@@ -15420,6 +15985,393 @@
      }
     ],
     "carriage_authenticated": true
+   }
+  },
+  {
+   "name": "not_authorized of standard_history/5 to an identified asker",
+   "retained": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints",
+        "checkpoint_range",
+        "history_card/1",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "full_history": null
+    },
+    "coverage": {
+     "min_freshness": 1
+    },
+    "derivation": "standard_history/5",
+    "profile": "evidence-interop/1"
+   },
+   "reason": "not_authorized",
+   "expect": "MISMATCH",
+   "finding": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857"
+   },
+   "evidence": {
+    "authenticated": true,
+    "carriage_authenticated": true
+   }
+  },
+  {
+   "name": "not_authorized of standard_history/5, the carriage did not authenticate",
+   "retained": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints",
+        "checkpoint_range",
+        "history_card/1",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "full_history": null
+    },
+    "coverage": {
+     "min_freshness": 1
+    },
+    "derivation": "standard_history/5",
+    "profile": "evidence-interop/1"
+   },
+   "reason": "not_authorized",
+   "expect": "NOT_CHECKED",
+   "evidence": {
+    "authenticated": true
+   }
+  },
+  {
+   "name": "not_authorized of a stranger tier answer to a signed asker, the carriage not shown",
+   "retained": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints",
+        "checkpoint_range",
+        "history_card/1",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "full_history": null
+    },
+    "coverage": {
+     "min_freshness": 1
+    },
+    "derivation": "history_card/1",
+    "profile": "evidence-interop/1"
+   },
+   "reason": "not_authorized",
+   "expect": "MISMATCH",
+   "finding": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857"
+   },
+   "evidence": {
+    "authenticated": true
+   }
+  },
+  {
+   "name": "a derivation no policy promises over this subject, the carriage not shown",
+   "retained": {
+    "policy_digest": "274758d0545845b974c856fafc007eb304e66f78aa1a3bb5dfe813047b4393ad",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "record": "abababababababababababababababababababababababababababababababab"
+    },
+    "coverage": {
+     "min_freshness": 1
+    },
+    "derivation": "history_card/2",
+    "profile": "evidence-interop/1"
+   },
+   "reason": "not_authorized",
+   "expect": "MATCH",
+   "evidence": {
+    "authenticated": true,
+    "subject_records": [
+     "abababababababababababababababababababababababababababababababab"
+    ],
+    "records": [
+     {
+      "record": "abababababababababababababababababababababababababababababababab",
+      "signed_by": "responder",
+      "counterparty": "asker"
+     }
+    ]
    }
   }
  ]

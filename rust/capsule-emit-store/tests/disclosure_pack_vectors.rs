@@ -107,7 +107,7 @@ fn input_of(case: &Value) -> PolicyCheckInput {
 fn every_check_case_gets_its_expected_status_and_finding() {
     let cases = vector("check-cases.json");
     let cases = items(&cases["cases"]);
-    assert_eq!(cases.len(), 169);
+    assert_eq!(cases.len(), 178);
     for case in cases {
         let name = str_of(&case["name"]);
         let input = input_of(case);

@@ -56,9 +56,10 @@ type PolicyEvidence struct {
 	// to the responder authenticated it as the asker those records name.
 	// Authenticated does not say so: a request the asker signed can still be
 	// sent unauthenticated, and is then answered as a stranger's. Set it only
-	// when the transport did authenticate the asker. A MISMATCH under this rule
-	// rests on the asker's own statement that its carriage authenticated the
-	// request, which no third party can check.
+	// when the transport did authenticate the asker. A MISMATCH that depends on
+	// a signed tier (the pack does not answer the ask to a stranger) needs it,
+	// whatever the refusal reason but derivation_unsupported, and rests on the
+	// asker's own statement, which no third party can check.
 	CarriageAuthenticated bool `json:"carriage_authenticated,omitempty"`
 }
 
@@ -271,22 +272,6 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 	if !pack.answers(tier, token) {
 		return match("the policy does not answer this to the asker's tier")
 	}
-	// A windowed responder knows an asker from the records of one window's
-	// log, so the log that answered may not name a counterparty that another
-	// window's record proves. It answers uniformly (OpenSQLiteShelf), so it
-	// says so with policy_declined. A record shown to be in the log that
-	// answered, with a request the carriage authenticated, leaves it no such
-	// reason.
-	restsOnTheAsker := ""
-	if in.Reason == ReasonPolicyDeclined && evidence.Authenticated && !pack.answers(RelationshipIdentified, token) {
-		restsOnTheAsker = "; this rests on the asker's own statement that its carriage authenticated the request"
-		if !recordInAnsweringLog(*in.Retained, evidence) {
-			return notChecked("only a counterparty is answered this, and the asker did not show a record naming it in the log that answered")
-		}
-		if !evidence.CarriageAuthenticated {
-			return notChecked("only a counterparty is answered this, and the asker did not show that the request reached the responder authenticated as it")
-		}
-	}
 	if in.Reason == ReasonPolicyDeclined {
 		// For the same reason a signed asker may have been counted in either
 		// signed tier, whatever its evidence shows.
@@ -315,7 +300,40 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 		(in.Reason == ReasonNoSuchSubject || !pack.answers(RelationshipIdentified, token)) {
 		return notChecked("only the asker's own list says which records the subject names, and the responder may hold one that names someone else")
 	}
-	return mismatch("the policy answers this to the asker's tier, and the refusal withholds it" + restsOnTheAsker)
+	result := mismatch("the policy answers this to the asker's tier, and the refusal withholds it")
+	if result.Status != PolicyMismatch {
+		return result
+	}
+	return signedTierVerdict(pack, in, evidence, token, result, notChecked)
+}
+
+// signedTierVerdict holds a MISMATCH that depends on the asker's signed tier
+// to the evidence that tier needs. A request the asker signed can still reach
+// the responder unauthenticated, and is then answered as a stranger's, so a
+// refusal of what only a signed tier is answered is an honest one unless the
+// carriage authenticated the request (CarriageAuthenticated). A responder
+// refuses derivation_unsupported from registration alone, before it reads any
+// tier, so that reason depends on none.
+//
+// A counterparty-only answer refused with policy_declined or not_authorized
+// also needs a record naming the asker in the log that answered: a windowed
+// responder knows an asker from the records of one window's log, and a log
+// that did not name it refuses honestly. A refusal carries no log id, so the
+// check takes it to come from the book of the retained commitment's log.
+func signedTierVerdict(pack DisclosurePack, in PolicyCheckInput, evidence PolicyEvidence, token string,
+	result PolicyCheckResult, notChecked func(string) PolicyCheckResult) PolicyCheckResult {
+	if !evidence.Authenticated || in.Reason == ReasonDerivationUnsupported || pack.answers(RelationshipStranger, token) {
+		return result
+	}
+	if (in.Reason == ReasonPolicyDeclined || in.Reason == ReasonNotAuthorized) && !pack.answers(RelationshipIdentified, token) &&
+		!recordInAnsweringLog(*in.Retained, evidence) {
+		return notChecked("only a counterparty is answered this, and the asker did not show a record naming it in the log that answered")
+	}
+	if !evidence.CarriageAuthenticated {
+		return notChecked("the answer depends on who asked, and the asker did not show that the request reached the responder authenticated as it")
+	}
+	result.Why += "; this rests on the asker's own statement that its carriage authenticated the request"
+	return result
 }
 
 // recordInAnsweringLog reports that a record the responder signed, naming the

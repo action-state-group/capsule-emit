@@ -6,6 +6,11 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Fixed (go/store, rust/capsule-emit-store, breaking): `policy_check` reads `MISMATCH` only where the carriage authenticated a signed asker
+
+A request the asker signed but sent without transport authentication is answered as a stranger's, so an honest refusal of something only a signed tier is answered (`policy_declined`, `not_authorized`, `no_such_subject`) read as a broken promise. A verdict that depends on a signed tier (the pack does not answer the ask to a stranger) is now `NOT_CHECKED` unless `PolicyEvidence.CarriageAuthenticated` (Rust `PolicyLogEvidence.carriage_authenticated`) says the carriage authenticated the request as the asker; with it, a real broken promise still reads `MISMATCH`, and says it rests on the asker's own statement. A counterparty-only answer refused with `not_authorized` now also needs a record naming the asker in the log that answered, as `policy_declined` already did. `derivation_unsupported`, which a responder sends from registration alone, and refusals of what a stranger is answered keep their verdicts. Breaking for a caller that read `MISMATCH` without setting the carriage evidence: Rust `policy_check` without `PolicyLogEvidence` now reads `NOT_CHECKED` for these; set `carriage_authenticated` only when the transport did authenticate the asker. The shared vectors (`go/store/testdata/disclosure-pack/check-cases.json`) cover both directions for each reason.
+([#829](https://github.com/action-state-group/capsule-evidence/issues/829))
+
 ### Fixed (python): `ledger view` heads a changed record truthfully, and `ledger show` says it fails verification
 
 A ledger whose only record was changed after sealing was headed `(0 record(s))` over a table that listed it. `ledger view` (and `--chains`) now heads `(N record(s) held as capsule, M listed apart)` when a listed record is held apart, and keeps `(N record(s))` otherwise. `ledger show <id>` prints `✗ changed after sealing: this record fails verification` (or `failed verification`) and its class before any field of a record that fails or is held apart. The exit codes are unchanged. `examples/dapr-agents-capsule/README.md` now describes the three-capsule run `demo.py` makes, with no printed link.

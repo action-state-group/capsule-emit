@@ -388,7 +388,10 @@ CHECKS += [
     case("counterparty of the subject: record refused", K, REC, "derivation_unsupported", "MISMATCH",
          authenticated=True, subject_records=[H], records=[held()]),
     case("counterparty of the subject: no_such_subject it signed", K, REC, "no_such_subject", "MISMATCH",
-         authenticated=True, subject_records=[H], records=[held()]),
+         authenticated=True, subject_records=[H], records=[held()], carriage_authenticated=True),
+    # A request the asker signed but sent unauthenticated is answered as a stranger's (capsule-evidence#829).
+    case("counterparty of the subject: no_such_subject it signed, the carriage did not authenticate", K, REC,
+         "no_such_subject", "NOT_CHECKED", authenticated=True, subject_records=[H], records=[held()]),
     case("counterparty of one deal asks about another", K, REC, "no_such_subject", "NOT_CHECKED",
          authenticated=True, subject_records=[H], records=[held(record="cd" * 32)]),
     case("a subject naming two counterparties", K, request("correlation", H, v1=True), "no_such_subject",
@@ -564,8 +567,18 @@ for subject in ["exchange", "correlation"]:
              request(subject, H, v1=True), reason, "NOT_CHECKED", **COUNTERPARTY_OF)
         for reason in ["not_authorized", "no_such_subject", "derivation_unsupported"]
     ]
-CHECKS.append(case("a record subject names itself: not_authorized to its counterparty is a withholding", K, REC,
-                   "not_authorized", "MISMATCH", **COUNTERPARTY_OF))
+# A refusal that depends on a signed tier needs the carriage to have authenticated the request, and
+# where only a counterparty is answered, a record naming the asker in the log that answered, for
+# not_authorized as for policy_declined (capsule-evidence#829).
+IN_LOG = {"checkpoints": [signed_checkpoint()], "included": [{"record": H, "checkpoint": PIN}]}
+CHECKS += [
+    case("a record subject names itself: not_authorized to its counterparty is a withholding", K, REC,
+         "not_authorized", "MISMATCH", **COUNTERPARTY_OF, **IN_LOG, carriage_authenticated=True),
+    case("a record subject names itself: not_authorized, the carriage did not authenticate", K, REC,
+         "not_authorized", "NOT_CHECKED", **COUNTERPARTY_OF, **IN_LOG),
+    case("a record subject names itself: not_authorized, no record shown in the log that answered", K, REC,
+         "not_authorized", "NOT_CHECKED", **COUNTERPARTY_OF, carriage_authenticated=True),
+]
 # A windowed responder knows an asker from one window's log, and counts it in that log's tier
 # (capsule-evidence#789).
 COUNTERPARTY_CARD = of_log(retained(edit(edit(PERSON, put("tiers", "stranger", "answers", ["checkpoints"])),
@@ -576,7 +589,11 @@ CHECKS += [
     case("policy_declined of a card only a counterparty is answered: another window's record may prove it",
          COUNTERPARTY_CARD, pinned(CARD2), "policy_declined", "NOT_CHECKED", **COUNTERPARTY_OF, **HELD),
     case("not_authorized of a card only a counterparty is answered", COUNTERPARTY_CARD, CARD2, "not_authorized",
-         "MISMATCH", **COUNTERPARTY_OF),
+         "MISMATCH", **COUNTERPARTY_OF, **IN_LOG, carriage_authenticated=True),
+    case("not_authorized of a card only a counterparty is answered, the carriage did not authenticate",
+         COUNTERPARTY_CARD, CARD2, "not_authorized", "NOT_CHECKED", **COUNTERPARTY_OF, **IN_LOG),
+    case("not_authorized of a card only a counterparty is answered, no record shown in the log that answered",
+         COUNTERPARTY_CARD, CARD2, "not_authorized", "NOT_CHECKED", **COUNTERPARTY_OF, carriage_authenticated=True),
     case("derivation_unsupported of a card only a counterparty is answered", COUNTERPARTY_CARD, CARD2,
          "derivation_unsupported", "MISMATCH", **COUNTERPARTY_OF),
     case("policy_declined to a shown counterparty when the identified budget is finite", LIMITED, pinned(CARD_V1),
@@ -624,6 +641,21 @@ CHECKS += [
     shown("its record is under a checkpoint the asker does not hold", "NOT_CHECKED", inclusion=included(LATER)),
     shown("the record in the log is not one naming the asker", "NOT_CHECKED",
           inclusion=included(record="12" * 32)),
+]
+
+# An identified-tier answer (standard_history/5) is refused the same way: a stranger is refused it
+# honestly, so only an authenticated carriage makes it a broken promise. A refusal of what a stranger
+# is answered, and derivation_unsupported, which the responder sends before it reads any tier, do not
+# depend on the carriage; a derivation no policy promises over the subject withholds nothing either way.
+CHECKS += [
+    case("not_authorized of standard_history/5 to an identified asker", K, STD, "not_authorized", "MISMATCH",
+         authenticated=True, carriage_authenticated=True),
+    case("not_authorized of standard_history/5, the carriage did not authenticate", K, STD, "not_authorized",
+         "NOT_CHECKED", authenticated=True),
+    case("not_authorized of a stranger tier answer to a signed asker, the carriage not shown", K, CARD_V1,
+         "not_authorized", "MISMATCH", authenticated=True),
+    case("a derivation no policy promises over this subject, the carriage not shown", COUNTERPARTY_CARD,
+         request("record", H, derivation="history_card/2", v1=True), "not_authorized", "MATCH", **COUNTERPARTY_OF),
 ]
 
 
