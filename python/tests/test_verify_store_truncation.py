@@ -7,7 +7,6 @@ INCOMPLETE.
 from __future__ import annotations
 
 import json
-import shutil
 import sqlite3
 
 import pytest
@@ -206,8 +205,13 @@ def _database(tmp_path, kind):
 def _tamper(ledger, tmp_path, change):
     """``change`` applied to a copy of the database's log rows."""
     copy = tmp_path / "tampered"
-    shutil.copytree(ledger, copy)
+    copy.mkdir()
+    # The backup API, not a file copy: a writer thread may still be removing
+    # the write-ahead files.
+    source = sqlite3.connect(ledger / "ledger.db")
     connection = sqlite3.connect(copy / "ledger.db")
+    source.backup(connection)
+    source.close()
     with connection:
         change(connection)
     connection.close()
