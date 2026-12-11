@@ -84,14 +84,14 @@ $ capsule-emit ledger view refund-support-agent/ledger.jsonl
 
 capsule ledger: refund-support-agent/ledger.jsonl  (6 record(s))
 
-  capsule_id      actor                                       verdict       effect                chain    verify
------------------------------------------------------------------------------------------------------------------
-  205b76763d568a  refund-agent@v3                             executed      look_up_order:applie              ✓
-  5d0309e26231ef  refund-agent@v3                             executed      check_refund_policy:              ✓
-  d63f86d98561db  agent [↑ dispatched:5d0309e2] (confirmed)   executed      issue_refund:applied  confirms→5d0309e2…  ✓
-  4b928b1329dc7b  refund-agent@v3                             executed      look_up_order:applie              ✓
-  a81ba6e19294c8  refund-agent@v3                             executed      check_refund_policy:              ✓
-⊛ 3a027af5b7870e  refund-agent@v3                             blocked                             sequence→a81ba6e1…  ✓
+  capsule_id      actor                                       verdict       effect                                      chain    verify
+---------------------------------------------------------------------------------------------------------------------------------------
+  205b76763d568a  refund-agent@v3                             executed      look_up_order:dispatched_unconfirmed                    ✓
+  5d0309e26231ef  refund-agent@v3                             executed      check_refund_policy:dispatched_unconfirmed              ✓
+  d63f86d98561db  agent [↑ dispatched:5d0309e2] (confirmed)   executed      issue_refund:dispatched_unconfirmed         confirms→5d0309e2…  ✓
+  4b928b1329dc7b  refund-agent@v3                             executed      look_up_order:dispatched_unconfirmed                    ✓
+  a81ba6e19294c8  refund-agent@v3                             executed      check_refund_policy:dispatched_unconfirmed              ✓
+⊛ 3a027af5b7870e  refund-agent@v3                             blocked                                                   sequence→a81ba6e1…  ✓
 ```
 
 Six actions, six capsules — one line per consequential thing the agent did. Read
@@ -101,8 +101,11 @@ being dispatched*, is itself the evidence that no refund went out. The `⊛` mar
 it as a non-executing disposition; `sequence→a81ba6e1…` chains it to the policy
 check that drove it.
 
-Row 3 (`d63f86d9…`) is the issued refund, chained (`confirms→5d0309e2…`) to the
-policy check that authorized it — *approved → executed* as one verifiable link.
+Row 3 (`d63f86d9…`) is the refund call, chained (`confirms→5d0309e2…`) to the
+policy check that authorized it — *approved → sent* as one verifiable link. Its
+effect reads `dispatched_unconfirmed`, as every call here does: the records say
+each was sent, and none confirms what came of it. This output is from `main`; the 0.19.0 release on PyPI prints `applied` for a
+dispatched effect too.
 
 ### (c) The mapping — tool call ↔ capsule, args/result ↔ digests
 

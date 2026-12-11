@@ -69,10 +69,14 @@ $ capsule-emit ledger view ./capsule-ledger
 
 capsule ledger: ./capsule-ledger  (1 record(s))
 
-  capsule_id      actor                                       verdict       effect                chain    verify
------------------------------------------------------------------------------------------------------------------
-  cfed7f49013221  po-agent@v1                                 executed      write_order:applied               ✓
+  capsule_id      actor                                       verdict       effect                              chain    verify
+-------------------------------------------------------------------------------------------------------------------------------
+  cfed7f49013221  po-agent@v1                                 executed      write_order:dispatched_unconfirmed              ✓
 ```
+
+`dispatched_unconfirmed` means the order was sent and nothing has confirmed it
+yet. This output is from `main`; the 0.19.0 release on PyPI prints `applied` for a
+dispatched effect too.
 
 Run `first.py` again and you'll see **2 records**, then 3 — the ledger grows by one
 per action. **This trail, witnessed, is the product:** a verifiable record of what

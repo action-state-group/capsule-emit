@@ -268,3 +268,45 @@ def test_the_html_pages_moved_to_capsule_viewer(wicket_ledger, capsys):
         main(["report", str(wicket_ledger)])
     assert exc.value.code == 2
     assert importlib.util.find_spec("capsule_emit.evidence_report") is None
+
+
+def _quickstart_seal(ledger, **over):
+    """The README quickstart's seal() call, into ``ledger``."""
+    from capsule_emit import seal
+
+    return seal(
+        {"vendor": "Frobozz Supply", "total": "1240.19"},
+        action="write_order",
+        operator="acme-co",
+        developer="po-agent@v1",
+        agent_output={"po_id": "PO-7781"},
+        model={"provider": "anthropic", "model_id": "claude-sonnet-4-6"},
+        ledger=ledger,
+        witness=False,
+        **over,
+    )
+
+
+def test_quickstart_view_never_calls_a_dispatched_effect_applied(tmp_path, capsys):
+    from capsule_emit.cli import main
+
+    ledger = str(tmp_path / "capsule-ledger")
+    sent = _quickstart_seal(ledger, verdict="executed", effect={"type": "write_order", "status": "dispatched"})
+    assert main(["ledger", "view", ledger]) == 0
+    row = next(line for line in capsys.readouterr().out.splitlines() if sent.capsule_id[:14] in line)
+    assert "write_order:dispatched_unconfirmed" in row
+    assert "applied" not in row
+
+    confirmed = _quickstart_seal(
+        ledger,
+        verdict="confirmed",
+        effect={"type": "write_order", "status": "confirmed", "response_digest": "ab" * 32},
+        confirms=sent.capsule_id,
+    )
+    assert main(["ledger", "view", ledger]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    first = next(line for line in lines if line.split()[:1] == [sent.capsule_id[:14]])
+    second = next(line for line in lines if line.split()[:1] == [confirmed.capsule_id[:14]])
+    # The confirmation does not rewrite what the first record says.
+    assert "write_order:dispatched_unconfirmed" in first
+    assert "write_order:applied" in second
