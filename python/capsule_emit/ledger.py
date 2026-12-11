@@ -776,7 +776,9 @@ def _print_verification(position: Any, out: Any) -> None:
     from .viewer import _failure
 
     if not position.ok:
-        print(f"  \u2717 {_failure(position.result)}: this record fails verification", file=out)
+        why = _failure(position.result)
+        lead = f"{why}: " if why == "changed after sealing" else ""
+        print(f"  \u2717 {lead}this record fails verification", file=out)
     if position.apart:
         print(f"  {mark_of(position.apart)}", file=out)
     if not position.ok or position.apart:

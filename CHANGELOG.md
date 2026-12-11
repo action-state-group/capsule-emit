@@ -13,7 +13,7 @@ A request the asker signed but sent without transport authentication is answered
 
 ### Fixed (python): `ledger view` heads a changed record truthfully, and `ledger show` says it fails verification
 
-A ledger whose only record was changed after sealing was headed `(0 record(s))` over a table that listed it. `ledger view` (and `--chains`) now heads `(N record(s) held as capsule, M listed apart)` when a listed record is held apart, and keeps `(N record(s))` otherwise. `ledger show <id>` prints `✗ changed after sealing: this record fails verification` (or `failed verification`) and its class before any field of a record that fails or is held apart. The exit codes are unchanged. `examples/dapr-agents-capsule/README.md` now describes the three-capsule run `demo.py` makes, with no printed link.
+A ledger whose only record was changed after sealing was headed `(0 record(s))` over a table that listed it. When a listed record is held apart, `ledger view` (and `--chains`) now heads `(N record(s) listed, M held as capsule)`; otherwise the heading stays `(N record(s))`. `ledger show <id>` prints `✗ changed after sealing: this record fails verification` (`✗ this record fails verification` for another cause) before any field of a record that fails verification, and the class line alone for a record held apart. The exit codes are unchanged. `examples/dapr-agents-capsule/README.md` now describes the three-capsule run `demo.py` makes, with no printed link.
 ([#830](https://github.com/action-state-group/capsule-evidence/issues/830))
 
 ### Added (python): `verify_settlements` takes `keys` for ML-DSA legs

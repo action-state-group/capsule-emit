@@ -401,7 +401,7 @@ def test_only_a_capsule_is_counted_as_valid(pair, capsys, layout):
     for argv in (["ledger", "view", path], ["ledger", "view", "--chains", path]):
         assert main(argv) == 0
         out = capsys.readouterr().out
-        assert f"({total - 1} record(s) held as capsule, 1 listed apart)" in out and out.count("unsigned_capsule, not verified evidence") == 1
+        assert f"({total} record(s) listed, {total - 1} held as capsule)" in out and out.count("unsigned_capsule, not verified evidence") == 1
     assert main(["ledger", "view", "--json", path]) == 0
     listed = {r.get("record", r)["capsule_id"]: r for r in json.loads(capsys.readouterr().out)}
     assert listed[unsigned]["not_verified_evidence"] == "unsigned_capsule"

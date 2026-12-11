@@ -60,7 +60,7 @@ def test_ledger_view_heads_a_changed_record_as_listed_not_as_none(tmp_path, caps
     path.write_text(path.read_text().replace("po-agent@v1", "po-agent@v2", 1))
     for argv in (["ledger", "view", str(path)], ["ledger", "view", "--chains", str(path)]):
         out = _run(argv, capsys)
-        assert "(0 record(s) held as capsule, 1 listed apart)" in out, out
+        assert "(1 record(s) listed, 0 held as capsule)" in out, out
         assert "(0 record(s))" not in out
         assert cid[:12] in out and "1 record(s) not held as capsule" in out
 
@@ -69,7 +69,7 @@ def test_ledger_view_heading_is_unchanged_when_every_record_holds(ledger, capsys
     path, _ = ledger
     for argv in (["ledger", "view", str(path)], ["ledger", "view", "--chains", str(path)]):
         out = _run(argv, capsys)
-        assert "(2 record(s))" in out and "listed apart" not in out
+        assert "(2 record(s))" in out and "held as capsule" not in out
 
 
 def test_ledger_show_of_an_unknown_id_checks_nothing(ledger, capsys, monkeypatch):

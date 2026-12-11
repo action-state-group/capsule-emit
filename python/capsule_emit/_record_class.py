@@ -146,7 +146,7 @@ def count_phrase(classes: list[str | None]) -> str:
     over a table that lists it."""
     apart = sum(1 for c in classes if c)
     held = len(classes) - apart
-    return f"{held} record(s) held as capsule, {apart} listed apart" if apart else f"{held} record(s)"
+    return f"{len(classes)} record(s) listed, {held} held as capsule" if apart else f"{held} record(s)"
 
 
 def apart_summary(found: list[Listed]) -> str | None:
