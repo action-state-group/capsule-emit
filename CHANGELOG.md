@@ -15,6 +15,13 @@ A checkpoint stamp, witness backfill or disclosure record could be rewritten und
 
 It wrote a record that then failed verification. ([#808](https://github.com/action-state-group/capsule-evidence/issues/808))
 
+### Changed (go/store): the UCP adapter attributes ML-DSA records
+
+A merchant profile whose `config.record_kids` names an ML-DSA-65 or ML-DSA-87 key (an RFC 9964 public JWK, `kty` `AKP`) failed the `ucp.evidence_link.profile` check. The key is now used: a record signed with it is verified and attributed to it. An ML-DSA record no listed key matches reads `NOT_CHECKED`, or `FAIL` when its `key_id` cannot name the key its signature names. A `record_kids` entry that is not a record key, such as an EC key or an ML-DSA entry carrying `priv`, no longer fails the profile; it is passed over and the check's explanation (`-explain`) says why. ([#815](https://github.com/action-state-group/capsule-evidence/issues/815))
+
+**Changed result:** an Ed25519 record whose signature and `key_id` verify, under a key the profile does not name, now reads attribution `NOT_CHECKED` instead of `FAIL`. A gate that stops only on `FAIL`, such as the exit status of `adapt ucp`, no longer stops on it: require attribution `PASS` to accept a record as the merchant's. An empty `record_kids` member now fails the profile; a profile naming only Ed25519 keys accepted it before.
+([#818](https://github.com/action-state-group/capsule-evidence/issues/818))
+
 ### Added (go/store): `EarlierReading.Pack()`
 
 It writes the `disclosure-pack/0` member that an earlier `policy` member reads as, such as capsulectl's `stranger_safe` and `share_deal_half`. It refuses a reading it could not write in full: holder settings, a stranger budget, or anything under contract.
