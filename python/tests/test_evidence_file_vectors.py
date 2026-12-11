@@ -154,6 +154,15 @@ def test_an_extension_claim_does_not_hide_the_order():
     assert _refused_for_order(_with_claims(lambda claims: claims.update(extension=None)))
 
 
+def test_a_shortest_form_float_extension_does_not_hide_the_order():
+    # {…, "extension": 1.5} with 1.5 as a half float, its shortest form.
+    def half_float(payload: bytes) -> bytes:
+        assert payload[0] >> 5 == 5 and payload[0] & 0x1F < 23
+        return bytes([payload[0] + 1]) + payload[1:] + cbor2.dumps("extension") + bytes.fromhex("f93e00")
+
+    assert _refused_for_order(_newly_signed(half_float))
+
+
 def test_a_claim_of_growth_with_no_consistency_proof_gets_no_such_reason():
     # Signed and copied consistently, so the missing proof is the only fault beside the order.
     bundle = _with_claims(lambda claims: claims.update(prev_size=1, prev_commitment=cbor2.dumps([bytes(32)])))

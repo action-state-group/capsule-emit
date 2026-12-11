@@ -269,7 +269,6 @@ def _claims_only_out_of_order(bundle: Any) -> bool:
     never leaves this function. The unsigned copies must then agree with what
     the library read, by agent-action-capsule's strict rules."""
     try:
-        import cbor2
         from cll.cbor import check_structure, loads
         from cll.checkpoint import verify_checkpoint_cose_offline
         from cll.ed25519 import acceptable_signature
@@ -302,10 +301,10 @@ def _claims_only_out_of_order(bundle: Any) -> bool:
         ).payload
         check_structure(payload)
         claims = loads(payload)
-        # Re-encoding as given reproduces the bytes only with shortest lengths
+        # Re-encoding as given reproduces the bytes only with shortest forms
         # and no repeated key, so sorting is then the one thing left to differ.
-        ordered = cbor2.dumps(_key_sorted(claims))
-        if cbor2.dumps(claims) != payload or ordered == payload:
+        ordered = _encoded(claims, sort=True)
+        if _encoded(claims, sort=False) != payload or ordered == payload:
             return False
 
         throwaway = Ed25519PrivateKey.generate()
@@ -339,15 +338,23 @@ def _claims_only_out_of_order(bundle: Any) -> bool:
         return False
 
 
-def _key_sorted(value: Any) -> Any:
-    """``value`` with every map's keys in the order of their CBOR encodings."""
+def _encoded(value: Any, *, sort: bool) -> bytes:
+    """``value`` in shortest-form CBOR (floats too), each map's keys in the
+    order given or, with ``sort``, in the order of their encodings."""
     import cbor2
 
+    def head(major: int, count: int) -> bytes:
+        encoded = cbor2.dumps(count)
+        return bytes([encoded[0] | major << 5]) + encoded[1:]
+
     if isinstance(value, dict):
-        return {k: _key_sorted(value[k]) for k in sorted(value, key=cbor2.dumps)}
+        pairs = [(cbor2.dumps(k, canonical=True), _encoded(v, sort=sort)) for k, v in value.items()]
+        if sort:
+            pairs.sort()
+        return head(5, len(pairs)) + b"".join(k + v for k, v in pairs)
     if isinstance(value, list):
-        return [_key_sorted(item) for item in value]
-    return value
+        return head(4, len(value)) + b"".join(_encoded(item, sort=sort) for item in value)
+    return cbor2.dumps(value, canonical=True)
 
 
 def load_evidence_file(path: str | Path) -> Any:
