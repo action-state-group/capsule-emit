@@ -12,6 +12,8 @@ import (
 
 	aacbundle "github.com/action-state-group/agent-action-capsule/go/bundle"
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
+	"github.com/action-state-group/agent-action-capsule/go/envelope"
 	"github.com/action-state-group/checkpointed-local-log/go/mmr"
 )
 
@@ -38,7 +40,22 @@ type ForeignRecord struct {
 // its header and payloads withheld, so membership and interval coverage are
 // proven. It refuses records that do not recompute the checkpoint's root,
 // and returns the bundle only once VerifyBundle passes every claim.
+//
+// It takes no candidate key, so it refuses a log holding a record signed with
+// ML-DSA: use ForeignBundleWithKeys.
 func ForeignBundle(ctx context.Context, checkpoint []byte, records []ForeignRecord, root string) ([]byte, error) {
+	return ForeignBundleWithKeys(ctx, checkpoint, records, root, nil)
+}
+
+// ForeignBundleWithKeys is ForeignBundle for a log with records signed with
+// ML-DSA-65 or ML-DSA-87. Such an envelope names its key only by thumbprint,
+// so candidateKeys must hold the public key of every ML-DSA signer in the log,
+// not only the root's: every record is carried and its envelope checked.
+// Ed25519 records need none. The keys only resolve envelopes: passing one
+// states no trust in the signer, and a bundle that builds says nothing about
+// who the signer is. The bundle does not carry the keys, so its reader needs
+// them too to check those signatures.
+func ForeignBundleWithKeys(ctx context.Context, checkpoint []byte, records []ForeignRecord, root string, candidateKeys []cosekey.Key) ([]byte, error) {
 	at, err := checkpointFromStatement(checkpoint)
 	if err != nil {
 		return nil, err
@@ -92,7 +109,7 @@ func ForeignBundle(ctx context.Context, checkpoint []byte, records []ForeignReco
 	}
 	depth := 0
 	opts := aacbundle.BuildOptions{
-		Root: root, IntervalFrom: 1, ClosureDepth: &depth,
+		Root: root, IntervalFrom: 1, ClosureDepth: &depth, CandidateKeys: candidateKeys,
 		Disclosures:  map[string]map[string]any{root: {HeaderMember: header}},
 		PayloadsMode: string(PayloadsSelected),
 		Verification: map[string]any{"producer": DefaultDeveloper, "checks": []any{"graph_closure", "interval_coverage", "per_record_membership"}},
@@ -103,7 +120,7 @@ func ForeignBundle(ctx context.Context, checkpoint []byte, records []ForeignReco
 	built, err := aacbundle.BuildEvidenceBundle(ctx, foreignProofSource{snapshot: snapshot, records: stored}, opts)
 	var refused *aacbundle.BuildError
 	if errors.As(err, &refused) {
-		return nil, fmt.Errorf("%w: %v", ErrInvalid, refused)
+		return nil, fmt.Errorf("%w: %v%s", ErrInvalid, refused, missingKey(leaves, records, candidateKeys))
 	}
 	if err != nil {
 		return nil, err
@@ -120,6 +137,19 @@ func ForeignBundle(ctx context.Context, checkpoint []byte, records []ForeignReco
 		return nil, err
 	}
 	return data, nil
+}
+
+// missingKey adds to a refusal by the producer, which calls an envelope it
+// has no key for one that does not verify: it names the first record whose
+// ML-DSA key is not among candidateKeys, and is empty when every key is there.
+func missingKey(leaves [][]byte, records []ForeignRecord, candidateKeys []cosekey.Key) string {
+	for i, record := range records {
+		id := hex.EncodeToString(leaves[i])
+		if res := envelope.VerifyWithKeys(id, record.Envelope, candidateKeys); len(res.Findings) > 0 && res.Findings[0].Code == "envelope_key_unresolved" {
+			return fmt.Sprintf(" (record %s is signed with ML-DSA and no candidate key matches its kid: give its signer's public key to ForeignBundleWithKeys)", id)
+		}
+	}
+	return ""
 }
 
 // snapshotOfLeaves is the proof snapshot of a log given its leaves through

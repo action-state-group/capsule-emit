@@ -16,6 +16,7 @@ package	kind	symbol	feature	rust	python
 .	func	EntryID	shelf	ported	ported
 .	func	EpistemicTypes	originals-and-stores	ported	ported
 .	func	ForeignBundle	counterparty-half	frozen #882	frozen #883
+.	func	ForeignBundleWithKeys	counterparty-half	frozen #882	frozen #883
 .	func	KeyID	originals-and-stores	ported	ported
 .	func	LinkTypes	originals-and-stores	ported	ported
 .	func	MigratePayloadDir	originals-and-stores	frozen #640	frozen #639
@@ -33,6 +34,7 @@ package	kind	symbol	feature	rust	python
 .	func	OpenFileStore	originals-and-stores	frozen #640	ported
 .	func	OpenHalf	reconcile-halves	frozen #644	frozen #643
 .	func	OpenOriginalsFile	originals-and-stores	frozen #640	frozen #639
+.	func	OpenOriginalsFileWithOptions	originals-and-stores	frozen #640	frozen #639
 .	func	OpenSQLiteIndex	indexes	frozen #638	frozen #637
 .	func	OpenSQLiteShelf	shelf	ported	ported
 .	func	OpenStampHost	shelf	frozen #1085	frozen #1085

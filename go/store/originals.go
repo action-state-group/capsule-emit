@@ -50,7 +50,20 @@ type ArtifactStore interface {
 // suits a single writer, as the book is. The file is kept owner-only, and
 // every Put and Purge is synced to stable storage before it returns.
 func OpenOriginalsFile(ctx context.Context, path, namespace string, trusted ...ed25519.PublicKey) (ArtifactStore, error) {
-	store, err := artifactjsonl.New(path, namespace, trusted)
+	return OpenOriginalsFileWithOptions(ctx, path, namespace, trusted)
+}
+
+// OpenOriginalsFileWithOptions is OpenOriginalsFile with the artifact
+// store's options. A book that seals its records with ML-DSA
+// (Config.RecordIdentity) needs artifact.TrustMLDSA with that public key;
+// trusted may then be empty, and needs the Signer's key only when the file
+// also holds records that key sealed. A key given in trusted or in
+// artifact.TrustMLDSA authorizes its signer, so take it from your own
+// configuration, never from a key a record carries; artifact.ResolveKeys only
+// resolves a signature and authorizes nothing. artifact.AnySigner accepts any
+// signer, so pass it only where every signer is acceptable.
+func OpenOriginalsFileWithOptions(ctx context.Context, path, namespace string, trusted []ed25519.PublicKey, opts ...artifact.Option) (ArtifactStore, error) {
+	store, err := artifactjsonl.New(path, namespace, trusted, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}

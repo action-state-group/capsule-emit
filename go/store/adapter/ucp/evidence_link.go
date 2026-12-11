@@ -4,6 +4,7 @@ package ucp
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
@@ -14,7 +15,9 @@ import (
 	"strings"
 
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
 	"github.com/action-state-group/agent-action-capsule/go/envelope"
+	"github.com/veraison/go-cose"
 
 	"github.com/action-state-group/capsule-emit/go/store/adapter"
 	"github.com/action-state-group/capsule-emit/go/store/adapter/internal/ijson"
@@ -430,6 +433,22 @@ func (e *elCheck) signature(id string, m map[string]any, x map[string]string) {
 		return
 	}
 	res := envelope.Verify(id, data)
+	// An ML-DSA envelope names its key by thumbprint and the adapter takes no
+	// ML-DSA key, so its signature is unchecked, not invalid, unless key_id
+	// cannot name the key the envelope does (bundle draft, Local members of a
+	// record).
+	if len(res.Findings) > 0 && res.Findings[0].Code == "envelope_key_unresolved" {
+		if !keyIDMayName(keyHex, data) {
+			e.add(PropELSignature, adapter.Fail, methodELSignature, "key_id cannot name the key the envelope's kid names", x)
+			e.add(PropELKeyID, adapter.Fail, methodELKeyID, "key_id cannot name the key the envelope's kid names", x)
+			e.add(PropELAttribution, adapter.NotChecked, methodELAttribution, "signature invalid", x)
+			return
+		}
+		e.add(PropELSignature, adapter.NotChecked, methodELSignature, "unresolved: no key for the envelope's kid (envelope_key_unresolved)", x)
+		e.add(PropELKeyID, adapter.NotChecked, methodELKeyID, "no verified key", x)
+		e.add(PropELAttribution, adapter.NotChecked, methodELAttribution, "signature not checked", x)
+		return
+	}
 	if !res.OK {
 		why := "the producer envelope does not verify"
 		if len(res.Findings) > 0 {
@@ -464,6 +483,27 @@ func (e *elCheck) signature(id string, m map[string]any, x map[string]string) {
 		}
 	}
 	e.add(PropELAttribution, adapter.Fail, methodELAttribution, "signature valid but not attributable: the key it verified under, "+verified+", is not a record_kids key of the profile", x)
+}
+
+// keyIDMayName reports whether keyHex could be a thumbprint of the key an
+// ML-DSA envelope's kid names: it is the kid, or a thumbprint in the other
+// hash, which only an ML-DSA-87 key may have in SHA-384 (48 bytes).
+func keyIDMayName(keyHex string, data []byte) bool {
+	keyID, err := hex.DecodeString(keyHex)
+	var message cose.Sign1Message
+	if err != nil || message.UnmarshalCBOR(data) != nil {
+		return false
+	}
+	alg, err := message.Headers.Protected.Algorithm()
+	if err != nil {
+		return false
+	}
+	kid := envelope.ProtectedKID(data)
+	if len(keyID) == len(kid) {
+		return bytes.Equal(keyID, kid)
+	}
+	hash := cosekey.ThumbprintHash(keyID)
+	return hash == crypto.SHA256 || (hash == crypto.SHA384 && int64(alg) == cosekey.AlgMLDSA87)
 }
 
 // --- checkout -------------------------------------------------------------
