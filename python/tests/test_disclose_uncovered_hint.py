@@ -41,6 +41,7 @@ def _refused_then_ids(ledger):
     message = str(refused.value)
     assert "is not yet covered by any checkpoint" in message
     assert "CAPSULE_WITNESS_URL" in message
+    assert "unset CAPSULE_WITNESS if it is off or stub" in message
     assert "capsule_emit.push()" in message
     assert "CAPSULE_WITNESS=stub" in message
     return ids
@@ -109,8 +110,10 @@ def test_a_real_witness_added_after_the_stub(tmp_path, monkeypatch, capsys):
     assert _stamps(old, first) == []
     assert verify_disclosure(old)[0]
 
-    new = _disclose(ledger, second)
-    assert "test stub" not in capsys.readouterr().err
+    new = _disclose(ledger, second)  # only its prior checkpoint had the stub
+    said = capsys.readouterr().err
+    assert "left a test stub witness stamp" in said
+    assert "self-attested" not in said
     assert _stamps(new, second) == [url]
     assert verify_disclosure(new)[0]
 
@@ -154,7 +157,9 @@ def test_only_the_stub_stamp_is_left_out_beside_a_real_one(tmp_path, monkeypatch
     capsule_id, url = _witnessed_then_edit_stamps(ledger, monkeypatch, lambda w: [*w, STUB_STAMP])
     capsys.readouterr()
     disclosure = _disclose(ledger, capsule_id)
-    assert "test stub" not in capsys.readouterr().err
+    said = capsys.readouterr().err
+    assert "left a test stub witness stamp" in said
+    assert "self-attested" not in said
     assert _stamps(disclosure, capsule_id) == [url]
     assert verify_disclosure(disclosure)[0]
 

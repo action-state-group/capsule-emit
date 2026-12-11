@@ -74,10 +74,11 @@ it settled. The honest ladder is `self-attested` → `witnessed` →
   depends on its receipt: that the checkpoint existed at a time, or also that
   it is consistent with the one the witness saw before
   ([evidence classes](THREAT-MODEL.md#3-assurance-by-evidence-class)).
-  A single witness can still show a different view to a different party; **multi-witness** — the same checkpoint
-  independently co-signed by, or registered to, more than one
-  independently-operated log — closes that gap, so equivocation now requires
-  collusion. A witness operated by *you*, or by a party closely related to
+  A single witness can still show a different view to a different party;
+  **multi-witness** — more than one independently-operated witness, each
+  checking that a new checkpoint is consistent with the last one it saw —
+  closes that gap, so equivocation then requires collusion. Registering the
+  same checkpoint with several services that only record it does not. A witness operated by *you*, or by a party closely related to
   you, buys less than one with no relationship to you at all
   (self < peer < independent).
 - **Countersigned:** a further rung on this SAME ladder, not a separate
@@ -107,34 +108,59 @@ rung for free.
 
 **Checking records one at a time does not.** `capsule-emit verify --store`
 checks each record it finds, including that a parent it names is there. It does
-not compare the ledger with a checkpoint. So if you delete a record that no
-other record names, or swap two records, every remaining record still reads
-`VALID`. A proof of a single record (`capsule-emit bundle --record`,
-`record_proof()`) shows that record's place in the log and says nothing about
-the others.
+not compare the ledger with a checkpoint. So if you delete a signed record that
+no other record names, or swap two, the records that remain still read `VALID`.
+A proof of a single record (`capsule-emit bundle --record`, `record_proof()`)
+shows that record's place in the log and says nothing about the others.
 
 **Comparing the log with a signed checkpoint does**, for the records that
 checkpoint covers:
 
 ```bash
 capsule-emit bundle ./capsule-ledger --all --out all.json
-capsule-emit verify --bundle all.json
 ```
 
-If a covered record was deleted or moved, the first command refuses: `the log's
-first N leaves do not rebuild the root of its signed checkpoint`. The second
-checks the file against the checkpoint inside it, without the ledger.
+If a record under the checkpoint was deleted from among the others, or moved,
+this refuses: `the log's first N leaves do not rebuild the root of its signed
+checkpoint`.
 
-What this cannot catch:
+What it cannot catch:
 
 - **Records after the last checkpoint.** No checkpoint covers them yet, so
   deleting one goes unnoticed.
+- **Records cut off the end.** `bundle` uses the newest checkpoint the ledger
+  is still long enough for. Remove the last records and it can fall back to an
+  earlier checkpoint and succeed, even with the newer checkpoint still in the
+  ledger. Check that the number of records it reports is what you expect.
 - **A producer who signs a new checkpoint.** The producer holds the signing
   key: they can delete a record, sign a new checkpoint over what is left, and
-  both commands pass. A reader catches this only with something the producer
+  `bundle` succeeds. A reader catches this only with something the producer
   cannot replace: an earlier checkpoint the reader kept, or a witness that
   checks each new checkpoint against the one before. `capsule-emit verify` does
   not compare a file with an earlier checkpoint for you.
+
+Someone without the ledger runs `capsule-emit verify --bundle all.json`. It
+shows that nothing is missing inside the file only when it passes `The records
+are one unbroken stretch of the log under the signed checkpoint`. For a ledger
+with more than one checkpoint, `bundle` currently prints `no range` and the file
+verifies as `INCOMPLETE`: each record is proven to be in the log, but not that
+none is missing between them.
+
+## Disclosing a record needs a checkpoint
+
+`capsule-emit disclose` refuses a record that no checkpoint covers yet. To cover
+it, set `CAPSULE_WITNESS_URL` to a witness (and unset `CAPSULE_WITNESS` if it is
+`off` or `stub`), call `capsule_emit.push()` with the ledger, and run `disclose`
+again. A database ledger sends to a witness only with
+`CAPSULE_WITNESS_DIRECTORY` set.
+
+To try this with no witness, set `CAPSULE_WITNESS=stub` instead. It makes a
+checkpoint with a [stub witness](checkpoint.md#test--dev--the-stub-witness) and
+uses no network. The stub is for testing and proves nothing to another party, so
+`disclose` leaves its stamp out, says so, and issues a self-attested disclosure.
+`CAPSULE_ENV=production` refuses to run with the stub. A record the stub
+checkpoint covers stays on it, so it stays self-attested even after you add a
+witness.
 
 ## What actually leaves your machine
 

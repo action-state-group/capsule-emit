@@ -87,9 +87,10 @@ _PAYLOAD_MODES = ("all", "selected")
 #: How ``cll`` says no checkpoint covers the record yet; only that refusal gets the hint.
 _UNCOVERED = "is not yet covered by any checkpoint"
 _COVER_IT_HINT = (
-    ". To cover it now, set CAPSULE_WITNESS_URL to a witness, call capsule_emit.push() "
-    "with this ledger, then run disclose again. To try it with no witness, set "
-    "CAPSULE_WITNESS=stub in place of the URL: the disclosure is then self-attested."
+    ". To cover it now: set CAPSULE_WITNESS_URL to a witness (and unset CAPSULE_WITNESS if "
+    "it is off or stub), call capsule_emit.push() with this ledger, then run disclose again. "
+    "A database ledger sends to a witness only with CAPSULE_WITNESS_DIRECTORY set. To try "
+    "it with no witness, set CAPSULE_WITNESS=stub instead: the disclosure is then self-attested."
 )
 
 #: Why a store could not supply an original, besides the store's own
@@ -327,11 +328,12 @@ def _completeness(
     return completeness
 
 
-def _without_test_stamps(proof: Any) -> tuple[Any, bool]:
+def _without_test_stamps(proof: Any) -> tuple[Any, bool, bool]:
     """``proof`` without the ``CAPSULE_WITNESS=stub`` stamps on its checkpoints,
-    and whether those were the only stamps on the covering one. A stub stamp is
-    no witness, and a verifier rejects it as a receipt that does not check.
-    Every other stamp stays, including one that fails to verify."""
+    whether any was left out, and whether those were the only stamps on the
+    covering one. A stub stamp is no witness, and a verifier rejects it as a
+    receipt that does not check. Every other stamp stays, including one that
+    fails to verify."""
     from cll.checkpoint.emit import STUB_TS_URL
 
     def kept(checkpoint: Any) -> Any:
@@ -341,8 +343,9 @@ def _without_test_stamps(proof: Any) -> tuple[Any, bool]:
         return dataclasses.replace(checkpoint, witnesses=real)
 
     covering = kept(proof.checkpoint)
+    stripped = dataclasses.replace(proof, checkpoint=covering, prior_checkpoint=kept(proof.prior_checkpoint))
     stub_only = bool(proof.checkpoint.witnesses) and not covering.witnesses
-    return dataclasses.replace(proof, checkpoint=covering, prior_checkpoint=kept(proof.prior_checkpoint)), stub_only
+    return stripped, stripped != proof, stub_only
 
 
 def disclose(
@@ -401,8 +404,8 @@ def disclose(
     or appended.
 
     A ``CAPSULE_WITNESS=stub`` stamp is never carried: it is a test stamp, not
-    a witness. Where it was a record's only stamp, the record is disclosed
-    self-attested and a line on stderr says so.
+    a witness. A line on stderr says one was left out and, where it was a
+    record's only stamp, that the record is disclosed self-attested.
 
     Raises :class:`DiscloseError` if: ``payloads`` is not ``"all"``/``"selected"``;
     the selector doesn't resolve; ``store`` is a ``LegacyLedger`` (which keeps
@@ -419,7 +422,6 @@ def disclose(
 
     from agent_action_capsule.canonical import json_digest
 
-    from ._locator import is_url
     from .disclosure import DISCLOSURE_ELIGIBLE_FIELDS, DisclosureError
     from .disclosure import build_disclosure_envelope as _build_envelope
     from .ledger import DISCLOSURE_RECORD_KIND, append_to_ledger, read_ledger
@@ -508,6 +510,7 @@ def disclose(
     envelopes: dict[str, dict] = {}
     bundles: dict[str, Any] = {}
     stub_only: list[str] = []
+    left_out_a_stub = False
     if policy_mode:
         # Every envelope first, so a policy refusal is the error reported even for a
         # record that cannot be bundled yet, and nothing is sealed or appended.
@@ -520,9 +523,10 @@ def disclose(
         try:
             proof = _record_proof(path, cid)
         except RecordProofError as exc:
-            hint = _COVER_IT_HINT if _UNCOVERED in str(exc) and not is_url(path) else ""
+            hint = _COVER_IT_HINT if _UNCOVERED in str(exc) else ""
             raise DiscloseError(f"{cid}: cannot bundle — {exc}{hint}") from exc
-        bundles[cid], only_stub = _without_test_stamps(proof)
+        bundles[cid], left_out, only_stub = _without_test_stamps(proof)
+        left_out_a_stub = left_out_a_stub or left_out
         if only_stub:
             stub_only.append(cid)
 
@@ -582,6 +586,11 @@ def disclose(
             "capsule-emit: the only witness stamp on "
             f"{'this record' if len(selected) == 1 else f'{len(stub_only)} record(s)'} was a test stub "
             f"(CAPSULE_WITNESS=stub). It was left out, so {whose}: no witness vouches for it.",
+            file=sys.stderr,
+        )
+    elif left_out_a_stub:
+        print(
+            "capsule-emit: left a test stub witness stamp (CAPSULE_WITNESS=stub) out of this disclosure.",
             file=sys.stderr,
         )
 
