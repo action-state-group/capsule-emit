@@ -1184,17 +1184,19 @@ def _cite_foreign(
     capsule_id: str, references: tuple[ReferenceEntry, ...] | None
 ) -> tuple[ReferenceEntry, ...]:
     """``references`` plus a ``responds_to`` citation of another stream's
-    capsule, unless an entry already cites that digest (draft-05 §5.5.5
-    identifies a target by ``{digest_alg, digest}`` alone)."""
+    capsule, unless an entry already cites it. agent-action-capsule draft-07
+    identifies a target by ``{type, digest_alg, digest}``, so an entry of
+    another type with the same digest cites something else."""
     references = tuple(references or ())
-    if any(r.digest_alg == "SHA-256" and r.digest == capsule_id for r in references):
-        return references
     cite = ReferenceEntry(
         type="agent-action-capsule",
         digest_alg="SHA-256",
         digest=capsule_id,
         citation_purpose="responds_to",
     )
+    target = (cite.type, cite.digest_alg, cite.digest)
+    if any((r.type, r.digest_alg, r.digest) == target for r in references):
+        return references
     return (*references, cite)
 
 
