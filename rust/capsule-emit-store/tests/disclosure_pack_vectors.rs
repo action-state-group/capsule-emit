@@ -3,8 +3,9 @@
 //! reading edges they do not cover.
 
 use capsule_emit_store::policy_check::{
-    policy_check, DisclosurePack, PolicyCheckInput, PolicyEvidence, PolicyMismatchFinding,
-    PolicyStatus, RetainedPolicy, FINDING_POLICY_MISMATCH,
+    policy_check, policy_check_with_log, DisclosurePack, PolicyCheckInput, PolicyEvidence,
+    PolicyLogEvidence, PolicyMismatchFinding, PolicyStatus, RetainedPolicy,
+    FINDING_POLICY_MISMATCH,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -106,11 +107,15 @@ fn input_of(case: &Value) -> PolicyCheckInput {
 fn every_check_case_gets_its_expected_status_and_finding() {
     let cases = vector("check-cases.json");
     let cases = items(&cases["cases"]);
-    assert_eq!(cases.len(), 160);
+    assert_eq!(cases.len(), 169);
     for case in cases {
         let name = str_of(&case["name"]);
         let input = input_of(case);
-        let got = policy_check(&input);
+        // What the asker shows about the log sits in the same evidence object.
+        let log = serde_json::from_value::<Option<PolicyLogEvidence>>(case["evidence"].clone())
+            .unwrap()
+            .unwrap_or_default();
+        let got = policy_check_with_log(&input, &log);
         let status = serde_json::to_value(got.status).unwrap();
         assert_eq!(status, case["expect"], "{name}: {}", got.why);
         let want = (got.status == PolicyStatus::Mismatch).then(|| PolicyMismatchFinding {

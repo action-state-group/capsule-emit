@@ -49,6 +49,23 @@ type PolicyEvidence struct {
 	// Checkpoints are the checkpoints the asker held when it asked. A
 	// policy_declined is read as policy only with the one the request pins.
 	Checkpoints []PolicyCheckpointProof `json:"checkpoints,omitempty"`
+	// Included are the records the asker verified, by an inclusion proof, to
+	// be in the log of one of Checkpoints.
+	Included []PolicyInclusion `json:"included,omitempty"`
+	// CarriageAuthenticated reports that the carriage that took this request
+	// to the responder authenticated it as the asker those records name.
+	// Authenticated does not say so: a request the asker signed can still be
+	// sent unauthenticated, and is then answered as a stranger's. Set it only
+	// when the transport did authenticate the asker.
+	CarriageAuthenticated bool `json:"carriage_authenticated,omitempty"`
+}
+
+// PolicyInclusion says Record is in the log of Checkpoint, one of the
+// evidence's Checkpoints. Fill it only from an inclusion proof that verified
+// under that checkpoint.
+type PolicyInclusion struct {
+	Record     string `json:"record"`
+	Checkpoint string `json:"checkpoint"`
 }
 
 // PolicyCheckpointProof is a checkpoint, named by the digest a request pins,
@@ -255,9 +272,16 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 	// A windowed responder knows an asker from the records of one window's
 	// log, so the log that answered may not name a counterparty that another
 	// window's record proves. It answers uniformly (OpenSQLiteShelf), so it
-	// says so with policy_declined.
+	// says so with policy_declined. A record shown to be in the log that
+	// answered, with a request the carriage authenticated, leaves it no such
+	// reason.
 	if in.Reason == ReasonPolicyDeclined && evidence.Authenticated && !pack.answers(RelationshipIdentified, token) {
-		return notChecked("only a counterparty is answered this, and the asker cannot show that the log that answered names it as one")
+		if !recordInAnsweringLog(*in.Retained, evidence) {
+			return notChecked("only a counterparty is answered this, and the asker did not show a record naming it in the log that answered")
+		}
+		if !evidence.CarriageAuthenticated {
+			return notChecked("only a counterparty is answered this, and the asker did not show that the request reached the responder authenticated as it")
+		}
 	}
 	if in.Reason == ReasonPolicyDeclined {
 		// For the same reason a signed asker may have been counted in either
@@ -288,6 +312,20 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 		return notChecked("only the asker's own list says which records the subject names, and the responder may hold one that names someone else")
 	}
 	return mismatch("the policy answers this to the asker's tier, and the refusal withholds it")
+}
+
+// recordInAnsweringLog reports that a record the responder signed, naming the
+// asker, is in the log the retained commitment's checkpoint is of, under a
+// checkpoint of that log the responder signed. onlyPolicyDeclines requires
+// that log to be the one the request pins, so it is the one that answered.
+func recordInAnsweringLog(kept RetainedPolicy, e PolicyEvidence) bool {
+	return kept.LogID != "" && slices.ContainsFunc(e.Included, func(in PolicyInclusion) bool {
+		return slices.ContainsFunc(e.Records, func(r PolicyRecordProof) bool {
+			return r.Record == in.Record && r.SignedBy == "responder" && r.Counterparty == "asker"
+		}) && slices.ContainsFunc(e.Checkpoints, func(c PolicyCheckpointProof) bool {
+			return c.Checkpoint == in.Checkpoint && c.SignedBy == "responder" && c.LogID == kept.LogID
+		})
+	})
 }
 
 // onlyPolicyDeclines reports that nothing but policy explains a
