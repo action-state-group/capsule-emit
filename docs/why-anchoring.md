@@ -119,7 +119,8 @@ each new checkpoint against the one before. Records after the last checkpoint ar
 not covered. A witness that only records that a checkpoint existed at a time does
 not make that comparison.
 
-**No `capsule-emit` command compares a ledger with a checkpoint you kept.**
+**No `capsule-emit` command compares a ledger with a checkpoint you kept
+outside the ledger.**
 `capsule-emit verify --store` and `capsule-emit bundle` do compare a ledger with
 the checkpoints the ledger itself holds: `verify --store` exits 1, and `bundle`
 refuses, when the entries no longer match one, or when one covers more entries
