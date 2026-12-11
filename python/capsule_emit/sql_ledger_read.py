@@ -220,6 +220,14 @@ def _is_stamp(record: Record, line: dict) -> bool:
     return _is_bookkeeping(replace(record, capsule=json.dumps(stamp, separators=(",", ":")).encode()))
 
 
+def _is_listed(record: Record | None, capsule_id: str, line: dict) -> bool:
+    """Whether ``verify`` lists the position as a record: an ``entry`` that
+    does not decode to a line naming its id is listed apart."""
+    if record is not None and record.record_class == ENTRY and line.get("capsule_id") != capsule_id:
+        return False
+    return line.get("kind") not in NON_CAPSULE_KINDS and line.get("record_type") != PADDING_RECORD_TYPE
+
+
 class ProofLog:
     """``bundle``'s proof source over a SQL ledger: its CLL entries and
     checkpoint state, and each record checked as ``LegacyLedger.get`` checks
@@ -273,9 +281,7 @@ class ProofLog:
                 record, line = self._stored(entry.value.hex())
                 if record is not None and _is_stamp(record, line):
                     statements.append(stamp_statement(line))
-                records.append(
-                    line.get("kind") not in NON_CAPSULE_KINDS and line.get("record_type") != PADDING_RECORD_TYPE
-                )
+                records.append(_is_listed(record, entry.value.hex(), line))
             after = page[-1].seq
         if state.checkpoint is not None:
             statements.append(state.checkpoint.bytes)

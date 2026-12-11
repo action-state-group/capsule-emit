@@ -312,3 +312,17 @@ def test_an_entry_the_reader_would_not_take_as_a_stamp_is_not_one(tmp_path, caps
     capsys.readouterr()
     code, out = _verify(ledger, capsys)
     assert "ledger: the first 4 entries match the signed checkpoint" in out, out
+
+
+def test_an_opaque_entry_under_a_checkpoint_does_not_hide_an_uncovered_record(tmp_path, capsys, monkeypatch):
+    ledger = tmp_path / "sql"
+    SqlLedger.open(ledger).close()
+    _seal(ledger, 0)
+    with SqlLedger.open(ledger, create=False) as opened:
+        opened.append(Record("e" * 64, b"not json", b"", record_class=ENTRY))
+    assert capsule_emit.push(ledger) is not None
+    monkeypatch.setenv("CAPSULE_WITNESS", "off")
+    _seal(ledger, 1)
+    capsys.readouterr()
+    code, out = _verify(ledger, capsys)
+    assert "1 record(s) after the newest checkpoint are not covered" in out, out
