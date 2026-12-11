@@ -113,18 +113,27 @@ paths simultaneously.
 
 **What trust tier this reaches — be precise.** A single-TS default checkpoint
 is **witnessed (single witness)**: it upgrades the stream from
-*self-attested* to third-party-checkable — the witness vouches that the
-records under this checkpoint **existed, in that order, and haven't been
-rewritten since** (existence + order + non-deletion). It does **not** vouch
-that the records' *content* is true, and it is **not** the *multi-witness,
-equivocation-resistant* tier described in
-[why anchoring makes it trustworthy](why-anchoring.md#be-precise-about-what-it-proves-and-doesnt)
-— that tier specifically requires witnesses a verifier can cross-check: the
-same checkpoint independently co-signed by, or registered to, more than one
-independently-operated log. Register the default checkpoint with more than
-one Transparency Service (`seal(..., witness_url=[url1, url2])` or a
-comma-separated `CAPSULE_WITNESS_URL`) to climb from single-witness to
-multi-witness; the zero-config default does not do this for you.
+*self-attested* to third-party-checkable. What a reader may rely on depends on
+what the witness's receipt says it did:
+
+- `observed-only`: this checkpoint, and so the records it commits to in their
+  order, **existed by the receipt's time**. It does not show that no record was
+  deleted or reordered before it, or that a later checkpoint from the producer
+  still contains them.
+- `mmr-verified`: the same, and the witness checked that this checkpoint
+  extends the one it saw before, so no record under that earlier one was
+  removed or reordered between the two. It says nothing about records that
+  never reached a checkpoint the witness saw, or that every witness or reader
+  saw the same history, and it relies on the witness being honest.
+
+Neither vouches that the records' *content* is true, and one witness is **not**
+the *multi-witness, equivocation-resistant* tier described in
+[why anchoring makes it trustworthy](why-anchoring.md#be-precise-about-what-it-proves-and-doesnt).
+That tier requires more than one independently-operated witness that **each
+check consistency**; registering with several services that only record the
+checkpoint (`observed-only`) does not rule out different histories. Name more
+than one with `seal(..., witness_url=[url1, url2])` or a comma-separated
+`CAPSULE_WITNESS_URL`; the zero-config default does not do this for you.
 
 ### More than one kind of witness: `cll`, `rekor`, `scrapi`
 
