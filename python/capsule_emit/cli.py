@@ -650,7 +650,8 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="write the disclosure to FILE.json, a new file: a path that already exists is refused "
         "and nothing is recorded. The disclosure is recorded on the ledger before the file is "
-        "written; if that write fails, the record stays and the command exits 1",
+        "written; if that write fails, the record stays and the command exits 1. "
+        "/dev/stdout or a pipe carries the JSON alone",
     )
 
     return parser

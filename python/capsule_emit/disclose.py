@@ -621,11 +621,6 @@ def disclose(
         "timestamp": _now_iso(),
     }
     record, keys = _seal_record(record, os.fspath(path), signer=signer, signing_key_path=signing_key_path)
-    # Every check has passed. The CLI creates its output file here, so a
-    # refused disclosure leaves none; if this raises, nothing is recorded.
-    if _before_record is not None:
-        _before_record()
-    append_to_ledger(record, path, keys=keys)
     if stub_only:
         print(f"capsule-emit: {_stub_only_notice(stub_only, len(selected))}", file=sys.stderr)
     elif left_out_a_stub:
@@ -633,6 +628,11 @@ def disclose(
             "capsule-emit: left a test stub witness stamp (CAPSULE_WITNESS=stub) out of this disclosure.",
             file=sys.stderr,
         )
+    # Every check has passed. The CLI creates its output file here, so a
+    # refused disclosure leaves none; if this raises, nothing is recorded.
+    if _before_record is not None:
+        _before_record()
+    append_to_ledger(record, path, keys=keys)
 
     return Disclosure(
         v=1,

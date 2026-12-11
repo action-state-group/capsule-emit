@@ -1443,6 +1443,45 @@ def test_a_failed_ledger_append_leaves_the_file_and_names_it(three_record_ledger
     assert ledger_path.read_bytes() == before
 
 
+def _only_a_test_stamp(monkeypatch):
+    """Makes disclose() have its stub-stamp notice to print."""
+    import capsule_emit.disclose as module
+
+    real = module._without_test_stamps
+    monkeypatch.setattr(module, "_without_test_stamps", lambda proof: (real(proof)[0], True, True))
+
+
+def test_a_stderr_that_raises_leaves_no_file_and_no_record(three_record_ledger, tmp_path, monkeypatch):
+    ledger_path, caps, _payloads = three_record_ledger
+    _only_a_test_stamp(monkeypatch)
+    before = ledger_path.read_bytes()
+    out = tmp_path / "out.json"
+
+    class Broken:
+        def write(self, text):
+            raise BrokenPipeError(32, "Broken pipe")
+
+        def flush(self):
+            pass
+
+    with monkeypatch.context() as patched:
+        patched.setattr(sys, "stderr", Broken())
+        with pytest.raises(BrokenPipeError):
+            disclose(ledger_path, caps[0]["capsule_id"], audience="a", payloads="selected")
+        with pytest.raises(BrokenPipeError):
+            _disclose_to(ledger_path, caps[0]["capsule_id"], out)
+    assert not out.exists()
+    assert ledger_path.read_bytes() == before
+
+
+def test_the_stub_stamp_notice_is_printed_once(three_record_ledger, tmp_path, capsys, monkeypatch):
+    ledger_path, caps, _payloads = three_record_ledger
+    _only_a_test_stamp(monkeypatch)
+    capsys.readouterr()
+    assert _disclose_to(ledger_path, caps[0]["capsule_id"], tmp_path / "out.json") == 0
+    assert capsys.readouterr().err.count("was a test stub (CAPSULE_WITNESS=stub)") == 1
+
+
 @pytest.mark.skipif(not os.path.exists("/dev/stderr"), reason="no /dev/stderr")
 def test_out_to_dev_stderr_with_json_gives_one_document(three_record_ledger):
     ledger_path, caps, _payloads = three_record_ledger
