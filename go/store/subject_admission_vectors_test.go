@@ -17,8 +17,8 @@ import (
 // evidencebook#1012 and #1013): sequences of record headers a book is asked
 // to admit, each with the outcome the book gives (checkSubjectEntryLocked),
 // the subject_id index's root after it (NewSubjectIDIndex), and, per case,
-// the correlation identifier each admitted record is held under
-// (bookView.correlationOf). They are header-level: record ids are fixed
+// the correlation identifiers each admitted record carries
+// (correlationIDs). They are header-level: record ids are fixed
 // digests, not sealed capsules, so another implementation replays them
 // through its own admission rule and index without sealing; byte parity of
 // sealed records is the shelf interlock's (testdata/shelf/after-subject.json).
@@ -54,8 +54,8 @@ type admissionStep struct {
 }
 
 type admissionHeld struct {
-	RecordID  string `json:"record_id"`
-	HeldUnder string `json:"held_under"`
+	RecordID  string   `json:"record_id"`
+	HeldUnder []string `json:"held_under"`
 }
 
 type admissionCase struct {
@@ -127,22 +127,11 @@ func (r *admissionRun) step(note, expect string, h Header) Record {
 	return record
 }
 
-// done fills the case's correlation: the identifier each admitted record
-// is held under, a cited subject_root's subject_id first.
+// done fills the case's correlation: the identifiers each admitted record
+// is answered under (correlationIDs).
 func (r *admissionRun) done() admissionCase {
-	view := &bookView{}
 	for _, rec := range r.book.log {
-		if rec.Header.RecordType == RecordTypeSubjectRoot {
-			if statement, err := readSubjectRoot(rec.Header.Statement); err == nil {
-				if view.subjectRoots == nil {
-					view.subjectRoots = map[string]string{}
-				}
-				view.subjectRoots[rec.RecordID] = statement.SubjectID
-			}
-		}
-	}
-	for _, rec := range r.book.log {
-		r.c.Correlation = append(r.c.Correlation, admissionHeld{RecordID: rec.RecordID, HeldUnder: view.correlationOf(rec.Header)})
+		r.c.Correlation = append(r.c.Correlation, admissionHeld{RecordID: rec.RecordID, HeldUnder: correlationIDs(rec.Header)})
 	}
 	return *r.c
 }
@@ -173,7 +162,7 @@ func citing(recordType, exchangeID string, roots ...string) Header {
 }
 
 func buildAdmissionVectors(t *testing.T) admissionVectors {
-	v := admissionVectors{Description: "The subject convention v0's admission rule, header by header (evidencebook#116 design note section 4; Go checkSubjectEntryLocked, NewSubjectIDIndex, bookView.correlationOf), written by subject_admission_vectors_test.go (EB_WRITE_SUBJECT_VECTORS=1). Each case starts from an empty book. Each step is a record header the book is asked to admit, with a fixed record id: expect is ok (the record joins the log at that seq) or a refusal class (it does not, and the next step takes the same seq). subject_id_index is the index's root after the step, over the admitted records in log order (an index_root, window_open, window_close or book_close record is never indexed); checkpoint_commits is whether a checkpoint then, in a book that has never committed that index, commits it (once it holds a leaf). correlation lists, for each admitted record in log order, the identifier a correlation subject holds it under: the subject_id of the first subject_root it cites, else its correlation.exchange_id, else its subject_ref."}
+	v := admissionVectors{Description: "The subject convention v0's admission rule, header by header (evidencebook#116 design note section 4; Go checkSubjectEntryLocked, NewSubjectIDIndex, correlationIDs), written by subject_admission_vectors_test.go (EB_WRITE_SUBJECT_VECTORS=1). Each case starts from an empty book. Each step is a record header the book is asked to admit, with a fixed record id: expect is ok (the record joins the log at that seq) or a refusal class (it does not, and the next step takes the same seq). subject_id_index is the index's root after the step, over the admitted records in log order (an index_root, window_open, window_close or book_close record is never indexed); checkpoint_commits is whether a checkpoint then, in a book that has never committed that index, commits it (once it holds a leaf). correlation lists, for each admitted record in log order, held_under: the identifiers a correlation subject answers it under, its subject_ref and then a different correlation.exchange_id, empty when it carries neither; citing a subject_root adds none."}
 	for class := range subjectRefusals {
 		v.Classes = append(v.Classes, class)
 	}
@@ -255,7 +244,7 @@ func buildAdmissionVectors(t *testing.T) admissionVectors {
 	r.step("a record citing both carrying only a's id", "cites_root_without_id", citing("turn", "a", a, b))
 	onlyB := citing("turn", "other-exchange", b)
 	onlyB.SubjectRef = "b"
-	r.step("a member of b whose exchange id names another exchange: held under b", "ok", onlyB)
+	r.step("a member of b whose exchange id names another exchange", "ok", onlyB)
 	aWithRef := citing("turn", "a", a)
 	aWithRef.SubjectRef = "b"
 	r.step("a member of a carrying b's id without citing b", "ok", aWithRef)

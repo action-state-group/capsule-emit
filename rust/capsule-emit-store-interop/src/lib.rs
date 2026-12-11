@@ -335,19 +335,16 @@ impl RecordSource for MemBook {
             .map(|h| h.record.clone())
     }
     fn correlation(&self, id: &str) -> Vec<u64> {
-        // A record carrying correlation.exchange_id is held under it alone;
-        // only one carrying none is held under its subject_ref (Go's
-        // correlation index).
+        // A record is answered under its subject_ref and under its
+        // correlation.exchange_id (Go's correlationIDs).
         self.records
             .iter()
             .filter(|h| {
-                let held = h
-                    .header
-                    .correlation
-                    .get("exchange_id")
-                    .filter(|e| !e.is_empty())
-                    .or(h.header.subject_ref.as_ref());
-                held.map(String::as_str) == Some(id)
+                let exchange_id = h.header.correlation.get("exchange_id");
+                !id.is_empty()
+                    && [h.header.subject_ref.as_ref(), exchange_id]
+                        .iter()
+                        .any(|v| v.map(String::as_str) == Some(id))
             })
             .map(|h| h.record.leaf_index)
             .collect()

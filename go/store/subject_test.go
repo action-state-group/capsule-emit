@@ -452,20 +452,22 @@ func TestABookWithNoSubjectIsUnchanged(t *testing.T) {
 	assert.Equal(t, uint64(0), answer.Root.Size)
 }
 
-// correlationOf reads a cited root's subject id first, so a subject whose
-// id sits at another pointer is answered under it.
-func TestCorrelationReadsACitedRootFirst(t *testing.T) {
+// Citing a subject_root puts a record under nothing: a member that carries
+// the subject's id in no header member is left out of its correlation answer,
+// beside one that does carry it.
+func TestCorrelationDoesNotFollowACitedRoot(t *testing.T) {
 	ctx := context.Background()
-	book := newFixture(t, "holder", 1).open(t)
-	root, err := book.SealSubjectRoot(ctx, SubjectRootStatement{SubjectKind: "session", SubjectID: "s-1", Membership: "field:/subject_ref"}, Entry{})
+	book := newFixture(t, "holder", 3).open(t)
+	root, err := book.SealSubjectRoot(ctx, SubjectRootStatement{SubjectKind: "session", SubjectID: "s-1", Membership: MembershipLog}, Entry{})
 	require.NoError(t, err)
-	m := mustAppend(t, book, Entry{RecordType: "turn", EpistemicType: ObservedEvent, SubjectRef: "s-1", Correlation: Correlation{ExchangeID: "e-9"}, Links: []Link{{Type: Cites, Target: root.RecordID}}})
-	old := mustAppend(t, book, Entry{RecordType: "turn", EpistemicType: ObservedEvent, Correlation: Correlation{ExchangeID: "e-9"}, Links: []Link{}})
-	view, err := book.view(ctx, book.logLocked(), nil)
-	require.NoError(t, err)
-	assert.Equal(t, "s-1", view.correlationOf(m.Header))
-	assert.Equal(t, "e-9", view.correlationOf(old.Header), "a record citing no root reads as before")
-	assert.Equal(t, []uint64{m.Seq - 1}, view.Correlated("s-1"))
+	cites := []Link{{Type: Cites, Target: root.RecordID}}
+	member := mustAppend(t, book, named("peer-1", Entry{RecordType: "turn", EpistemicType: ObservedEvent, Links: cites}))
+	elsewhere := mustAppend(t, book, named("peer-1", Entry{RecordType: "turn", EpistemicType: ObservedEvent, Correlation: Correlation{ExchangeID: "e-9"}, Links: cites}))
+	carrier := mustAppend(t, book, named("peer-1", Entry{RecordType: "turn", EpistemicType: ObservedEvent, SubjectRef: "s-1", Links: cites}))
+	got := correlationDigests(t, book, "s-1")
+	assert.Equal(t, []string{carrier.RecordID}, got)
+	assert.NotContains(t, got, member.RecordID)
+	assert.Equal(t, []string{elsewhere.RecordID}, correlationDigests(t, book, "e-9"))
 }
 
 // The subject_id index is rebuilt from the log on reopen to the same root.

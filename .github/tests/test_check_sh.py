@@ -1136,6 +1136,9 @@ echo "$a2a_live"
         lanes = self._select("scripts/check_otel_docs.py", "python/capsule_emit/otel.py")[0]
         self.assertLessEqual({"ruff", "python:3.12"}, lanes)
 
+    def test_a_store_python_file_is_linted_by_its_own_lane_only(self):
+        self.assertEqual(self._select("python-store/capsule_emit_store/book.py")[0], {"lints", "store:3.12"})
+
     def test_inputs_outside_a_module_select_their_readers(self):
         self.assertEqual(self._select("docs/store/PORT-PARITY.tsv")[1], ["./store"])
         self.assertEqual(self._select("witnesses.json")[0], {"lints", "python:3.12"})

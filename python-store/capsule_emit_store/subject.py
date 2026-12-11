@@ -38,7 +38,7 @@ __all__ = [
     "read_subject_root",
     "read_subject_close",
     "subjects_of_record",
-    "correlation_of",
+    "correlations_of",
     "new_subject_id_index",
 ]
 
@@ -326,17 +326,17 @@ class Subjects:
             raise SubjectRefused("two_subjects", f"a record is a member of one subject, not of {member_of!r}")
 
 
-def correlation_of(h: Header, subject_roots: dict[str, str]) -> str:
-    """The correlation identifier a record is held under (Go
-    ``bookView.correlationOf``): the subject_id of the first subject_root it
-    cites (``subject_roots`` maps a root's record id to its id); else its
-    correlation.exchange_id; else its subject_ref."""
-    for target in h.links_to(CITES):
-        if target in subject_roots:
-            return subject_roots[target]
-    if h.correlation is not None and h.correlation.exchange_id:
-        return h.correlation.exchange_id
-    return h.subject_ref
+def correlations_of(h: Header) -> list[str]:
+    """Every correlation identifier a record carries (Go ``correlationIDs``;
+    Evidence Request -01 section 3.1.1): the whole value of its subject_ref,
+    then of its correlation.exchange_id when that differs. A record with both
+    is answered under both. A cites link is no correlation member, so citing
+    a subject_root puts a record under nothing."""
+    ids = [h.subject_ref] if h.subject_ref else []
+    exchange_id = h.correlation.exchange_id if h.correlation is not None else ""
+    if exchange_id and exchange_id not in ids:
+        ids.append(exchange_id)
+    return ids
 
 
 @dataclass(frozen=True)

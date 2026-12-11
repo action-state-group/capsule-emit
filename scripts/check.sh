@@ -245,6 +245,8 @@ select_lanes() {
   lanes=(lints) go_pkgs= a2a_live=0 py_files=()
   while IFS= read -r path; do
     case "$path" in
+      # The store lane lints these with python-store's own ruff config (#768).
+      python-store/*.py) ;;
       *.py)
         add_lane ruff
         if [[ -f "$repo/$path" ]]; then py_files+=("$path"); fi

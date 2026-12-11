@@ -120,7 +120,7 @@ func TestDerivationVectors(t *testing.T) {
 		}
 		v.Book.Records = append(v.Book.Records, derivationVectorRecord{
 			LeafIndex: uint64(leaf), Digest: id, Header: stored.Header, Body: hex.EncodeToString(body),
-			Correlation: correlationOf(book.records[id].Header),
+			Correlation: soleCorrelation(t, book.records[id].Header),
 		})
 	}
 
@@ -313,4 +313,18 @@ func TestDerivationVectors(t *testing.T) {
 	if !bytes.Equal(got, want) {
 		t.Fatalf("%s differs from what the book answers; EVIDENCEBOOK_WRITE_DERIVATION_VECTORS=1 rewrites it", derivationVectorsPath)
 	}
+}
+
+// soleCorrelation is the one correlation identifier of a vector's record, or
+// "" when it carries none. The vector format holds one per record.
+func soleCorrelation(t *testing.T, h Header) string {
+	t.Helper()
+	ids := correlationIDs(h)
+	if len(ids) == 0 {
+		return ""
+	}
+	if len(ids) > 1 {
+		t.Fatalf("a vector record carries two correlation identifiers: %v", ids)
+	}
+	return ids[0]
 }

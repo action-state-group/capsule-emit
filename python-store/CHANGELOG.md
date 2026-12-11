@@ -4,6 +4,8 @@ Entries before the move into capsule-emit (#537) are the distribution's history 
 
 ## Unreleased
 
+- Breaking: a record answers `{"correlation": X}` when X is the whole value of its `subject_ref` or of its `correlation.exchange_id`, under both when it carries both, and no longer because it cites a `subject_root` whose `subject_id` is X (evidencebook#1513). A responder may therefore disclose a record it did not before; do not put a value in `subject_ref` that should not select the record. `capsule_emit_store.subject.correlation_of` is removed; `correlations_of(header)` returns the identifiers a header carries.
+
 ## 0.0.2 — 2026-12-09
 
 - Requires `capsule-emit>=0.21.0` (0.20.0 never reached PyPI, so 0.0.1 could not be installed) and accepts `agent-action-capsule` up to 0.20 (#609).

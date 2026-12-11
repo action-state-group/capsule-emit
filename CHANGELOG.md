@@ -6,6 +6,16 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Changed (go/store, the Rust and Python stores): which records a correlation subject names (breaking)
+
+A record now answers `{"correlation": X}` exactly when X is the whole value of its `subject_ref` or of its `correlation.exchange_id` (Evidence Request -01 section 3.1.1); in a Rust shelf the second member is the profile's designated one, the first of `ShelfConfig::correlation_members`. Before, each record was held under one identifier only:
+
+- a record with an `exchange_id` is now also answered under its `subject_ref`;
+- a record that only cites a `subject_root` is no longer answered under that root's `subject_id`. For example, a `{"correlation": <case id>}` request to a case book answers only the records that carry the id.
+
+A responder therefore may disclose a record it did not before. Every non-empty `subject_ref` is now a key a requester can ask for, including a per-step value, on a record that used to be reached only through its `exchange_id`. The sharing rules are unchanged: Go answers record bodies only to a counterparty of every record the key names, while the Rust and Python stores' `peers` setting still answers any authenticated requester. Do not put a value in `subject_ref` that should not select the record. The subject convention's admission rules, its index and the subject bundle are unchanged. In the shared vectors, `subject/admission.json`'s `held_under` is now a list. Removed: Python `capsule_emit_store.subject.correlation_of` (use `correlations_of`) and Rust `Subjects::cited_subject_id` (use `subject::correlation_ids`).
+([evidencebook#1513](https://github.com/action-state-group/evidencebook/issues/1513))
+
 ### Changed (python, breaking): `verify --store` checks the content of bookkeeping lines
 
 A checkpoint stamp, witness backfill or disclosure record could be rewritten under its old id and `verify --store` still passed. It now recomputes each one's id from the stored line. A run that exited 0 can now exit 1, naming the line, when the content does not match the id, a line repeats a JSON member, a padding record does not check out, or a stored line carries a kind only readers make up (`archived_segment`, `unreadable_entry`). The output ends with a `bookkeeping:` count that says which members no id covers. A disclosure record written by 0.15.0 or earlier reads `NOT CHECKED` and does not fail. ([what each id covers](docs/checkpoint.md#what-verify---store-checks-in-a-bookkeeping-line))

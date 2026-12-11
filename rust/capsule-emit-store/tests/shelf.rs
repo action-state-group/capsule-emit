@@ -947,11 +947,12 @@ fn the_answer_path_runs_on_a_shelf_book_unchanged() {
     assert_eq!(
         book.correlation("b"),
         [1],
-        "a record without the key is held under its subject"
+        "a record without the key is answered under its subject"
     );
-    assert!(
-        book.correlation("a").is_empty(),
-        "a keyed record is held under its key alone"
+    assert_eq!(
+        book.correlation("a"),
+        [0],
+        "a keyed record is answered under its subject too"
     );
     let stored = book.record_by_digest(&record.record_id).unwrap();
     assert_eq!(book.entry_of(&stored.body).unwrap(), record.record_id);

@@ -263,10 +263,11 @@ pub struct ShelfConfig {
     /// each a member the record header schema defines (its `correlation` is
     /// closed, and a Go shelf refuses to reopen a book whose header carries
     /// any other). [`ShelfBook::append`] refuses a key not listed. A book's
-    /// [`crate::store::RecordSource::correlation`] holds a record carrying
-    /// the first member under it alone, and any other record under its
-    /// `subject_ref`. Go's book holds a record under the record header
-    /// schema's first correlation member, so a profile that lists the
+    /// [`crate::store::RecordSource::correlation`] answers a record under its
+    /// `subject_ref` and under the first member listed, the profile's
+    /// designated one, and under no other
+    /// ([`crate::subject::correlation_ids`]). Go's book designates the record
+    /// header schema's first correlation member, so a profile that lists the
     /// schema's members in its order answers a correlation subject as Go
     /// does on the same file. The names are the profile's, never this
     /// crate's.

@@ -1,5 +1,5 @@
 {
-  "description": "Which record positions a correlation subject answers with (Personal-Agent History Profile v0 §1), written by shelf_correlation_vectors_test.go (EB_WRITE_SHELF_VECTORS=1) from correlationOf. A record carrying exchange_id is held under it alone; any other, including one whose exchange_id is empty, is held under its subject_ref, whatever else it carries. The Rust and Python shelves read this file.",
+  "description": "Which record positions a correlation subject answers with (Evidence Request -01 section 3.1.1; Personal-Agent History Profile v0 §3.1), written by shelf_correlation_vectors_test.go (EB_WRITE_SHELF_VECTORS=1) from correlationIDs. A record is answered under the whole value of its subject_ref and under that of its correlation.exchange_id, under both when it carries both, and under no other member. The Rust and Python shelves read this file.",
   "records": [
     {
       "subject_ref": "s-1",
@@ -43,16 +43,39 @@
       "correlation": {
         "exchange_id": ""
       }
+    },
+    {
+      "subject_ref": "x-2",
+      "correlation": {
+        "exchange_id": "x-2"
+      }
+    },
+    {
+      "subject_ref": "d-1/1"
+    },
+    {
+      "subject_ref": "d-1",
+      "correlation": {
+        "exchange_id": "x-3"
+      }
     }
   ],
   "answers": {
     "": [],
     "abababababababababababababababababababababababababababababababab": [],
     "absent": [],
+    "d-1": [
+      10
+    ],
+    "d-1/1": [
+      9
+    ],
     "s-1": [
       0
     ],
-    "s-2": [],
+    "s-2": [
+      1
+    ],
     "s-3": [
       2
     ],
@@ -60,7 +83,9 @@
       3,
       6
     ],
-    "s-5": [],
+    "s-5": [
+      5
+    ],
     "s-6": [
       7
     ],
@@ -70,6 +95,12 @@
       1,
       4,
       5
+    ],
+    "x-2": [
+      8
+    ],
+    "x-3": [
+      10
     ]
   }
 }

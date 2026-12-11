@@ -13,9 +13,9 @@
 //! This module holds the rules every reader and writer shares, over a record
 //! header as its JSON object: the statements, the membership rule, the
 //! admission check a book applies to each record ([`Subjects::check`]), the
-//! `subject_id` index's key ([`Subjects::key_of`]), the correlation a record
-//! is held under ([`Subjects::cited_subject_id`]) and the reader of a verified
-//! bundle's record ([`subjects_of_record`]). The shelf's book applies them
+//! `subject_id` index's key ([`Subjects::key_of`]), the correlation
+//! identifiers a record carries ([`correlation_ids`]) and the reader of a
+//! verified bundle's record ([`subjects_of_record`]). The shelf's book applies them
 //! when it writes ([`crate::shelf::ShelfBook::seal_subject_root`]), and
 //! [`crate::subject_bundle`] verifies a subject bundle with them.
 
@@ -529,15 +529,22 @@ impl Subjects {
                 .map(|s| s.statement.subject_id.clone()),
         }
     }
+}
 
-    /// The `subject_id` of a `subject_root` this header cites, in link
-    /// order, if any (Go `bookView.correlationOf`): a correlation subject
-    /// reads it before the header's own correlation.
-    pub fn cited_subject_id(&self, header: &Map<String, Value>) -> Option<&str> {
-        links_to(header, LinkType::Cites)
-            .into_iter()
-            .find_map(|t| self.by_root(t).map(|s| s.statement.subject_id.as_str()))
+/// Every correlation identifier a header carries (Go `correlationIDs`;
+/// Evidence Request -01 section 3.1.1): the whole value of its `subject_ref`,
+/// then of its `correlation` member named `key`, the profile's designated
+/// one, when that differs. A record with both is answered under both. A
+/// `cites` link is no correlation member, so citing a `subject_root` puts a
+/// record under nothing.
+pub fn correlation_ids<'a>(header: &'a Map<String, Value>, key: Option<&str>) -> Vec<&'a str> {
+    let text = |v: Option<&'a Value>| v.and_then(Value::as_str).filter(|s| !s.is_empty());
+    let mut ids: Vec<&str> = text(header.get("subject_ref")).into_iter().collect();
+    let member = key.and_then(|k| header.get("correlation")?.get(k));
+    if let Some(id) = text(member).filter(|id| !ids.contains(id)) {
+        ids.push(id);
     }
+    ids
 }
 
 /// A record read from a verified bundle (Go `PeerRecord`), as
@@ -649,7 +656,7 @@ mod tests {
 
     /// testdata/subject/admission.json (Go's subject_admission_vectors_test.go):
     /// every step admitted or refused as Go says, the `subject_id` index root
-    /// after it, and the correlation each admitted record is held under.
+    /// after it, and the correlation identifiers each admitted record carries.
     #[test]
     fn admission_vectors() {
         let path = concat!(
@@ -715,33 +722,25 @@ mod tests {
                     "{name}: {note}"
                 );
             }
-            let held: Vec<(String, String)> = case["correlation"]
+            let held: Vec<(String, Vec<&str>)> = case["correlation"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(|h| {
                     (
                         h["record_id"].as_str().unwrap().to_string(),
-                        h["held_under"].as_str().unwrap().to_string(),
+                        h["held_under"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|v| v.as_str().unwrap())
+                            .collect(),
                     )
                 })
                 .collect();
-            let ours: Vec<(String, String)> = log
+            let ours: Vec<(String, Vec<&str>)> = log
                 .iter()
-                .map(|(id, h)| {
-                    let own = h
-                        .get("correlation")
-                        .and_then(|c| c.as_object())
-                        .and_then(|c| c.values().next())
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .or_else(|| h.get("subject_ref").and_then(Value::as_str))
-                        .unwrap_or("");
-                    (
-                        id.clone(),
-                        subjects.cited_subject_id(h).unwrap_or(own).to_string(),
-                    )
-                })
+                .map(|(id, h)| (id.clone(), correlation_ids(h, Some("exchange_id"))))
                 .collect();
             assert_eq!(ours, held, "{name}: correlation");
         }

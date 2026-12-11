@@ -89,6 +89,12 @@ func TestCorrelationIsAnsweredPerRecord(t *testing.T) {
 		mustAppend(t, book, Entry{RecordType: "exchange", EpistemicType: ObservedEvent, SubjectRef: "step-" + counterparty,
 			CounterpartyRef: counterparty, Correlation: Correlation{ExchangeID: "deal-both"}})
 	}
+	// deal-mixed is alice's record's exchange_id and bob's record's
+	// subject_ref, beside an exchange_id of its own: both records are named.
+	mustAppend(t, book, Entry{RecordType: "exchange", EpistemicType: ObservedEvent, CounterpartyRef: "alice",
+		Correlation: Correlation{ExchangeID: "deal-mixed"}})
+	mustAppend(t, book, Entry{RecordType: "exchange", EpistemicType: ObservedEvent, SubjectRef: "deal-mixed",
+		CounterpartyRef: "bob", Correlation: Correlation{ExchangeID: "deal-other"}})
 	pin := Coverage{ExpectedPin: anchorPin(t, book)}
 	ask := func(requester, tier, key string) Reply {
 		reply, _ := respondWith(t, book, jsonRequest(t, EvidenceRequest{Subject: Subject{Kind: SubjectCorrelation, Correlation: key}, Coverage: pin}),
@@ -106,6 +112,8 @@ func TestCorrelationIsAnsweredPerRecord(t *testing.T) {
 			"the other way":                   {"bob", "deal-alice"},
 			"a deal not every record names":   {"alice", "deal-both"},
 			"the same deal for the other one": {"bob", "deal-both"},
+			"a subject_ref of the other's":    {"alice", "deal-mixed"},
+			"an exchange_id of the other's":   {"bob", "deal-mixed"},
 			"a peer no record names":          {"mallory", "deal-alice"},
 		} {
 			t.Run(tier+"/"+name, func(t *testing.T) { mustRefusal(t, ask(c.requester, tier, c.key), ReasonNotAuthorized) })

@@ -152,7 +152,7 @@ fn refusals_and_close() {
         "a member after the close"
     );
     book.checkpoint().unwrap();
-    // The correlation reader holds a record citing the root under its id.
+    // The correlation reader answers with the records that carry the id.
     let mut other = member(&root, SUBJECT);
     other.links.clear();
     other.subject_ref = Some("elsewhere".into());
@@ -161,9 +161,29 @@ fn refusals_and_close() {
     assert_eq!(
         held,
         vec![2],
-        "the member, leaf 2, is held under the subject it cites"
+        "the member, leaf 2, carries the id as its subject_ref"
     );
     assert_eq!(book.correlation("elsewhere").len(), 1);
+    shelf.release().unwrap();
+}
+
+#[test]
+fn a_correlation_subject_does_not_follow_a_cited_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let shelf = open(&dir.path().join("shelf.db"));
+    let book = shelf.open("cited").unwrap();
+    let log_root = SubjectRootStatement {
+        membership: MEMBERSHIP_LOG.into(),
+        ..field_root()
+    };
+    let none = BookEntry::new("", EpistemicType::ProducerClaim);
+    let root = book.seal_subject_root(&log_root, &none).unwrap().record_id;
+    // A member that carries the subject id in no header member.
+    let mut cites_only = member(&root, SUBJECT);
+    cites_only.subject_ref = None;
+    book.append(&cites_only).unwrap();
+    book.append(&member(&root, SUBJECT)).unwrap();
+    assert_eq!(book.correlation(SUBJECT), vec![2]);
     shelf.release().unwrap();
 }
 
@@ -236,7 +256,7 @@ fn an_old_malformed_root_declares_no_subject() {
     assert_eq!(
         book.correlation("old-ref"),
         vec![1],
-        "held under its own subject_ref"
+        "answered under its own subject_ref"
     );
     assert!(invalid(book.append(&bad)));
     shelf.release().unwrap();

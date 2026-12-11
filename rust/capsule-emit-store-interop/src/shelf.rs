@@ -146,7 +146,7 @@ pub fn open(
         authenticated_indexes: None,
         // The record header schema's correlation members, in its order, so a
         // correlation subject is answered as Go's book answers it
-        // (`correlationOf`: exchange_id, else subject_ref).
+        // (`correlationIDs`: subject_ref and exchange_id).
         correlation_members: CORRELATION_MEMBERS.iter().map(|m| m.to_string()).collect(),
         receive: Default::default(),
     })?;
