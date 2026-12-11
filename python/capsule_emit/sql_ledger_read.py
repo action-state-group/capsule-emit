@@ -12,14 +12,17 @@ import contextlib
 import json
 import os
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from cll.log import MAX_SCAN_LIMIT, CllState
+from cll.log import CorruptError as LogCorruptError
 
 from ._locator import display, is_url
 from .artifact.record import (
     ENTRY,
+    PADDING_RECORD_TYPE,
     ArtifactError,
     NotFoundError,
     Record,
@@ -31,6 +34,9 @@ from .artifact.record import (
 from .keys import producer_key_id, verify_producer
 from .ledger import CHECKPOINT_STAMP_KIND, NON_CAPSULE_KINDS, UNREADABLE_ENTRY_KIND, WITNESS_BACKFILL_KIND
 from .sql_ledger import DATABASE_FILE, CorruptLedgerError, RefusedError, SqlLedger, _is_bookkeeping
+
+if TYPE_CHECKING:
+    from .legacy_ledger import LedgerLeaves
 
 __all__ = [
     "ProofLog",
@@ -202,6 +208,26 @@ def _loaded(ledger: SqlLedger, seq: int, capsule_id: str) -> dict:
     return found
 
 
+def _is_stamp(record: Record, line: dict) -> bool:
+    """Whether the entry is a well-formed checkpoint stamp bound to its id,
+    whatever its ``checkpoint_cose``, which is checked apart. An entry is
+    opaque bytes: anything else is not a stamp."""
+    if record.record_class != ENTRY or line.get("kind") != CHECKPOINT_STAMP_KIND:
+        return False
+    if line.get("capsule_id") != record.capsule_id:
+        return False
+    stamp = {name: value for name, value in line.items() if name != "checkpoint_cose"}
+    return _is_bookkeeping(replace(record, capsule=json.dumps(stamp, separators=(",", ":")).encode()))
+
+
+def _is_listed(record: Record | None, capsule_id: str, line: dict) -> bool:
+    """Whether ``verify`` lists the position as a record: an ``entry`` that
+    does not decode to a line naming its id is listed apart."""
+    if record is not None and record.record_class == ENTRY and line.get("capsule_id") != capsule_id:
+        return False
+    return line.get("kind") not in NON_CAPSULE_KINDS and line.get("record_type") != PADDING_RECORD_TYPE
+
+
 class ProofLog:
     """``bundle``'s proof source over a SQL ledger: its CLL entries and
     checkpoint state, and each record checked as ``LegacyLedger.get`` checks
@@ -219,25 +245,63 @@ class ProofLog:
 
     def load_cll(self) -> CllState:
         """The log's checkpoint state; when this chain has published none, the
-        latest stamp the entries reach, rebuilt and checked against its signed
-        root."""
-        state = self._ledger.checkpoint_state()
-        if state.checkpoint is not None:
-            return state
-        values, statements = [], []
-        for row in read_rows(self._ledger):
-            values.append(bytes.fromhex(row.capsule_id))
-            value = decode_row(row)
-            if value is not None and value.get("kind") == CHECKPOINT_STAMP_KIND and value.get("checkpoint_cose"):
-                statements.append(bytes.fromhex(value["checkpoint_cose"]))
-        from .legacy_ledger import _cll_state_at
+        newest stamp, rebuilt from the entries. Raises ``cll.log.CorruptError``
+        when this chain's checkpoint or any stamp contradicts the entries
+        (``legacy_ledger.check_checkpoints``)."""
+        from .legacy_ledger import _cll_state_at, check_checkpoints
 
-        for cose in reversed(statements):
-            try:
-                return _cll_state_at(values, cose)
-            except ValueError:  # covers more than the entries hold
-                continue
-        return state
+        # The state first: entries only grow, so the rows read after it
+        # include everything it covers.
+        state = self._ledger.checkpoint_state()
+        leaves = self.leaves(state)
+        check = check_checkpoints(leaves)
+        if check.error:
+            raise LogCorruptError(check.error)
+        if state.checkpoint is not None or check.newest is None:
+            return state
+        return _cll_state_at(leaves.values, check.newest)
+
+    def leaves(self, state: CllState | None = None) -> LedgerLeaves:
+        """Every entry and checkpoint, from one read. A stamp is taken from
+        the stored bytes, so a damaged one is seen rather than skipped."""
+        from .legacy_ledger import LedgerLeaves, stamp_statement
+
+        if state is None:
+            state = self._ledger.checkpoint_state()
+        values, records, statements = [], [], []
+        bound, after = self._ledger.count(), 0
+        while after < bound:
+            page = self._ledger.scan_entries(after, min(MAX_SCAN_LIMIT, bound - after))
+            if not page:
+                break
+            for entry in page:
+                if entry.seq != len(values) + 1:
+                    raise LogCorruptError(f"positions are not dense after {len(values)}")
+                values.append(entry.value)
+                record, line = self._stored(entry.value.hex())
+                if record is not None and _is_stamp(record, line):
+                    statements.append(stamp_statement(line))
+                records.append(_is_listed(record, entry.value.hex(), line))
+            after = page[-1].seq
+        if state.checkpoint is not None:
+            statements.append(state.checkpoint.bytes)
+        return LedgerLeaves(values, records, statements)
+
+    def _stored(self, capsule_id: str) -> tuple[Record | None, dict]:
+        """The record and its stored JSON object (empty when it is not one)."""
+        try:
+            record = self._ledger.get(capsule_id)
+        except ArtifactError as exc:
+            # A signed record whose ML-DSA key was purged: comparing roots
+            # needs only its id.
+            if "envelope_key_unresolved" in str(exc):
+                return None, {}
+            raise
+        try:
+            value = decode_strict_json(record.capsule)
+        except _StrictJSONError:
+            return record, {}
+        return record, value if isinstance(value, dict) else {}
 
     def get(self, capsule_id: str) -> Record:
         from .legacy_ledger import _is_record, checked_record

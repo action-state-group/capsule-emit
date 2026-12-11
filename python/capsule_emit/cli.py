@@ -65,6 +65,7 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -309,14 +310,23 @@ def _build_parser() -> argparse.ArgumentParser:
     # verify
     verify_p = sub.add_parser("verify", help="verify capsules")
     verify_src = verify_p.add_mutually_exclusive_group(required=True)
-    verify_src.add_argument("--store", dest="store_path", metavar="PATH", help="JSONL ledger to verify")
+    verify_src.add_argument(
+        "--store",
+        dest="store_path",
+        metavar="PATH",
+        help="ledger to verify: each record, then the ledger against the signed checkpoints it holds. "
+        "Exit 1 when a record fails or the ledger contradicts a checkpoint; a ledger with no checkpoint "
+        "reads INCOMPLETE and exits 0",
+    )
     verify_src.add_argument(
         "--bundle",
         dest="bundle_path",
         metavar="FILE.json",
         help="evidence file (evidence-bundle/v2) to verify offline: records, signatures, "
         "citation closure, the signed checkpoint, log coverage and per-record inclusion. "
-        "Exit 0 VALID, 2 INCOMPLETE (nothing failed, something not shown), 1 INVALID",
+        "Exit 0 VALID, 2 INCOMPLETE (nothing failed, something not shown), 1 INVALID. "
+        "Also takes a disclosure file (disclose --out): exit 0 VALID or 1 INVALID; "
+        "--require-signature and --witness-directory do not apply to one",
     )
     verify_p.add_argument(
         "--json", dest="as_json", action="store_true", help="with --bundle: the full result as JSON"
@@ -331,8 +341,8 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_p.add_argument(
         "--require-signature",
         action="store_true",
-        help="treat a record with no producer signature (producer_signature_unclaimed)  — for ledgers whose producer always signs."
-        "as INVALID instead of a non-gating warning",
+        help="treat a record with no producer signature (producer_signature_unclaimed) as INVALID instead of "
+        "a non-gating warning, for ledgers whose producer always signs",
     )
     verify_p.add_argument(
         "--public-key-file",
@@ -708,10 +718,72 @@ def _witness_directory_arg(args: argparse.Namespace) -> dict | None:
     return load_directory(path) if path else None
 
 
+def _disclosure_file(path: str) -> bytes | None:
+    """The bytes of a Disclosure file (what ``disclose --out`` writes), or
+    ``None`` for any other file. A Disclosure states no kind of its own, so it
+    is told by its members. Only a regular file is looked at: a pipe can be
+    read once, and that read is the evidence bundle reader's."""
+    try:
+        if not Path(path).is_file():
+            return None
+        data = Path(path).read_bytes()
+        value = json.loads(data)
+    except (OSError, ValueError, RecursionError):
+        return None
+    if isinstance(value, dict) and {"disclosure_record", "bundles", "envelopes"} <= value.keys():
+        return data
+    return None
+
+
+def _cmd_verify_disclosure(args: argparse.Namespace, data: bytes) -> int:
+    from .artifact.record import decode_strict_json
+    from .disclose import Disclosure, verify_disclosure
+    from .keys import load_public_key
+    from .ledger import DISCLOSURE_RECORD_KIND
+
+    for given, option in ((args.require_signature, "--require-signature"), (args.witness_directory, "--witness-directory")):
+        if given:
+            print(f"verify: {option} does not apply to a disclosure file")
+            return 1
+    try:
+        keys = tuple(load_public_key(path) for path in args.public_key_files)
+    except (ValueError, OSError) as err:
+        print(f"verify: {err}")
+        return 1
+    try:
+        # Strict: a repeated member would show one reader a value never checked.
+        value = decode_strict_json(data)
+        record = value["disclosure_record"]
+        if not isinstance(record, dict) or record.get("kind") != DISCLOSURE_RECORD_KIND:
+            errors = [f"disclosure_record.kind is not {DISCLOSURE_RECORD_KIND!r}"]
+        else:
+            disclosure = Disclosure.from_dict(value)
+            errors = verify_disclosure(disclosure, keys=keys)[1]
+    except Exception as err:  # noqa: BLE001 - any shape of a hand-edited file
+        errors = [f"not a readable disclosure: {type(err).__name__}: {err}"]
+    verdict = "INVALID" if errors else "VALID"
+    if args.as_json:
+        print(json.dumps({"kind": "disclosure", "verdict": verdict, "errors": errors}, indent=2))
+        return _VERDICT_EXIT[verdict]
+    if errors:
+        for error in errors:
+            print(f"  FAIL       {error}")
+    else:
+        print(f"  PASS       the disclosure record's signature verifies, for audience {disclosure.audience!r}")
+        print(f"  PASS       {len(disclosure.record_ids)} record(s), each proven under a signed checkpoint")
+        print("  PASS       every disclosed payload matches the digest its record commits to")
+        print("  NOT SHOWN  who signed, any witness receipt, or that no other record exists")
+    print(verdict)
+    return _VERDICT_EXIT[verdict]
+
+
 def _cmd_verify_bundle(args: argparse.Namespace) -> int:
     from .evidence_file import check_evidence_file, load_evidence_file
     from .keys import load_public_key
 
+    disclosure = _disclosure_file(args.bundle_path)
+    if disclosure is not None:
+        return _cmd_verify_disclosure(args, disclosure)
     try:
         bundle = load_evidence_file(args.bundle_path)
         directory = _witness_directory_arg(args)
@@ -726,7 +798,7 @@ def _cmd_verify_bundle(args: argparse.Namespace) -> int:
         print(json.dumps(check.to_dict(), indent=2))
         return _VERDICT_EXIT[check.verdict]
     if not check.kind_ok:
-        print(f"verify: {args.bundle_path} — not an evidence-bundle/v2 file")
+        print(f"verify: {args.bundle_path} — not an evidence-bundle/v2 file or a disclosure")
         return 1
     marks = {"pass": "PASS     ", "withheld": "NOT SHOWN", "fail": "FAIL     "}
     for c in check.checks:
@@ -819,6 +891,66 @@ def _record_name(record: dict, index: int) -> str:
     return cid if isinstance(cid, str) and _CAPSULE_ID_RE.fullmatch(cid) else f"record {index}"
 
 
+def _checkpoint_line(path: str) -> tuple[Callable[[int], str], bool]:
+    """What the ledger's own checkpoints say about the ledger as a whole, and
+    whether that fails ``verify --store``: records changed, removed or
+    reordered under a signed checkpoint. A ledger with no checkpoint does not
+    fail; the line says deletion and reordering were not checked. The line
+    takes the number of records listed, so those a checkpoint does not cover
+    are counted from the same read as the listing."""
+    from cll.log import CllError
+
+    from . import sql_ledger_read
+    from .artifact.record import ArtifactError
+    from .ledger_store import LedgerArchivedError
+    from .legacy_ledger import LEDGER_MISMATCH, LegacyLedger, check_checkpoints
+
+    unchecked = "deletion and reordering were not checked"
+    if not sql_ledger_read.is_sql_ledger(path) and not Path(path).exists():
+        return lambda _: f"ledger: INCOMPLETE: no signed checkpoint; {unchecked}", False
+    try:
+        if sql_ledger_read.is_sql_ledger(path):
+            log = sql_ledger_read.ProofLog(path)
+        else:
+            log = LegacyLedger(path)
+        try:
+            leaves = log.leaves()
+        finally:
+            log.close()
+        check = check_checkpoints(leaves)
+    except LedgerArchivedError as exc:
+        message = f"ledger: INCOMPLETE: {exc}; {unchecked}"
+        return lambda _: message, False
+    except (CllError, ArtifactError, sql_ledger_read.CorruptLedgerError, ValueError, OSError) as exc:
+        message = f"ledger: INVALID: the ledger cannot be compared with its checkpoints: {exc}"
+        return lambda _: message, True
+    if check.error:
+        return lambda _: f"ledger: INVALID: {check.error}", True
+    if check.invalid:
+        return lambda _: f"ledger: INVALID: {LEDGER_MISMATCH} (a checkpoint statement does not verify)", True
+    covered = sum(leaves.records[: check.covered or 0])
+
+    def passing(listed_records: int) -> str:
+        after = max(listed_records - covered, 0)
+        if check.covered is None:
+            why = (
+                "no signed checkpoint"
+                if not check.unchecked
+                else f"{check.unchecked} checkpoint(s) whose signature cannot be checked here"
+            )
+            return f"ledger: INCOMPLETE: {why}; {unchecked}; {after} record(s) are not covered"
+        skipped = f"; {check.unchecked} checkpoint(s) could not be checked here" if check.unchecked else ""
+        # One that could not be checked may be newer than the one that was.
+        newest = "newest checked checkpoint" if check.unchecked else "newest checkpoint"
+        return (
+            f"ledger: the first {check.covered} entries match the signed checkpoint; "
+            f"{after} record(s) after the {newest} are not covered{skipped}. "
+            "This does not show that nothing is missing: whoever can delete records can delete a checkpoint too."
+        )
+
+    return passing, False
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     if args.bundle_path:
         return _cmd_verify_bundle(args)
@@ -833,6 +965,9 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as exc:
         print(f"verify: --public-key-file: {exc}", file=sys.stderr)
         return 1
+    # Compared with its checkpoints before the records are read: the ledger
+    # only grows, so every record a checkpoint covers is then checked below.
+    line, failed = _checkpoint_line(path)
     found = listed(path, require_signature=args.require_signature, keys=keys)
     checked = [position for position in found if position.record is not None]
     summary = apart_summary(found)
@@ -840,6 +975,9 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         if summary:
             print(summary)
         print(f"verify: {_shown(path)} — empty or not found")
+        # Every record gone with a checkpoint left behind still says so.
+        if failed:
+            print(line(0))
         return 1
     records = [position.record for position in checked]
     results = [position.result for position in checked]
@@ -905,7 +1043,9 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             f"{unclaimed_count} record(s) carry no producer signature "
             "(producer_signature_unclaimed)"
         )
-    return 0 if fail_count == 0 else 1
+    # Last, so a count of VALID records is never the last word on the ledger.
+    print(line(len(checked)))
+    return 1 if failed or fail_count else 0
 
 
 def _cmd_status(args: argparse.Namespace) -> int:

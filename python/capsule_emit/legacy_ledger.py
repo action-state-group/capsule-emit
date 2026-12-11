@@ -40,11 +40,10 @@ Checkpoint state
 ``load_cll`` reads the CLL checkpoint state (``cll.log.CllState``) the ledger
 already holds, without writing: the newest checkpoint-stamp line whose sibling
 ``checkpoint_cose`` (the hex COSE_Sign1 statement ``capsule_emit.witness``
-persists beside the JSON checkpoint) verifies offline and covers no more
-leaves than the ledger has. Its MMR nodes are folded from the ledger's own
-entries up to the checkpoint's size and must rebuild the signed root, or the
-ledger is ``corrupt``. A ledger with no such stamp has no checkpoint
-(``checkpoint`` is ``None``). With ``cll.log.CheckpointStateStore``'s reader
+persists beside the JSON checkpoint) verifies offline. Every statement that
+verifies must cover no more leaves than the ledger has and have the root the
+ledger's own entries rebuild up to its size, or the ledger is ``corrupt``. A
+ledger with no such stamp has no checkpoint (``checkpoint`` is ``None``). With ``cll.log.CheckpointStateStore``'s reader
 and the artifact ``get`` above, ``agent_action_capsule.bundle.
 proof_source_from_cll(ledger, ledger)`` builds Evidence Bundles over the
 file. ``commit_cll`` is ``unsupported``: checkpoint stamps keep their own
@@ -251,6 +250,102 @@ def _cll_state_at(values: list, cose: bytes) -> CllState:
         indexed_seq=tip,
         checkpoint=CheckpointState(bytes=bytes(cose), size=signed.mmr_size, indexed_seq=tip, peaks=tuple(folded)),
     )
+
+
+#: What ``verify --store`` and ``bundle`` say of a ledger its checkpoints contradict.
+LEDGER_MISMATCH = "ledger does not match its signed checkpoint: a record was changed, removed or reordered"
+RECORDS_MISSING = "records are missing"
+
+
+@dataclass(frozen=True)
+class LedgerLeaves:
+    """One read of a ledger, for comparing it with its own checkpoints."""
+
+    values: list  # each entry's leaf value, in order
+    records: list  # for each entry, whether it is a record
+    #: One per checkpoint the ledger holds: its COSE statement, or ``None``
+    #: for a stamp that carries none.
+    statements: list
+
+
+@dataclass(frozen=True)
+class CheckpointCheck:
+    """:func:`check_checkpoints`' answer. ``error`` is set when a checkpoint
+    contradicts the entries; otherwise ``covered`` is the number of entries the
+    largest matching checkpoint covers (``None`` when none could be checked)."""
+
+    error: str | None = None
+    covered: int | None = None
+    newest: bytes | None = None  # the last statement, in ledger order, that matched
+    unchecked: int = 0
+    #: Statements that do not verify. They prove nothing, so a proof is never
+    #: built on one (``load_cll`` passes over them); ``verify --store`` fails.
+    invalid: int = 0
+
+
+def stamp_statement(stamp: dict) -> bytes | None:
+    """The COSE statement a checkpoint stamp carries: ``None`` when it has
+    none, and ``b""`` (which never verifies) when the member is not hex."""
+    if "checkpoint_cose" not in stamp:
+        return None
+    try:
+        return bytes.fromhex(stamp["checkpoint_cose"])
+    except (TypeError, ValueError):
+        return b""
+
+
+def check_checkpoints(leaves: LedgerLeaves) -> CheckpointCheck:
+    """Every checkpoint the ledger holds against the ledger's own entries: a
+    statement that verifies must cover no more entries than the ledger holds
+    and have the root those entries rebuild. One that does not verify, and one
+    whose signature cannot be checked here (no Ed25519 key in it), are counted
+    apart."""
+    from cll.checkpoint import (
+        MemoryNodeStore,
+        add_leaf,
+        leaf_count,
+        leaf_hash,
+        peaks,
+        root_from_peaks,
+        verify_checkpoint_cose_offline,
+    )
+
+    signed, unchecked, invalid = [], 0, 0
+    for cose in leaves.statements:
+        if cose is None:
+            unchecked += 1
+            continue
+        checked = verify_checkpoint_cose_offline(cose)
+        if checked.ok and checked.decoded is not None:
+            signed.append((leaf_count(checked.decoded.mmr_size), cose, checked.decoded))
+        elif any("cannot self-verify" in error for error in checked.errors):
+            unchecked += 1
+        else:
+            invalid += 1
+    if not signed:
+        return CheckpointCheck(unchecked=unchecked, invalid=invalid)
+    held = len(leaves.values)
+    covered = max(tip for tip, _, _ in signed)
+    if covered > held:
+        return CheckpointCheck(
+            error=f"{RECORDS_MISSING}: a signed checkpoint covers {covered} entries; the ledger holds {held}",
+            invalid=invalid,
+        )
+    nodes, added = MemoryNodeStore(), 0
+    for tip, _, checkpoint in sorted(signed, key=lambda item: item[0]):
+        for value in leaves.values[added:tip]:
+            add_leaf(nodes, leaf_hash(bytes(value)))
+        added = tip
+        if (
+            nodes.size() != checkpoint.mmr_size
+            or root_from_peaks([nodes.node(pos) for pos in peaks(checkpoint.mmr_size)]).hex() != checkpoint.root
+        ):
+            return CheckpointCheck(
+                error=f"{LEDGER_MISMATCH} (the log's first {tip} leaves do not rebuild the root of its "
+                f"signed checkpoint, mmr_size {checkpoint.mmr_size})",
+                invalid=invalid,
+            )
+    return CheckpointCheck(covered=covered, newest=signed[-1][1], unchecked=unchecked, invalid=invalid)
 
 
 def _is_record(obj: dict) -> bool:
@@ -575,44 +670,36 @@ class LegacyLedger:
 
     def load_cll(self) -> CllState:
         """The newest checkpoint-stamp line whose ``checkpoint_cose``
-        verifies and covers no more leaves than the ledger holds, as CLL
-        state, with MMR nodes folded from the ledger's own entries (see the
-        module docstring). No such stamp: a state with ``checkpoint=None``.
-        Raises ``cll.log.CorruptError`` when the entries contradict the
-        signed root."""
+        verifies, as CLL state, with MMR nodes folded from the ledger's own
+        entries (see the module docstring). No such stamp: a state with
+        ``checkpoint=None``. Raises ``cll.log.CorruptError`` when any stamp
+        that verifies covers more entries than the ledger holds, or has a
+        root the entries do not rebuild (:func:`check_checkpoints`)."""
+        leaves = self.leaves()
+        check = check_checkpoints(leaves)
+        if check.error:
+            raise LogCorruptError(check.error)
+        if check.newest is None:
+            return CllState()
+        return _cll_state_at(leaves.values, check.newest)
+
+    def leaves(self) -> LedgerLeaves:
+        """Every entry and checkpoint stamp, from one read."""
         with self._lock:
             self._require_open()
             self._refresh()
             lines = list(self._all())
-            values = [line.entry.value for line in lines]
-            for line in reversed(lines):
-                if line.capsule:
-                    continue
-                cose = self._stamp_cose(line)
-                if cose is None:
-                    continue
+            records, statements = [], []
+            for line in lines:
                 try:
-                    return _cll_state_at(values, cose)
+                    obj = json.loads(self._read_raw(line))
                 except ValueError:
-                    continue
-            return CllState()
-
-    def _stamp_cose(self, line: _Line) -> bytes | None:
-        """The COSE statement a checkpoint-stamp line carries, or ``None``
-        for any other line or a stamp without one. Caller holds ``_lock``."""
-        try:
-            obj = json.loads(self._read_raw(line))
-        except ValueError:
-            return None
-        if not isinstance(obj, dict) or obj.get("kind") != _ledger.CHECKPOINT_STAMP_KIND:
-            return None
-        cose_hex = obj.get("checkpoint_cose")
-        if not isinstance(cose_hex, str) or not cose_hex:
-            return None
-        try:
-            return bytes.fromhex(cose_hex)
-        except ValueError:
-            return None
+                    obj = None
+                padding = isinstance(obj, dict) and obj.get("record_type") == PADDING_RECORD_TYPE
+                records.append(line.capsule and not padding)
+                if not line.capsule and isinstance(obj, dict) and obj.get("kind") == _ledger.CHECKPOINT_STAMP_KIND:
+                    statements.append(stamp_statement(obj))
+        return LedgerLeaves([line.entry.value for line in lines], records, statements)
 
     def commit_cll(self, expected_size: int, expected_checkpoint: bytes | None, next: CllState) -> None:
         self._require_open()

@@ -1484,3 +1484,63 @@ def test_disclose_without_policy_works_without_the_aac_builder(three_record_ledg
     )
     assert d.audience == "auditor"
     assert len(d.record_ids) == 1
+
+
+# ---------------------------------------------------------------------------
+# What the signed disclosure record and the proofs bind (capsule-evidence#802).
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def two_record_disclosure(three_record_ledger):
+    ledger_path, caps, payloads = three_record_ledger
+    ids = [c["capsule_id"] for c in caps[:2]]
+    d = disclose(ledger_path, ",".join(ids), audience="auditor", reveal=_reveal_all(caps[:2], payloads))
+    assert verify_disclosure(d) == (True, [])
+    return d, ids
+
+
+def _errors(d):
+    ok, errors = verify_disclosure(d)
+    assert not ok
+    return "\n".join(errors)
+
+
+def test_verify_disclosure_rejects_a_proof_filed_under_another_id(two_record_disclosure):
+    d, (first, second) = two_record_disclosure
+    bundles = {first: d.bundles[second], second: d.bundles[second]}
+    assert f"{first}: the proof filed under this id is for {second}" in _errors(replace(d, bundles=bundles))
+
+
+def test_verify_disclosure_rejects_a_removed_payload_field(two_record_disclosure):
+    d, (first, _) = two_record_disclosure
+    envelope = {**d.envelopes[first], "disclosures": {"agent_input": d.envelopes[first]["disclosures"]["agent_input"]}}
+    errors = _errors(replace(d, envelopes={**d.envelopes, first: envelope}))
+    assert "do not match the signed disclosure_record.disclosed_fields" in errors
+
+
+def test_verify_disclosure_rejects_a_rewritten_envelope_capsule(two_record_disclosure):
+    d, (first, _) = two_record_disclosure
+    envelope = {**d.envelopes[first], "capsule": {**d.envelopes[first]["capsule"], "operator": "someone-else"}}
+    errors = _errors(replace(d, envelopes={**d.envelopes, first: envelope}))
+    assert f"{first}: the envelope's capsule is not the capsule the proof verifies" in errors
+
+
+@pytest.mark.parametrize("member", ["bundles", "envelopes"])
+def test_verify_disclosure_rejects_an_entry_outside_record_ids(two_record_disclosure, member):
+    d, (first, _) = two_record_disclosure
+    held = getattr(d, member)
+    errors = _errors(replace(d, **{member: {**held, "f" * 64: held[first]}}))
+    assert f"{'f' * 64}: in {member} but not in record_ids" in errors
+
+
+@pytest.mark.parametrize("drop", ["capsule", "envelope"])
+def test_verify_disclosure_requires_each_envelope_and_its_capsule(two_record_disclosure, drop):
+    d, (first, second) = two_record_disclosure
+    envelopes = dict(d.envelopes)
+    if drop == "envelope":
+        del envelopes[first]
+    else:
+        envelopes[first] = {k: v for k, v in envelopes[first].items() if k != "capsule"}
+    errors = _errors(replace(d, envelopes=envelopes))
+    assert f"{first}: the envelope's capsule is not the capsule the proof verifies" in errors

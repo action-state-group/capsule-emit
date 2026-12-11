@@ -6,6 +6,29 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Changed (python, breaking): `verify --store` fails a ledger its checkpoints contradict
+
+`capsule-emit verify --store` checked records one at a time, so it reported VALID after a record was deleted or two were swapped. It now also compares the ledger with every checkpoint the ledger holds and ends with a `ledger:` line. A run that exited 0 can now exit 1: when records were changed, removed or reordered under a checkpoint, when a checkpoint covers more entries than the ledger holds, or when a checkpoint's signature does not verify. A checkpoint whose signature cannot be checked here is reported as not checked, not as a failure. A ledger with no signed checkpoint reads `INCOMPLETE` and still exits 0. `bundle` refuses a contradicted ledger instead of using an older checkpoint. A passing line does not show that nothing is missing: whoever can delete records can delete a checkpoint too.
+([#796](https://github.com/action-state-group/capsule-evidence/issues/796))
+
+### Added (python): `verify --bundle` verifies a disclosure file
+
+It takes the file `disclose --out` writes and exits 0 `VALID` or 1 `INVALID`.
+([#742](https://github.com/action-state-group/capsule-evidence/issues/742))
+
+### Fixed (python)
+
+- `verify_disclosure()` now rejects a proof filed under another record's id, disclosed payload fields that differ from the signed `disclosed_fields`, a missing or different capsule copy in an envelope, and a proof or envelope for an id the disclosure does not list. ([#802](https://github.com/action-state-group/capsule-evidence/issues/802))
+- `confirms=` of another stream's capsule adds its citation even when a caller's reference of another `type` carries the same digest. ([#794](https://github.com/action-state-group/capsule-evidence/issues/794))
+- `seal()` and the other effect-taking calls now refuse an `effect.status` outside `planned`, `dispatched`, `confirmed`, `failed` and `reverted` when the record would fail verification with it. Put your own business status in the sealed payload. `build_capsule` still accepts another status when the record verifies with it, and now refuses a `planned` effect that carries an `effect_attestation`. ([#740](https://github.com/action-state-group/capsule-evidence/issues/740))
+- `disclose`'s refusal for a record no checkpoint covers now says how to cover it (from Python, or a one-line `python -c` from the shell). ([#741](https://github.com/action-state-group/capsule-evidence/issues/741))
+- `disclose` no longer carries `CAPSULE_WITNESS=stub` stamps, which made the disclosure fail its own verification. It says one was left out, and the disclosure is self-attested where the stub was the only stamp. ([#798](https://github.com/action-state-group/capsule-evidence/issues/798))
+
+### Documentation
+
+- What each witness receipt grade shows: `observed-only` shows existence and time, not that nothing was deleted. ([#800](https://github.com/action-state-group/capsule-evidence/issues/800))
+- Which check catches a deleted or reordered record, and what it cannot catch. ([#744](https://github.com/action-state-group/capsule-evidence/issues/744))
+
 ### Changed (go/store): a member name in a derivation field path may hold `-`
 
 A declared field such as `statement.model_attestation.compute_attestation.x-mesh-poc-v1.usage` now registers: `-` is allowed after the first character of a name. A holder on an earlier version refuses a definition that declares such a path. The Plan IR's dataset-plan field paths do not allow `-`. The shared vectors (`go/store/testdata/derivation/vectors.json`) are regenerated with a new record and a `mesh-member` definition, so the book's anchor moves from `134b49a8…` to `c7a40c60…` and its tree size from 10 to 11.

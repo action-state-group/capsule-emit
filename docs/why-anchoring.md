@@ -106,10 +106,8 @@ rung for free.
 
 ## Which check catches a deleted or reordered record
 
-**Checking records one at a time does not.** `capsule-emit verify --store`
-checks each record it finds, including that a parent it names is there. It does
-not compare the ledger with a checkpoint, so a ledger with a record deleted, or
-two swapped, can still pass. A proof of a single record
+**Checking records one at a time does not.** Records that each verify can come
+from a ledger with one deleted, or two swapped. A proof of a single record
 (`capsule-emit bundle --record`, `record_proof()`) shows that record's place in
 the log and says nothing about the others.
 
@@ -121,13 +119,15 @@ each new checkpoint against the one before. Records after the last checkpoint ar
 not covered. A witness that only records that a checkpoint existed at a time does
 not make that comparison.
 
-**No `capsule-emit` command compares a ledger with a checkpoint you kept.** On a
-file ledger, `capsule-emit bundle ./capsule-ledger --all --out all.json` does
-refuse when the entries no longer match the checkpoint it uses. It takes that
-checkpoint from the ledger itself, though, and can use an older one if the ledger
-is now too short for the newest. So a bundle or a disclosure that verifies does
-not by itself show that nothing was deleted: the producer holds the signing key
-and chooses what to send.
+**No `capsule-emit` command compares a ledger with a checkpoint you kept
+outside the ledger.**
+`capsule-emit verify --store` and `capsule-emit bundle` do compare a ledger with
+the checkpoints the ledger itself holds: `verify --store` exits 1, and `bundle`
+refuses, when the entries no longer match one, or when one covers more entries
+than the ledger has. Whoever can delete records can delete those checkpoints too.
+So a passing check, a bundle or a disclosure that verifies does not by itself
+show that nothing was deleted: the producer holds the signing key and chooses
+what to send.
 
 ## Disclosing a record needs a checkpoint
 
