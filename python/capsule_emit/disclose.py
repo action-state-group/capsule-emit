@@ -73,7 +73,7 @@ import json
 import os
 import shlex
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -406,6 +406,7 @@ def disclose(
     store: Store | None = None,
     policy_text: str | None = None,
     recipient: str | None = None,
+    _before_record: Callable[[], None] | None = None,
 ) -> Disclosure:
     """Build and seal a :class:`Disclosure` for ``selector`` against the
     JSONL ledger at ``path``: bundle + selected payload content +
@@ -620,6 +621,10 @@ def disclose(
         "timestamp": _now_iso(),
     }
     record, keys = _seal_record(record, os.fspath(path), signer=signer, signing_key_path=signing_key_path)
+    # Every check has passed. The CLI creates its output file here, so a
+    # refused disclosure leaves none; if this raises, nothing is recorded.
+    if _before_record is not None:
+        _before_record()
     append_to_ledger(record, path, keys=keys)
     if stub_only:
         print(f"capsule-emit: {_stub_only_notice(stub_only, len(selected))}", file=sys.stderr)

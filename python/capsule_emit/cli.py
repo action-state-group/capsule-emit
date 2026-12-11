@@ -1619,6 +1619,15 @@ def _open_out(out: str) -> tuple[int, bool]:
         return fd, False
 
 
+def _is_open_on(stream: Any, target: os.stat_result) -> bool:
+    """Whether ``stream`` writes to the file ``target`` describes."""
+    try:
+        held = os.fstat(stream.fileno())
+    except (AttributeError, OSError, ValueError):
+        return False
+    return (held.st_dev, held.st_ino) == (target.st_dev, target.st_ino)
+
+
 def _cmd_disclose(args: argparse.Namespace) -> int:
     from .disclose import DiscloseError
     from .disclose import disclose as _disclose_fn
@@ -1660,63 +1669,78 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
                 print(f"  {m}", file=sys.stderr)
             return 1
 
-    # Opened before anything is recorded, so a path that cannot be written, or
-    # already holds a file, leaves the ledger as it was.
-    out_fd, created = None, False
-    if args.out:
+    # --out is created once every check has passed, just before the ledger
+    # append. Nothing at --out is ever deleted: after a later failure the file
+    # stays, and the message says it is incomplete.
+    opened: dict[str, Any] = {}
+
+    def open_out() -> None:
         try:
-            out_fd, created = _open_out(args.out)
-        except FileExistsError:
-            print(f"disclose: {args.out} already exists; choose another name. Nothing was recorded.", file=sys.stderr)
-            return 1
+            opened["fd"], opened["created"] = _open_out(args.out)
         except OSError as exc:
-            print(f"disclose: cannot write {args.out}: {exc.strerror or exc}. Nothing was recorded.", file=sys.stderr)
-            return 1
+            opened["refused"] = exc
+            raise
 
-    written = False
+    def incomplete() -> str:
+        return f" {args.out} is incomplete; delete it or choose another name." if opened["created"] else ""
+
     try:
-        try:
-            d = _disclose_fn(
-                args.path,
-                args.selector,
-                audience=args.audience,
-                reveal=reveal,
-                suppress=args.suppress,
-                policy_text=policy_text,
-                recipient=args.recipient,
-                **({"payloads": args.payloads} if args.payloads is not None else {}),
+        d = _disclose_fn(
+            args.path,
+            args.selector,
+            audience=args.audience,
+            reveal=reveal,
+            suppress=args.suppress,
+            policy_text=policy_text,
+            recipient=args.recipient,
+            **({"payloads": args.payloads} if args.payloads is not None else {}),
+            **({"_before_record": open_out} if args.out else {}),
+        )
+    except DiscloseError as exc:
+        print(f"disclose: {exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        refused = opened.get("refused")
+        if isinstance(refused, FileExistsError):
+            print(f"disclose: {args.out} already exists; choose another name. Nothing was recorded.", file=sys.stderr)
+        elif refused is not None:
+            print(f"disclose: cannot write {args.out}: {refused.strerror or refused}. Nothing was recorded.", file=sys.stderr)
+        elif "fd" in opened:
+            os.close(opened["fd"])
+            print(
+                f"disclose: could not record the disclosure: {exc}.{incomplete()} The disclosure was not recorded.",
+                file=sys.stderr,
             )
-        except DiscloseError as exc:
-            print(f"disclose: {exc}", file=sys.stderr)
+        else:
+            raise
+        return 1
+
+    streamed, report = False, sys.stdout
+    if args.out:
+        streamed = not opened["created"]
+        target = os.fstat(opened["fd"])
+        # The ledger record is written first, on purpose: it is the act, and
+        # the file is a copy of it.
+        try:
+            with os.fdopen(opened["fd"], "w") as file:
+                file.write(json.dumps(d.to_dict(), indent=2, default=str))
+        except OSError as exc:
+            print(
+                f"disclose: could not write {args.out}: {exc.strerror or exc}.{incomplete()} The disclosure is "
+                f"already recorded on the ledger as {d.disclosure_record['capsule_id']}.",
+                file=sys.stderr,
+            )
             return 1
+        if streamed:
+            # A pipe or /dev/stdout carries the disclosure alone: the report
+            # goes to a standard stream that is not that one, if there is one.
+            report = next((s for s in (sys.stderr, sys.stdout) if not _is_open_on(s, target)), None)
 
-        if out_fd is not None:
-            # The ledger record is written first, on purpose: it is the act, and
-            # the file is a copy of it.
-            fd, out_fd = out_fd, None
-            try:
-                with os.fdopen(fd, "w") as file:
-                    file.write(json.dumps(d.to_dict(), indent=2, default=str))
-            except OSError as exc:
-                print(
-                    f"disclose: could not write {args.out}: {exc.strerror or exc}. The disclosure is "
-                    f"already recorded on the ledger as {d.disclosure_record['capsule_id']}.",
-                    file=sys.stderr,
-                )
-                return 1
-            written = True
-    finally:
-        if out_fd is not None:
-            os.close(out_fd)
-        # Only a file this run made, and did not finish, is taken away.
-        if created and not written:
-            Path(args.out).unlink(missing_ok=True)
-
-    # A pipe or /dev/stdout given as --out carries the disclosure alone.
-    report = sys.stderr if args.out and not created else sys.stdout
+    if streamed and (args.as_json or report is None):
+        return 0
 
     if args.as_json:
-        print(json.dumps(d.to_dict(), indent=2, default=str), file=report)
+        print(json.dumps(d.to_dict(), indent=2, default=str))
         return 0
 
     n_fields = sum(len(env.get("disclosures") or {}) for env in d.envelopes.values())

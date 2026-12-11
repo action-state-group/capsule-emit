@@ -1383,10 +1383,10 @@ def test_a_failed_out_write_says_the_disclosure_is_already_recorded(three_record
     assert _disclose_to(ledger_path, caps[0]["capsule_id"], out) == 1
     monkeypatch.undo()
     captured = capsys.readouterr()
-    assert captured.out == "" and not out.exists()
+    assert captured.out == "" and out.exists()
     entries = ledger_mod.read_ledger_entries(ledger_path)
     assert len(entries) == before + 1
-    assert f"disclose: could not write {out}: No space left on device" in captured.err
+    assert f"disclose: could not write {out}: No space left on device. {out} is incomplete; delete it" in captured.err
     assert f"already recorded on the ledger as {entries[-1]['capsule_id']}" in captured.err
 
 
@@ -1425,6 +1425,37 @@ def test_out_never_writes_into_an_existing_file(three_record_ledger, tmp_path, c
     assert _disclose_to(ledger_path, caps[0]["capsule_id"], out) == 1
     assert f"disclose: {out} already exists; choose another name. Nothing was recorded." in capsys.readouterr().err
     assert (ledger_path.read_bytes(), out.read_bytes()) == before
+
+
+def test_a_failed_ledger_append_leaves_the_file_and_names_it(three_record_ledger, tmp_path, capsys, monkeypatch):
+    ledger_path, caps, _payloads = three_record_ledger
+    before = ledger_path.read_bytes()
+    out = tmp_path / "out.json"
+
+    def full_disk(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(ledger_mod, "append_to_ledger", full_disk)
+    assert _disclose_to(ledger_path, caps[0]["capsule_id"], out) == 1
+    err = capsys.readouterr().err
+    assert f"{out} is incomplete; delete it or choose another name. The disclosure was not recorded." in err
+    assert out.read_bytes() == b""
+    assert ledger_path.read_bytes() == before
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/stderr"), reason="no /dev/stderr")
+def test_out_to_dev_stderr_with_json_gives_one_document(three_record_ledger):
+    ledger_path, caps, _payloads = three_record_ledger
+    run = subprocess.run(
+        [sys.executable, "-m", "capsule_emit.cli", "disclose", str(ledger_path), caps[0]["capsule_id"],
+         "--audience", "a", "--payloads", "selected", "--json", "--out", "/dev/stderr"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "CAPSULE_WITNESS": "off"},
+    )
+    assert json.loads(run.stderr)["record_ids"] == [caps[0]["capsule_id"]]
+    assert run.stdout == ""
 
 
 def test_a_refused_disclosure_leaves_no_out_file(three_record_ledger, tmp_path):
