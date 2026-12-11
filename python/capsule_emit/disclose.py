@@ -698,6 +698,11 @@ def _seal_record(
     return record, keys
 
 
+def _same_json(a: Any, b: Any) -> bool:
+    """Equal as JSON, where ``1``, ``1.0`` and ``true`` differ."""
+    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+
+
 def verify_disclosure(
     d: Disclosure, *, trust_anchor: dict[str, bytes | str] | None = None, keys: Iterable[bytes] = ()
 ) -> tuple[bool, list[str]]:
@@ -710,8 +715,11 @@ def verify_disclosure(
     Checks: the disclosure record's own signature
     (``capsule_emit.signing.verify_capsule_signature``); that the record's
     ``audience``/``disclosed_capsule_ids`` agree with the ``Disclosure``
-    object; every bundle (``capsule_emit.record_proof.verify_record_proof``); and, for
-    every disclosed payload field, that it recomputes to the digest
+    object, including its ``disclosed_fields``; that the file holds no proof or
+    envelope outside ``record_ids``; every bundle
+    (``capsule_emit.record_proof.verify_record_proof``), that it is the proof of
+    the id it is filed under and that the envelope's capsule copy is the proven
+    one; and, for every disclosed payload field, that it recomputes to the digest
     committed on that record's receipt — a tampered payload names itself
     exactly the way a tampered bundle does.
 
@@ -739,6 +747,16 @@ def verify_disclosure(
             errors.append(
                 "Disclosure.suppressed_fields does not match the signed disclosure_record.suppressed_fields"
             )
+        # Nothing in the file goes unchecked: a reader would show it as part
+        # of the disclosure.
+        for name, held in (("bundles", d.bundles), ("envelopes", d.envelopes)):
+            for extra in sorted(set(held) - set(d.record_ids)):
+                errors.append(f"{extra}: in {name} but not in record_ids")
+        disclosed = {
+            cid: sorted((d.envelopes.get(cid) or {}).get("disclosures") or {}) for cid in d.record_ids
+        }
+        if d.disclosure_record.get("disclosed_fields") != disclosed:
+            errors.append("disclosed payload fields do not match the signed disclosure_record.disclosed_fields")
 
         for cid in d.record_ids:
             b = d.bundles.get(cid)
@@ -749,7 +767,11 @@ def verify_disclosure(
             if not ok:
                 errors.extend(f"{cid}: {e}" for e in berrors)
 
+            if b.capsule_id != cid:
+                errors.append(f"{cid}: the proof filed under this id is for {b.capsule_id}")
             envelope = d.envelopes.get(cid) or {}
+            if "capsule" in envelope and not _same_json(envelope["capsule"], b.receipt):
+                errors.append(f"{cid}: the envelope's capsule is not the capsule the proof verifies")
             disclosures = envelope.get("disclosures") or {}
             ca = (b.receipt.get("model_attestation") or {}).get("compute_attestation") or {}
             for field, value in disclosures.items():
