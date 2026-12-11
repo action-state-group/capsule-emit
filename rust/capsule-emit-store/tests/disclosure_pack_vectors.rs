@@ -3,9 +3,8 @@
 //! reading edges they do not cover.
 
 use capsule_emit_store::policy_check::{
-    policy_check, policy_check_with_log, DisclosurePack, PolicyCheckInput, PolicyEvidence,
-    PolicyLogEvidence, PolicyMismatchFinding, PolicyStatus, RetainedPolicy,
-    FINDING_POLICY_MISMATCH,
+    policy_check_with_log, DisclosurePack, PolicyCheckInput, PolicyEvidence, PolicyLogEvidence,
+    PolicyMismatchFinding, PolicyStatus, RetainedPolicy, FINDING_POLICY_MISMATCH,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -107,7 +106,7 @@ fn input_of(case: &Value) -> PolicyCheckInput {
 fn every_check_case_gets_its_expected_status_and_finding() {
     let cases = vector("check-cases.json");
     let cases = items(&cases["cases"]);
-    assert_eq!(cases.len(), 169);
+    assert_eq!(cases.len(), 180);
     for case in cases {
         let name = str_of(&case["name"]);
         let input = input_of(case);
@@ -269,22 +268,33 @@ fn numbers_and_names_are_read_as_go_reads_them() {
 /// A refusal of a record the asker proves it is the counterparty of, which
 /// the member answers, under `profile`.
 fn refused(policy: Value, request: &str) -> PolicyStatus {
-    policy_check(&PolicyCheckInput {
-        retained: Some(RetainedPolicy {
-            policy_digest: "p".into(),
-            subjects: vec!["record".into(), "checkpoints".into()],
-            policy: serde_json::to_vec(&policy).unwrap(),
-            log_id: String::new(),
-        }),
-        request: request.as_bytes().to_vec(),
-        reason: "not_authorized".into(),
-        evidence: serde_json::from_value(json!({
-            "authenticated": true,
-            "records": [{"record": "r", "signed_by": "responder", "counterparty": "asker"}],
-        }))
-        .unwrap(),
-        ..Default::default()
-    })
+    // The asker shows a record naming it in the log that answered, and that the
+    // carriage authenticated the request, which a counterparty-only refusal needs.
+    let log: PolicyLogEvidence = serde_json::from_value(json!({
+        "included": [{"record": "r", "checkpoint": "c"}],
+        "carriage_authenticated": true,
+    }))
+    .unwrap();
+    policy_check_with_log(
+        &PolicyCheckInput {
+            retained: Some(RetainedPolicy {
+                policy_digest: "p".into(),
+                subjects: vec!["record".into(), "checkpoints".into()],
+                policy: serde_json::to_vec(&policy).unwrap(),
+                log_id: "L".into(),
+            }),
+            request: request.as_bytes().to_vec(),
+            reason: "not_authorized".into(),
+            evidence: serde_json::from_value(json!({
+                "authenticated": true,
+                "records": [{"record": "r", "signed_by": "responder", "counterparty": "asker"}],
+                "checkpoints": [{"checkpoint": "c", "signed_by": "responder", "log_id": "L"}],
+            }))
+            .unwrap(),
+            ..Default::default()
+        },
+        &log,
+    )
     .status
 }
 

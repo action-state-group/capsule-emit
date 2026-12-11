@@ -53,6 +53,47 @@ def test_ledger_view_marks_a_changed_record_in_words(ledger, capsys):
     assert "✗ changed after sealing" in changed
 
 
+def test_ledger_view_heads_a_changed_record_as_listed_not_as_none(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("CAPSULE_WITNESS", "off")
+    path = tmp_path / "ledger.jsonl"
+    cid = seal({"n": 0}, action="write_order", operator="acme-co", developer="po-agent@v1", ledger=path).capsule_id
+    path.write_text(path.read_text().replace("po-agent@v1", "po-agent@v2", 1))
+    for argv in (["ledger", "view", str(path)], ["ledger", "view", "--chains", str(path)]):
+        out = _run(argv, capsys)
+        assert "(1 record(s) listed, 0 held as capsule)" in out, out
+        assert "(0 record(s))" not in out
+        assert cid[:12] in out and "1 record(s) not held as capsule" in out
+
+
+def test_ledger_view_heading_is_unchanged_when_every_record_holds(ledger, capsys):
+    path, _ = ledger
+    for argv in (["ledger", "view", str(path)], ["ledger", "view", "--chains", str(path)]):
+        out = _run(argv, capsys)
+        assert "(2 record(s))" in out and "held as capsule" not in out
+
+
+def test_ledger_show_of_an_unknown_id_checks_nothing(ledger, capsys, monkeypatch):
+    from capsule_emit import _record_class
+
+    path, _ = ledger
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("the ledger is checked only for an id it holds")
+
+    monkeypatch.setattr(_record_class, "verify_store_signed", refuse)
+    assert "not found" in _run(["ledger", "show", str(path), "ffffffffffff"], capsys)
+
+
+def test_ledger_show_says_a_changed_record_fails_verification(ledger, capsys):
+    path, ids = ledger
+    _tamper(path)
+    changed = _run(["ledger", "show", str(path), ids[1][:12]], capsys)
+    assert "\u2717 changed after sealing: this record fails verification" in changed
+    assert changed.index("fails verification") < changed.index("format_version")
+    sound = _run(["ledger", "show", str(path), ids[0][:12]], capsys)
+    assert "fails verification" not in sound and "not verified evidence" not in sound
+
+
 def test_verify_names_the_failed_record_by_position_and_id(ledger, capsys):
     path, ids = ledger
     _tamper(path)

@@ -490,7 +490,7 @@ def view(path: str | os.PathLike, *, out: Any = None) -> None:
         f"{'chain'}"
     )
     classes = [position.apart for position in found if position.record is not None]
-    print(f"\ncapsule-emit ledger: {_shown(path)}  ({classes.count(None)} record(s))", file=out)
+    print(f"\ncapsule-emit ledger: {_shown(path)}  ({_count_phrase(classes)})", file=out)
     _print_apart(found, out)
     print(file=out)
     print(header, file=out)
@@ -551,6 +551,12 @@ def _print_apart(found: list, out: Any) -> None:
     held = apart_summary(found)
     if held:
         print(held, file=out)
+
+
+def _count_phrase(classes: list) -> str:
+    from ._record_class import count_phrase
+
+    return count_phrase(classes)
 
 
 def _marked(apart: str | None) -> str:
@@ -639,7 +645,7 @@ def view_chains(path: str | os.PathLike, *, out: Any = None) -> None:
     apart_by_id.update(
         {c["capsule_id"]: apart for c, apart in zip(records, classes) if apart and isinstance(c.get("capsule_id"), str)}
     )
-    print(f"\ncapsule-emit ledger (chains): {_shown(path)}  ({classes.count(None)} record(s))", file=out)
+    print(f"\ncapsule-emit ledger (chains): {_shown(path)}  ({_count_phrase(classes)})", file=out)
     _print_apart(found, out)
     print(file=out)
 
@@ -689,14 +695,22 @@ def show(
     if out is None:
         out = sys.stdout
 
-    records = read_ledger(path)
-    cap = None
-    for rec in records:
-        rid = rec.get("capsule_id")
+    # One read picks the record and its check result, so the line below always
+    # describes the record shown. The ledger is checked only once the id is found.
+    from ._record_class import checked, classify
+    from ._record_class import read as read_positions
+
+    entries, stored, keys = read_positions(path)
+    found = classify(entries, stored, keys=keys)
+    index = None
+    for i, candidate in enumerate(found):
+        rid = (candidate.record or {}).get("capsule_id")
         # A line may hold anything there; one with no string id is no match.
         if isinstance(rid, str) and rid.startswith(capsule_id):
-            cap = rec
+            index = i
             break
+    position = checked(found, keys=keys)[index] if index is not None else None
+    cap = position.record if position is not None else None
 
     if cap is None:
         archived = [r for r in read_ledger_entries(path) if r.get("kind") == ARCHIVED_SEGMENT_KIND]
@@ -723,6 +737,7 @@ def show(
             break
     leaf_str = f"  #logged @ leaf {seq}" if seq is not None else ""
     print(f"\n── capsule {cid} ──{leaf_str}\n", file=out)
+    _print_verification(position, out)
 
     # Tier 1: top-level identity fields
     _field(out, "format_version", cap.get("format_version"))
@@ -752,6 +767,22 @@ def show(
 
     print(file=out)
     return True
+
+
+def _print_verification(position: Any, out: Any) -> None:
+    """Say, before any field, whether the record shown fails verification or is
+    held apart: a changed record must never read as a sound one."""
+    from ._record_class import mark_of
+    from .viewer import _failure
+
+    if not position.ok:
+        why = _failure(position.result)
+        lead = f"{why}: " if why == "changed after sealing" else ""
+        print(f"  \u2717 {lead}this record fails verification", file=out)
+    if position.apart:
+        print(f"  {mark_of(position.apart)}", file=out)
+    if not position.ok or position.apart:
+        print(file=out)
 
 
 def _field(out: Any, label: str, value: Any) -> None:

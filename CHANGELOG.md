@@ -6,6 +6,21 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Fixed (go/store, rust/capsule-emit-store, breaking): `policy_check` reads `MISMATCH` only where the carriage authenticated a signed asker
+
+A request the asker signed but sent without transport authentication is answered as a stranger's, so an honest refusal of something only a signed tier is answered (`policy_declined`, `not_authorized`, `no_such_subject`) read as a broken promise. A verdict that depends on a signed tier (the pack does not answer the ask to a stranger) is now `NOT_CHECKED` unless `PolicyEvidence.CarriageAuthenticated` (Rust `PolicyLogEvidence.carriage_authenticated`) says the carriage authenticated the request as the asker; with it, a real broken promise still reads `MISMATCH`, and says it rests on the asker's own statement. A counterparty-only answer refused with `not_authorized` now also needs a record naming the asker in the log that answered, as `policy_declined` already did. `derivation_unsupported`, which a responder sends from registration alone, and refusals of what a stranger is answered keep their verdicts. Breaking for a caller that read `MISMATCH` without setting the carriage evidence: Rust `policy_check` without `PolicyLogEvidence` now reads `NOT_CHECKED` for these; set `carriage_authenticated` only when the transport did authenticate the asker. The shared vectors (`go/store/testdata/disclosure-pack/check-cases.json`) cover both directions for each reason.
+([#829](https://github.com/action-state-group/capsule-evidence/issues/829))
+
+### Fixed (python): `ledger view` heads a changed record truthfully, and `ledger show` says it fails verification
+
+A ledger whose only record was changed after sealing was headed `(0 record(s))` over a table that listed it. When a listed record is held apart, `ledger view` (and `--chains`) now heads `(N record(s) listed, M held as capsule)`; otherwise the heading stays `(N record(s))`. `ledger show <id>` prints `✗ changed after sealing: this record fails verification` (`✗ this record fails verification` for another cause) before any field of a record that fails verification, and the class line alone for a record held apart. The exit codes are unchanged. `examples/dapr-agents-capsule/README.md` now describes the three-capsule run `demo.py` makes, with no printed link.
+([#830](https://github.com/action-state-group/capsule-evidence/issues/830))
+
+### Added (python): `verify_settlements` takes `keys` for ML-DSA legs
+
+`capsule_emit.settlement.verify_settlements(..., keys=[cosekey.Key, ...])` passes candidate keys to agent-action-capsule's settlement check, so an ML-DSA leg verifies instead of reading `envelope_key_unresolved`; a key policy names such a key by `cosekey.thumbprint(key, "sha256").hex()`. It needs agent-action-capsule 0.21.0 or later, and raises `RuntimeError` naming that version with an earlier one; a call without `keys` is unchanged.
+([#801](https://github.com/action-state-group/capsule-evidence/issues/801))
+
 ### Breaking (python): `verify --bundle` refuses a checkpoint with claims out of order, and says why
 
 A checkpoint whose signature holds but whose claims are not in deterministic CBOR order is refused with its own finding, `checkpoint_claims_not_deterministic`, instead of reading as a bad signature: "Not valid: the signature holds, but the checkpoint's claims are not in deterministic CBOR order, as the format requires. checkpointed-local-log (Rust) 0.2.0 and earlier wrote this order. Nothing here shows the content was changed after signing." The sentence naming checkpointed-local-log appears only for the order that writer used; any other order gets the line without it. Such a file is INVALID with every `checkpointed-local-log` version, including those that accepted it before. capsule-emit decides this itself until `checkpointed-local-log` names the refusal ([checkpointed-local-log#299](https://github.com/action-state-group/checkpointed-local-log/issues/299)), when this local check goes away.

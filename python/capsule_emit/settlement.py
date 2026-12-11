@@ -49,10 +49,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import inspect
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any
 
+from agent_action_capsule import cosekey
 from agent_action_capsule.canonical import jcs
 from agent_action_capsule.contracts import ReferenceEntry
 from agent_action_capsule.settlement import (
@@ -233,12 +235,25 @@ def verify_settlements(
     *,
     key_policy: dict[str, str | Iterable[str]] | None = None,
     wrapped_objects: dict[str, bytes] | Iterable[bytes] | None = None,
+    keys: Sequence[cosekey.Key] | None = None,
 ) -> SettlementReport:
     """Derive settlement states from both parties' leg records, offline:
     ``agent_action_capsule.settlement.verify_settlements``, which also takes
-    this package's :class:`~capsule_emit.core.EmitResult`."""
+    this package's :class:`~capsule_emit.core.EmitResult`.
+
+    ``keys`` are the candidate keys for ML-DSA legs (``cosekey.Key``), supplied
+    out of band; without one an ML-DSA leg reads ``envelope_key_unresolved``.
+    A key policy names such a key by ``cosekey.thumbprint(key, "sha256").hex()``.
+    ``keys`` needs agent-action-capsule 0.21.0 or later; with an earlier one it
+    raises ``RuntimeError`` rather than a ``TypeError``."""
+    extra: dict[str, Any] = {}
+    if keys is not None:
+        if "keys" not in inspect.signature(_verify_settlements).parameters:
+            raise RuntimeError("verify_settlements(keys=...) needs agent-action-capsule 0.21.0 or later")
+        extra["keys"] = keys
     return _verify_settlements(
         [item.capsule if isinstance(item, EmitResult) else item for item in capsules],
         key_policy=key_policy,
         wrapped_objects=wrapped_objects,
+        **extra,
     )

@@ -151,7 +151,7 @@ func TestPolicyCheckVectors(t *testing.T) {
 		} `json:"cases"`
 	}
 	readPackVector(t, "check-cases.json", &cases)
-	require.Len(t, cases.Cases, 169)
+	require.Len(t, cases.Cases, 180)
 	known := knownDefinitionDigests(t)
 	for _, c := range cases.Cases {
 		t.Run(c.Name, func(t *testing.T) {
@@ -163,7 +163,8 @@ func TestPolicyCheckVectors(t *testing.T) {
 				return
 			}
 			require.NotNil(t, got.Finding)
-			// A mismatch that needed the carriage statement says it rests on it.
+			// A mismatch that needed the carriage statement says it rests on it, and
+			// a case sets that evidence only where its verdict needs it.
 			assert.Equal(t, c.Evidence.CarriageAuthenticated,
 				strings.Contains(got.Why, "rests on the asker's own statement that its carriage authenticated the request"), got.Why)
 			assert.Equal(t, PolicyMismatchFinding{Finding: FindingPolicyMismatch, PolicyDigest: c.Retained.PolicyDigest,
