@@ -118,6 +118,16 @@ fn every_check_case_gets_its_expected_status_and_finding() {
         let got = policy_check_with_log(&input, &log);
         let status = serde_json::to_value(got.status).unwrap();
         assert_eq!(status, case["expect"], "{name}: {}", got.why);
+        // A mismatch that needed the carriage statement says it rests on it.
+        if case["expect"] == "MISMATCH" {
+            assert_eq!(
+                got.why
+                    .contains("rests on the asker's own statement that its carriage authenticated"),
+                log.carriage_authenticated,
+                "{name}: {}",
+                got.why
+            );
+        }
         let want = (got.status == PolicyStatus::Mismatch).then(|| PolicyMismatchFinding {
             finding: FINDING_POLICY_MISMATCH.into(),
             policy_digest: input.retained.as_ref().unwrap().policy_digest.clone(),

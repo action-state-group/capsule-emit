@@ -952,10 +952,18 @@ fn check_pack(
             "only the asker's own list says which records the subject names, and the responder may hold one that names someone else",
         );
     }
+    // The same condition as the carriage check above, which this passed.
+    let rests_on_the_asker = input.reason == Reason::PolicyDeclined.token()
+        && input.evidence.authenticated
+        && !pack.answers(Tier::Identified, token);
     mismatch(
         input,
         retained,
-        "the policy answers this to the asker's tier, and the refusal withholds it",
+        if rests_on_the_asker {
+            "the policy answers this to the asker's tier, and the refusal withholds it; this rests on the asker's own statement that its carriage authenticated the request"
+        } else {
+            "the policy answers this to the asker's tier, and the refusal withholds it"
+        },
     )
 }
 

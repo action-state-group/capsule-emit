@@ -277,7 +277,9 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 	// says so with policy_declined. A record shown to be in the log that
 	// answered, with a request the carriage authenticated, leaves it no such
 	// reason.
+	restsOnTheAsker := ""
 	if in.Reason == ReasonPolicyDeclined && evidence.Authenticated && !pack.answers(RelationshipIdentified, token) {
+		restsOnTheAsker = "; this rests on the asker's own statement that its carriage authenticated the request"
 		if !recordInAnsweringLog(*in.Retained, evidence) {
 			return notChecked("only a counterparty is answered this, and the asker did not show a record naming it in the log that answered")
 		}
@@ -313,7 +315,7 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 		(in.Reason == ReasonNoSuchSubject || !pack.answers(RelationshipIdentified, token)) {
 		return notChecked("only the asker's own list says which records the subject names, and the responder may hold one that names someone else")
 	}
-	return mismatch("the policy answers this to the asker's tier, and the refusal withholds it")
+	return mismatch("the policy answers this to the asker's tier, and the refusal withholds it" + restsOnTheAsker)
 }
 
 // recordInAnsweringLog reports that a record the responder signed, naming the
