@@ -36,7 +36,7 @@ fn a_membook_correlation_subject_is_answered_as_go_answers_it() {
             for (member, value) in r["correlation"].as_object().into_iter().flatten() {
                 // The seal refuses an empty member, so a MemBook never holds
                 // one: the vector's empty exchange_id is left unset here, and
-                // the record is held under its subject_ref either way.
+                // the record is answered under its subject_ref either way.
                 let value = value.as_str().unwrap();
                 if !value.is_empty() {
                     h.correlation.insert(member.clone(), value.into());

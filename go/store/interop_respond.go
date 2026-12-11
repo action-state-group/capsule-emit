@@ -744,9 +744,6 @@ type bookView struct {
 	views       []evidencerequest.AnchorView
 	leaves      map[string]uint64
 	commitments []retentionCommitment
-	// subjectRoots are the subject ids of the snapshot's subject_root
-	// records, by record id (correlationOf).
-	subjectRoots map[string]string
 }
 
 func (b *Book) view(ctx context.Context, log []Record, conduct []string) (*bookView, error) {
@@ -768,14 +765,6 @@ func (b *Book) view(ctx context.Context, log []Record, conduct []string) (*bookV
 			// A statement that cannot be read fails closed: not served.
 			if pack, err := conductPackCited(record.RecordID, record.Header, conduct); pack != "" || err != nil {
 				v.private[uint64(i)] = true
-			}
-		}
-		if record.Header.RecordType == RecordTypeSubjectRoot {
-			if statement, err := readSubjectRoot(record.Header.Statement); err == nil {
-				if v.subjectRoots == nil {
-					v.subjectRoots = map[string]string{}
-				}
-				v.subjectRoots[record.RecordID] = statement.SubjectID
 			}
 		}
 		if record.Header.RecordType == RecordTypeRetentionCommitment {
@@ -837,41 +826,31 @@ func (v *bookView) matching(match func(Header) bool) []uint64 {
 	return out
 }
 
-// Correlated is a correlation subject's records. A record that carries the
-// header's correlation identifier (correlation.exchange_id) is held under
-// that identifier and no other. Only a record that carries no exchange_id is held
-// under its subject_ref, as before. A host can then keep subject_ref for
-// its own use, for example one value per step of a deal, and still answer
-// for the deal as a whole (Personal-Agent History Profile v0 §1).
+// Correlated is a correlation subject's records: those that carry id
+// (Evidence Request -01 section 3.1.1).
 func (v *bookView) Correlated(id string) []uint64 {
-	return v.matching(func(h Header) bool { return v.correlationOf(h) == id })
+	return v.matching(func(h Header) bool { return slices.Contains(correlationIDs(h), id) })
 }
 
-// correlationOf is the correlation identifier a record is held under: the
-// subject_id of a subject_root it cites (the subject convention v0,
-// evidencebook#116), else as the package's correlationOf reads it, so a
-// book with no subject_root reads as before.
-func (v *bookView) correlationOf(h Header) string {
-	for _, target := range h.LinksTo(Cites) {
-		if id, ok := v.subjectRoots[target]; ok {
-			return id
-		}
+// correlationIDs is every correlation identifier the record carries: the
+// whole value of its subject_ref, then of its correlation.exchange_id when
+// that differs. A record with both is answered under both. A cites link is
+// no correlation member, so citing a subject_root puts a record under
+// nothing.
+func correlationIDs(h Header) []string {
+	ids := []string{}
+	if h.SubjectRef != "" {
+		ids = append(ids, h.SubjectRef)
 	}
-	return correlationOf(h)
-}
-
-// correlationOf is the correlation identifier a record that cites no
-// subject_root is held under.
-func correlationOf(h Header) string {
-	if h.Correlation != nil && h.Correlation.ExchangeID != "" {
-		return h.Correlation.ExchangeID
+	if h.Correlation != nil && h.Correlation.ExchangeID != "" && h.Correlation.ExchangeID != h.SubjectRef {
+		ids = append(ids, h.Correlation.ExchangeID)
 	}
-	return h.SubjectRef
+	return ids
 }
 
 // named is the servable records a record, exchange or correlation subject
 // names, whether or not the anchor covers them yet: the record itself,
-// every record citing the half, or every record held under the key.
+// every record citing the half, or every record carrying the identifier.
 func (v *bookView) named(subject Subject) []Header {
 	var leaves []uint64
 	switch subject.Kind {

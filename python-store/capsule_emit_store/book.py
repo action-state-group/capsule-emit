@@ -80,8 +80,7 @@ from .subject import (
     Subjects,
     SubjectRootStatement,
     close_statement,
-    correlation_of,
-    read_subject_root,
+    correlations_of,
 )
 from ._time import from_nanos, nanos, parse_ns, profile_time, profile_time_ns, rfc3339_nano, utc
 from .errors import BusyError, CorruptError, InvalidError, NotFoundError, ReleasedError, UnavailableError
@@ -1402,14 +1401,8 @@ class _View:
         self._anchors = [_decide.AnchorView(cp.anchor_digest, cp.entries, cp.issued_at_ns) for cp in self.checkpoints]
         self._leaves = {record_id: i for i, record_id in enumerate(book._order)}
         self._commitments = []
-        self._subject_roots: dict[str, str] = {}
         for record_id in book._order:
             h = book._records[record_id].header
-            if h.record_type == RECORD_TYPE_SUBJECT_ROOT:
-                try:
-                    self._subject_roots[record_id] = read_subject_root(h.statement).subject_id
-                except InvalidError:
-                    pass
             if h.record_type == RECORD_TYPE_RETENTION_COMMITMENT and isinstance(h.statement, dict):
                 until = h.statement.get("until")
                 if is_profile_time(until) and isinstance(h.statement.get("subject"), dict):
@@ -1437,14 +1430,8 @@ class _View:
     def _matching(self, match: Callable[[Header], bool]) -> list[int]:
         return [i for i in range(len(self.book._order)) if match(self._header(i)) and self.servable(i)]
 
-    def correlation_of(self, h: Header) -> str:
-        """The correlation identifier a record is held under (Go
-        ``bookView.correlationOf``): the subject_id of a subject_root it
-        cites; else its correlation.exchange_id; else its subject_ref."""
-        return correlation_of(h, self._subject_roots)
-
     def correlated(self, correlation_id: str) -> list[int]:
-        return self._matching(lambda h: self.correlation_of(h) == correlation_id)
+        return self._matching(lambda h: correlation_id in correlations_of(h))
 
     def citing(self, half: str) -> list[int]:
         return self._matching(lambda h: half in h.links_to(CITES))

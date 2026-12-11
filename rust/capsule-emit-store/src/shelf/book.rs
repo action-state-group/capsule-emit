@@ -21,8 +21,8 @@ use crate::retention::RetentionState;
 use crate::seal::{self, Producer, DEFAULT_DEVELOPER};
 use crate::store::{CheckpointedLog, ConsistencyParts, Record, RecordSource};
 use crate::subject::{
-    SubjectCloseStatement, SubjectRootStatement, Subjects, RECORD_TYPE_SUBJECT_CLOSE,
-    RECORD_TYPE_SUBJECT_ROOT, SUBJECT_ID_INDEX_NAME,
+    correlation_ids, SubjectCloseStatement, SubjectRootStatement, Subjects,
+    RECORD_TYPE_SUBJECT_CLOSE, RECORD_TYPE_SUBJECT_ROOT, SUBJECT_ID_INDEX_NAME,
 };
 use crate::substrate::{Checkpoint as LogCheckpoint, StatedCheckpoint, SubstrateError};
 use capsule_emit_artifact::{
@@ -946,32 +946,20 @@ impl RecordSource for ShelfBook {
     }
 
     fn correlation(&self, id: &str) -> Vec<u64> {
-        // A record carrying the profile's first correlation member is held
-        // under it alone; only one carrying no such member is held under
-        // its subject_ref. Go's book holds a record under its schema's first
-        // correlation member, so a profile listing that member first answers
-        // as Go does on the same file.
+        // The profile's first correlation member is its designated one. Go's
+        // book designates its schema's first member, so a profile listing
+        // that member first answers as Go does on the same file.
         let key = self
             .0
             .shared
             .correlation_members
             .first()
             .map(String::as_str);
-        // A record citing a subject_root is held under that subject's id
-        // first (the subject convention v0; Go `bookView.correlationOf`).
-        let state = self.0.lock();
-        state
+        self.0
+            .lock()
             .records
             .iter()
-            .filter(|r| {
-                let held = state.subjects.cited_subject_id(&r.header).or_else(|| {
-                    key.and_then(|k| r.header.get("correlation")?.get(k))
-                        .and_then(Value::as_str)
-                        .filter(|e| !e.is_empty())
-                        .or_else(|| r.subject_ref())
-                });
-                held == Some(id)
-            })
+            .filter(|r| correlation_ids(&r.header, key).contains(&id))
             .map(|r| r.seq - 1)
             .collect()
     }

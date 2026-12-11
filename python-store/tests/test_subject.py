@@ -23,7 +23,7 @@ from capsule_emit_store.subject import (
     UNINDEXED,
     SubjectRefused,
     Subjects,
-    correlation_of,
+    correlations_of,
     new_subject_id_index,
     MEMBERSHIP_EXCHANGE_ID,
     MEMBERSHIP_FIELD_PREFIX,
@@ -293,15 +293,17 @@ def test_window_and_book_close_records_are_not_indexed(b):
 # -- the correlation reader ------------------------------------------------------------------------
 
 
-def test_correlation_reads_a_cited_root_first(b):
-    root = root_of(b, "s-1", "field:/subject_ref", "session")
-    m = b.append(eb.Entry("turn", eb.OBSERVED_EVENT, subject_ref="s-1", correlation=eb.Correlation(exchange_id="e-9"),
-                          links=(eb.Link(eb.CITES, root.record_id),)))
-    old = b.append(eb.Entry("turn", eb.OBSERVED_EVENT, correlation=eb.Correlation(exchange_id="e-9")))
+def test_correlation_does_not_follow_a_cited_root(b):
+    root = root_of(b, "s-1", MEMBERSHIP_LOG, "session")
+    cites = (eb.Link(eb.CITES, root.record_id),)
+    member = b.append(eb.Entry("turn", eb.OBSERVED_EVENT, links=cites))
+    both = b.append(eb.Entry("turn", eb.OBSERVED_EVENT, subject_ref="s-1",
+                             correlation=eb.Correlation(exchange_id="e-9"), links=cites))
     view = _View(b)
-    assert view.correlation_of(m.header) == "s-1"
-    assert view.correlation_of(old.header) == "e-9", "a record citing no root reads as before"
-    assert view.correlated("s-1") == [m.seq - 1]
+    assert correlations_of(member.header) == []
+    # The record that carries the id answers under both of its identifiers.
+    assert view.correlated("s-1") == [both.seq - 1]
+    assert view.correlated("e-9") == [both.seq - 1]
 
 
 # -- subjects_of_record (subject_readers_test.go) -----------------------------------------------------
@@ -510,8 +512,7 @@ def test_admission_vectors(case):
         assert got == step["expect"], f"step {i}: {step.get('note')}"
         assert index.root() == step["subject_id_index"], f"step {i}: {step.get('note')}"
         assert (index.root()["size"] > 0) == step["checkpoint_commits"], f"step {i}"
-    roots = {r.record_id: s.statement.subject_id for s in subjects for r in (s.root,)}
-    assert [{"record_id": r.record_id, "held_under": correlation_of(r.header, roots)} for r in log] == case["correlation"]
+    assert [{"record_id": r.record_id, "held_under": correlations_of(r.header)} for r in log] == case["correlation"]
 
 
 # -- Go's decoding, case by case (review round 1) ---------------------------------------------------------

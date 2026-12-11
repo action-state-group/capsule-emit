@@ -110,7 +110,7 @@ func TestDerivationProofVectors(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v.Records = append(v.Records, derivationVectorRecord{LeafIndex: uint64(leaf), Digest: id, Header: stored.Header, Body: hex.EncodeToString(body), Correlation: correlationOf(book.records[id].Header)})
+		v.Records = append(v.Records, derivationVectorRecord{LeafIndex: uint64(leaf), Digest: id, Header: stored.Header, Body: hex.EncodeToString(body), Correlation: soleCorrelation(t, book.records[id].Header)})
 	}
 
 	document := `{"pack":"terms-pack-proofs","version":1}`

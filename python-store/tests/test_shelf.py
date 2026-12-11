@@ -892,13 +892,13 @@ def test_a_correlation_subject_is_answered_as_go_answers_it(fx):
     v = json.loads((VECTORS / "correlation.json").read_text())
     with fx.open() as shelf:
         book = shelf.open("deal/a")
-        for r in v["records"]:
-            book.append(Entry("observation", OBSERVED_EVENT, subject_ref=r["subject_ref"],
-                              correlation=Correlation(**r.get("correlation", {})), payloads=(b"x",)))
+        ids = [book.append(Entry("observation", OBSERVED_EVENT, subject_ref=r["subject_ref"],
+                                 correlation=Correlation(**r.get("correlation", {})), payloads=(b"x",))).record_id
+               for r in v["records"]]
         view = _View(book)
         assert len(v["answers"]) > 1
         for key, want in v["answers"].items():
-            assert [view._header(i).subject_ref for i in view.correlated(key)] == [v["records"][p]["subject_ref"] for p in want], key
+            assert [book._order[i] for i in view.correlated(key)] == [ids[p] for p in want], key
 
 
 def test_the_cadence_history_card_is_bounded(fx):

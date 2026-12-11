@@ -9,7 +9,7 @@ implementation and read by every other. Each file is regenerated only with
 | `cadence/` | the cadence tree and a witnessed chain written by capsule-cli's code at `7a6b101`, moved from `testdata/cadence` unchanged | capsule-cli |
 | `tree.json` | cadence leaves, fillers, derived fillers, empty roots, trees with every path, padding record ids, and draws from the shelf's random source | `shelf_vectors_test.go` |
 | `script.json` | the scripted shelf: its host parameters, keys and two phases of steps | `internal/shelfscript` |
-| `correlation.json` | records carrying each correlation member or none, and the positions each identifier answers with (`correlationOf`) | `shelf_correlation_vectors_test.go` |
+| `correlation.json` | records carrying each correlation member, both or none, and the positions each identifier answers with (`correlationIDs`) | `shelf_correlation_vectors_test.go` |
 | `after-write.json`, `after-continue.json`, `after-migrate.json`, `after-recover-tick.json`, `after-recover-migration.json` | the dump of the scripted shelf after each phase; the migrate phase switches it to a log of book facts (evidencebook#461) and stamps it | `internal/shelfscript` |
 | `receive/script.json`, `receive/after.json` | the received store's script of pushes, proofs, forgets and a reopen, each step's expected outcome, and the store's dump after it (evidencebook#461 §3, §7; `receive/README.md`) | `shelf_receive_vectors_test.go` |
 | `receive-carriage/script.json` | the MCP and A2A entries of `Shelf.Receive`: for each carriage a track of pushes and edge cases on a fresh shelf, each with the message sent and the message returned (evidencebook#577; `receive-carriage/README.md`) | `interop_push_vectors_test.go` |

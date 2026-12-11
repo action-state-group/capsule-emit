@@ -1,5 +1,5 @@
 {
-  "description": "The subject convention v0's admission rule, header by header (evidencebook#116 design note section 4; Go checkSubjectEntryLocked, NewSubjectIDIndex, bookView.correlationOf), written by subject_admission_vectors_test.go (EB_WRITE_SUBJECT_VECTORS=1). Each case starts from an empty book. Each step is a record header the book is asked to admit, with a fixed record id: expect is ok (the record joins the log at that seq) or a refusal class (it does not, and the next step takes the same seq). subject_id_index is the index's root after the step, over the admitted records in log order (an index_root, window_open, window_close or book_close record is never indexed); checkpoint_commits is whether a checkpoint then, in a book that has never committed that index, commits it (once it holds a leaf). correlation lists, for each admitted record in log order, the identifier a correlation subject holds it under: the subject_id of the first subject_root it cites, else its correlation.exchange_id, else its subject_ref.",
+  "description": "The subject convention v0's admission rule, header by header (evidencebook#116 design note section 4; Go checkSubjectEntryLocked, NewSubjectIDIndex, correlationIDs), written by subject_admission_vectors_test.go (EB_WRITE_SUBJECT_VECTORS=1). Each case starts from an empty book. Each step is a record header the book is asked to admit, with a fixed record id: expect is ok (the record joins the log at that seq) or a refusal class (it does not, and the next step takes the same seq). subject_id_index is the index's root after the step, over the admitted records in log order (an index_root, window_open, window_close or book_close record is never indexed); checkpoint_commits is whether a checkpoint then, in a book that has never committed that index, commits it (once it holds a leaf). correlation lists, for each admitted record in log order, held_under: the identifiers a correlation subject answers it under, its subject_ref and then a different correlation.exchange_id, empty when it carries neither; citing a subject_root adds none.",
   "classes": [
     "cites_root_without_id",
     "close_again",
@@ -950,43 +950,51 @@
       "correlation": [
         {
           "record_id": "4d59da2d5ed6e984c2106051ad0a0f46067bca86db669dac7e6cc8c3dfada63e",
-          "held_under": "s-1"
+          "held_under": [
+            "s-1"
+          ]
         },
         {
           "record_id": "67872aa290af4d43db827e910781d843bd6a1c8d08099ec69a5141dc04c369ee",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "12825020c82ffd11c98e9db63f48f2adc93ce135d4ee0f4969245097c1b2bfb0",
-          "held_under": "exchange-1"
+          "held_under": [
+            "exchange-1"
+          ]
         },
         {
           "record_id": "8263a4d90bff121d78243235c911eba5abae41cf82bb85fc068976ef06cf1532",
-          "held_under": "exchange-1"
+          "held_under": [
+            "exchange-1"
+          ]
         },
         {
           "record_id": "9f9503658563acafdc71676e6269a476e4778bce4367c1dd04cc755f672e4dc5",
-          "held_under": "exchange-1"
+          "held_under": []
         },
         {
           "record_id": "a90a8e8e5b18c2cafee3f35b59afb591c2a26d6f8537ea35511292e373ff7a22",
-          "held_under": "exchange-1"
+          "held_under": []
         },
         {
           "record_id": "b97c9e6dfbfbf1c43f7a04bcfe8692f8700790e83340d68e3224217f11153a49",
-          "held_under": "exchange-1"
+          "held_under": [
+            "exchange-1"
+          ]
         },
         {
           "record_id": "41ba7965135ed0666fcf48baeee246632d56a888367f34cdf6c6b30b7a96983a",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "1e076d7d23a064475c25f1cf9b3135543c7cdba69f37b9f2d02a96656150c4e1",
-          "held_under": "exchange-1"
+          "held_under": []
         },
         {
           "record_id": "82526bd8d18675a5aefb365f0bd6297426ece6c83488a4cc62c913614edad513",
-          "held_under": ""
+          "held_under": []
         }
       ]
     },
@@ -1285,11 +1293,11 @@
       "correlation": [
         {
           "record_id": "87aaf32e4c67471ad14dc8421e51c04e3ebd8f2e30edbd0021562a7f183b03a2",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "addcc2067f0c97d9298a0481ce2e286c1b774308b00b7bfb756ed480245e3bb6",
-          "held_under": ""
+          "held_under": []
         }
       ]
     },
@@ -1384,11 +1392,11 @@
       "correlation": [
         {
           "record_id": "606a500e9eb1be34ffcab0c2dbce51b22ca97c63191b9993e1522022935757ba",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "2f609ee2675ff15e1dac50b97e76b3e441d8b68afc0aeaa83195b144178465f6",
-          "held_under": ""
+          "held_under": []
         }
       ]
     },
@@ -1545,7 +1553,7 @@
           "checkpoint_commits": true
         },
         {
-          "note": "a member of b whose exchange id names another exchange: held under b",
+          "note": "a member of b whose exchange id names another exchange",
           "header": {
             "book_id": "subject-vectors/two",
             "committed_at": "2026-11-27T00:00:00Z",
@@ -1663,27 +1671,35 @@
       "correlation": [
         {
           "record_id": "1fd29d6f8784013dd98721efda57936538692490cf84bf1e3871cf34ccf0e2bd",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "e4447a4171f57ca055a948af408dad1c1217bff9930f9436ca14317925f7015c",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "6aebe0110d52f57c142c9e89a1e344b255c17f3cba2b356fbec9d5acf7cf360a",
-          "held_under": "b"
+          "held_under": [
+            "b",
+            "other-exchange"
+          ]
         },
         {
           "record_id": "bc0f72c7655fdb36404531addccdfd3467e469cb62484360e5de4899bcd9ac65",
-          "held_under": "a"
+          "held_under": [
+            "b",
+            "a"
+          ]
         },
         {
           "record_id": "a7a3b14ce93d8d6663b82f61a70df0103f56cac394f8c8412dc4f791b051678e",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "9483d87c1d63072c3d85e3555b56092338c5aacaebbfdf6f440bbc833f626885",
-          "held_under": "a"
+          "held_under": [
+            "a"
+          ]
         }
       ]
     },
@@ -2045,47 +2061,53 @@
       "correlation": [
         {
           "record_id": "00a0eed403e923908a9cc92974855920dbdf2234f2ebe9a9b57c45e06e40c2b7",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "572340789545f6a8a03f77aafada5f6e70c1e5e430b74b54bd62bccf41e191da",
-          "held_under": "deal-1"
+          "held_under": [
+            "deal-1"
+          ]
         },
         {
           "record_id": "468a396cab65ad33dcf0cdd617ddfb6356b35e1628db04628a9a4870a6592396",
-          "held_under": "x-9"
+          "held_under": [
+            "x-9"
+          ]
         },
         {
           "record_id": "93f14438868f341acddea35eca2765b2d89e585a8f76ee8cc8176adf6991206b",
-          "held_under": "deal-1"
+          "held_under": [
+            "x-9"
+          ]
         },
         {
           "record_id": "649cfb4fd4290b6fe5408f0b6fc58d61b46abcb65ac61f2822f7b43df7cfedc2",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "02fd63e318da5e4ab347207c7f6357b3cd549e4a42125ea1ebdf364c98a83d92",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "e7cd46471450ec0910187f770d1fcc7ad50f8333ae36d2ab4cec50bc486d335b",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "f7e141c25e7a716ad40fbdbb776f0eeb8127e890fce3d6c314b4460e415fb0b1",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "3c6f43061e9376fd2d2dbb7103920e88726740dd135b8e09ac0f14b953cd2714",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "676115add9bb3deb43f0ce5c4a8c5e3da81f28d3e24e96c9d28c30b9c017d870",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "25d2c823408912bb8097406a46ad2217f00005c529cc3dca0df12e73bb0d55a0",
-          "held_under": ""
+          "held_under": []
         }
       ]
     },
@@ -2398,31 +2420,31 @@
       "correlation": [
         {
           "record_id": "a05d451ac63b0843bf5e13a94256ee711a2c2b3d4669379ce00fd21612601eaa",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "e10e4ca6564e9a7655e047be7317a7cf85dac222801c8b93d67bdef0af29477d",
-          "held_under": "id-1"
+          "held_under": []
         },
         {
           "record_id": "ed063cdac5eb4c4db9344ae715d20edd17f101122fab6863d8265929cca8ef22",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "676c9c44925784768129542f10a49e9336623bea1a01e91d70f0102c6000d8d7",
-          "held_under": "9d7342e6f130ef28821049ab493afb2a694b5cb7d5e8562838f365f6a45cdccb"
+          "held_under": []
         },
         {
           "record_id": "07f9380a9f42be6e3e252311f543a63399e22f4e27535b6ab1df7bcca30310f6",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "4dae76aeb9e7ec70d7588cf4a34de5e9f748fb3872f3ef6e41ea5af24085a3a9",
-          "held_under": ""
+          "held_under": []
         },
         {
           "record_id": "f716459095c3f7efe4b6bcb2991ff229853605153133dc8523a0250d7e4e1f07",
-          "held_under": "e-1"
+          "held_under": []
         }
       ]
     }
