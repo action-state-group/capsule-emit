@@ -395,13 +395,17 @@ def test_jsonl_index_retry_after_failed_read(tmp_path):
     store = JsonlArtifactStore(path, "ns", [TRUSTED])
     store.init()
     store.put(record("index.a"))
-    path.chmod(0o200)
+    # A directory where the file was cannot be read even by root, which a
+    # file's mode does not stop.
+    kept = path.rename(tmp_path / "artifacts.kept")
+    path.mkdir()
     try:
         with pytest.raises(OSError):
             store.init_index(["operator"])
         with pytest.raises(OSError):
             store.reindex(["operator"])
     finally:
-        path.chmod(0o644)
+        path.rmdir()
+        kept.rename(path)
     store.init_index(["operator"])
     assert store.find() == Page(ids=[record("index.a").capsule_id])
