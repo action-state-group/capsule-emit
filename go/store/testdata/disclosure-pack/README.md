@@ -13,4 +13,6 @@ and signatures are computed.
 | `check-cases.json` | `policy_mismatch` cases: what the asker retained, its request, the refusal reason, the evidence it holds (for `policy_declined`, `retained.log_id` and `evidence.checkpoints`), and the expected result |
 
 `python/tests/test_disclosure_pack_vectors.py` checks the schema against these.
-It does not evaluate the migration or the check cases; nothing implements them yet.
+It does not evaluate the migration or the check cases; capsule-evidence's Go and
+Rust tests (`disclosure_pack_vectors_test.go`, `disclosure_pack_vectors.rs`) do,
+over their own copies.

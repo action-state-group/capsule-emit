@@ -108,10 +108,8 @@ type checkedRequest struct {
 	derivation string
 	// record is the digest a record subject names.
 	record string
-	// pin is the checkpoint the request's coverage expects.
-	pin  string
-	v1   bool
-	size int
+	v1     bool
+	size   int
 }
 
 // earlierMaxRequestBytes is the Mesh plugin's request cap, which an earlier
@@ -239,7 +237,7 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 	if len(pack.Judged) > 0 {
 		return notChecked("a judged row may have capped this request")
 	}
-	if in.Reason == ReasonPolicyDeclined && !onlyPolicyDeclines(*in.Retained, req, in.Evidence) {
+	if in.Reason == ReasonPolicyDeclined && !onlyPolicyDeclines(*in.Retained, in.Request, in.Evidence) {
 		return notChecked("policy_declined does not say why, and the asker cannot show that only policy explains it")
 	}
 	return mismatch("the policy answers this to the asker's tier, and the refusal withholds it")
@@ -250,22 +248,28 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 // responder cannot meet, a subject it does not hold and what a derivation's
 // definition requires. None of those fits a request for checkpoints or a
 // history card pinned to a checkpoint the responder signed, of the log it
-// answers from.
-func onlyPolicyDeclines(kept RetainedPolicy, req checkedRequest, e PolicyEvidence) bool {
-	switch req.derivation {
+// answers from. The request is read as the responder reads it: exact member
+// names, and exactly one coverage member.
+func onlyPolicyDeclines(kept RetainedPolicy, request json.RawMessage, e PolicyEvidence) bool {
+	check := evidencerequest.ParseRequest(evidencerequest.Message{MediaType: evidencerequest.MediaTypeJSON, Octets: request})
+	pin, subject := check.Request.Coverage.ExpectedPin, check.Request.Subject.Kind
+	if check.Reason != "" || check.Request.Profile != evidencerequest.ProfileIDv1 || pin == "" || kept.LogID == "" {
+		return false
+	}
+	switch check.Request.Derivation {
 	case "":
-		if req.subject != SubjectCheckpoints {
+		if subject != SubjectCheckpoints {
 			return false
 		}
 	case DerivationHistoryCard, DerivationHistoryCard2:
-		if req.subject != SubjectCheckpoints && req.subject != SubjectFullHistory {
+		if subject != SubjectCheckpoints && subject != SubjectFullHistory {
 			return false
 		}
 	default:
 		return false
 	}
-	return req.pin != "" && kept.LogID != "" && slices.ContainsFunc(e.Checkpoints, func(c PolicyCheckpointProof) bool {
-		return c.Checkpoint == req.pin && c.SignedBy == "responder" && c.LogID == kept.LogID
+	return slices.ContainsFunc(e.Checkpoints, func(c PolicyCheckpointProof) bool {
+		return c.Checkpoint == pin && c.SignedBy == "responder" && c.LogID == kept.LogID
 	})
 }
 
@@ -300,18 +304,11 @@ func readCheckedRequest(raw json.RawMessage) (checkedRequest, bool) {
 		Subject    map[string]json.RawMessage `json:"subject"`
 		Derivation string                     `json:"derivation"`
 		Profile    string                     `json:"profile"`
-		Coverage   json.RawMessage            `json:"coverage"`
 	}
 	if json.Unmarshal(raw, &r) != nil || len(r.Subject) != 1 {
 		return checkedRequest{}, false
 	}
 	req := checkedRequest{derivation: r.Derivation, v1: r.Profile == evidencerequest.ProfileIDv1}
-	// A coverage of another shape, or without a string expected_pin, pins
-	// nothing: both errors leave pin empty. The name is matched exactly.
-	var coverage map[string]json.RawMessage
-	if json.Unmarshal(r.Coverage, &coverage) == nil {
-		_ = json.Unmarshal(coverage["expected_pin"], &req.pin)
-	}
 	for k, v := range r.Subject {
 		req.subject = SubjectKind(k)
 		if req.subject == SubjectRecord && json.Unmarshal(v, &req.record) != nil {

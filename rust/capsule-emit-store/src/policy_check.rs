@@ -20,6 +20,7 @@ use crate::derivation::decode_strict_to;
 use crate::gojson::name_matches;
 use crate::respond::PROFILE_V1;
 use evidence_request::registry::Reason;
+use evidence_request::request::{parse_json, Coverage, Derivation, Subject};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -596,8 +597,6 @@ struct CheckedRequest {
     derivation: String,
     /// The digest a record subject names.
     record: String,
-    /// The checkpoint the request's coverage expects.
-    pin: String,
     v1: bool,
     size: usize,
 }
@@ -721,7 +720,7 @@ impl Member {
 /// does not name one form, or `derivation`, `profile` or a record subject is
 /// neither a string nor `null`.
 fn read_request(raw: &[u8]) -> Option<CheckedRequest> {
-    let object = read_object(raw, &["subject", "derivation", "profile", "coverage"])?;
+    let object = read_object(raw, &["subject", "derivation", "profile"])?;
     let text = |value: Option<&Value>| match value {
         None | Some(Value::Null) => Some(String::new()),
         Some(v) => v.as_str().map(str::to_string),
@@ -737,20 +736,11 @@ fn read_request(raw: &[u8]) -> Option<CheckedRequest> {
         String::new()
     };
     let derivation = text(object.get("derivation"))?;
-    // A coverage of another shape, or without a string `expected_pin`, pins
-    // nothing.
-    let pin = object
-        .get("coverage")
-        .and_then(|coverage| coverage.get("expected_pin"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
     let v1 = text(object.get("profile"))? == PROFILE_V1;
     Some(CheckedRequest {
         subject: kind.clone(),
         derivation,
         record,
-        pin,
         v1,
         size: canonical(&Value::Object(object.clone()))?.len(),
     })
@@ -846,7 +836,7 @@ fn check_pack(
         return not_checked("a judged row may have capped this request");
     }
     if input.reason == Reason::PolicyDeclined.token()
-        && !only_policy_declines(retained, request, &input.evidence)
+        && !only_policy_declines(retained, &input.request, &input.evidence)
     {
         return not_checked(
             "policy_declined does not say why, and the asker cannot show that only policy explains it",
@@ -863,25 +853,30 @@ fn check_pack(
 /// reason also stands for coverage the responder cannot meet, a subject it
 /// does not hold and what a derivation's definition requires. None of those
 /// fits a request for checkpoints or a history card pinned to a checkpoint the
-/// responder signed, of the log it answers from.
+/// responder signed, of the log it answers from. The request is read as the
+/// responder reads it: exact member names, and exactly one coverage member.
 fn only_policy_declines(
     retained: &RetainedPolicy,
-    request: &CheckedRequest,
+    request: &[u8],
     evidence: &PolicyEvidence,
 ) -> bool {
-    let answered_by_any_checkpoint = matches!(
-        (request.derivation.as_str(), request.subject.as_str()),
-        ("", "checkpoints")
-            | (
-                DERIVATION_HISTORY_CARD | DERIVATION_HISTORY_CARD_2,
-                "checkpoints" | "full_history"
-            )
-    );
+    let Ok(request) = parse_json(request) else {
+        return false;
+    };
+    let Coverage::ExpectedPin(pin) = &request.coverage else {
+        return false;
+    };
+    let answered_by_any_checkpoint = match (&request.derivation, &request.subject) {
+        (None, Subject::Checkpoints) => true,
+        (Some(Derivation::Token(token)), Subject::Checkpoints | Subject::FullHistory) => {
+            token == DERIVATION_HISTORY_CARD || token == DERIVATION_HISTORY_CARD_2
+        }
+        _ => false,
+    };
     answered_by_any_checkpoint
-        && !request.pin.is_empty()
         && !retained.log_id.is_empty()
         && evidence.checkpoints.iter().any(|c| {
-            c.checkpoint == request.pin && c.signed_by == "responder" && c.log_id == retained.log_id
+            &c.checkpoint == pin && c.signed_by == "responder" && c.log_id == retained.log_id
         })
 }
 

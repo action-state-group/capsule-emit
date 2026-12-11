@@ -449,6 +449,12 @@ CHECKS += [
          **HELD),
     case("policy_declined of a record body, which the responder may not hold", K, pinned(REC), "policy_declined",
          "NOT_CHECKED", authenticated=True, subject_records=[H], records=[held()], **HELD),
+    case("policy_declined of a request with both a pin and a freshness floor", K,
+         {**CHECKPOINTS, "coverage": {"expected_pin": PIN, "min_freshness": 1}}, "policy_declined", "NOT_CHECKED",
+         **HELD),
+    # Member names are exact: the responder reads the floor, so a pin under another name proves nothing.
+    case("policy_declined of a freshness floor beside a Coverage member naming a pin", K,
+         {**CHECKPOINTS, "Coverage": {"expected_pin": PIN}}, "policy_declined", "NOT_CHECKED", **HELD),
     case("policy_declined of a pinned history card a finite budget counts", LIMITED, pinned(CARD_V1),
          "policy_declined", "NOT_CHECKED", authenticated=True, **HELD),
 ]
