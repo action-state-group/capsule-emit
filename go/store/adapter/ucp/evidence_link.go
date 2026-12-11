@@ -430,6 +430,15 @@ func (e *elCheck) signature(id string, m map[string]any, x map[string]string) {
 		return
 	}
 	res := envelope.Verify(id, data)
+	// An ML-DSA envelope names its key by thumbprint and the adapter takes no
+	// ML-DSA key, so its signature is unchecked, not invalid (draft-07, Key
+	// discovery).
+	if len(res.Findings) > 0 && res.Findings[0].Code == "envelope_key_unresolved" {
+		e.add(PropELSignature, adapter.NotChecked, methodELSignature, "unresolved: no key for the envelope's kid (envelope_key_unresolved)", x)
+		e.add(PropELKeyID, adapter.NotChecked, methodELKeyID, "no verified key", x)
+		e.add(PropELAttribution, adapter.NotChecked, methodELAttribution, "signature not checked", x)
+		return
+	}
 	if !res.OK {
 		why := "the producer envelope does not verify"
 		if len(res.Findings) > 0 {

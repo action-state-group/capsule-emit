@@ -12,6 +12,8 @@ import (
 
 	aacbundle "github.com/action-state-group/agent-action-capsule/go/bundle"
 	"github.com/action-state-group/agent-action-capsule/go/canonical"
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
+	emit "github.com/action-state-group/capsule-emit/go"
 	"github.com/action-state-group/checkpointed-local-log/go/mmr"
 )
 
@@ -38,7 +40,22 @@ type ForeignRecord struct {
 // its header and payloads withheld, so membership and interval coverage are
 // proven. It refuses records that do not recompute the checkpoint's root,
 // and returns the bundle only once VerifyBundle passes every claim.
+//
+// It takes no candidate key, so it refuses a log holding a record signed with
+// ML-DSA: use ForeignBundleWithKeys.
 func ForeignBundle(ctx context.Context, checkpoint []byte, records []ForeignRecord, root string) ([]byte, error) {
+	return ForeignBundleWithKeys(ctx, checkpoint, records, root, nil)
+}
+
+// ForeignBundleWithKeys is ForeignBundle for a log with records signed with
+// ML-DSA-65 or ML-DSA-87. Such an envelope names its key only by thumbprint,
+// so candidateKeys must hold the public key of every ML-DSA signer in the log,
+// not only the root's: every record is carried and its envelope checked.
+// Ed25519 records need none. The keys only resolve envelopes: passing one
+// states no trust in the signer, and a bundle that builds says nothing about
+// who the signer is. The bundle does not carry the keys, so its reader needs
+// them too to check those signatures.
+func ForeignBundleWithKeys(ctx context.Context, checkpoint []byte, records []ForeignRecord, root string, candidateKeys []cosekey.Key) ([]byte, error) {
 	at, err := checkpointFromStatement(checkpoint)
 	if err != nil {
 		return nil, err
@@ -61,6 +78,14 @@ func ForeignBundle(ctx context.Context, checkpoint []byte, records []ForeignReco
 		}
 		if _, dup := stored[c.CapsuleID]; dup {
 			return nil, fmt.Errorf("%w: record %s appears twice", ErrInvalid, c.CapsuleID)
+		}
+		// The producer would call an envelope with no key one that does not
+		// verify, so say that the key is missing. An envelope that does not
+		// parse is the producer's to refuse.
+		if alg, kid, err := envelopeHeader(records[i].Envelope); err == nil && (alg == emit.AlgorithmMLDSA65 || alg == emit.AlgorithmMLDSA87) {
+			if _, found := cosekey.Select(kid, candidateKeys); !found {
+				return nil, fmt.Errorf("%w: record %s is signed with ML-DSA and no candidate key matches its kid: give its signer's public key to ForeignBundleWithKeys", ErrInvalid, c.CapsuleID)
+			}
 		}
 		stored[c.CapsuleID] = aacbundle.StoredRecord{Capsule: records[i].Capsule, ProducerEnvelope: records[i].Envelope}
 		if c.CapsuleID == root {
@@ -92,7 +117,7 @@ func ForeignBundle(ctx context.Context, checkpoint []byte, records []ForeignReco
 	}
 	depth := 0
 	opts := aacbundle.BuildOptions{
-		Root: root, IntervalFrom: 1, ClosureDepth: &depth,
+		Root: root, IntervalFrom: 1, ClosureDepth: &depth, CandidateKeys: candidateKeys,
 		Disclosures:  map[string]map[string]any{root: {HeaderMember: header}},
 		PayloadsMode: string(PayloadsSelected),
 		Verification: map[string]any{"producer": DefaultDeveloper, "checks": []any{"graph_closure", "interval_coverage", "per_record_membership"}},
