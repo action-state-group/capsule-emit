@@ -285,6 +285,9 @@ fn a_definition_go_refuses_is_refused_for_the_same_reason() {
             "no-forms" | "no-fields" => got == DerivationError::Undeclared,
             "over-checkpoints" => got == DerivationError::OverCheckpoints,
             "not-a-header-member" => got == DerivationError::NotAHeaderMember("payload".into()),
+            "leading-hyphen" => got == DerivationError::NotAHeaderMember("statement.-a".into()),
+            "empty-name" => got == DerivationError::NotAHeaderMember("statement..a".into()),
+            "other-character" => got == DerivationError::NotAHeaderMember("statement.a b".into()),
             other => panic!("no expected reason for {other}"),
         };
         assert!(want, "{}: {got:?}", def.name);
@@ -472,7 +475,7 @@ fn every_case_is_the_go_answer_byte_for_byte() {
             .unwrap();
         answered += 1;
     }
-    assert_eq!((answered, refused), (2, 10));
+    assert_eq!((answered, refused), (3, 10));
 }
 
 /// The underived subject's artifact is the same with and without

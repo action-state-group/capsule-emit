@@ -95,7 +95,8 @@ pub struct DerivationDefinition {
     /// The declared field set: what the projection reveals of each record,
     /// and nothing else (-00 §8). A field is a record header member
     /// (`statement`) or a path into one (`statement.generated_at`, names
-    /// joined by `.`; the Plan IR's field-path grammar over objects). A path
+    /// joined by `.`; the Plan IR's field-path grammar over objects, plus `-`
+    /// after the first character of a name, which the Plan IR does not allow). A path
     /// reveals that member only, nested as the record holds it. A path whose
     /// step is not an object in a record is left out of that record's
     /// projection. A path and a field it extends, or one of its own
@@ -349,8 +350,9 @@ impl Derivations {
 }
 
 /// A declared field's names, or `None` when it is not a header member
-/// followed by object member names (`^[A-Za-z_][A-Za-z0-9_]*$`, the Plan
-/// IR's field-path grammar).
+/// followed by object member names (`^[A-Za-z_][A-Za-z0-9_-]*$`: the Plan
+/// IR's field-path name, plus `-` after the first character, as in
+/// `x-mesh-poc-v1`; the Plan IR's own dataset-plan paths do not allow `-`).
 fn field_path(field: &str) -> Option<Vec<String>> {
     let names: Vec<String> = field.split('.').map(str::to_owned).collect();
     if !HEADER_FIELDS.contains(&names[0].as_str()) {
@@ -361,7 +363,7 @@ fn field_path(field: &str) -> Option<Vec<String>> {
         chars
             .next()
             .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
     };
     names[1..].iter().all(|n| name_ok(n)).then_some(names)
 }
@@ -1075,12 +1077,15 @@ mod tests {
         );
         // A field declared twice is one field.
         assert!(ok(&["seq", "seq"]).is_ok());
+        // A name may hold "-" after its first character.
+        assert!(ok(&["statement.a-b", "statement.x-mesh-poc-v1.usage"]).is_ok());
         for bad in [
             "payload",
             "statement.",
             ".statement",
             "statement..a",
-            "statement.a-b",
+            "statement.-a",
+            "statement.a.-b",
             "statement.1a",
             "statement.a b",
             "nope.x",

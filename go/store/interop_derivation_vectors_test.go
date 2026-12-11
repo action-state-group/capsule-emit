@@ -15,6 +15,8 @@ import (
 	"testing"
 
 	"github.com/action-state-group/agent-action-capsule/go/evidencerequest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // derivationVectorsPath is the shared fixture for definition-digest
@@ -91,6 +93,10 @@ type derivationVectors struct {
 func TestDerivationVectors(t *testing.T) {
 	ctx := context.Background()
 	book, records := linkedBook(t)
+	// A node record whose mesh members sit under a hyphenated name, beside
+	// members the pack does not declare.
+	meshRecord := mustAppend(t, book, Entry{RecordType: "observation", EpistemicType: ObservedEvent, SubjectRef: "order-19",
+		Statement: []byte(`{"model_attestation":{"compute_attestation":{"agent_input_digest":"undeclared","x-mesh-poc-v1":{"serving_provenance":{"exchange_id":"undeclared"},"usage":{"input_tokens":3,"output_tokens":5}}}}}`)})
 	cp, err := book.Checkpoint(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -149,6 +155,13 @@ func TestDerivationVectors(t *testing.T) {
 			Forms:    []SubjectKind{SubjectRecord},
 			Fields:   []string{"v"},
 		},
+		{
+			// A path through a hyphenated member reveals that member only.
+			Name:      "mesh-member",
+			Document:  `{"computation":"project","fields":["statement.model_attestation.compute_attestation.x-mesh-poc-v1.usage"]}`,
+			Recipient: "alice", Forms: []SubjectKind{SubjectRecord},
+			Fields: []string{"statement.model_attestation.compute_attestation.x-mesh-poc-v1.usage"},
+		},
 	}
 	byName := map[string]string{}
 	for i, def := range defs {
@@ -190,6 +203,9 @@ func TestDerivationVectors(t *testing.T) {
 		{Name: "over-checkpoints", Document: `{}`, Forms: []SubjectKind{SubjectCheckpoints}, Fields: []string{"seq"}},
 		{Name: "unknown-form", Document: `{}`, Forms: []SubjectKind{"everything"}, Fields: []string{"seq"}},
 		{Name: "not-a-header-member", Document: `{}`, Forms: []SubjectKind{SubjectRecord}, Fields: []string{"payload"}},
+		{Name: "leading-hyphen", Document: `{}`, Forms: []SubjectKind{SubjectRecord}, Fields: []string{"statement.-a"}},
+		{Name: "empty-name", Document: `{}`, Forms: []SubjectKind{SubjectRecord}, Fields: []string{"statement..a"}},
+		{Name: "other-character", Document: `{}`, Forms: []SubjectKind{SubjectRecord}, Fields: []string{"statement.a b"}},
 	}
 	for _, def := range v.Rejected {
 		if _, err := book.RegisterDerivation(DerivationDefinition{Document: []byte(def.Document), Forms: def.Forms, Fields: def.Fields}); err == nil {
@@ -249,6 +265,7 @@ func TestDerivationVectors(t *testing.T) {
 		{"shared-unauthenticated-checkpoints", "shared", "", Subject{Kind: SubjectCheckpoints}},
 		{"underived-correlation", "", "alice", correlation},
 		{"unregistered", digestBytes([]byte("no such definition")), "alice", correlation},
+		{"mesh-member-record", "mesh-member", "alice", Subject{Kind: SubjectRecord, Digest: meshRecord.RecordID}},
 	}
 	for _, c := range cases {
 		derivation := c.definition
@@ -260,6 +277,14 @@ func TestDerivationVectors(t *testing.T) {
 		out := derivationVectorCase{Name: c.name, Definition: c.definition, Requester: c.requester, Request: string(req.Octets)}
 		if reply.Envelope != nil {
 			e := mustEnvelope(t, reply)
+			if c.name == "mesh-member-record" {
+				// Both ports compare bytes, so the projection is checked here.
+				rows := artifactRecords(t, e)
+				require.Len(t, rows, 1)
+				assert.Equal(t, map[string]any{"model_attestation": map[string]any{"compute_attestation": map[string]any{
+					"x-mesh-poc-v1": map[string]any{"usage": map[string]any{"input_tokens": float64(3), "output_tokens": float64(5)}},
+				}}}, rows[0]["statement"], "only the declared member")
+			}
 			out.Outcome, out.Artifact, out.ArtifactDigest, out.Reply = "artifact", string(e.Artifact), e.ArtifactDigest, string(reply.Octets)
 		} else {
 			out.Outcome, out.Reply = reply.Refusal.Reason, string(reply.Octets)
