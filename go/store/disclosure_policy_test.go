@@ -468,7 +468,7 @@ func TestPolicyUnderTheLegacyDefaultNameStillReads(t *testing.T) {
 // testPack is the person default, changed by edit.
 func testPack(t *testing.T, edit func(*DisclosurePack)) *DisclosurePack {
 	t.Helper()
-	p, err := DefaultSharePolicy().Pack()
+	p, err := DefaultSharePolicy().Pack(EarlierDefinitions{StandardHistory: true})
 	require.NoError(t, err)
 	if edit != nil {
 		edit(&p)
@@ -483,15 +483,34 @@ func TestDisclosurePolicyWritesAndReadsTheMember(t *testing.T) {
 	for _, holder := range []string{HolderPerson, HolderNode} {
 		p, err := DefaultDisclosurePolicy(holder)
 		require.NoError(t, err)
-		m, err := p.Pack()
+		for _, answers := range []bool{false, true} {
+			m, err := p.Pack(EarlierDefinitions{StandardHistory: answers})
+			require.NoError(t, err)
+			require.NoError(t, m.Adoptable(nil))
+			assert.Equal(t, answers, slices.Contains(m.Tiers.Identified.Answers, "standard_history/5"),
+				"%s lists the card only for a book that answers it", holder)
+			back, err := DisclosurePolicyFromPack(m)
+			require.NoError(t, err)
+			assert.Equal(t, p, back, "%s, card answered %t: the standard_history switch survives", holder, answers)
+		}
+		off := p
+		off.StandardHistory = "off"
+		m, err := off.Pack(EarlierDefinitions{StandardHistory: true})
 		require.NoError(t, err)
-		require.NoError(t, m.Adoptable(nil))
+		assert.Empty(t, m.Tiers.Identified.Answers, "%s: a switch that is off lists nothing", holder)
 		back, err := DisclosurePolicyFromPack(m)
 		require.NoError(t, err)
-		assert.Equal(t, p, back, holder)
+		assert.Equal(t, off, back, holder)
 	}
+	// A member written before settings carried the switch.
+	earlier, err := DefaultSharePolicy().Pack(EarlierDefinitions{StandardHistory: true})
+	require.NoError(t, err)
+	earlier.Settings = json.RawMessage(`{"name":"evidencebook default v1","holder":"person","round":0,"window":"3","staple":"off","more_than_standard":"ask_me","receipt":"always","asked_log_retention_days":0}`)
+	read, err := DisclosurePolicyFromPack(earlier)
+	require.NoError(t, err)
+	assert.Equal(t, "on", read.StandardHistory)
 	m := testPack(t, nil)
-	_, err := DisclosurePolicyFromPack(*m)
+	_, err = DisclosurePolicyFromPack(*m)
 	assert.ErrorIs(t, err, ErrInvalid, "a member without holder settings is not a DisclosurePolicy")
 }
 
@@ -562,7 +581,7 @@ func TestEarlierReadingPack(t *testing.T) {
 		{
 			"loop join.sh default SharePolicy",
 			`{"adjudications":"deliver_to_subjects","history_segments":"counterparties","record_at_completion":"counterparty"}`,
-			member(`["checkpoints","checkpoint_range","history_card/1","history_card/2"]`, `["standard_history/5"]`,
+			member(`["checkpoints","checkpoint_range","history_card/1","history_card/2"]`, `[]`,
 				`["record","exchange","correlation","deal_half","adjudication"]`),
 		},
 		{

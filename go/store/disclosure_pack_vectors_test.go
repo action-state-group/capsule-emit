@@ -122,7 +122,11 @@ func TestDisclosurePackReadsEarlierShapes(t *testing.T) {
 			canonical, err := canonicalJSON(s.Policy)
 			require.NoError(t, err)
 			assert.Equal(t, s.PolicyDigest, digestBytes(canonical), "a sealed earlier policy keeps its digest")
-			r, err := ReadEarlierPolicy(s.Policy, defs)
+			// loop's join.sh makes a node whose responder has no
+			// standard-history source; every other shape's book answers it.
+			book := defs
+			book.StandardHistory = s.Name != "loop join.sh default SharePolicy"
+			r, err := ReadEarlierPolicy(s.Policy, book)
 			require.NoError(t, err)
 			got, err := json.Marshal(r)
 			require.NoError(t, err)

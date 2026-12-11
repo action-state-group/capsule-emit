@@ -374,9 +374,16 @@ func (p DisclosurePack) Adoptable(definitions []string) error {
 	return nil
 }
 
-// EarlierDefinitions are the definition digests a Mesh plugin member's
-// switches name.
+// EarlierDefinitions are what a reading of an earlier member needs from the
+// book that answers under it: the definition digests a Mesh plugin member's
+// switches name, and whether it answers standard_history/5.
 type EarlierDefinitions struct {
+	// StandardHistory says the book's responder has a standard-history source
+	// and answers standard_history/5. A member lists only what its book
+	// answers (profile §3, §7), so while it is false a standard_history switch
+	// that is on lists nothing. This package's own responder answers only
+	// standard_history/1, which no member lists.
+	StandardHistory       bool
 	ExchangeCorroboration string
 	ServiceHistory        []string
 }
@@ -444,7 +451,7 @@ func ReadEarlierPolicy(member []byte, defs EarlierDefinitions) (EarlierReading, 
 	var identified []string
 	if m.ShareStandardHistory != nil || m.ShareCorroboration != nil || m.StandardHistory != nil || sharePolicy {
 		identified = []string{}
-		if (sharePolicy && m.StandardHistory == nil) || on(m.StandardHistory) {
+		if defs.StandardHistory && ((sharePolicy && m.StandardHistory == nil) || on(m.StandardHistory)) {
 			identified = append(identified, answerStandardHistoryCard)
 		}
 		if on(m.ShareStandardHistory) {
@@ -583,8 +590,9 @@ func (r EarlierReading) Pack() (DisclosurePack, error) {
 	return m, nil
 }
 
-// Pack is the member the sharing switches read as under the profile.
-func (p SharePolicy) Pack() (DisclosurePack, error) {
+// Pack is the member the sharing switches read as under the profile, for the
+// book defs describes; without defs, a book that answers no standard_history/5.
+func (p SharePolicy) Pack(defs ...EarlierDefinitions) (DisclosurePack, error) {
 	if err := p.Validate(); err != nil {
 		return DisclosurePack{}, err
 	}
@@ -592,7 +600,11 @@ func (p SharePolicy) Pack() (DisclosurePack, error) {
 	if err != nil {
 		return DisclosurePack{}, err
 	}
-	r, err := ReadEarlierPolicy(body, EarlierDefinitions{})
+	var book EarlierDefinitions
+	if len(defs) > 0 {
+		book = defs[0]
+	}
+	r, err := ReadEarlierPolicy(body, book)
 	if err != nil {
 		return DisclosurePack{}, err
 	}
@@ -609,22 +621,31 @@ type packSettings struct {
 	MoreThanStandard      string `json:"more_than_standard"`
 	Receipt               string `json:"receipt"`
 	AskedLogRetentionDays int    `json:"asked_log_retention_days"`
+	// StandardHistory is the holder's switch, kept here when on because the
+	// tiers list standard_history/5 only for a book that answers it, while the
+	// switch also governs standard_history/1.
+	StandardHistory string `json:"standard_history,omitempty"`
 }
 
 // Pack is the disclosure-pack/0 member this policy writes: what it and the
-// default sharing switches say, with its holder settings in settings.
-func (p DisclosurePolicy) Pack() (DisclosurePack, error) {
+// default sharing switches say for the book defs describes (SharePolicy.Pack),
+// with its holder settings in settings.
+func (p DisclosurePolicy) Pack(defs ...EarlierDefinitions) (DisclosurePack, error) {
 	if err := p.Validate(); err != nil {
 		return DisclosurePack{}, err
 	}
-	m, err := p.SharePolicy().Pack()
+	m, err := p.SharePolicy().Pack(defs...)
 	if err != nil {
 		return DisclosurePack{}, err
 	}
 	m.Private = append(m.Private, personPrivate...)
 	m.Tiers.Stranger.Budget = strangerBudget(int64(p.UnsignedAsksPerWeek))
-	m.Settings, err = canonicalJSON(packSettings{Name: p.Name, Holder: p.Holder, Round: p.Round, Window: p.Window, Staple: p.Staple,
-		MoreThanStandard: p.MoreThanStandard, Receipt: p.Receipt, AskedLogRetentionDays: p.AskedLogRetentionDays})
+	settings := packSettings{Name: p.Name, Holder: p.Holder, Round: p.Round, Window: p.Window, Staple: p.Staple,
+		MoreThanStandard: p.MoreThanStandard, Receipt: p.Receipt, AskedLogRetentionDays: p.AskedLogRetentionDays}
+	if p.StandardHistory == "on" {
+		settings.StandardHistory = p.StandardHistory
+	}
+	m.Settings, err = canonicalJSON(settings)
 	if err != nil {
 		return DisclosurePack{}, err
 	}
@@ -650,7 +671,9 @@ func DisclosurePolicyFromPack(m DisclosurePack) (DisclosurePolicy, error) {
 	p := DisclosurePolicy{Name: s.Name, Holder: s.Holder, Round: s.Round, Window: s.Window, Staple: s.Staple,
 		MoreThanStandard: s.MoreThanStandard, Receipt: s.Receipt, AskedLogRetentionDays: s.AskedLogRetentionDays,
 		StandardHistory: "off", UnderContract: "none", Never: slices.Clone(NeverList)}
-	if slices.Contains(m.Tiers.Identified.Answers, answerStandardHistoryCard) {
+	// A member written before settings carried the switch states it by
+	// listing the card.
+	if s.StandardHistory == "on" || slices.Contains(m.Tiers.Identified.Answers, answerStandardHistoryCard) {
 		p.StandardHistory = "on"
 	}
 	if b := m.Tiers.Stranger.Budget; b.Asks != nil {
