@@ -27,7 +27,7 @@ it verifies. You can see the confirm capsule's `actor` column names the dispatch
 confirms. That's your *attempted → confirmed* trail, at a glance. The first row
 reads `dispatched_unconfirmed`, as the verifier does, even after the second
 confirms it: a record keeps what it said when it was sealed. Only a confirmed
-effect reads `applied`. This output is from `main`; the 0.19.0 release on PyPI prints `applied` for a
+effect reads `applied`. This output is from `main`; the 0.21.0 release on PyPI prints `applied` for a
 dispatched effect too.
 
 ## Get the raw data

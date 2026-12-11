@@ -75,7 +75,7 @@ capsule ledger: ./capsule-ledger  (1 record(s))
 ```
 
 `dispatched_unconfirmed` means the order was sent and nothing has confirmed it
-yet. This output is from `main`; the 0.19.0 release on PyPI prints `applied` for a
+yet. This output is from `main`; the 0.21.0 release on PyPI prints `applied` for a
 dispatched effect too.
 
 Run `first.py` again and you'll see **2 records**, then 3 — the ledger grows by one

@@ -104,7 +104,7 @@ check that drove it.
 Row 3 (`d63f86d9…`) is the refund call, chained (`confirms→5d0309e2…`) to the
 policy check that authorized it — *approved → sent* as one verifiable link. Its
 effect reads `dispatched_unconfirmed`, as every call here does: the records say
-each was sent, and none confirms what came of it. This output is from `main`; the 0.19.0 release on PyPI prints `applied` for a
+each was sent, and none confirms what came of it. This output is from `main`; the 0.21.0 release on PyPI prints `applied` for a
 dispatched effect too.
 
 ### (c) The mapping — tool call ↔ capsule, args/result ↔ digests

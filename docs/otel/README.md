@@ -123,16 +123,15 @@ replaces a tracing tool, and nothing here makes telemetry the evidence.
 | Option | Where sealing runs | Available | What the record shows | How the record says it was made |
 |---|---|---|---|---|
 | [N: native `seal()`](#option-n-native-seal-with-trace-correlation) | in your code, at the action | latest release (Python) | this decision or effect, with its inputs by digest, tied to its span | runtime |
-| [1: span exporter](#option-1-in-process-span-exporter) | in your app's OpenTelemetry SDK | latest release (Python) | an effect span's allow-listed attributes and whether it ended in error | on `main`: `provenance: "collector"`, `runtime: "otel"`, no `effect` member (the latest release differs, see [Open gaps](#open-gaps)), live |
-| [2: OTLP backfill](#option-2-backfill-an-otlp-export) | anywhere, over a Collector `file` export | latest release (Python) | an effect span as it was in a given file | `provenance: "collector"`, `backfilled`, `self_attested`, no `effect` member on `main` (see [Open gaps](#open-gaps)) |
+| [1: span exporter](#option-1-in-process-span-exporter) | in your app's OpenTelemetry SDK | latest release (Python) | an effect span's allow-listed attributes and whether it ended in error | `provenance: "collector"`, `runtime: "otel"`, no `effect` member, live |
+| [2: OTLP backfill](#option-2-backfill-an-otlp-export) | anywhere, over a Collector `file` export | latest release (Python) | an effect span as it was in a given file | `provenance: "collector"`, `backfilled`, `self_attested`, no `effect` member |
 | [3: export digest](#option-3-seal-the-export-file) | anywhere, one record per file | latest release | that a file's bytes are unchanged | the file's digest only |
 | [4: Collector exporter](#option-4-collector-exporter) | in your OpenTelemetry Collector | `go/otelcollector` v0.1.0 | as option 1, for any language that exports OTLP | `provenance: "collector"` |
-| [5: gateway trace-id join](#option-5-gateway-records-joined-by-trace-id) | at an MCP gateway, then a join over your export | capsule-emit `main` only | a tool call planned and its outcome, grouped with earlier model calls in the same trace | runtime at the gateway, joined by trace |
+| [5: gateway trace-id join](#option-5-gateway-records-joined-by-trace-id) | at an MCP gateway, then a join over your export | latest release (Python) | a tool call planned and its outcome, grouped with earlier model calls in the same trace | runtime at the gateway, joined by trace |
 
 "Latest release" means the latest published capsule-emit release, which the
 quickstarts install. Option 4 is released as the Go module `go/otelcollector`
-v0.1.0, which needs Go and is separate from the Python release. Some behavior
-below also differs between the release and `main`, and each option says where.
+v0.1.0, which needs Go and is separate from the Python release.
 
 ### Option N: native `seal()`, with trace correlation
 
@@ -170,8 +169,8 @@ From [`otel/N-native/quickstart.py`, lines 111-116](https://github.com/action-st
 
 Before each span ends, the quickstart points it at its record with
 `stamp_capsule_reference`, which sets the AAC telemetry-binding profile's
-`receipt.digest` and `action.verb` (on the 0.18.0 release it falls back to the
-earlier call). It seals the payment the same way, as a confirmed effect over
+`receipt.digest` and `action.verb` (on a release before 0.19.0 it falls back
+to the earlier call). It seals the payment the same way, as a confirmed effect over
 the payments tool's response, inside its own span, then the composition shown
 in section 2.
 The decision is a Pydantic model with a `Decimal` payout: `seal()` refuses a
@@ -183,17 +182,17 @@ sh otel/run.sh N
 
 From [`otel/N-native/README.md`, line 10](https://github.com/action-state-group/capsule-examples/blob/35569e6bfab0e186e4f7d5cc8704322be3526a17/otel/N-native/README.md#L10-L10).
 
-On capsule-emit `main`, `seal(..., trace_context="current")` adds the same
+From capsule-emit 0.19.0, `seal(..., trace_context="current")` adds the same
 block from the active span in one argument
 ([#518](https://github.com/action-state-group/capsule-evidence/issues/518)), and
 `stamp_capsule_reference` sets the span reference in the names the AAC
 [telemetry-binding profile](https://github.com/action-state-group/agent-action-capsule/blob/main/docs/telemetry-binding-profile.md)
 uses (`receipt.digest`, `action.verb`, `decision`)
-([#517](https://github.com/action-state-group/capsule-evidence/issues/517)); `main`
+([#517](https://github.com/action-state-group/capsule-evidence/issues/517)); it
 no longer writes the earlier placeholder span attribute
-([#579](https://github.com/action-state-group/capsule-evidence/issues/579)). Both
-are in no release yet, so the quickstart, which installs the release, builds
-the block by hand.
+([#579](https://github.com/action-state-group/capsule-evidence/issues/579)). The
+quickstart, pinned to an earlier capsule-examples commit, still builds the block
+by hand.
 
 - **What the record shows:** the sealed decision is exactly this decision,
   with this payout (anyone holding the decision can recompute its digest);
@@ -425,7 +424,7 @@ Python exporter and `seal_otlp_file` read a module generated from it.
 
 ### Option 5: gateway records, joined by trace id
 
-**On capsule-emit `main`, in no release.** The tool call goes through an MCP
+**From capsule-emit 0.19.0.** The tool call goes through an MCP
 gateway, [agentgateway](https://agentgateway.dev), whose ExtMcp processor is
 capsule-emit's service ([agentgateway.md](../adapters/agentgateway.md)). It
 seals a `planned` record when the gateway shows it the call and an outcome
@@ -500,11 +499,10 @@ previous one:
    payments and approvals: `seal()` at those call sites, with the trace
    context. The exporter or Collector keeps sealing the rest.
 
-A span sealed natively can be sealed again from telemetry. On capsule-emit
-`main`, once `seal(..., trace_context="current")` succeeds, option 1's
-exporter in the same process skips that span; nothing else does. A block
-built by hand, as option N's quickstart does on the latest release, marks no
-span, and a span backfilled later (option 2) or sealed by a Collector
+A span sealed natively can be sealed again from telemetry. Once
+`seal(..., trace_context="current")` succeeds (capsule-emit 0.19.0 and later),
+option 1's exporter in the same process skips that span; nothing else does. A
+block built by hand, as option N's quickstart does, marks no span, and a span backfilled later (option 2) or sealed by a Collector
 (option 4) is never recognised. The result is two records for one span: one
 sealed at the action and one from telemetry, each saying which it is
 ([otel-correlation.md](../extensions/otel-correlation.md#sealing-with-the-active-spans-trace-context)).
@@ -644,11 +642,11 @@ technical brief with a claims quickstart
    is released as `go/otelcollector` v0.1.0; its design review
    ([#549](https://github.com/action-state-group/capsule-evidence/issues/549)) is
    advisory and did not hold the release.
-2. **Released behavior lags `main`.** The telemetry record shape of options 1
-   and 2 (no `effect` member, `provenance: "collector"`,
-   [#545](https://github.com/action-state-group/capsule-evidence/issues/545)) is on
-   `main` and in no release; the latest release still writes
-   `effect.status: confirmed` (`failed` for an error span) and no `provenance`.
+2. **Releases before 0.20.0 write telemetry records differently.** From 0.20.0,
+   options 1 and 2 write no `effect` member and mark `provenance: "collector"`
+   ([#545](https://github.com/action-state-group/capsule-evidence/issues/545)).
+   0.19.0 and earlier write `effect.status: confirmed` (`failed` for an error
+   span) and no `provenance`.
 3. **Epistemic type is undefined.**
    [`draft-palanisamy-scitt-aac-otel-01`](https://datatracker.ietf.org/doc/draft-palanisamy-scitt-aac-otel/01/)
    matches capsule-emit on where the block lives and on Collector provenance;
