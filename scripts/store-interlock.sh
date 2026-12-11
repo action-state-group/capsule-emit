@@ -4,7 +4,8 @@
 # and continued, migrated, handed over or recovered by another, in every pair of Go,
 # Python and Rust, each dump equal to go/store/testdata/shelf. store-interlock.yml and
 # scripts/check.sh run this one script from the repository root; the caller has Go,
-# Python 3.10+ with pip, Rust and the pinned Python dependencies available.
+# Python 3.10+ with pip, git and Rust. agent-action-capsule is taken from its main
+# at this moment (the commit is printed); the other Python dependencies are pinned.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${RUNNER_TEMP:=$(mktemp -d)}"
@@ -19,7 +20,12 @@ cp rust/target/debug/shelf "$RUNNER_TEMP/shelf-rs"
 echo "==> Build the Go side and install the Python side"
 (
 go -C go/store build -o "$RUNNER_TEMP/shelf-go" ./interop/shelf
-python -m pip install ./python ./python-store "agent-action-capsule==0.20.0" "checkpointed-local-log==0.10.0" "cbor2==6.1.5"
+resolved=$(bash scripts/check.sh --resolve-main agent-action-capsule)
+aac=${resolved#*=}
+echo "used  python: action-state-group/agent-action-capsule main $aac"
+python -m pip install ./python ./python-store \
+  "agent-action-capsule @ git+https://github.com/action-state-group/agent-action-capsule.git@$aac#subdirectory=python" \
+  "checkpointed-local-log==0.10.0" "cbor2==6.1.5"
 printf '#!/bin/sh\nexec python "%s/python-store/interop/shelf.py" "$@"\n' "$PWD" > "$RUNNER_TEMP/shelf-py"
 chmod +x "$RUNNER_TEMP/shelf-py"
 )
