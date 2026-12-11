@@ -35,7 +35,7 @@ pub const ROLES: &[&str] = &["payer", "payee"];
 pub const STATUSES: &[&str] = &["pending", "settled", "failed", "reversed"];
 
 /// `references[].type` for a citation of another leg, per the draft.
-pub const REFERENCE_TYPE_AGENT_ACTION_CAPSULE: &str = "agent-action-capsule";
+pub use crate::capsule::REFERENCE_TYPE_AGENT_ACTION_CAPSULE;
 /// `references[].citation_purpose` for the other party's leg.
 pub const CITATION_PURPOSE_COUNTERPARTY_HALF: &str = "counterparty_half";
 
