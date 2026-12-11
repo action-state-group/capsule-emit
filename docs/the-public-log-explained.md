@@ -52,7 +52,7 @@ your machine.**
 | the time it was logged | the action, operator, developer |
 | the inclusion receipt | the effect, verdict, chain links, input and output digests |
 
-The older per-capsule anchor, off unless you turn it on (`seal(..., anchor=True)`),
+The older per-capsule anchor, off unless you turn it on (`seal(..., anchor=True)` or `CAPSULE_ANCHOR=legacy-on`),
 sends each capsule's `capsule_id` (a SHA-256 digest) instead.
 
 So "public log" ≠ "public data." It's a public list of **opaque fingerprints**. A
@@ -93,7 +93,9 @@ There are levels of disclosure, and **you control how far up you go, per party:*
    authorized*: the action, operator/developer, the may/did verdict, the effect, the
    chain. It's **already content-private** — your inputs and outputs are in it only as
    *digests*, never raw — so you can show the whole capsule and still expose no prompts,
-   vendors, or amounts.
+   vendors, or amounts. To show it was in a witnessed ledger, hand over its
+   [record proof](checkpoint.md#bundle--the-hand-to-anyone-artifact) as well: the receipt
+   alone covers the checkpoint, not any one capsule.
 3. **The capsule + a raw value you held back** — to prove what an input or output
    actually *was*, reveal the value you kept; they re-hash it and match the digest in the
    capsule. You choose which values, for which party. (Granularity is per input/output
@@ -135,7 +137,7 @@ No — a receipt only verifies if the sibling hashes actually recompute the log'
 root for your exact entry. Wrong entry or tampered receipt → verification fails.
 
 **What about GDPR / "right to be forgotten" on an append-only log?**
-Only digests are on the log, and a one-way hash of data you hold isn't the personal
+Only hashes, sizes, times and key ids are on the log, and a one-way hash of data you hold isn't the personal
 data itself — the deletable content lives with you, not on the log. So append-only and
 erasure aren't in conflict. *(Not legal advice — check with your counsel for your
 jurisdiction.)*

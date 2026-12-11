@@ -19,13 +19,13 @@ Set `ResponderPolicy.Pack` (on a shelf, `ShelfConfig.Responder`) to the member t
 ### Fixed (go/store, rust/capsule-emit-store): `policy_check` no longer reads these honest refusals as `policy_mismatch`; results change
 
 - A derivation over a subject it does not apply to, such as a history card over a `checkpoint_range` or a `record`, now reads `MATCH`: no policy promises that answer. History cards apply to `full_history` and `checkpoints`, `standard_history` and Service History to `full_history`, `exchange_corroboration/1` to `correlation`.
-- A signed asker's `policy_declined` of an answer only a counterparty gets, or when either signed tier has a finite budget, now reads `NOT_CHECKED`: a windowed responder may not know the asker, or have counted it, as the asker's evidence suggests.
+- A signed asker's `policy_declined` of an answer only a counterparty gets, or when either signed tier has a finite budget, now reads `NOT_CHECKED`: a windowed responder may not recognize the asker as a counterparty, or may have counted it in the other signed tier, whatever the asker's evidence shows.
 
 ([#820](https://github.com/action-state-group/capsule-evidence/issues/820), [#789](https://github.com/action-state-group/capsule-evidence/issues/789))
 
 ### Changed (python, breaking): `ledger view` no longer shows a dispatched effect as `applied`
 
-An effect sealed `dispatched` now reads `dispatched_unconfirmed`, the verifier's word for it; only a confirmed effect reads `applied`. A script that matches `:applied` no longer matches unconfirmed effects. The effect column widens to fit.
+An effect sealed `dispatched` now reads `dispatched_unconfirmed`, the verifier's word for it; only an effect the verifier reads as confirmed (status `confirmed` with a response digest) reads `applied`, and only such a record is labelled `(confirmed)`. A script that matches `:applied` no longer matches unconfirmed effects. The effect column widens to fit.
 ([#610](https://github.com/action-state-group/capsule-evidence/issues/610), [#569](https://github.com/action-state-group/capsule-evidence/issues/569))
 
 ### Fixed (python): `ledger show` passes over a line whose `capsule_id` is not a string
