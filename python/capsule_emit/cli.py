@@ -63,7 +63,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import stat
 import sys
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -646,8 +648,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "--out",
         metavar="FILE.json",
         default=None,
-        help="write the disclosure to FILE.json. The disclosure is recorded on the ledger first; "
-        "if the write fails, the record stays and the command exits 1",
+        help="write the disclosure to FILE.json, a new file: an existing one is never overwritten. "
+        "The disclosure is recorded on the ledger first; if the write fails, the record stays "
+        "and the command exits 1",
     )
 
     return parser
@@ -1599,6 +1602,24 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
     return 0
 
 
+def _write_new(out: str, text: str) -> None:
+    """Write ``text`` to ``out`` without ever writing into an existing file:
+    ``out`` is created, or is a pipe or device such as ``/dev/stdout``. An
+    existing regular file, the ledger under any name included, raises
+    ``FileExistsError`` untouched."""
+    try:
+        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    except FileExistsError:
+        # No O_CREAT or O_TRUNC, and what it is, is read from the open
+        # descriptor, so it cannot change between the check and the write.
+        fd = os.open(out, os.O_WRONLY)
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            raise
+    with os.fdopen(fd, "w") as file:
+        file.write(text)
+
+
 def _cmd_disclose(args: argparse.Namespace) -> int:
     from .disclose import DiscloseError
     from .disclose import disclose as _disclose_fn
@@ -1619,6 +1640,11 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
         except OSError as exc:
             print(f"disclose: cannot read policy file {args.policy}: {exc}", file=sys.stderr)
             return 1
+
+    # Refused here so that nothing is recorded; _write_new refuses it again.
+    if args.out and os.path.isfile(args.out):
+        print(f"disclose: {args.out} already exists; choose another name", file=sys.stderr)
+        return 1
 
     reveal = None
     if args.reveal:
@@ -1659,7 +1685,7 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
         # The ledger record is written first, on purpose: it is the act, and
         # the file is a copy of it.
         try:
-            Path(args.out).write_text(json.dumps(d.to_dict(), indent=2, default=str))
+            _write_new(args.out, json.dumps(d.to_dict(), indent=2, default=str))
         except OSError as exc:
             print(
                 f"disclose: could not write {args.out}: {exc.strerror or exc}. The disclosure is "

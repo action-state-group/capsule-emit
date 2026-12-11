@@ -829,7 +829,10 @@ d = disclose("capsule-ledger", capsule_id, policy_text=policy_json, recipient="c
 A selection that names no record (such as `,`) is refused and appends
 nothing. The disclosure record is appended before `--out` is written, because
 the record is the act and the file is a copy of it: if the write fails,
-`disclose` exits 1 and says which record the ledger already holds.
+`disclose` exits 1 and says which record the ledger already holds. `--out`
+never overwrites: a path that already holds a file is refused before anything
+is recorded, so the ledger cannot be written over under any of its names. A
+pipe or `/dev/stdout` is written to.
 
 **The act seals its own receipt.** `disclose()` builds one
 `capsule_emit.disclosure.build_disclosure_envelope` per selected record

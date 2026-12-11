@@ -31,6 +31,11 @@ The manifest ignored a carriage's `SharePolicy` switch and was built once, so it
 It used to append a disclosure record of nothing. The ledger record is still appended before `--out` is written; if that write fails, the command now exits 1 and names the record the ledger holds.
 ([#600](https://github.com/action-state-group/capsule-evidence/issues/600))
 
+### Changed (python, breaking): `disclose --out` never overwrites a file
+
+A second run to the same path is refused (`<path> already exists; choose another name`) and records nothing. Before, `--out` overwrote any file, the ledger itself included. A pipe or `/dev/stdout` still works.
+([#831](https://github.com/action-state-group/capsule-evidence/issues/831))
+
 ### Changed (python): the adopter path says what happened
 
 `ledger view` marks a failed record in words (`✗ changed after sealing`, or `✗ failed verification`); `verify --store` names a failed record by its position and `capsule_id`; `push()` says on stderr why it sent nothing (no witness configured, or witnessing off). The README and start-here install into a virtual environment.

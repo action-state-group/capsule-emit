@@ -15,6 +15,9 @@ from __future__ import annotations
 import copy
 import http.server
 import json
+import os
+import subprocess
+import sys
 import threading
 import time
 from dataclasses import replace
@@ -1262,8 +1265,7 @@ def test_policy_cli_member_the_record_lacks_is_refused(three_record_ledger, tmp_
 def test_policy_cli_one_refused_record_stops_the_whole_range(three_record_ledger, tmp_path, capsys):
     ledger_path, caps, payloads = three_record_ledger
     selector = f"{caps[0]['capsule_id']}..{caps[1]['capsule_id']}"
-    out_file = tmp_path / "existing.json"
-    out_file.write_text("kept")
+    out_file = tmp_path / "never.json"
     before = _ledger_entries(ledger_path)
     # Originals only for the first record: the second refuses after the first built.
     rc = _policy_cli(
@@ -1280,7 +1282,7 @@ def test_policy_cli_one_refused_record_stops_the_whole_range(three_record_ledger
     assert rc == 1
     assert captured.out == ""
     assert "policy_member_not_in_record" in captured.err
-    assert out_file.read_text() == "kept"
+    assert not out_file.exists()
     assert _ledger_entries(ledger_path) == before
 
 
@@ -1382,6 +1384,66 @@ def test_a_failed_out_write_says_the_disclosure_is_already_recorded(three_record
     assert len(entries) == before + 1
     assert f"disclose: could not write {out_dir}" in captured.err
     assert f"already recorded on the ledger as {entries[-1]['capsule_id']}" in captured.err
+
+
+def _disclose_to(ledger_path, cid, out):
+    from capsule_emit.cli import main
+
+    return main(["disclose", str(ledger_path), cid, "--audience", "a", "--payloads", "selected", "--out", str(out)])
+
+
+@pytest.mark.parametrize("name", ["itself", "symlink", "hard link", "case variant", "another file"])
+def test_out_never_writes_into_an_existing_file(three_record_ledger, tmp_path, capsys, name):
+    ledger_path, caps, _payloads = three_record_ledger
+    out = tmp_path / "out.json"
+    if name == "itself":
+        out = ledger_path
+    elif name == "symlink":
+        out.symlink_to(ledger_path)
+    elif name == "hard link":
+        os.link(ledger_path, out)
+    elif name == "case variant":
+        out = ledger_path.with_name(ledger_path.name.upper())
+        if not out.exists():
+            pytest.skip("a case-sensitive filesystem: the variant is another, new file")
+    else:
+        out.write_text("keep me")
+    before = ledger_path.read_bytes(), out.read_bytes()
+
+    assert _disclose_to(ledger_path, caps[0]["capsule_id"], out) == 1
+    assert f"disclose: {out} already exists; choose another name" in capsys.readouterr().err
+    assert (ledger_path.read_bytes(), out.read_bytes()) == before
+
+
+def test_a_file_that_appears_after_the_check_is_not_written_into(tmp_path):
+    from capsule_emit.cli import _write_new
+
+    out = tmp_path / "out.json"
+    out.write_text("keep me")
+    with pytest.raises(FileExistsError):
+        _write_new(str(out), "new")
+    assert out.read_text() == "keep me"
+
+
+def test_a_new_out_file_gets_the_usual_mode(three_record_ledger, tmp_path):
+    ledger_path, caps, _payloads = three_record_ledger
+    out, plain = tmp_path / "out.json", tmp_path / "plain"
+    plain.write_text("")
+    assert _disclose_to(ledger_path, caps[0]["capsule_id"], out) == 0
+    assert out.stat().st_mode == plain.stat().st_mode
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/stdout"), reason="no /dev/stdout")
+def test_out_to_dev_stdout_writes_to_the_pipe(three_record_ledger):
+    ledger_path, caps, _payloads = three_record_ledger
+    run = subprocess.run(
+        [sys.executable, "-m", "capsule_emit.cli", "disclose", str(ledger_path), caps[0]["capsule_id"],
+         "--audience", "a", "--payloads", "selected", "--out", "/dev/stdout"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.JSONDecoder().raw_decode(run.stdout)[0]["record_ids"] == [caps[0]["capsule_id"]]
 
 
 @pytest.mark.parametrize("flag", ["--recipient", "--policy"])
