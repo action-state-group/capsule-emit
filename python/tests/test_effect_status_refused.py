@@ -7,7 +7,7 @@ import dataclasses
 import itertools
 
 import pytest
-from agent_action_capsule.contracts import EFFECT_STATUSES, EffectRecord, derive_effect_mode
+from agent_action_capsule.contracts import EFFECT_STATUSES, Disposition, EffectRecord, derive_effect_mode
 from agent_action_capsule.verify import verify
 
 import capsule_emit.produce as p
@@ -116,3 +116,25 @@ def test_build_capsule_refuses_exactly_what_would_fail_verification(effect):
     else:
         report = verify(built)
         assert report.ok, report.findings
+
+
+@pytest.mark.parametrize("action_type", ["fyi", "decide"])
+@pytest.mark.parametrize(
+    "attestation,verdict_class",
+    [("runtime_claimed", "denied"), ("runtime_claimed", "blocked"), (0, None)],
+)
+def test_an_unlisted_status_that_would_fail_for_another_reason_is_refused(action_type, attestation, verdict_class):
+    disposition = None
+    if verdict_class:
+        disposition = Disposition(
+            decision="reject", approver="policy", human_disposed=False, verdict_class=verdict_class
+        )
+    with pytest.raises(ValueError, match=ALLOWED):
+        build_capsule(
+            action_type=action_type,
+            operator="o",
+            developer="d",
+            effect=EffectRecord(type="claim", status="approved", effect_attestation=attestation),
+            disposition=disposition,
+        )
+

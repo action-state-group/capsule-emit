@@ -89,9 +89,9 @@ _UNCOVERED = "is not yet covered by any checkpoint"
 _COVER_IT_HINT = (
     ". To cover it now: set CAPSULE_WITNESS_URL to a witness (and unset CAPSULE_WITNESS if "
     "it is off or stub), call capsule_emit.push() with this ledger, then run disclose again. "
-    "To try it with no witness, set CAPSULE_WITNESS=stub instead: the disclosure is then "
-    "self-attested, and records covered this way stay self-attested even after you add a "
-    "witness. With a database URL, also set CAPSULE_SIGNING_KEY_PATH; a database "
+    "To try it with no witness, set CAPSULE_WITNESS=stub instead, on a ledger you can throw "
+    "away: the disclosure is then self-attested, and adding a witness later does not by itself "
+    "change that for these records. With a database URL, also set CAPSULE_SIGNING_KEY_PATH; a database "
     "ledger reaches a witness only if CAPSULE_WITNESS_DIRECTORY names a witnesses.json "
     "holding that witness's key."
 )

@@ -142,8 +142,10 @@ To try this with no witness, set `CAPSULE_WITNESS=stub` instead. No witness is
 contacted, and the disclosure is self-attested. The
 [stub](checkpoint.md#test--dev--the-stub-witness) is for testing and proves
 nothing to another party, so a disclosure never carries its stamp.
-`CAPSULE_ENV=production` refuses to run with it. A record the stub checkpoint
-covers stays on it, so it stays self-attested even after you add a witness.
+`CAPSULE_ENV=production` refuses to run with it. Use it on a ledger you can
+throw away: `disclose` proves a record against the first checkpoint that covers
+it, so adding a witness later does not by itself change what a record the stub
+covered shows.
 
 ## What actually leaves your machine
 
