@@ -3,13 +3,17 @@
 (#740). It used to be written and then verify INVALID."""
 from __future__ import annotations
 
+import dataclasses
+import itertools
+
 import pytest
-from agent_action_capsule.contracts import EffectRecord
+from agent_action_capsule.contracts import EFFECT_STATUSES, EffectRecord, derive_effect_mode
 from agent_action_capsule.verify import verify
 
 import capsule_emit.produce as p
 from capsule_emit import cli, seal
 from capsule_emit.builder import build_capsule
+from capsule_emit.canonicalization import compute_capsule_id
 
 ALLOWED = "confirmed, dispatched, failed, planned, reverted"
 
@@ -76,15 +80,39 @@ def test_produce_build_refuses_an_unknown_status(status):
         p.build(value)
 
 
-def test_an_unlisted_status_with_its_own_attestation_still_builds_and_verifies():
-    """The status set is extensible: such a record verified before this check."""
-    effect = EffectRecord(type="claim", status="approved", effect_attestation="runtime_claimed")
-    capsule = build_capsule(action_type="decide", operator="o", developer="d", effect=effect)
-    report = verify(capsule)
-    assert report.ok, report.findings
+H = "a" * 64
 
 
-def test_an_unlisted_status_without_an_attestation_is_refused_by_build_capsule():
-    with pytest.raises(ValueError, match=ALLOWED):
-        build_capsule(action_type="decide", operator="o", developer="d", effect=EffectRecord("claim", "approved"))
+def _constructible():
+    """Every status x attestation x digests that EffectRecord itself accepts."""
+    statuses = [*sorted(EFFECT_STATUSES), "approved", "Confirmed"]
+    attestations = [None, "runtime_claimed", "gateway_observed", "counterparty_attested", "my_own", ""]
+    digests = [{}, {"request_digest": H}, {"response_digest": H}, {"request_digest": H, "response_digest": H}]
+    for status, attestation, extra in itertools.product(statuses, attestations, digests):
+        try:
+            yield EffectRecord(type="claim", status=status, effect_attestation=attestation, **extra)
+        except ValueError:
+            pass
 
+
+@pytest.mark.parametrize(
+    "effect", _constructible(), ids=lambda e: f"{e.status}-{e.effect_attestation}-{bool(e.request_digest)}"
+)
+def test_build_capsule_refuses_exactly_what_would_fail_verification(effect):
+    base = build_capsule(action_type="decide", operator="o", developer="d")
+    try:
+        built = build_capsule(action_type="decide", operator="o", developer="d", effect=effect)
+    except ValueError:
+        # The record that would have been written, made without the builder.
+        listed = effect.status in ("dispatched", "confirmed", "failed", "reverted")
+        fields = {k: v for k, v in dataclasses.asdict(effect).items() if v is not None}
+        if listed:
+            fields.setdefault("effect_attestation", "runtime_claimed")
+        would_be = {**base, "effect": fields}
+        would_be["assurance"] = {**base["assurance"], "effect_mode": derive_effect_mode(fields)}
+        would_be["capsule_id"] = compute_capsule_id(would_be)
+        codes = {f.code for f in verify(would_be).findings if f.severity == "error"}
+        assert codes & {"effect_attestation_missing", "effect_attestation_present"}, codes
+    else:
+        report = verify(built)
+        assert report.ok, report.findings

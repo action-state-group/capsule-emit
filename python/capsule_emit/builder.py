@@ -98,8 +98,8 @@ def build_capsule(
             ``capsule_id`` when ``model_id`` + ``provider`` are also present.
         effect: Optional effect record (rung 2 may/did binding). Its ``status``
             must be one of ``agent_action_capsule.contracts.EFFECT_STATUSES``
-            unless the record carries its own ``effect_attestation``; otherwise
-            ``InvariantError``.
+            unless the record carries its own ``effect_attestation``, and a
+            ``planned`` one carries none; otherwise ``InvariantError``.
         prior_capsule_id: 64-hex capsule_id of the capsule this one follows.
         chain_relation: Registry-governed chain.relation value (default
             ``"follows"``). Ignored when ``prior_capsule_id`` is None.
@@ -161,6 +161,9 @@ def build_capsule(
             f"effect.status {effect.status!r} is not an effect status; use one of "
             f"{', '.join(sorted(EFFECT_STATUSES))} (put your own business status in the sealed payload)"
         )
+    # Verification also refuses an attestation on an effect that has not run.
+    if effect is not None and effect.status == "planned" and effect.effect_attestation is not None:
+        raise InvariantError("effect.status 'planned' takes no effect_attestation: nothing has been done to attest")
 
     # ModelAttestation: with model identity when both are given; compute-only
     # when only compute_attestation is present (commits I/O digests without model).
