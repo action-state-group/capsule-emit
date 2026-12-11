@@ -404,7 +404,7 @@ pub fn payload_bytes(capsule: &Value) -> Vec<u8> {
 /// two.
 pub const REFERENCE_TYPE_CAPSULE: &str = "capsule";
 /// `references[].type` for "another Agent Action Capsule", the one artifact
-/// type the Agent Action Capsule verifiers resolve (§5.5.5).
+/// type Agent Action Capsule declares (-07 §5.5.5).
 pub const REFERENCE_TYPE_AGENT_ACTION_CAPSULE: &str = "agent-action-capsule";
 /// The digest algorithm a `references[]` entry pins. A capsule's
 /// `capsule_id` is its SHA-256 JSON-DIGEST, so citing `digest = <capsule_id>`

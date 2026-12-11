@@ -1,5 +1,5 @@
-//! `capsule_reference` writes the one artifact type the Agent Action Capsule
-//! verifiers resolve (capsule-evidence#793).
+//! `capsule_reference` writes the one artifact type Agent Action Capsule
+//! declares (capsule-evidence#793).
 
 use agent_action_capsule::verify::verify;
 use capsule_emit::capsule::{

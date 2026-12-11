@@ -9,7 +9,7 @@ this crate uses [Semantic Versioning](https://semver.org/) once it reaches 1.0.
 
 ### Changed
 
-- **Breaking:** `capsule::capsule_reference` writes `type: "agent-action-capsule"` (was `"capsule"`), the one artifact type the Agent Action Capsule verifiers resolve. A record that carries it gets a new `capsule_id`, and verdicts change once you take this version (capsule-emit#793):
+- **Breaking:** `capsule::capsule_reference` writes `type: "agent-action-capsule"` (was `"capsule"`), the one artifact type Agent Action Capsule declares (-07 §5.5.5). A record that carries it gets a new `capsule_id`, and verdicts change once you take this version (capsule-evidence#793):
   - a reference to the record's own `chain.parent_capsule_id` is now an error, `reference_duplicates_chain_parent` (under `"capsule"` the verifiers do not make that comparison). Remove that reference before upgrading.
   - a digest that is not 64 lowercase hexadecimal characters is now an error, `reference_malformed`.
   - bundle verifiers now follow the citation, up to the bundle's `closure_depth`: a cited record that the bundle neither carries nor lists in `completeness.missing` fails it (`citation_dangling`). Listing it there, with `records_mode` `declared_incomplete`, makes `graph_closure` withheld when nothing else fails.
