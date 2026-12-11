@@ -723,6 +723,7 @@ under a listed key:
 |---|---|---|---|
 | a listed key signed it, and `key_id` names that key | `PASS` | `PASS` | `PASS` |
 | a listed key signed it, and `key_id` does not name that key | `PASS` | `FAIL` | `FAIL` |
+| a listed key matches, and the signature does not verify under it | `FAIL` | `NOT_CHECKED` | `NOT_CHECKED` |
 | no listed key matches the signature | `NOT_CHECKED` | `NOT_CHECKED` | `NOT_CHECKED` |
 | no listed key matches, and `key_id` cannot name the signing key (such as the thumbprint of a listed key that did not sign) | `FAIL` | `FAIL` | `NOT_CHECKED` |
 
