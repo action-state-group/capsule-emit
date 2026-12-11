@@ -69,6 +69,9 @@ it with a separate originals-capable store, or keeps passing ``reveal``.
 from __future__ import annotations
 
 import dataclasses
+import json
+import os
+import shlex
 import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -87,13 +90,14 @@ _PAYLOAD_MODES = ("all", "selected")
 #: How ``cll`` says no checkpoint covers the record yet; only that refusal gets the hint.
 _UNCOVERED = "is not yet covered by any checkpoint"
 _COVER_IT_HINT = (
-    ". To cover it now: set CAPSULE_WITNESS_URL to a witness (and unset CAPSULE_WITNESS if "
-    "it is off or stub), call capsule_emit.push() with this ledger, then run disclose again. "
+    ".\nTo cover it now, set CAPSULE_WITNESS_URL to a witness (and unset CAPSULE_WITNESS if it "
+    "is off or stub), run this, then run disclose again:\n"
+    "  {push}\n"
     "To try it with no witness, set CAPSULE_WITNESS=stub instead, on a ledger you can throw "
     "away: the disclosure is then self-attested, and adding a witness later does not by itself "
-    "change that for these records. With a database URL, also set CAPSULE_SIGNING_KEY_PATH; a database "
-    "ledger reaches a witness only if CAPSULE_WITNESS_DIRECTORY names a witnesses.json "
-    "holding that witness's key."
+    "change that for this record.\n"
+    "With a database URL, also set CAPSULE_SIGNING_KEY_PATH; a database ledger reaches a "
+    "witness only if CAPSULE_WITNESS_DIRECTORY names a witnesses.json holding that witness's key."
 )
 
 #: Why a store could not supply an original, besides the store's own
@@ -331,6 +335,36 @@ def _completeness(
     return completeness
 
 
+def _push_command(path: Any) -> str:
+    """The shell line that checkpoints the ledger at ``path``. A database URL
+    can hold a password, so it is never echoed."""
+    from ._locator import is_url
+
+    ledger = "<your database URL>" if is_url(path) else os.fspath(path)
+    code = f"import capsule_emit; capsule_emit.push({json.dumps(ledger, ensure_ascii=False)})"
+    return f"python -c {shlex.quote(code)}"
+
+
+def _stub_only_notice(stub_only: list[str], selected: int) -> str:
+    """What to tell the caller about the records whose only stamp was the stub."""
+    stub = "(CAPSULE_WITNESS=stub)"
+    whole = "left out, so this disclosure is self-attested: no witness vouches for it."
+    if selected == 1:
+        return f"the only witness stamp on this record was a test stub {stub}. It was {whole}"
+    if len(stub_only) == selected:
+        return f"the only witness stamps on all {selected} records were test stubs {stub}. They were {whole}"
+    if len(stub_only) == 1:
+        return (
+            f"the only witness stamp on 1 of the {selected} records was a test stub {stub}. It was left "
+            f"out, so that record is self-attested here: {stub_only[0]}. No witness vouches for it."
+        )
+    return (
+        f"the only witness stamps on {len(stub_only)} of the {selected} records were test stubs {stub}. "
+        f"They were left out, so those records are self-attested here: {', '.join(stub_only)}. "
+        "No witness vouches for them."
+    )
+
+
 def _without_test_stamps(proof: Any) -> tuple[Any, bool, bool]:
     """``proof`` without the ``CAPSULE_WITNESS=stub`` stamps on its checkpoints,
     whether any was left out, and whether those were the only stamps on the
@@ -421,7 +455,6 @@ def disclose(
     or ``payloads="all"`` is requested but a non-suppressed eligible field
     is missing a payload.
     """
-    import os
 
     from agent_action_capsule.canonical import json_digest
 
@@ -526,7 +559,7 @@ def disclose(
         try:
             proof = _record_proof(path, cid)
         except RecordProofError as exc:
-            hint = _COVER_IT_HINT if _UNCOVERED in str(exc) else ""
+            hint = _COVER_IT_HINT.format(push=_push_command(path)) if _UNCOVERED in str(exc) else ""
             raise DiscloseError(f"{cid}: cannot bundle — {exc}{hint}") from exc
         bundles[cid], left_out, only_stub = _without_test_stamps(proof)
         left_out_a_stub = left_out_a_stub or left_out
@@ -580,19 +613,7 @@ def disclose(
     record, keys = _seal_record(record, os.fspath(path), signer=signer, signing_key_path=signing_key_path)
     append_to_ledger(record, path, keys=keys)
     if stub_only:
-        if len(selected) == 1:
-            what = "stamp on this record was a test stub (CAPSULE_WITNESS=stub). It was"
-        else:
-            what = (
-                f"stamps on {len(stub_only)} of the {len(selected)} records were test stubs "
-                "(CAPSULE_WITNESS=stub). They were"
-            )
-        whose = (
-            "this disclosure is self-attested: no witness vouches for it."
-            if len(stub_only) == len(selected)
-            else "those records are self-attested here: no witness vouches for them."
-        )
-        print(f"capsule-emit: the only witness {what} left out, so {whose}", file=sys.stderr)
+        print(f"capsule-emit: {_stub_only_notice(stub_only, len(selected))}", file=sys.stderr)
     elif left_out_a_stub:
         print(
             "capsule-emit: left a test stub witness stamp (CAPSULE_WITNESS=stub) out of this disclosure.",

@@ -4,6 +4,9 @@ that advice does what it says (#741)."""
 from __future__ import annotations
 
 import json
+import shlex
+import subprocess
+import sys
 
 import pytest
 from test_disclose import _start_stub_ts
@@ -11,7 +14,7 @@ from test_disclose import _start_stub_ts
 import capsule_emit
 from capsule_emit import ledger as ledger_mod
 from capsule_emit import seal, witness
-from capsule_emit.disclose import DiscloseError, disclose, verify_disclosure
+from capsule_emit.disclose import DiscloseError, _push_command, _stub_only_notice, disclose, verify_disclosure
 
 
 @pytest.fixture(autouse=True)
@@ -34,7 +37,16 @@ def _disclose(ledger, capsule_id):
     return disclose(ledger, capsule_id, audience="auditor", payloads="selected")
 
 
+def _run_as_printed(command):
+    """Run the shell line the refusal printed, with this interpreter."""
+    assert command.startswith("python -c ")
+    line = shlex.quote(sys.executable) + command[len("python") :]
+    done = subprocess.run(["sh", "-c", line], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+
+
 def _refused_then_ids(ledger):
+    """Three records, none covered; the ids and the command the refusal printed."""
     ids = [_seal(ledger, n) for n in range(3)]
     with pytest.raises(DiscloseError) as refused:
         _disclose(ledger, ids[1])
@@ -42,20 +54,24 @@ def _refused_then_ids(ledger):
     assert "is not yet covered by any checkpoint" in message
     assert "CAPSULE_WITNESS_URL" in message
     assert "unset CAPSULE_WITNESS if it is off or stub" in message
-    assert "capsule_emit.push()" in message
     assert "CAPSULE_WITNESS=stub" in message
-    return ids
+    (command,) = [line.strip() for line in message.splitlines() if line.startswith("  python -c ")]
+    return ids, command
 
 
-def test_a_witness_and_push_make_a_disclosure_that_verifies(tmp_path, monkeypatch):
-    ledger = tmp_path / "ledger.jsonl"
-    ids = _refused_then_ids(ledger)
+@pytest.mark.parametrize(
+    "folder", ["plain", "with space", "it's quoted", 'say "hi" $HOME `x`'], ids=["plain", "space", "quote", "shell"]
+)
+def test_a_witness_and_the_printed_command_make_a_disclosure_that_verifies(tmp_path, monkeypatch, folder):
+    (tmp_path / folder).mkdir()
+    ledger = tmp_path / folder / "ledger.jsonl"
+    ids, command = _refused_then_ids(ledger)
 
     url, _received, stop = _start_stub_ts()
     try:
         monkeypatch.delenv("CAPSULE_WITNESS")
         monkeypatch.setenv("CAPSULE_WITNESS_URL", url)
-        capsule_emit.push(ledger)
+        _run_as_printed(command)
     finally:
         stop()
     ok, errors = verify_disclosure(_disclose(ledger, ids[1]))
@@ -70,10 +86,10 @@ def _stamps(disclosure, capsule_id):
 
 def test_the_stub_route_gives_a_self_attested_disclosure_that_verifies(tmp_path, monkeypatch, capsys):
     ledger = tmp_path / "ledger.jsonl"
-    ids = _refused_then_ids(ledger)
+    ids, command = _refused_then_ids(ledger)
 
     monkeypatch.setenv("CAPSULE_WITNESS", "stub")
-    capsule_emit.push(ledger)
+    _run_as_printed(command)
     capsys.readouterr()
     disclosure = _disclose(ledger, ids[1])
     said = capsys.readouterr().err
@@ -118,7 +134,9 @@ def test_a_real_witness_added_after_the_stub(tmp_path, monkeypatch, capsys):
     assert verify_disclosure(new)[0]
 
     both = _disclose(ledger, f"{first},{second}")
-    assert "stamps on 1 of the 2 records were test stubs" in capsys.readouterr().err
+    said = capsys.readouterr().err
+    assert "the only witness stamp on 1 of the 2 records was a test stub" in said
+    assert f"that record is self-attested here: {first}." in said
     assert verify_disclosure(both)[0]
 
 
@@ -198,3 +216,20 @@ def test_another_bundle_failure_has_no_hint(tmp_path, monkeypatch):
     with pytest.raises(DiscloseError, match="cannot bundle") as refused:
         _disclose(ledger, second)
     assert "capsule_emit.push()" not in str(refused.value)
+
+
+def test_a_database_url_is_not_echoed_in_the_command():
+    command = _push_command("postgres://user:s3cret@db.example/ledger#main")
+    assert "s3cret" not in command
+    assert "<your database URL>" in command
+
+
+def test_the_notice_names_the_records_when_only_some_were_stub_only():
+    one = _stub_only_notice(["aaa"], 3)
+    assert "stamp on 1 of the 3 records was a test stub" in one
+    assert "that record is self-attested here: aaa. No witness vouches for it." in one
+    two = _stub_only_notice(["aaa", "bbb"], 3)
+    assert "stamps on 2 of the 3 records were test stubs" in two
+    assert "those records are self-attested here: aaa, bbb. No witness vouches for them." in two
+    assert "on all 2 records were test stubs" in _stub_only_notice(["aaa", "bbb"], 2)
+

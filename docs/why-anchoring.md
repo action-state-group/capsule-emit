@@ -133,10 +133,15 @@ and chooses what to send.
 
 `capsule-emit disclose` refuses a record that no checkpoint covers yet. To cover
 it, set `CAPSULE_WITNESS_URL` to a witness (and unset `CAPSULE_WITNESS` if it is
-`off` or `stub`), call `capsule_emit.push()` with the ledger, and run `disclose`
-again. With a database URL, also set `CAPSULE_SIGNING_KEY_PATH` to the ledger's
-signing key. A database ledger sends to a witness only if
-`CAPSULE_WITNESS_DIRECTORY` names a `witnesses.json` holding that witness's key.
+`off` or `stub`), then checkpoint the ledger and run `disclose` again:
+
+```bash
+python -c 'import capsule_emit; capsule_emit.push("./capsule-ledger")'
+```
+
+With a database URL, also set `CAPSULE_SIGNING_KEY_PATH` to the ledger's signing
+key. A database ledger sends to a witness only if `CAPSULE_WITNESS_DIRECTORY`
+names a `witnesses.json` holding that witness's key.
 
 To try this with no witness, set `CAPSULE_WITNESS=stub` instead. No witness is
 contacted, and the disclosure is self-attested. The
