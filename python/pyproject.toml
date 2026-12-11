@@ -48,7 +48,7 @@ dependencies = [
     # CLL 0.8's SQLite log and checkpoint runner (evidencebook#254 section 6.3).
     # 0.9: so evidencebook's Python side can adopt CLL 0.9 (evidencebook#453/#470); the checkpoint CWT `sub` is the log id (CLL -02).
     # 0.10: the log's transaction capability, which capsule_emit.sql_ledger writes through.
-    "checkpointed-local-log>=0.10,<0.11",
+    "checkpointed-local-log>=0.12.0,<0.13",
 ]
 
 [project.optional-dependencies]
