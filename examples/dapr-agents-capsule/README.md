@@ -69,4 +69,6 @@ curl -s https://anchor.agentactioncapsule.org/v1/inclusion/<capsule_id>
 ```
 
 returns the leaf index, tree size, root hash, and a COSE receipt proving inclusion in the
-append-only Merkle tree, independent of trusting the anchor operator.
+append-only Merkle tree. The receipt is signed by the log's key, so it verifies offline against the
+log's published key (`/.well-known/did.json`), as `demo.py` does with `scitt_cose.verify_receipt()`;
+you still trust that key.

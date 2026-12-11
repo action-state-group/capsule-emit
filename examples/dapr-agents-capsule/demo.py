@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Dapr Agents adapter demo — 3-capsule chain incl. a real HITL denial.
+"""Dapr Agents adapter demo — 3-capsule chain incl. a scripted HITL denial.
 
 Shows the full chain with real anchor inclusion evidence:
 
@@ -11,9 +11,10 @@ Shows the full chain with real anchor inclusion evidence:
 
   Capsule 2 — decide (HITL denial)
     Produced by emitter.record_hitl(decision="reject") at the approval gate.
-    Records a REAL human REJECTION as it happened — verdict="blocked",
-    effect.status="planned" (the action was gated; it never dispatched).
-    Chained to capsule 1 via prior_capsule_id.
+    Records a REJECTION scripted by this demo (no person is asked) —
+    verdict="blocked", effect.status="planned" (the action was gated; it
+    never dispatched). Chained to capsule 1: prior_capsule_id is the argument,
+    chain.parent_capsule_id is the field it writes.
 
   Capsule 3 — fyi (escalation of the denied payment)
     Produced by emitter.emit_capsule(verdict="escalated") after the denial —
