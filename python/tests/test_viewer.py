@@ -88,6 +88,11 @@ def test_a_confirmed_status_with_no_response_digest_is_not_applied():
     assert "(confirmed)" not in row["actor"]
 
 
+def test_a_raw_status_of_applied_is_not_shown_as_applied():
+    row = viewer._row({"capsule_id": "ab" * 32, "effect": {"type": "write_order", "status": "applied", "response_digest": "cd" * 32}})
+    assert row["effect_status"] == "dispatched_unconfirmed"
+
+
 def test_actor_memory_delta():
     cap = _cap()
     result = _actor(cap, "confirmed", "approved", "memory_delta", "aabbccdd1234")

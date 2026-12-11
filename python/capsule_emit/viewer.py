@@ -90,8 +90,9 @@ def _row(cap: dict, verify_ok: bool | None = None) -> dict:
     chain_d: dict = cap.get("chain") or {}
 
     effect_status = effect_d.get("status")
-    # "confirmed" with no response digest is not confirmed, as the verifier reads it.
-    if effect_status == "confirmed" and derive_effect_mode(effect_d) != "confirmed":
+    # "confirmed" with no response digest is not confirmed, as the verifier reads
+    # it, and neither is a status that merely spells the label "applied".
+    if effect_status in ("confirmed", "applied") and derive_effect_mode(effect_d) != "confirmed":
         effect_status = "dispatched"
     effect_type = effect_d.get("type", "")
     disp_decision = disp_d.get("decision", "")
