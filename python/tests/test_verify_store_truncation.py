@@ -13,6 +13,7 @@ import pytest
 from test_sql_ledger_read import _copy
 
 import capsule_emit
+from capsule_emit.artifact.record import ENTRY, Record
 from capsule_emit.cli import main
 from capsule_emit.ledger import read_ledger_entries
 from capsule_emit.sql_ledger import SqlLedger
@@ -141,6 +142,7 @@ def test_a_statement_that_does_not_verify_fails_verify(tmp_path, capsys, kind, d
     code, out = _verify(ledger, capsys)
     assert code == 1
     assert out.strip().splitlines()[-1].startswith(f"ledger: INVALID: {MISMATCH}")
+    assert _bundle(ledger, tmp_path, capsys) == (0, True)
 
 
 @pytest.mark.parametrize("kind", ["directory", "jsonl"])
@@ -252,3 +254,23 @@ def test_a_damaged_sql_ledger_fails_verify_and_bundle(tmp_path, capsys, kind, da
     assert code == 1, out
     assert "ledger: INVALID" in out
     assert _bundle(ledger, tmp_path, capsys) == (1, False)
+
+
+def test_an_opaque_entry_that_only_looks_like_a_stamp_is_not_one(tmp_path, capsys):
+    ledger = _database(tmp_path, "native")
+    line = {"kind": "checkpoint_stamp", "capsule_id": "e" * 64, "checkpoint_cose": "zz"}
+    with SqlLedger.open(ledger, create=False) as opened:
+        opened.append(Record("e" * 64, json.dumps(line, separators=(",", ":")).encode(), b"", record_class=ENTRY))
+    capsys.readouterr()
+    code, out = _verify(ledger, capsys)
+    assert "ledger: the first 4 entries match the signed checkpoint" in out, out
+
+
+def test_sql_positions_with_a_gap_fail(tmp_path, capsys):
+    def shift(connection):
+        connection.execute("UPDATE cll_entries SET seq = seq + 10 WHERE seq = 4")
+
+    ledger = _tamper(_database(tmp_path, "native"), tmp_path, shift)
+    capsys.readouterr()
+    code, out = _verify(ledger, capsys)
+    assert code == 1, out

@@ -91,3 +91,12 @@ def test_options_that_do_not_apply_are_refused(disclosure_file, capsys, option):
     code, out = _verify(disclosure_file, capsys, *option)
     assert code == 1
     assert f"{option[0]} does not apply to a disclosure file" in out
+
+
+def test_a_repeated_member_is_invalid(disclosure_file, capsys):
+    text = disclosure_file.read_text()
+    assert '"agent_input": {' in text
+    disclosure_file.write_text(text.replace('"agent_input": {', '"agent_input": 9, "agent_input": {', 1))
+    code, out = _verify(disclosure_file, capsys)
+    assert code == 1
+    assert "duplicate object key" in out

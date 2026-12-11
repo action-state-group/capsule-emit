@@ -717,20 +717,25 @@ def _witness_directory_arg(args: argparse.Namespace) -> dict | None:
     return load_directory(path) if path else None
 
 
-def _disclosure_file(path: str) -> dict | None:
-    """The file as a Disclosure (what ``disclose --out`` writes), or ``None``
-    for any other file. A Disclosure states no kind of its own, so it is told
-    by its members."""
+def _disclosure_file(path: str) -> bytes | None:
+    """The bytes of a Disclosure file (what ``disclose --out`` writes), or
+    ``None`` for any other file. A Disclosure states no kind of its own, so it
+    is told by its members. Only a regular file is looked at: a pipe can be
+    read once, and that read is the evidence bundle reader's."""
     try:
-        value = json.loads(Path(path).read_bytes())
+        if not Path(path).is_file():
+            return None
+        data = Path(path).read_bytes()
+        value = json.loads(data)
     except (OSError, ValueError, RecursionError):
         return None
     if isinstance(value, dict) and {"disclosure_record", "bundles", "envelopes"} <= value.keys():
-        return value
+        return data
     return None
 
 
-def _cmd_verify_disclosure(args: argparse.Namespace, value: dict) -> int:
+def _cmd_verify_disclosure(args: argparse.Namespace, data: bytes) -> int:
+    from .artifact.record import decode_strict_json
     from .disclose import Disclosure, verify_disclosure
     from .keys import load_public_key
     from .ledger import DISCLOSURE_RECORD_KIND
@@ -744,17 +749,17 @@ def _cmd_verify_disclosure(args: argparse.Namespace, value: dict) -> int:
     except (ValueError, OSError) as err:
         print(f"verify: {err}")
         return 1
-    record = value["disclosure_record"]
-    kind = record.get("kind") if isinstance(record, dict) else None
-    if kind != DISCLOSURE_RECORD_KIND:
-        errors = [f"disclosure_record.kind is not {DISCLOSURE_RECORD_KIND!r}"]
-    else:
-        try:
-            disclosure = Disclosure.from_dict(value)
-        except Exception as err:  # noqa: BLE001 - any shape of a hand-edited file
-            errors = [f"not a readable disclosure: {type(err).__name__}: {err}"]
+    try:
+        # Strict: a repeated member would show one reader a value never checked.
+        value = decode_strict_json(data)
+        record = value["disclosure_record"]
+        if not isinstance(record, dict) or record.get("kind") != DISCLOSURE_RECORD_KIND:
+            errors = [f"disclosure_record.kind is not {DISCLOSURE_RECORD_KIND!r}"]
         else:
+            disclosure = Disclosure.from_dict(value)
             errors = verify_disclosure(disclosure, keys=keys)[1]
+    except Exception as err:  # noqa: BLE001 - any shape of a hand-edited file
+        errors = [f"not a readable disclosure: {type(err).__name__}: {err}"]
     verdict = "INVALID" if errors else "VALID"
     if args.as_json:
         print(json.dumps({"kind": "disclosure", "verdict": verdict, "errors": errors}, indent=2))
@@ -948,6 +953,9 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as exc:
         print(f"verify: --public-key-file: {exc}", file=sys.stderr)
         return 1
+    # Compared with its checkpoints before the records are read: the ledger
+    # only grows, so every record a checkpoint covers is then checked below.
+    line, failed = _checkpoint_line(path)
     found = listed(path, require_signature=args.require_signature, keys=keys)
     checked = [position for position in found if position.record is not None]
     summary = apart_summary(found)
@@ -956,7 +964,6 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             print(summary)
         print(f"verify: {_shown(path)} — empty or not found")
         # Every record gone with a checkpoint left behind still says so.
-        line, failed = _checkpoint_line(path)
         if failed:
             print(line)
         return 1
@@ -1025,7 +1032,6 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             "(producer_signature_unclaimed)"
         )
     # Last, so a count of VALID records is never the last word on the ledger.
-    line, failed = _checkpoint_line(path)
     print(line)
     return 1 if failed or fail_count else 0
 

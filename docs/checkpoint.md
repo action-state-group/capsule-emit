@@ -130,9 +130,11 @@ Neither vouches that the records' *content* is true, and one witness is **not**
 the *multi-witness, equivocation-resistant* tier described in
 [why anchoring makes it trustworthy](why-anchoring.md#be-precise-about-what-it-proves-and-doesnt).
 That tier requires more than one independently-operated witness that **each
-check consistency**; registering with several services that only record the
-checkpoint (`observed-only`) does not rule out different histories. Name more
-than one with `seal(..., witness_url=[url1, url2])` or a comma-separated
+check consistency**, and a reader who relies on the same witnesses as the other
+readers: a witness that checks consistency only stops the log showing different
+histories to those who rely on it. Registering with several services that only
+record the checkpoint (`observed-only`) does not rule out different histories.
+Name more than one with `seal(..., witness_url=[url1, url2])` or a comma-separated
 `CAPSULE_WITNESS_URL`; the zero-config default does not do this for you.
 
 ### More than one kind of witness: `cll`, `rekor`, `scrapi`

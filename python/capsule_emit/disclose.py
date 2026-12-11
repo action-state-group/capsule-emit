@@ -770,7 +770,7 @@ def verify_disclosure(
             if b.capsule_id != cid:
                 errors.append(f"{cid}: the proof filed under this id is for {b.capsule_id}")
             envelope = d.envelopes.get(cid) or {}
-            if "capsule" in envelope and not _same_json(envelope["capsule"], b.receipt):
+            if not _same_json(envelope.get("capsule"), b.receipt):
                 errors.append(f"{cid}: the envelope's capsule is not the capsule the proof verifies")
             disclosures = envelope.get("disclosures") or {}
             ca = (b.receipt.get("model_attestation") or {}).get("compute_attestation") or {}

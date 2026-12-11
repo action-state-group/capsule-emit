@@ -1532,3 +1532,15 @@ def test_verify_disclosure_rejects_an_entry_outside_record_ids(two_record_disclo
     held = getattr(d, member)
     errors = _errors(replace(d, **{member: {**held, "f" * 64: held[first]}}))
     assert f"{'f' * 64}: in {member} but not in record_ids" in errors
+
+
+@pytest.mark.parametrize("drop", ["capsule", "envelope"])
+def test_verify_disclosure_requires_each_envelope_and_its_capsule(two_record_disclosure, drop):
+    d, (first, second) = two_record_disclosure
+    envelopes = dict(d.envelopes)
+    if drop == "envelope":
+        del envelopes[first]
+    else:
+        envelopes[first] = {k: v for k, v in envelopes[first].items() if k != "capsule"}
+    errors = _errors(replace(d, envelopes=envelopes))
+    assert f"{first}: the envelope's capsule is not the capsule the proof verifies" in errors

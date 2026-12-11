@@ -689,19 +689,17 @@ class LegacyLedger:
             self._require_open()
             self._refresh()
             lines = list(self._all())
-            statements = []
+            records, statements = [], []
             for line in lines:
-                if line.capsule:
-                    continue
                 try:
                     obj = json.loads(self._read_raw(line))
                 except ValueError:
-                    continue
-                if isinstance(obj, dict) and obj.get("kind") == _ledger.CHECKPOINT_STAMP_KIND:
+                    obj = None
+                padding = isinstance(obj, dict) and obj.get("record_type") == PADDING_RECORD_TYPE
+                records.append(line.capsule and not padding)
+                if not line.capsule and isinstance(obj, dict) and obj.get("kind") == _ledger.CHECKPOINT_STAMP_KIND:
                     statements.append(stamp_statement(obj))
-        return LedgerLeaves(
-            [line.entry.value for line in lines], [line.capsule for line in lines], statements
-        )
+        return LedgerLeaves([line.entry.value for line in lines], records, statements)
 
     def commit_cll(self, expected_size: int, expected_checkpoint: bytes | None, next: CllState) -> None:
         self._require_open()
