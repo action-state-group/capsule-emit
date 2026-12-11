@@ -696,15 +696,20 @@ def show(
         out = sys.stdout
 
     # One read picks the record and its check result, so the line below always
-    # describes the record shown.
-    found, _ = _listed(path)
-    position = None
-    for candidate in found:
+    # describes the record shown. The ledger is checked only once the id is found.
+    from ._record_class import checked, classify
+    from ._record_class import read as read_positions
+
+    entries, stored, keys = read_positions(path)
+    found = classify(entries, stored, keys=keys)
+    index = None
+    for i, candidate in enumerate(found):
         rid = (candidate.record or {}).get("capsule_id")
         # A line may hold anything there; one with no string id is no match.
         if isinstance(rid, str) and rid.startswith(capsule_id):
-            position = candidate
+            index = i
             break
+    position = checked(found, keys=keys)[index] if index is not None else None
     cap = position.record if position is not None else None
 
     if cap is None:

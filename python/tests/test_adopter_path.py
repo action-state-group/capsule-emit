@@ -72,6 +72,18 @@ def test_ledger_view_heading_is_unchanged_when_every_record_holds(ledger, capsys
         assert "(2 record(s))" in out and "listed apart" not in out
 
 
+def test_ledger_show_of_an_unknown_id_checks_nothing(ledger, capsys, monkeypatch):
+    from capsule_emit import _record_class
+
+    path, _ = ledger
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("the ledger is checked only for an id it holds")
+
+    monkeypatch.setattr(_record_class, "verify_store_signed", refuse)
+    assert "not found" in _run(["ledger", "show", str(path), "ffffffffffff"], capsys)
+
+
 def test_ledger_show_says_a_changed_record_fails_verification(ledger, capsys):
     path, ids = ledger
     _tamper(path)

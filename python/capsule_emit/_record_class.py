@@ -18,6 +18,7 @@ __all__ = [
     "Listed",
     "apart_line",
     "apart_summary",
+    "checked",
     "classify",
     "count_phrase",
     "held_apart",
@@ -50,7 +51,13 @@ def listed(path: str | os.PathLike, *, require_signature: bool = False, keys: It
     and every record of another layout, is classed from the line itself."""
     # One read: every answer below describes the same prefix of the ledger.
     entries, stored, keys = read(path, keys=keys)
-    found = classify(entries, stored, keys=keys)
+    return checked(classify(entries, stored, keys=keys), require_signature=require_signature, keys=keys)
+
+
+def checked(found: list[Listed], *, require_signature: bool = False, keys: Iterable[bytes] = ()) -> list[Listed]:
+    """:func:`classify`'s positions with each record's check result: the
+    chain checks read the whole ledger, so a caller that may not need them
+    (``ledger show`` of an id the ledger lacks) classes first and checks after."""
     records = [position.record for position in found if position.record is not None]
     results = verify_store_signed(records, require_signature=require_signature, keys=keys) if records else []
     # The records come first in ``found``, one result each.
