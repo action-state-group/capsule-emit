@@ -7,7 +7,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
-	"strings"
+	"slices"
 
 	"github.com/action-state-group/agent-action-capsule/go/cosekey"
 )
@@ -23,7 +23,9 @@ type recordKey struct {
 var mldsaAlgorithms = map[string]int64{"ML-DSA-65": cosekey.AlgMLDSA65, "ML-DSA-87": cosekey.AlgMLDSA87}
 
 // readRecordKeys resolves config.record_kids against keys[]. A member that is
-// not a string, or that no entry carries as its kid, is an error.
+// not a string, or that no entry carries as its kid, is an error, and so is an
+// empty one beside entries of another kind: it would name an entry without a
+// kid.
 //
 // An entry that may not sign a record is passed over and listed in passed with
 // the reason; a name may so yield no key, or several when entries share it. A
@@ -31,14 +33,9 @@ var mldsaAlgorithms = map[string]int64{"ML-DSA-65": cosekey.AlgMLDSA65, "ML-DSA-
 // the first entry UCP lets verify is the name's key, and a name with none is
 // an error.
 func readRecordKeys(ks keySet, kids []any) (keys []recordKey, passed []string, err error) {
-	onlyEd25519 := true
-	for _, k := range kids {
-		for _, entry := range ks {
-			if name, ok := k.(string); ok && entry.kid == name && !entry.isEd25519() {
-				onlyEd25519 = false
-			}
-		}
-	}
+	onlyEd25519 := !slices.ContainsFunc(ks, func(entry jwk) bool {
+		return !entry.isEd25519() && slices.Contains(kids, any(entry.kid))
+	})
 	for _, k := range kids {
 		name, ok := k.(string)
 		if !ok {
@@ -60,6 +57,9 @@ func readRecordKeys(ks keySet, kids []any) (keys []recordKey, passed []string, e
 				keys = append(keys, recordKey{name, key})
 			}
 			continue
+		}
+		if name == "" {
+			return nil, nil, errors.New("config.record_kids has an empty member")
 		}
 		if len(named) == 0 {
 			return nil, nil, notAmongKeys(name)
@@ -87,11 +87,8 @@ func (k jwk) ed25519Key() (cosekey.Key, string) {
 	if err != nil {
 		return cosekey.Key{}, err.Error()
 	}
-	ed, ok := pub.(ed25519.PublicKey)
-	if !ok {
-		return cosekey.Key{}, "not an Ed25519 key"
-	}
-	return cosekey.Key{Kty: cosekey.KtyOKP, Crv: cosekey.CrvEd25519, Pub: ed}, ""
+	// publicKey gives an OKP/Ed25519 entry no other type.
+	return cosekey.Key{Kty: cosekey.KtyOKP, Crv: cosekey.CrvEd25519, Pub: pub.(ed25519.PublicKey)}, ""
 }
 
 // recordKey reads the entry as a record key, or says why it is not one.
@@ -121,9 +118,10 @@ func (k jwk) recordKey() (cosekey.Key, string) {
 	}
 	size := cosekey.PublicKeySize(alg)
 	text := k.str("pub")
-	// The decoder skips CR and LF even when strict.
 	pub, err := b64url.DecodeString(text)
-	if err != nil || len(pub) != size || len(text) != b64url.EncodedLen(size) || strings.ContainsAny(text, "\r\n") {
+	// The length of the text is checked too: the decoder skips CR and LF even
+	// when strict.
+	if err != nil || len(pub) != size || len(text) != b64url.EncodedLen(size) {
 		return cosekey.Key{}, fmt.Sprintf("pub is not the base64url of %d bytes", size)
 	}
 	return cosekey.Key{Kty: cosekey.KtyAKP, Alg: alg, Pub: pub}, ""
@@ -147,9 +145,6 @@ func (p *elProfile) mldsaKeys() []cosekey.Key {
 // kidOf returns the record_kids name of the record key with this type and
 // public key.
 func (p *elProfile) kidOf(kty int64, pub []byte) (string, bool) {
-	if p == nil {
-		return "", false
-	}
 	for _, k := range p.recordKeys {
 		if k.key.Kty == kty && bytes.Equal(k.key.Pub, pub) {
 			return k.kid, true

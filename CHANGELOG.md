@@ -6,6 +6,11 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Changed (go/store): the UCP adapter attributes ML-DSA records
+
+A merchant profile whose `config.record_kids` names an ML-DSA-65 or ML-DSA-87 key (an RFC 9964 public JWK, `kty` `AKP`) failed the `ucp.evidence_link.profile` check. The key is now used: a record signed with it is verified and attributed to it, and one no listed key matches reads `NOT_CHECKED`. A `record_kids` entry that cannot sign a record, such as an EC key or an ML-DSA entry carrying `priv`, no longer fails the profile; it is passed over and the check's explanation (`-explain`) says why. A profile that names only Ed25519 keys reads as before.
+([#815](https://github.com/action-state-group/capsule-evidence/issues/815))
+
 ### Added (go/store): `EarlierReading.Pack()`
 
 It writes the `disclosure-pack/0` member that an earlier `policy` member reads as, such as capsulectl's `stranger_safe` and `share_deal_half`. It refuses a reading it could not write in full: holder settings, a stranger budget, or anything under contract.

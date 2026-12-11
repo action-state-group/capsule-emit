@@ -3,11 +3,14 @@
 package ucp
 
 import (
+	"crypto"
 	"crypto/mldsa"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"testing"
 
+	"github.com/action-state-group/agent-action-capsule/go/cosekey"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -83,6 +86,13 @@ func TestRecordKeyMLDSA(t *testing.T) {
 				assert.Equal(t, `record key "pq"`, rowOf(t, rs, PropELAttribution, "deal").Detail)
 				assert.Equal(t, "https://shop.example", rowOf(t, rs, PropELProfile, "").Detail)
 			})
+			t.Run("the signature row names which key of a shared kid signed", func(t *testing.T) {
+				identity := mldsaIdentity(t, set.parameters)
+				w := signed.clone(t)
+				w.publish([]any{"pq"}, akpJWK(t, "pq", set.name, 1), akpJWK(t, "pq", set.name, 0))
+				rs := checkBody(t, w.returned, w.policy(t, true))
+				assert.Equal(t, fmt.Sprintf(`verified under %x (record key "pq")`, identity.KeyID()), rowOf(t, rs, PropELSignature, "deal").Detail)
+			})
 			t.Run("the right key beside a wrong one is the one named", func(t *testing.T) {
 				w := signed.clone(t)
 				w.publish([]any{"other", "pq"}, akpJWK(t, "other", set.name, 1), akpJWK(t, "pq", set.name, 0))
@@ -157,6 +167,47 @@ func TestRecordKeyMLDSA87EitherThumbprint(t *testing.T) {
 			recordRows(t, checkBody(t, w.returned, w.policy(t, true)), adapter.Pass, adapter.Pass, adapter.Pass)
 		})
 	}
+}
+
+// The envelope's kid names a key the profile does not list, and key_id names
+// one it does, in the other hash: key_id cannot name the signer.
+func TestRecordKeyIDOfAnotherListedKey(t *testing.T) {
+	signer := mldsaIdentity(t, mldsa.MLDSA87())
+	cnsa, err := signer.WithCNSA2()
+	require.NoError(t, err)
+	listed := akpJWK(t, "other", "ML-DSA-87", 1)
+	pub, err := b64url.DecodeString(listed["pub"].(string))
+	require.NoError(t, err)
+	key := cosekey.Key{Kty: cosekey.KtyAKP, Alg: cosekey.AlgMLDSA87, Pub: pub}
+	for name, tc := range map[string]struct {
+		identity emit.SigningIdentity
+		keyID    crypto.Hash
+	}{
+		"SHA-256 kid, SHA-384 key_id": {signer, crypto.SHA384},
+		"SHA-384 kid, SHA-256 key_id": {cnsa, crypto.SHA256},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := signedByMLDSA(t, tc.identity)
+			for _, c := range w.capsules {
+				c.(map[string]any)["key_id"] = hex.EncodeToString(cosekey.Thumbprint(key, tc.keyID))
+			}
+			w.publish([]any{"other"}, listed)
+			recordRows(t, checkBody(t, w.returned, w.policy(t, true)), adapter.Fail, adapter.Fail, adapter.NotChecked)
+		})
+	}
+}
+
+// An empty name does not reach an entry that has no kid.
+func TestRecordKeyEmptyName(t *testing.T) {
+	entry := akpJWK(t, "", "ML-DSA-65", 0)
+	delete(entry, "kid")
+	w := signedByMLDSA(t, mldsaIdentity(t, mldsa.MLDSA65()))
+	w.publish([]any{""}, entry)
+	rs := checkBody(t, w.returned, w.policy(t, true))
+	profile := rowOf(t, rs, PropELProfile, "")
+	assert.Equal(t, adapter.Fail, profile.Status)
+	assert.Equal(t, "config.record_kids has an empty member", profile.Detail)
+	recordRows(t, rs, adapter.NotChecked, adapter.NotChecked, adapter.NotChecked)
 }
 
 // After a rotation both keys stay listed, and records signed by either are

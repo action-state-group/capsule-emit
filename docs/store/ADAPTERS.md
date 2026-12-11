@@ -711,14 +711,16 @@ profile's `config.record_kids` names in `keys[]`. Such a record key is one of:
 
 A merchant that moves from Ed25519 to ML-DSA lists both keys. A named entry that
 is not a record key, or whose `use` or `key_ops` do not allow verifying, is
-passed over: `ucp.evidence_link.profile` still passes and its detail says which
-entry and why. A name that no `keys[]` entry carries fails that check. When
+passed over: `ucp.evidence_link.profile` still passes and its explanation (shown
+with `-explain`) says which entry and why. A name that no `keys[]` entry carries fails that check. When
 every named entry is an Ed25519 key, an entry marked `use: "enc"`, or with
 `key_ops` without `verify`, fails it too.
 
 An ML-DSA signature does not carry its public key, so it can be checked only
 under a listed key. When none matches, the record's signature, `key_id` and
-attribution are `NOT_CHECKED`. An Ed25519 record signed by a key that is not
+attribution are `NOT_CHECKED`. When the record's `key_id` cannot name the key
+that signed it, for example because it is the thumbprint of a listed key that
+did not, the signature and `key_id` are `FAIL` instead. An Ed25519 record signed by a key that is not
 listed has a valid signature and an attribution of `FAIL`.
 
 The examples and vectors are in

@@ -429,7 +429,7 @@ func (e *elCheck) signature(id string, m map[string]any, x map[string]string) {
 	// cannot name the key the envelope does (bundle draft, Local members of a
 	// record).
 	if len(res.Findings) > 0 && res.Findings[0].Code == "envelope_key_unresolved" {
-		if !keyIDMayName(keyHex, data) {
+		if !keyIDMayName(keyHex, data, candidates) {
 			e.add(PropELSignature, adapter.Fail, methodELSignature, "key_id cannot name the key the envelope's kid names", x)
 			e.add(PropELKeyID, adapter.Fail, methodELKeyID, "key_id cannot name the key the envelope's kid names", x)
 			e.add(PropELAttribution, adapter.NotChecked, methodELAttribution, "signature invalid", x)
@@ -478,7 +478,9 @@ func (e *elCheck) signature(id string, m map[string]any, x map[string]string) {
 // key_id must name that key, in either thumbprint hash it may use.
 func (e *elCheck) mldsaSigner(m map[string]any, keyHex string, candidates []cosekey.Key, res envelope.VerificationResult, x map[string]string) {
 	kid, _ := e.profile.kidOf(cosekey.KtyAKP, res.PublicKey)
-	e.add(PropELSignature, adapter.Pass, methodELSignature, "verified under record key "+quote(kid), x)
+	// Two keys may share a kid, so the thumbprint says which one signed.
+	thumbprint := cosekey.Thumbprint(cosekey.Key{Kty: cosekey.KtyAKP, Alg: res.Alg, Pub: res.PublicKey}, crypto.SHA256)
+	e.add(PropELSignature, adapter.Pass, methodELSignature, fmt.Sprintf("verified under %x (record key %s)", thumbprint, quote(kid)), x)
 	if _, ok := envelope.RecordSigner(m, candidates); !ok {
 		e.add(PropELKeyID, adapter.Fail, methodELKeyID, fmt.Sprintf("key_id %s does not name the key the envelope verified under (record key %s)", keyHex, quote(kid)), x)
 		e.add(PropELAttribution, adapter.Fail, methodELAttribution, "signature valid but not attributable: key_id was rewritten", x)
@@ -489,9 +491,11 @@ func (e *elCheck) mldsaSigner(m map[string]any, keyHex string, candidates []cose
 }
 
 // keyIDMayName reports whether keyHex could be a thumbprint of the key an
-// ML-DSA envelope's kid names: it is the kid, or a thumbprint in the other
-// hash, which only an ML-DSA-87 key may have in SHA-384 (48 bytes).
-func keyIDMayName(keyHex string, data []byte) bool {
+// ML-DSA envelope's kid names, when no candidate has that kid: it is the kid,
+// or a thumbprint in the other hash, which only an ML-DSA-87 key may have in
+// SHA-384 (48 bytes). A thumbprint of a candidate is not one: that key is not
+// the one the kid names.
+func keyIDMayName(keyHex string, data []byte, candidates []cosekey.Key) bool {
 	keyID, err := hex.DecodeString(keyHex)
 	var message cose.Sign1Message
 	if err != nil || message.UnmarshalCBOR(data) != nil {
@@ -504,6 +508,9 @@ func keyIDMayName(keyHex string, data []byte) bool {
 	kid := envelope.ProtectedKID(data)
 	if len(keyID) == len(kid) {
 		return bytes.Equal(keyID, kid)
+	}
+	if _, another := cosekey.Select(keyID, candidates); another {
+		return false
 	}
 	hash := cosekey.ThumbprintHash(keyID)
 	return hash == crypto.SHA256 || (hash == crypto.SHA384 && int64(alg) == cosekey.AlgMLDSA87)
@@ -1050,7 +1057,7 @@ func evidenceLinkProperties() []adapter.Property {
 		{PropELChain, methodELChain, "order.id, checkout_id and deal_id agree with a held completed checkout (NOT_CHECKED without one)"},
 		{PropELResolved, methodELResolved, "the caller supplied the capsule a reference names (NOT_CHECKED: unresolved)"},
 		{PropELCapsuleID, methodELCapsuleID, "the supplied capsule recomputes to the reference's digest"},
-		{PropELSignature, methodELSignature, "the producer envelope verifies over the recomputed capsule_id (NOT_CHECKED: an ML-DSA envelope no record key matches)"},
+		{PropELSignature, methodELSignature, "the producer envelope verifies over the recomputed capsule_id (NOT_CHECKED: an ML-DSA envelope no record key matches, unless key_id cannot name its signer: FAIL)"},
 		{PropELKeyID, methodELKeyID, "key_id names the key the envelope verified under"},
 		{PropELAttribution, methodELAttribution, "that key is one of config.record_kids in the retained profile (FAIL: signature valid but not attributable)"},
 		{PropELTermsOrigin, methodELTerms, "a per-buyer reference is on the merchant's checkout origin (NOT_CHECKED: unresolved)"},
