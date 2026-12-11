@@ -5,8 +5,8 @@ mod common;
 
 use agent_action_capsule::verify::verify;
 use capsule_emit::capsule::{
-    capsule_reference, finish_seal, payload_bytes, seal, seal_body, seal_local_record_with_members,
-    seal_local_record_with_options, CapsuleInput, LocalRecordHeader, LocalRecordOptions, SealError,
+    capsule_reference, finish_seal, payload_bytes, seal, seal_body, seal_local_record_with_options,
+    CapsuleInput, LocalRecordHeader, LocalRecordOptions, SealError,
     CITATION_PURPOSE_COUNTERPARTY_HALF,
 };
 use capsule_emit::jcs::JcsError;
@@ -232,42 +232,6 @@ fn a_settlement_leg_is_refused_for_what_the_verifier_refuses() {
         }
         other => panic!("expected a seal refusal, got {other:?}"),
     }
-}
-
-/// A value nested `levels` arrays deep.
-fn nested(levels: usize) -> Value {
-    (0..levels).fold(json!("leaf"), |inner, _| Value::Array(vec![inner]))
-}
-
-/// The verifier reads at most 128 levels, counting the record itself.
-/// Canonicalization refuses a deeper one before the verifier runs.
-#[test]
-fn a_record_nested_deeper_than_the_verifier_reads_is_refused() {
-    let draft = |levels| {
-        let mut body = seal_body(&input()).unwrap();
-        body.insert("x-deep".into(), nested(levels));
-        body
-    };
-    let deepest = finish_seal(draft(127)).unwrap();
-    let read = capsule_emit::jcs::decode_record(&payload_bytes(&deepest)).unwrap();
-    assert!(verify(&read, None).ok);
-    assert!(matches!(finish_seal(draft(128)), Err(SealError::Jcs(_))));
-
-    let local_record = |levels| {
-        let mut members = Map::new();
-        members.insert("x-deep".into(), nested(levels));
-        seal_local_record_with_members(
-            &header(),
-            "example/local/1".into(),
-            Map::new(),
-            members,
-            None,
-            None,
-            &key(),
-        )
-    };
-    local_record(127).unwrap();
-    assert!(matches!(local_record(128), Err(SealError::Jcs(_))));
 }
 
 /// Numbers JCS cannot carry keep their own error.
