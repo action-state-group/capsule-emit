@@ -79,12 +79,6 @@ func ForeignBundleWithKeys(ctx context.Context, checkpoint []byte, records []For
 		if _, dup := stored[c.CapsuleID]; dup {
 			return nil, fmt.Errorf("%w: record %s appears twice", ErrInvalid, c.CapsuleID)
 		}
-		// The producer would call an envelope with no key one that does not
-		// verify, so say that the key is missing. Every other fault is the
-		// producer's to refuse.
-		if res := envelope.VerifyWithKeys(c.CapsuleID, records[i].Envelope, candidateKeys); len(res.Findings) > 0 && res.Findings[0].Code == "envelope_key_unresolved" {
-			return nil, fmt.Errorf("%w: record %s is signed with ML-DSA and no candidate key matches its kid: give its signer's public key to ForeignBundleWithKeys", ErrInvalid, c.CapsuleID)
-		}
 		stored[c.CapsuleID] = aacbundle.StoredRecord{Capsule: records[i].Capsule, ProducerEnvelope: records[i].Envelope}
 		if c.CapsuleID == root {
 			rootRecord = &records[i]
@@ -126,6 +120,9 @@ func ForeignBundleWithKeys(ctx context.Context, checkpoint []byte, records []For
 	built, err := aacbundle.BuildEvidenceBundle(ctx, foreignProofSource{snapshot: snapshot, records: stored}, opts)
 	var refused *aacbundle.BuildError
 	if errors.As(err, &refused) {
+		if missing := missingKey(leaves, records, candidateKeys); missing != nil {
+			return nil, missing
+		}
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, refused)
 	}
 	if err != nil {
@@ -143,6 +140,19 @@ func ForeignBundleWithKeys(ctx context.Context, checkpoint []byte, records []For
 		return nil, err
 	}
 	return data, nil
+}
+
+// missingKey explains a refusal by the producer, which calls an envelope it
+// has no key for one that does not verify: it names the first record whose
+// ML-DSA key is not among candidateKeys, nil when every key is there.
+func missingKey(leaves [][]byte, records []ForeignRecord, candidateKeys []cosekey.Key) error {
+	for i, record := range records {
+		id := hex.EncodeToString(leaves[i])
+		if res := envelope.VerifyWithKeys(id, record.Envelope, candidateKeys); len(res.Findings) > 0 && res.Findings[0].Code == "envelope_key_unresolved" {
+			return fmt.Errorf("%w: record %s is signed with ML-DSA and no candidate key matches its kid: give its signer's public key to ForeignBundleWithKeys", ErrInvalid, id)
+		}
+	}
+	return nil
 }
 
 // snapshotOfLeaves is the proof snapshot of a log given its leaves through
