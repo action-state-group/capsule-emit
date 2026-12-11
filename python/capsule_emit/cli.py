@@ -940,9 +940,11 @@ def _checkpoint_line(path: str) -> tuple[Callable[[int], str], bool]:
             )
             return f"ledger: INCOMPLETE: {why}; {unchecked}; {after} record(s) are not covered"
         skipped = f"; {check.unchecked} checkpoint(s) could not be checked here" if check.unchecked else ""
+        # One that could not be checked may be newer than the one that was.
+        newest = "newest checked checkpoint" if check.unchecked else "newest checkpoint"
         return (
             f"ledger: the first {check.covered} entries match the signed checkpoint; "
-            f"{after} record(s) after the newest checkpoint are not covered{skipped}. "
+            f"{after} record(s) after the {newest} are not covered{skipped}. "
             "This does not show that nothing is missing: whoever can delete records can delete a checkpoint too."
         )
 

@@ -326,3 +326,17 @@ def test_an_opaque_entry_under_a_checkpoint_does_not_hide_an_uncovered_record(tm
     capsys.readouterr()
     code, out = _verify(ledger, capsys)
     assert "1 record(s) after the newest checkpoint are not covered" in out, out
+
+
+def test_with_an_unchecked_newer_stamp_the_count_names_the_newest_checked_one(tmp_path, capsys):
+    ledger = _build(tmp_path, "directory")
+
+    def strip_last(lines):
+        stamp = json.loads(lines[-1])
+        del stamp["checkpoint_cose"]
+        return [*lines[:-1], json.dumps(stamp, separators=(",", ":"))]
+
+    _rewrite(ledger, strip_last)
+    code, out = _verify(ledger, capsys)
+    assert code == 0, out
+    assert "2 record(s) after the newest checked checkpoint are not covered" in out
