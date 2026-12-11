@@ -64,7 +64,7 @@ it settled. The honest ladder is `self-attested` → `witnessed` →
   channel sits (an explicit, non-default opt-in as of 0.5.0: `anchor=True` or
   `CAPSULE_ANCHOR=legacy-on`).
 - **Witnessed:** a Transparency Service has registered a signed *checkpoint*
-  over your whole stream. The checkpoint commits to the records under it and
+  over your stream up to that point. The checkpoint commits to the records under it and
   their order, so a record deleted or moved afterwards no longer matches it
   ([which check shows that](#which-check-catches-a-deleted-or-reordered-record)).
   `capsule-emit`'s default checkpoint
@@ -121,8 +121,13 @@ each new checkpoint against the one before. Records after the last checkpoint ar
 not covered. A witness that only records that a checkpoint existed at a time does
 not make that comparison.
 
-So a bundle or a disclosure that verifies does not by itself show that nothing
-was deleted: the producer holds the signing key and chooses what to send.
+**No `capsule-emit` command compares a ledger with a checkpoint you kept.** On a
+file ledger, `capsule-emit bundle ./capsule-ledger --all --out all.json` does
+refuse when the entries no longer match the checkpoint it uses. It takes that
+checkpoint from the ledger itself, though, and can use an older one if the ledger
+is now too short for the newest. So a bundle or a disclosure that verifies does
+not by itself show that nothing was deleted: the producer holds the signing key
+and chooses what to send.
 
 ## Disclosing a record needs a checkpoint
 

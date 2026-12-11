@@ -97,8 +97,9 @@ def build_capsule(
         compute_attestation: Best-effort compute context. Committed to
             ``capsule_id`` when ``model_id`` + ``provider`` are also present.
         effect: Optional effect record (rung 2 may/did binding). Its ``status``
-            must be one of ``agent_action_capsule.contracts.EFFECT_STATUSES``;
-            any other value raises ``InvariantError``.
+            must be one of ``agent_action_capsule.contracts.EFFECT_STATUSES``
+            unless the record carries its own ``effect_attestation``; otherwise
+            ``InvariantError``.
         prior_capsule_id: 64-hex capsule_id of the capsule this one follows.
         chain_relation: Registry-governed chain.relation value (default
             ``"follows"``). Ignored when ``prior_capsule_id`` is None.
@@ -152,8 +153,10 @@ def build_capsule(
             "build_capsule() creates only format_version '4'; format_version '2' (jcs-n) is withdrawn"
         )
 
-    # A record with any other status is written and then fails verification.
-    if effect is not None and not (isinstance(effect.status, str) and effect.status in EFFECT_STATUSES):
+    # No effect_attestation is defaulted for any other status, and without one
+    # the record is written and then fails verification. A caller's own
+    # attestation makes it verify, so that stays allowed.
+    if effect is not None and effect.effect_attestation is None and effect.status not in EFFECT_STATUSES:
         raise InvariantError(
             f"effect.status {effect.status!r} is not an effect status; use one of "
             f"{', '.join(sorted(EFFECT_STATUSES))} (put your own business status in the sealed payload)"

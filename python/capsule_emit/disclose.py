@@ -90,7 +90,8 @@ _COVER_IT_HINT = (
     ". To cover it now: set CAPSULE_WITNESS_URL to a witness (and unset CAPSULE_WITNESS if "
     "it is off or stub), call capsule_emit.push() with this ledger, then run disclose again. "
     "To try it with no witness, set CAPSULE_WITNESS=stub instead: the disclosure is then "
-    "self-attested. With a database URL, also set CAPSULE_SIGNING_KEY_PATH; a database "
+    "self-attested, and records covered this way stay self-attested even after you add a "
+    "witness. With a database URL, also set CAPSULE_SIGNING_KEY_PATH; a database "
     "ledger reaches a witness only if CAPSULE_WITNESS_DIRECTORY names a witnesses.json "
     "holding that witness's key."
 )
@@ -579,17 +580,19 @@ def disclose(
     record, keys = _seal_record(record, os.fspath(path), signer=signer, signing_key_path=signing_key_path)
     append_to_ledger(record, path, keys=keys)
     if stub_only:
+        if len(selected) == 1:
+            what = "stamp on this record was a test stub (CAPSULE_WITNESS=stub). It was"
+        else:
+            what = (
+                f"stamps on {len(stub_only)} of the {len(selected)} records were test stubs "
+                "(CAPSULE_WITNESS=stub). They were"
+            )
         whose = (
-            "this disclosure is self-attested"
+            "this disclosure is self-attested: no witness vouches for it."
             if len(stub_only) == len(selected)
-            else f"those {len(stub_only)} of the {len(selected)} records are self-attested here"
+            else "those records are self-attested here: no witness vouches for them."
         )
-        print(
-            "capsule-emit: the only witness stamp on "
-            f"{'this record' if len(selected) == 1 else f'{len(stub_only)} record(s)'} was a test stub "
-            f"(CAPSULE_WITNESS=stub). It was left out, so {whose}: no witness vouches for it.",
-            file=sys.stderr,
-        )
+        print(f"capsule-emit: the only witness {what} left out, so {whose}", file=sys.stderr)
     elif left_out_a_stub:
         print(
             "capsule-emit: left a test stub witness stamp (CAPSULE_WITNESS=stub) out of this disclosure.",

@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 import pytest
+from agent_action_capsule.contracts import EffectRecord
+from agent_action_capsule.verify import verify
 
 import capsule_emit.produce as p
 from capsule_emit import cli, seal
+from capsule_emit.builder import build_capsule
 
 ALLOWED = "confirmed, dispatched, failed, planned, reverted"
 
@@ -71,3 +74,17 @@ def test_produce_build_refuses_an_unknown_status(status):
     )
     with pytest.raises(ValueError, match="unsupported effect status"):
         p.build(value)
+
+
+def test_an_unlisted_status_with_its_own_attestation_still_builds_and_verifies():
+    """The status set is extensible: such a record verified before this check."""
+    effect = EffectRecord(type="claim", status="approved", effect_attestation="runtime_claimed")
+    capsule = build_capsule(action_type="decide", operator="o", developer="d", effect=effect)
+    report = verify(capsule)
+    assert report.ok, report.findings
+
+
+def test_an_unlisted_status_without_an_attestation_is_refused_by_build_capsule():
+    with pytest.raises(ValueError, match=ALLOWED):
+        build_capsule(action_type="decide", operator="o", developer="d", effect=EffectRecord("claim", "approved"))
+

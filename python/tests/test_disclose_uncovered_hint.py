@@ -118,7 +118,7 @@ def test_a_real_witness_added_after_the_stub(tmp_path, monkeypatch, capsys):
     assert verify_disclosure(new)[0]
 
     both = _disclose(ledger, f"{first},{second}")
-    assert "those 1 of the 2 records are self-attested here" in capsys.readouterr().err
+    assert "stamps on 1 of the 2 records were test stubs" in capsys.readouterr().err
     assert verify_disclosure(both)[0]
 
 
