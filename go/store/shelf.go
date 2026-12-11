@@ -167,6 +167,11 @@ func OpenSQLiteShelf(ctx context.Context, cfg ShelfConfig) (*Shelf, error) {
 	if err := cfg.Responder.validate(); err != nil {
 		return nil, err
 	}
+	// A window's log knows only its own records, so a specific refusal that is
+	// true of one window reads as a broken promise about another.
+	if cfg.Window != nil && cfg.Responder.RefusalPolicy == RefusalPolicySpecific {
+		return nil, fmt.Errorf("%w: a windowed shelf answers uniformly: refusal policy %q is not offered", ErrInvalid, RefusalPolicySpecific)
+	}
 	if cfg.Responder.Pack, err = clonePack(cfg.Responder.Pack); err != nil {
 		return nil, err
 	}

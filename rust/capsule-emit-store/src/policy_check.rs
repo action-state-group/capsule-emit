@@ -656,9 +656,39 @@ pub fn policy_check(input: &PolicyCheckInput) -> PolicyCheckResult {
     if !retained.subjects.contains(&request.subject) {
         return matches("the commitment does not answer this subject form");
     }
-    match pack {
+    let checked = match pack {
         None => check_earlier(input, retained, &member, &request, ambiguous),
         Some(pack) => check_pack(&pack, input, retained, &request),
+    };
+    if checked.status == PolicyStatus::Mismatch
+        && !request.derivation.is_empty()
+        && !derivation_applies(&request.derivation, &request.subject)
+    {
+        return matches(
+            "no policy promises this derivation over this subject, so the refusal withholds nothing",
+        );
+    }
+    checked
+}
+
+/// The digest of the one published `exchange_corroboration/1` definition
+/// document.
+const EXCHANGE_CORROBORATION_DEFINITION: &str =
+    "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8";
+
+/// Whether `derivation` is answered over `subject` at all. A member lists only
+/// registered tokens and two kinds of definition digest (profile §3), so a
+/// digest other than `exchange_corroboration/1`'s is a Service History.
+fn derivation_applies(derivation: &str, subject: &str) -> bool {
+    if derivation == DERIVATION_HISTORY_CARD || derivation == DERIVATION_HISTORY_CARD_2 {
+        // ER -03 §8.1.
+        matches!(subject, "full_history" | "checkpoints")
+    } else if derivation.starts_with("standard_history/") {
+        subject == "full_history"
+    } else if derivation == EXCHANGE_CORROBORATION_DEFINITION {
+        subject == "correlation" // vocabulary-gate: request-draft wire token
+    } else {
+        is_digest(derivation) && subject == "full_history"
     }
 }
 
@@ -826,14 +856,25 @@ fn check_pack(
     if !pack.answers(tier, token) {
         return matches("the policy does not answer this to the asker's tier");
     }
+    // A windowed responder knows an asker from the records of one window's
+    // log, so the log that answered may not name a counterparty that another
+    // window's record proves. It answers uniformly, so it says so with
+    // policy_declined.
+    if input.reason == Reason::PolicyDeclined.token()
+        && input.evidence.authenticated
+        && !pack.answers(Tier::Identified, token)
+    {
+        return not_checked(
+            "only a counterparty is answered this, and the asker cannot show that the log that answered names it as one",
+        );
+    }
     if input.reason == Reason::PolicyDeclined.token() {
-        // A signed asker with no proof may still be a counterparty of the
-        // book, and counted as one.
-        let tiers: &[Tier] = match (proven, tier) {
-            (true, _) => &[Tier::Counterparty],
-            (false, Tier::Identified) => &[Tier::Identified, Tier::Counterparty],
-            (false, Tier::Stranger) => &[Tier::Stranger],
-            (false, Tier::Counterparty) => &[Tier::Counterparty],
+        // For the same reason a signed asker may have been counted in either
+        // signed tier, whatever its evidence shows.
+        let tiers: &[Tier] = if input.evidence.authenticated {
+            &[Tier::Identified, Tier::Counterparty]
+        } else {
+            &[Tier::Stranger]
         };
         for &t in tiers {
             let finite = pack.budget(t).is_some_and(|b| b.asks.is_some());

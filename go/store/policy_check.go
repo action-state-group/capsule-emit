@@ -5,6 +5,7 @@ package store
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/action-state-group/agent-action-capsule/go/evidencerequest"
 )
@@ -157,6 +158,9 @@ func PolicyCheck(in PolicyCheckInput) PolicyCheckResult {
 		return match("the commitment does not answer this subject form")
 	}
 	mismatch := func(why string) PolicyCheckResult {
+		if req.derivation != "" && !derivationApplies(req.derivation, req.subject) {
+			return match("no policy promises this derivation over this subject, so the refusal withholds nothing")
+		}
 		return PolicyCheckResult{Status: PolicyMismatch, Why: why, Finding: &PolicyMismatchFinding{Finding: FindingPolicyMismatch,
 			PolicyDigest: in.Retained.PolicyDigest, RequestDigest: in.RequestDigest, RefusalDigest: in.RefusalDigest}}
 	}
@@ -164,6 +168,29 @@ func PolicyCheck(in PolicyCheckInput) PolicyCheckResult {
 		return checkEarlierPolicy(in, req, ambiguous, match, notChecked, mismatch)
 	}
 	return checkPack(*pack, in, req, match, notChecked, mismatch)
+}
+
+// exchangeCorroborationDefinition is the digest of the one published
+// exchange_corroboration/1 definition document.
+const exchangeCorroborationDefinition = "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
+
+// derivationApplies reports whether derivation is answered over a subject of
+// kind at all. A member lists only registered tokens and two kinds of
+// definition digest (profile §3), so a digest other than
+// exchange_corroboration/1's is a Service History.
+func derivationApplies(derivation string, kind SubjectKind) bool {
+	switch {
+	case derivation == DerivationHistoryCard || derivation == DerivationHistoryCard2:
+		// ER -03 §8.1.
+		return kind == SubjectFullHistory || kind == SubjectCheckpoints
+	case strings.HasPrefix(derivation, "standard_history/"):
+		return kind == SubjectFullHistory
+	case derivation == exchangeCorroborationDefinition:
+		return kind == SubjectCorrelation
+	case isDigest(derivation):
+		return kind == SubjectFullHistory
+	}
+	return false
 }
 
 // whyDeclinedUnread is the NOT_CHECKED of a policy_declined that something
@@ -225,11 +252,11 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 	if !pack.answers(tier, token) {
 		return match("the policy does not answer this to the asker's tier")
 	}
-	ambiguous := in.Reason == ReasonPolicyDeclined || in.Reason == ReasonNotAuthorized
 	// A windowed responder knows an asker from the records of one window's
 	// log, so the log that answered may not name a counterparty that another
-	// window's record proves.
-	if ambiguous && evidence.Authenticated && !pack.answers(RelationshipIdentified, token) {
+	// window's record proves. It answers uniformly (OpenSQLiteShelf), so it
+	// says so with policy_declined.
+	if in.Reason == ReasonPolicyDeclined && evidence.Authenticated && !pack.answers(RelationshipIdentified, token) {
 		return notChecked("only a counterparty is answered this, and the asker cannot show that the log that answered names it as one")
 	}
 	if in.Reason == ReasonPolicyDeclined {

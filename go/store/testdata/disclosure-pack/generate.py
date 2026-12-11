@@ -500,12 +500,72 @@ CHECKS += [
                                                               "share_deal_file": "counterparty"}),
          REC, "not_authorized", "NOT_CHECKED", authenticated=True, subject_records=[H], records=[held()]),
     case("a definition digest the checker holds", retained(NODE),
-         request("full_history", derivation=CORROBORATION, v1=True), "derivation_unsupported", "MISMATCH",
+         request("correlation", H, CORROBORATION, v1=True), "derivation_unsupported", "MISMATCH",
          authenticated=True),
     case("a definition digest the checker cannot resolve",
          retained(edit(NODE, put("tiers", "identified", "answers", [UNRESOLVED]))),
          request("full_history", derivation=UNRESOLVED, v1=True), "derivation_unsupported", "NOT_CHECKED",
          authenticated=True),
+]
+
+# A derivation that does not apply to the subject asked is promised by no policy, so a refusal of it
+# withholds nothing (capsule-evidence#820): history cards answer full_history and checkpoints
+# (ER -03 section 8.1), standard_history and Service History full_history, exchange_corroboration/1
+# correlation, and a subject form's name sent as a derivation is no derivation. Every other
+# definition digest a member may list is a Service History.
+SUBJECT_VALUES = {"checkpoints": None, "checkpoint_range": [0, 1], "full_history": None, "record": H,
+                  "exchange": H, "correlation": H, "range": [0, 3]}
+
+
+def over(subject, derivation):
+    return request(subject, SUBJECT_VALUES[subject], derivation, v1=True)
+
+
+LISTS_ALL = of_log(retained(edit(PERSON, lambda m: m["tiers"]["counterparty"]["answers"].extend(
+    [CORROBORATION, SERVICE_3, SERVICE_4])), list(SUBJECT_VALUES)))
+APPLIES = [
+    ("history_card/1", "history_card/1", ["full_history", "checkpoints"]),
+    ("history_card/2", "history_card/2", ["full_history", "checkpoints"]),
+    ("standard_history/5", "standard_history/5", ["full_history"]),
+    ("exchange_corroboration/1", CORROBORATION, ["correlation"]),
+    ("service_history/3", SERVICE_3, ["full_history"]),
+    ("service_history/4", SERVICE_4, ["full_history"]),
+    ("the subject form name record", "record", []),
+    ("the subject form name checkpoint_range", "checkpoint_range", []),
+    ("the answer name deal_half", "deal_half", []),
+]
+for label, derivation, applies in APPLIES:
+    for subject in SUBJECT_VALUES:
+        CHECKS.append(case(f"{label} over {subject}: {'withheld' if subject in applies else 'does not apply'}",
+                           LISTS_ALL, over(subject, derivation), "derivation_unsupported",
+                           "MISMATCH" if subject in applies else "MATCH", **COUNTERPARTY_OF))
+CHECKS += [
+    *[case(f"{card} over a checkpoint range, refused no_such_subject", K, over("checkpoint_range", card),
+           "no_such_subject", "MATCH") for card in ["history_card/1", "history_card/2"]],
+    case("an earlier member: a subject form name sent as a derivation", P,
+         request("checkpoints", derivation="checkpoint_range", v1=True), "derivation_unsupported", "MATCH"),
+    case("exchange_corroboration/1 over full_history, which it does not answer", retained(NODE),
+         request("full_history", derivation=CORROBORATION, v1=True), "derivation_unsupported", "MATCH",
+         authenticated=True),
+]
+# A windowed responder knows an asker from one window's log, and counts it in that log's tier
+# (capsule-evidence#789).
+COUNTERPARTY_CARD = of_log(retained(edit(edit(PERSON, put("tiers", "stranger", "answers", ["checkpoints"])),
+                                         put("tiers", "counterparty", "answers",
+                                             COUNTERPARTY + ["history_card/2"]))))
+CARD2 = request("full_history", derivation="history_card/2", v1=True)
+CHECKS += [
+    case("policy_declined of a card only a counterparty is answered: another window's record may prove it",
+         COUNTERPARTY_CARD, pinned(CARD2), "policy_declined", "NOT_CHECKED", **COUNTERPARTY_OF, **HELD),
+    case("not_authorized of a card only a counterparty is answered", COUNTERPARTY_CARD, CARD2, "not_authorized",
+         "MISMATCH", **COUNTERPARTY_OF),
+    case("derivation_unsupported of a card only a counterparty is answered", COUNTERPARTY_CARD, CARD2,
+         "derivation_unsupported", "MISMATCH", **COUNTERPARTY_OF),
+    case("policy_declined to a shown counterparty when the identified budget is finite", LIMITED, pinned(CARD_V1),
+         "policy_declined", "NOT_CHECKED", **COUNTERPARTY_OF, **HELD),
+    case("policy_declined to an unproven asker when the counterparty budget is finite",
+         of_log(retained(edit(PERSON, put("tiers", "counterparty", "budget", budget(10))))), pinned(CARD_V1),
+         "policy_declined", "NOT_CHECKED", authenticated=True, **HELD),
 ]
 
 

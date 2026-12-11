@@ -70,7 +70,7 @@ func TestOpenRefusesAMemberItCannotEnforce(t *testing.T) {
 		"both admissible definition digests": {func(p *DisclosurePack) {
 			p.Tiers.Identified.Answers = []string{corroboration, serviceHistory}
 		}, []string{corroboration, serviceHistory}},
-		"standard_history/5": {func(p *DisclosurePack) { p.Tiers.Identified.Answers = []string{"standard_history/5"} }, []string{"standard_history/5"}},
+		"standard_history/5":               {func(p *DisclosurePack) { p.Tiers.Identified.Answers = []string{"standard_history/5"} }, []string{"standard_history/5"}},
 		"a private class it does not know": {func(p *DisclosurePack) { p.Private = append(p.Private, "shoe_size") }, []string{"shoe_size"}},
 		"a judged row": {func(p *DisclosurePack) {
 			p.Judged = []JudgedRow{{ID: "r", Pack: "p", Version: "1", Digest: strings.Repeat("ab", 32)}}
@@ -234,12 +234,21 @@ func TestAnAnswerNoBookRecordsIsNotCharged(t *testing.T) {
 	assert.NotNil(t, askBook(t, book, "a", cardAsk).Envelope, "the one ask is still unspent")
 }
 
+func TestAWindowedShelfRefusesSpecificRefusals(t *testing.T) {
+	f := newWindowFixture(t)
+	f.cfg.Responder = ResponderPolicy{RefusalPolicy: RefusalPolicySpecific}
+	_, err := OpenSQLiteShelf(context.Background(), f.cfg)
+	assert.ErrorIs(t, err, ErrInvalid)
+}
+
 // A shelf counts one budget across its windows, and the limiter once for an
 // ask it answers again after a roll.
 func TestAShelfCountsBudgetsAcrossAWindowRoll(t *testing.T) {
 	ctx := context.Background()
 	f := newWindowFixture(t)
-	f.cfg.Responder = ResponderPolicy{Pack: hostPack(t, func(p *DisclosurePack) { p.Tiers.Identified.Budget = &PackBudget{Asks: ptr(int64(2)), Per: "P30D", Placeholder: true} })}
+	f.cfg.Responder = ResponderPolicy{Pack: hostPack(t, func(p *DisclosurePack) {
+		p.Tiers.Identified.Budget = &PackBudget{Asks: ptr(int64(2)), Per: "P30D", Placeholder: true}
+	})}
 	shelf := f.open(t)
 	setClock(f.clock, utc(2026, 10, 30))
 	ask := func() Reply {
