@@ -24,6 +24,7 @@ from typing import Any
 
 from agent_action_capsule.canonical import CANONICALIZATION_JCS
 from agent_action_capsule.contracts import (
+    EFFECT_STATUSES,
     AssuranceBlock,
     Chain,
     ConstraintRecord,
@@ -95,7 +96,9 @@ def build_capsule(
         timestamp: ISO-8601 / RFC 3339 UTC string; defaults to now.
         compute_attestation: Best-effort compute context. Committed to
             ``capsule_id`` when ``model_id`` + ``provider`` are also present.
-        effect: Optional effect record (rung 2 may/did binding).
+        effect: Optional effect record (rung 2 may/did binding). Its ``status``
+            must be one of ``agent_action_capsule.contracts.EFFECT_STATUSES``;
+            any other value raises ``InvariantError``.
         prior_capsule_id: 64-hex capsule_id of the capsule this one follows.
         chain_relation: Registry-governed chain.relation value (default
             ``"follows"``). Ignored when ``prior_capsule_id`` is None.
@@ -147,6 +150,13 @@ def build_capsule(
     if format_version != DEFAULT_FORMAT_VERSION:
         raise InvariantError(
             "build_capsule() creates only format_version '4'; format_version '2' (jcs-n) is withdrawn"
+        )
+
+    # A record with any other status is written and then fails verification.
+    if effect is not None and not (isinstance(effect.status, str) and effect.status in EFFECT_STATUSES):
+        raise InvariantError(
+            f"effect.status {effect.status!r} is not an effect status; use one of "
+            f"{', '.join(sorted(EFFECT_STATUSES))} (put your own business status in the sealed payload)"
         )
 
     # ModelAttestation: with model identity when both are given; compute-only

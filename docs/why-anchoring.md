@@ -64,14 +64,17 @@ it settled. The honest ladder is `self-attested` → `witnessed` →
   channel sits (an explicit, non-default opt-in as of 0.5.0: `anchor=True` or
   `CAPSULE_ANCHOR=legacy-on`).
 - **Witnessed:** a Transparency Service has registered a signed *checkpoint*
-  over your whole stream — vouching that the records under it **existed, in
-  that order, and haven't been rewritten since** (existence + order +
-  non-deletion). `capsule-emit`'s default checkpoint
+  over your whole stream. The checkpoint commits to the records under it and
+  their order, so a record deleted or moved afterwards no longer matches it
+  ([which check shows that](#which-check-catches-a-deleted-or-reordered-record)).
+  `capsule-emit`'s default checkpoint
   ([`docs/checkpoint.md`](checkpoint.md), on since 0.5.0) reaches this tier
-  once it registers. It's a real upgrade over self-attested — but a witness
-  never vouches that the record's *content* is true, only that it exists, is
-  ordered, and wasn't deleted. A single witness can still show a different
-  view to a different party; **multi-witness** — the same checkpoint
+  once it registers. It's a real upgrade over self-attested, but a witness
+  never vouches that a record's *content* is true, and what it does vouch for
+  depends on its receipt: that the checkpoint existed at a time, or also that
+  it is consistent with the one the witness saw before
+  ([evidence classes](THREAT-MODEL.md#3-assurance-by-evidence-class)).
+  A single witness can still show a different view to a different party; **multi-witness** — the same checkpoint
   independently co-signed by, or registered to, more than one
   independently-operated log — closes that gap, so equivocation now requires
   collusion. A witness operated by *you*, or by a party closely related to
@@ -99,6 +102,39 @@ The default checkpoint stream moves your *stream* to the witnessed rung; the
 legacy per-capsule anchor channel, even opted back in, only ever reaches a
 narrower, per-capsule slice of that same rung. Don't claim the countersigned
 rung for free.
+
+## Which check catches a deleted or reordered record
+
+**Checking records one at a time does not.** `capsule-emit verify --store`
+checks each record it finds, including that a parent it names is there. It does
+not compare the ledger with a checkpoint. So if you delete a record that no
+other record names, or swap two records, every remaining record still reads
+`VALID`. A proof of a single record (`capsule-emit bundle --record`,
+`record_proof()`) shows that record's place in the log and says nothing about
+the others.
+
+**Comparing the log with a signed checkpoint does**, for the records that
+checkpoint covers:
+
+```bash
+capsule-emit bundle ./capsule-ledger --all --out all.json
+capsule-emit verify --bundle all.json
+```
+
+If a covered record was deleted or moved, the first command refuses: `the log's
+first N leaves do not rebuild the root of its signed checkpoint`. The second
+checks the file against the checkpoint inside it, without the ledger.
+
+What this cannot catch:
+
+- **Records after the last checkpoint.** No checkpoint covers them yet, so
+  deleting one goes unnoticed.
+- **A producer who signs a new checkpoint.** The producer holds the signing
+  key: they can delete a record, sign a new checkpoint over what is left, and
+  both commands pass. A reader catches this only with something the producer
+  cannot replace: an earlier checkpoint the reader kept, or a witness that
+  checks each new checkpoint against the one before. `capsule-emit verify` does
+  not compare a file with an earlier checkpoint for you.
 
 ## What actually leaves your machine
 

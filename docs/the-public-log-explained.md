@@ -18,7 +18,9 @@ certificate so a sneaky one can't hide). Ours records **capsule fingerprints**.
 
 Two properties make it special:
 - **Append-only.** Entries can be *added*, never edited or deleted. History can't be
-  rewritten.
+  rewritten. This is about the public log: to find a record deleted from your own
+  ledger, someone has to
+  [compare the ledger with a checkpoint](why-anchoring.md#which-check-catches-a-deleted-or-reordered-record).
 - **Independently checkable.** You don't have to trust the operator's word — the math
   (below) lets anyone verify the log is behaving.
 

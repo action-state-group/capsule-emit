@@ -99,6 +99,21 @@ Checkpoint state lives on the same CLL backend as the entries. In Rust,
 `cll.checkpoint.runner.CheckpointRunner`. For a host log on an EvidenceBook
 shelf, the shelf's cadence. The same entries give the same MMR root in both.
 
+### Disclosing a record needs a checkpoint
+
+`capsule-emit disclose` refuses a record that no checkpoint covers yet. To cover
+it, set `CAPSULE_WITNESS_URL` to a witness, call `capsule_emit.push()` with the
+ledger, and run `disclose` again.
+
+To try this with no witness, set `CAPSULE_WITNESS=stub` in place of the URL. It
+makes a checkpoint with a
+[stub witness](checkpoint.md#test--dev--the-stub-witness) and uses no network.
+The stub is for testing and proves nothing to another party, so `disclose`
+leaves its stamp out, says so, and issues a self-attested disclosure.
+`CAPSULE_ENV=production` refuses to run with the stub. A record the stub
+checkpoint covers stays on it, so it stays self-attested even after you add a
+witness.
+
 ## One writer
 
 One `Ledger` writes a log: CLL `append` does not compare parents, so two

@@ -68,6 +68,8 @@ it with a separate originals-capable store, or keeps passing ``reveal``.
 
 from __future__ import annotations
 
+import dataclasses
+import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -81,6 +83,14 @@ if TYPE_CHECKING:
 __all__ = ["NOT_STORED", "UNDECLARED", "Disclosure", "DiscloseError", "disclose", "verify_disclosure"]
 
 _PAYLOAD_MODES = ("all", "selected")
+
+#: How ``cll`` says no checkpoint covers the record yet; only that refusal gets the hint.
+_UNCOVERED = "is not yet covered by any checkpoint"
+_COVER_IT_HINT = (
+    ". To cover it now, set CAPSULE_WITNESS_URL to a witness, call capsule_emit.push() "
+    "with this ledger, then run disclose again. To try it with no witness, set "
+    "CAPSULE_WITNESS=stub in place of the URL: the disclosure is then self-attested."
+)
 
 #: Why a store could not supply an original, besides the store's own
 #: ``purged`` and ``never_retained`` retention states.
@@ -317,6 +327,24 @@ def _completeness(
     return completeness
 
 
+def _without_test_stamps(proof: Any) -> tuple[Any, bool]:
+    """``proof`` without the ``CAPSULE_WITNESS=stub`` stamps on its checkpoints,
+    and whether those were the only stamps on the covering one. A stub stamp is
+    no witness, and a verifier rejects it as a receipt that does not check.
+    Every other stamp stays, including one that fails to verify."""
+    from cll.checkpoint.emit import STUB_TS_URL
+
+    def kept(checkpoint: Any) -> Any:
+        if checkpoint is None:
+            return None
+        real = [w for w in checkpoint.witnesses if not (w.is_stub and w.ts_url == STUB_TS_URL)]
+        return dataclasses.replace(checkpoint, witnesses=real)
+
+    covering = kept(proof.checkpoint)
+    stub_only = bool(proof.checkpoint.witnesses) and not covering.witnesses
+    return dataclasses.replace(proof, checkpoint=covering, prior_checkpoint=kept(proof.prior_checkpoint)), stub_only
+
+
 def disclose(
     path: Any,
     selector: str,
@@ -372,6 +400,10 @@ def disclose(
     raises :class:`DiscloseError` with that message before anything is sealed
     or appended.
 
+    A ``CAPSULE_WITNESS=stub`` stamp is never carried: it is a test stamp, not
+    a witness. Where it was a record's only stamp, the record is disclosed
+    self-attested and a line on stderr says so.
+
     Raises :class:`DiscloseError` if: ``payloads`` is not ``"all"``/``"selected"``;
     the selector doesn't resolve; ``store`` is a ``LegacyLedger`` (which keeps
     no originals) or fails a read other than ``not_found``;
@@ -387,6 +419,7 @@ def disclose(
 
     from agent_action_capsule.canonical import json_digest
 
+    from ._locator import is_url
     from .disclosure import DISCLOSURE_ELIGIBLE_FIELDS, DisclosureError
     from .disclosure import build_disclosure_envelope as _build_envelope
     from .ledger import DISCLOSURE_RECORD_KIND, append_to_ledger, read_ledger
@@ -474,6 +507,7 @@ def disclose(
 
     envelopes: dict[str, dict] = {}
     bundles: dict[str, Any] = {}
+    stub_only: list[str] = []
     if policy_mode:
         # Every envelope first, so a policy refusal is the error reported even for a
         # record that cannot be bundled yet, and nothing is sealed or appended.
@@ -484,9 +518,13 @@ def disclose(
     for r in selected:
         cid = r["capsule_id"]
         try:
-            bundles[cid] = _record_proof(path, cid)
+            proof = _record_proof(path, cid)
         except RecordProofError as exc:
-            raise DiscloseError(f"{cid}: cannot bundle — {exc}") from exc
+            hint = _COVER_IT_HINT if _UNCOVERED in str(exc) and not is_url(path) else ""
+            raise DiscloseError(f"{cid}: cannot bundle — {exc}{hint}") from exc
+        bundles[cid], only_stub = _without_test_stamps(proof)
+        if only_stub:
+            stub_only.append(cid)
 
         if policy_mode:
             continue
@@ -534,6 +572,18 @@ def disclose(
     }
     record, keys = _seal_record(record, os.fspath(path), signer=signer, signing_key_path=signing_key_path)
     append_to_ledger(record, path, keys=keys)
+    if stub_only:
+        whose = (
+            "this disclosure is self-attested"
+            if len(stub_only) == len(selected)
+            else f"those {len(stub_only)} of the {len(selected)} records are self-attested here"
+        )
+        print(
+            "capsule-emit: the only witness stamp on "
+            f"{'this record' if len(selected) == 1 else f'{len(stub_only)} record(s)'} was a test stub "
+            f"(CAPSULE_WITNESS=stub). It was left out, so {whose}: no witness vouches for it.",
+            file=sys.stderr,
+        )
 
     return Disclosure(
         v=1,
