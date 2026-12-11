@@ -8,12 +8,12 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ### Changed (go/store, the Rust and Python stores): which records a correlation subject names (breaking)
 
-A record now answers `{"correlation": X}` exactly when X is the whole value of its `subject_ref` or of its `correlation.exchange_id` (Evidence Request -01 section 3.1.1). Before, each record was held under one identifier only:
+A record now answers `{"correlation": X}` exactly when X is the whole value of its `subject_ref` or of its `correlation.exchange_id` (Evidence Request -01 section 3.1.1); in a Rust shelf the second member is the profile's designated one, the first of `ShelfConfig::correlation_members`. Before, each record was held under one identifier only:
 
 - a record with an `exchange_id` is now also answered under its `subject_ref`;
 - a record that only cites a `subject_root` is no longer answered under that root's `subject_id`. For example, a `{"correlation": <case id>}` request to a case book answers only the records that carry the id.
 
-A responder therefore may disclose a record it did not before. Every non-empty `subject_ref` is now a key a requester can ask for, even a per-step value that is no other subject's identifier, on a record that used to be reached only through its `exchange_id`. The sharing rules are unchanged: Go answers record bodies only to a counterparty of every record the key names, while the Rust and Python stores' `peers` setting still answers any authenticated requester. Do not put a value in `subject_ref` that should not select the record. The subject convention's admission rules, its index and the subject bundle are unchanged. In the shared vectors, `subject/admission.json`'s `held_under` is now a list. Removed: Python `capsule_emit_store.subject.correlation_of` (use `correlations_of`) and Rust `Subjects::cited_subject_id` (use `subject::correlation_ids`).
+A responder therefore may disclose a record it did not before. Every non-empty `subject_ref` is now a key a requester can ask for, including a per-step value, on a record that used to be reached only through its `exchange_id`. The sharing rules are unchanged: Go answers record bodies only to a counterparty of every record the key names, while the Rust and Python stores' `peers` setting still answers any authenticated requester. Do not put a value in `subject_ref` that should not select the record. The subject convention's admission rules, its index and the subject bundle are unchanged. In the shared vectors, `subject/admission.json`'s `held_under` is now a list. Removed: Python `capsule_emit_store.subject.correlation_of` (use `correlations_of`) and Rust `Subjects::cited_subject_id` (use `subject::correlation_ids`).
 ([evidencebook#1513](https://github.com/action-state-group/evidencebook/issues/1513))
 
 ### Changed (python, breaking): `verify --store` checks the content of bookkeeping lines
