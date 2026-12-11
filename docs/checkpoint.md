@@ -313,23 +313,24 @@ entries are indexed as leaves too.
 
 ### What `verify --store` checks in a bookkeeping line
 
-A checkpoint compares the ids, order and count of a ledger's entries, not
-their content. So `verify --store` also recomputes the id of every line that
-is not a capsule, and exits 1 naming the line when the content under an id has
-changed, or when a line repeats a JSON member.
+A checkpoint compares the ids, order and count of the entries it covers, not
+their content. So `verify --store` also recomputes the id of every checkpoint
+stamp, witness backfill, disclosure record and padding record it can read, and
+exits 1 naming the line when the content under an id has changed, or when such
+a line repeats a JSON member.
 
 | Line | Its id covers | Its id does not cover |
 |---|---|---|
 | checkpoint stamp | the `checkpoint` object | `kind`, `v`, `checkpoint_cose` (a signed statement, compared with the ledger on the `ledger:` line) |
 | witness backfill | `checkpoint_entry_digest` and `witness` | any other member; the witness receipt is not verified here |
-| disclosure record | every member but `signature` and `key_id` | `signature`, `key_id`; the signature is not verified here |
+| disclosure record | every member but `capsule_id`, `signature` and `key_id` | `signature`, `key_id`; the signature is not verified here |
 
 Releases up to 0.15.0 computed a disclosure record's id with `jcs-n`, which
 has since been withdrawn. Such a record reads `NOT CHECKED` and does not fail
 the run. A current record whose `canonicalization_id` was removed or changed
 fails; one that was changed in that way *and* otherwise edited cannot be told
 from an old one, and reads `NOT CHECKED`. In a SQL ledger, an opaque entry that
-only names one of these kinds, without its content, is not a bookkeeping line.
+only names one of these kinds, with no content under it, is not checked.
 
 A matching id does not show who wrote a line: whoever can rewrite a line can
 also rewrite its id. A checkpoint that covers the line catches that.

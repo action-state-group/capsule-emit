@@ -34,7 +34,6 @@ from .artifact.record import (
 from .keys import producer_key_id, verify_producer
 from .ledger import (
     CHECKPOINT_STAMP_KIND,
-    DISCLOSURE_RECORD_KIND,
     NON_CAPSULE_KINDS,
     UNREADABLE_ENTRY_KIND,
     WITNESS_BACKFILL_KIND,
@@ -150,31 +149,36 @@ def decode_row(row: Row) -> dict | None:
 
 def check_line_content(locator: str | os.PathLike, *, keys: Iterable[bytes] = ()) -> list:
     """Every bookkeeping position's content against its id
-    (``legacy_ledger.LineContent``). An opaque entry that only names a
-    bookkeeping kind, without that kind's body, is not bookkeeping."""
+    (``legacy_ledger.LineContent``). An opaque entry that only names a kind,
+    with no content under it, is not bookkeeping. Reads the stored bytes, so
+    no record's signature is verified a second time."""
     from .legacy_ledger import check_line, line_kinds
 
     found = []
     with open_for_read(locator, keys=keys) as ledger:
-        for row in read_rows(ledger):
-            kinds, line = line_kinds(row.raw)
-            if line is None or not any(_has_body(kind, line) for kind in kinds):
-                continue
-            result = check_line(f"position {row.seq}", row.raw, row.capsule_id)
-            if result is None:
-                continue
-            if result.problem is None and decode_row(row) is None:
-                result = replace(result, problem="it is malformed or its signature does not bind its content")
-            found.append(result)
+        bound, after = ledger.count(), 0
+        while after < bound:
+            page = ledger.entries(after, min(MAX_SCAN_LIMIT, bound - after))
+            if not page:
+                break
+            for position in page:
+                record = position.record
+                kinds, line = line_kinds(record.capsule)
+                if not kinds or line is None or set(line) <= _LABELS:
+                    continue
+                result = check_line(f"position {position.seq}", record.capsule, record.capsule_id)
+                if result is None:
+                    continue
+                row = Row(position.seq, record.capsule_id, record, record.capsule)
+                if result.problem is None and decode_row(row) is None:
+                    result = replace(result, problem="it is malformed or its signature does not bind its content")
+                found.append(result)
+            after = page[-1].seq
     return found
 
 
-def _has_body(kind: str, line: dict) -> bool:
-    if kind == CHECKPOINT_STAMP_KIND:
-        return isinstance(line.get("checkpoint"), dict)
-    if kind == WITNESS_BACKFILL_KIND:
-        return "checkpoint_entry_digest" in line and "witness" in line
-    return kind == DISCLOSURE_RECORD_KIND and "disclosed_capsule_ids" in line
+#: The members that name a line's kind and id without being its content.
+_LABELS = frozenset({"kind", "record_type", "capsule_id", "checkpoint_cose"})
 
 
 def read_entries(locator: str | os.PathLike) -> list[dict]:

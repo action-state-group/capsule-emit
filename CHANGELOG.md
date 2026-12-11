@@ -8,7 +8,7 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ### Changed (python, breaking): `verify --store` checks the content of bookkeeping lines
 
-A checkpoint stamp, witness backfill or disclosure record could be rewritten under its old id and `verify --store` still passed. It now recomputes each one's id from the stored line. A run that exited 0 can now exit 1, naming the line, when the content does not match the id, a line repeats a JSON member, or a flat ledger or ledger directory holds a line of a kind only readers make up (`archived_segment`, `unreadable_entry`). The output ends with a `bookkeeping:` count that says which members no id covers. A disclosure record written by 0.15.0 or earlier reads `NOT CHECKED` and does not fail. ([what each id covers](docs/checkpoint.md#what-verify---store-checks-in-a-bookkeeping-line))
+A checkpoint stamp, witness backfill or disclosure record could be rewritten under its old id and `verify --store` still passed. It now recomputes each one's id from the stored line. A run that exited 0 can now exit 1, naming the line, when the content does not match the id, a line repeats a JSON member, a padding record does not check out, or a stored line carries a kind only readers make up (`archived_segment`, `unreadable_entry`). The output ends with a `bookkeeping:` count that says which members no id covers. A disclosure record written by 0.15.0 or earlier reads `NOT CHECKED` and does not fail. ([what each id covers](docs/checkpoint.md#what-verify---store-checks-in-a-bookkeeping-line))
 ([#806](https://github.com/action-state-group/capsule-evidence/issues/806))
 
 ### Fixed (python): `build_capsule` refuses a non-string `effect_attestation`

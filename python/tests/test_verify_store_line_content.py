@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from agent_action_capsule.canonical import json_digest
 from test_sql_ledger_read import _copy
 from test_verify_store_truncation import _build, _lines_file, _rewrite, _seal, _verify
 
@@ -179,8 +180,41 @@ def test_a_disclosure_from_before_jcs_is_not_checked_and_does_not_fail(tmp_path,
     capsys.readouterr()
     code, out = _verify(ledger, capsys)
     assert code == 0, out
-    assert "line 7: disclosure record: an older release" in out and "NOT CHECKED" in out, out
+    assert "line 7: disclosure record: it declares no id method" in out and "NOT CHECKED" in out, out
     assert "bookkeeping: 2/3 line(s) match their ids; 1 not checked" in out
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+@pytest.mark.parametrize(
+    "kind,member",
+    [(STAMP, "checkpoint"), (BACKFILL, "witness"), (BACKFILL, "checkpoint_entry_digest"), (DISCLOSURE, "disclosed_capsule_ids")],
+)
+def test_a_removed_member_fails(tmp_path, capsys, layout, kind, member):
+    ledger = _ledger(tmp_path, layout)
+    where = _change(ledger, layout, kind, _edit(lambda v: v.pop(member)))
+    capsys.readouterr()
+    code, out = _verify(ledger, capsys)
+    assert code == 1, out
+    assert f"INVALID  {where}: " in out, out
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+@pytest.mark.parametrize(
+    "retag",
+    [
+        {"kind": "archived_segment"},
+        {"kind": "unreadable_entry"},
+        {"kind": "note", "record_type": "padding"},
+    ],
+    ids=["archived", "unreadable", "padding"],
+)
+def test_a_retagged_disclosure_record_does_not_slip_out(tmp_path, capsys, layout, retag):
+    ledger = _ledger(tmp_path, layout)
+    where = _change(ledger, layout, DISCLOSURE, _edit(lambda v: v.update(retag)))
+    capsys.readouterr()
+    code, out = _verify(ledger, capsys)
+    assert code == 1, out
+    assert f"INVALID  {where.split(':')[0]}: " in out, out
 
 
 @pytest.mark.parametrize("layout", ["jsonl", "directory"])
@@ -252,7 +286,7 @@ def test_a_ledger_a_released_version_wrote_still_passes(tmp_path, capsys):
     code, out = _verify(_released(tmp_path), capsys)
     assert code == 0, out
     assert "bookkeeping: 5/6 line(s) match their ids; 1 not checked" in out, out
-    assert "disclosure record: an older release computed its id" in out
+    assert "disclosure record: it declares no id method" in out
 
 
 @pytest.mark.parametrize("kind", [STAMP, BACKFILL])
@@ -262,3 +296,14 @@ def test_a_changed_line_of_a_released_ledger_fails(tmp_path, capsys, kind):
     code, out = _verify(ledger, capsys)
     assert code == 1, out
     assert f"INVALID  {where}: its content does not match its id" in out, out
+
+
+@pytest.mark.parametrize("layout", ["jsonl", "directory"])
+def test_a_real_padding_record_passes(tmp_path, capsys, layout):
+    ledger = _build(tmp_path, layout)
+    body = {"record_type": "padding", "epistemic_type": "producer_claim", "store_nonce": "ab" * 32}
+    append_to_ledger({"capsule_id": json_digest(body), **body}, ledger)
+    capsys.readouterr()
+    _, out = _verify(ledger, capsys)
+    assert "padding record:" not in out, out
+    assert "bookkeeping: 2/2 line(s) match their ids" in out, out

@@ -355,6 +355,7 @@ BOOKKEEPING_NAMES = {
     _ledger.CHECKPOINT_STAMP_KIND: "checkpoint stamp",
     _ledger.WITNESS_BACKFILL_KIND: "witness backfill",
     _ledger.DISCLOSURE_RECORD_KIND: "disclosure record",
+    PADDING_RECORD_TYPE: "padding record",
 }
 #: Kinds a reader makes up for a position it cannot read. No writer stores
 #: them, and readers leave a line carrying one out of the records.
@@ -376,7 +377,9 @@ class LineContent:
 def line_kinds(raw: bytes) -> tuple[list[str], dict | None]:
     """The bookkeeping kinds a stored line names, and the line as a lenient
     reader takes it. Every top-level ``kind`` counts, so a second ``kind``
-    member cannot hide the first. A line that is not a JSON object names none."""
+    member cannot hide the first. A line with no such kind that calls itself a
+    padding record names that: readers leave it out of the records too. A line
+    that is not a JSON object names none."""
     outermost: list = []
 
     def keep(pairs: list) -> dict:
@@ -390,12 +393,15 @@ def line_kinds(raw: bytes) -> tuple[list[str], dict | None]:
     if not isinstance(value, dict):
         return [], None
     known = (*BOOKKEEPING_NAMES, *_READER_ONLY_KINDS)
-    return [v for name, v in outermost if name == "kind" and isinstance(v, str) and v in known], value
+    kinds = [v for name, v in outermost if name == "kind" and isinstance(v, str) and v in known]
+    if not kinds and ("record_type", PADDING_RECORD_TYPE) in outermost:
+        kinds = [PADDING_RECORD_TYPE]
+    return kinds, value
 
 
 def check_line(where: str, raw: bytes, capsule_id: Any) -> LineContent | None:
     """``raw``, filed under ``capsule_id``, checked if it is a bookkeeping
-    line; ``None`` if it is not one."""
+    line; ``None`` if it is not one, or is a padding record that checks out."""
     kinds, line = line_kinds(raw)
     if not kinds or line is None:
         return None
@@ -408,6 +414,14 @@ def check_line(where: str, raw: bytes, capsule_id: Any) -> LineContent | None:
         return LineContent(where, kind, problem=f"no writer stores a line of kind {kind!r}")
     if line.get("capsule_id") != capsule_id:
         return LineContent(where, kind, problem="the line names another id than the one it is filed under")
+    if kind == PADDING_RECORD_TYPE:
+        if set(line) <= {"capsule_id", "record_type"}:
+            return None  # a bare padding leaf has no content to check
+        try:
+            _verify_padding(capsule_id, {k: v for k, v in line.items() if k not in ("signature", "key_id")})
+        except (InvalidError, ValueError, TypeError) as exc:
+            return LineContent(where, kind, problem=str(exc))
+        return None
     try:
         if kind == _ledger.DISCLOSURE_RECORD_KIND:
             return _check_disclosure_line(where, line, capsule_id)
@@ -446,7 +460,8 @@ def _check_disclosure_line(where: str, line: dict, capsule_id: str) -> LineConte
         return LineContent(
             where,
             kind,
-            unchecked="an older release computed its id by a method (jcs-n) this release no longer computes",
+            unchecked="it declares no id method this release computes (releases up to 0.15.0 wrote it that way), "
+            "so its content is not checked",
         )
     return LineContent(where, kind, problem="its content does not match its id")
 
