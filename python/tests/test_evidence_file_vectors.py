@@ -15,8 +15,11 @@ import pytest
 
 pytest.importorskip("cll.checkpoint.index")
 
+from _stub_receipt import build_stub_receipt_b64, checkpoint_entry_hash  # noqa: E402
+from cll.checkpoint import root_from_peaks  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat  # noqa: E402
+from test_evidence_file_witnesses import WITNESS, _directory  # noqa: E402
 
 from capsule_emit.cli import main  # noqa: E402
 from capsule_emit.evidence_file import (  # noqa: E402
@@ -82,14 +85,17 @@ def test_verify_bundle_says_the_line(capsys):
     assert not any(word in out.lower() for word in ("tampered", "malformed", "signature failed"))
 
 
-def test_receipts_are_not_checked_against_a_refused_checkpoint():
+def test_a_trusted_witnesss_receipt_is_not_checked_against_a_refused_checkpoint():
     bundle = _load()
+    entry_hash = checkpoint_entry_hash(bundle["checkpoint"])
     bundle["checkpoint"]["witnesses"] = [
-        {"ts_url": "https://witness.example", "entry_hash": "00" * 32, "receipt_b64": "AA==",
+        {"ts_url": WITNESS, "entry_hash": entry_hash, "receipt_b64": build_stub_receipt_b64(entry_hash),
          "leaf_index": "0", "tree_size": "1"}
     ]
-    check = check_evidence_file(bundle)
-    assert check.witness.status != "pass"
+    check = check_evidence_file(bundle, witness_directory=_directory())
+    assert check.witness.status == "withheld"
+    assert check.witness.findings == ("checkpoint_unverified",)
+    assert all(r["status"] != "pass" for r in check.witness_receipts)
     assert _status(check)["checkpoint"].findings == (CHECKPOINT_CLAIMS_ORDER,)
 
 
@@ -115,6 +121,17 @@ def _with_statement(bundle: dict, parts: list) -> dict:
     return bundle
 
 
+def _with_claims(change) -> dict:
+    """The live file's claims after ``change``, still in their order, newly signed."""
+
+    def payload_of(payload: bytes) -> bytes:
+        claims = cbor2.loads(payload)
+        change(claims)
+        return cbor2.dumps(claims)
+
+    return _newly_signed(payload_of)
+
+
 def _newly_signed(payload_of=lambda payload: payload) -> dict:
     """The live file's claims, in their order, under a key made here."""
     bundle = _load()
@@ -131,6 +148,25 @@ def _newly_signed(payload_of=lambda payload: payload) -> dict:
 
 def test_the_reason_follows_the_claims_not_the_key():
     assert _refused_for_order(_newly_signed())
+
+
+def test_an_extension_claim_does_not_hide_the_order():
+    assert _refused_for_order(_with_claims(lambda claims: claims.update(extension=None)))
+
+
+def test_a_claim_of_growth_with_no_consistency_proof_gets_no_such_reason():
+    # Signed and copied consistently, so the missing proof is the only fault beside the order.
+    bundle = _with_claims(lambda claims: claims.update(prev_size=1, prev_commitment=cbor2.dumps([bytes(32)])))
+    bundle["checkpoint"]["prev_size"] = 1
+    bundle["checkpoint"]["prev_root"] = root_from_peaks([bytes(32)]).hex()
+    assert not _refused_for_order(bundle)
+
+
+def test_padded_base64_gets_no_such_reason():
+    bundle = _load()
+    cose = bundle["checkpoint"]["cose"]
+    bundle["checkpoint"]["cose"] = cose + "=" * (-len(cose) % 4 or 4)
+    assert not _refused_for_order(bundle)
 
 
 def test_a_signature_that_does_not_hold_gets_no_such_reason():
