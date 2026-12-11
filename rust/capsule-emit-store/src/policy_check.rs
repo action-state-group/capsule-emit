@@ -475,8 +475,9 @@ pub struct RetainedPolicy {
     pub subjects: Vec<String>,
     /// The file's `policy` member, as JSON text.
     pub policy: Vec<u8>,
-    /// The log of the checkpoint the commitment carries: the log the
-    /// responder answered from when it was asked. Empty when not kept.
+    /// The log of the checkpoint carried by the commitment the asker
+    /// fetched for this ask, never by an older cached one. Empty when not
+    /// kept.
     pub log_id: String,
 }
 

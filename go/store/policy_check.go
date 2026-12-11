@@ -29,8 +29,8 @@ type RetainedPolicy struct {
 	Subjects []string `json:"subjects"`
 	// Policy is the file's `policy` member.
 	Policy json.RawMessage `json:"policy"`
-	// LogID is the log of the checkpoint the commitment carries: the log
-	// the responder answered from when it was asked.
+	// LogID is the log of the checkpoint carried by the commitment the
+	// asker fetched for this ask, never by an older cached one.
 	LogID string `json:"log_id,omitempty"`
 }
 
