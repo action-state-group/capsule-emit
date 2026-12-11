@@ -37,6 +37,21 @@ jobs:
       - name: what the check retries (offline)
         run: python -m unittest discover -s examples/a2a-ap2/boundary-seal -p "test_*.py" -v
 
+      # The image's own dependency set: build it and start its default command
+      # with no network, as it needs no anchor to start.
+      - name: the server image builds and starts
+        run: |
+          docker build -t boundary-seal examples/a2a-ap2/boundary-seal/server
+          docker run -d --name boundary-seal --network none boundary-seal
+          probe="import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2).read().decode())"
+          out=""
+          for _ in $(seq 30); do
+            out=$(docker exec boundary-seal python -c "$probe" 2>/dev/null) && break
+            sleep 1
+          done
+          docker logs boundary-seal
+          test "$out" = '{"status":"ok"}'
+
       - name: check the positive and negative controls
         run: python examples/a2a-ap2/boundary-seal/check_controls.py
 
