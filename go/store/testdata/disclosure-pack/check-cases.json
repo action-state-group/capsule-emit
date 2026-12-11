@@ -4293,6 +4293,210 @@
    }
   },
   {
+   "name": "policy_declined of a pin beside a Coverage member, which is not the coverage",
+   "retained": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints",
+        "checkpoint_range",
+        "history_card/1",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "checkpoints": null
+    },
+    "coverage": {
+     "expected_pin": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+    },
+    "profile": "evidence-interop/1",
+    "Coverage": {
+     "min_freshness": 1
+    }
+   },
+   "reason": "policy_declined",
+   "expect": "MISMATCH",
+   "finding": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857"
+   },
+   "evidence": {
+    "checkpoints": [
+     {
+      "checkpoint": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "signed_by": "responder",
+      "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+     }
+    ]
+   }
+  },
+  {
+   "name": "policy_declined of checkpoints beside a Derivation member naming another answer",
+   "retained": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints",
+        "checkpoint_range",
+        "history_card/1",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "checkpoints": null
+    },
+    "coverage": {
+     "expected_pin": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+    },
+    "profile": "evidence-interop/1",
+    "Derivation": "standard_history/5"
+   },
+   "reason": "policy_declined",
+   "expect": "NOT_CHECKED",
+   "evidence": {
+    "authenticated": true,
+    "checkpoints": [
+     {
+      "checkpoint": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "signed_by": "responder",
+      "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+     }
+    ]
+   }
+  },
+  {
    "name": "policy_declined of a pinned history card a finite budget counts",
    "retained": {
     "policy_digest": "3e51b4e2cec06ca577da938ead6215e5a9c2f6e789ca6fa74183098e92fb5c48",

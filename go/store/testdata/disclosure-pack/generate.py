@@ -455,6 +455,11 @@ CHECKS += [
     # Member names are exact: the responder reads the floor, so a pin under another name proves nothing.
     case("policy_declined of a freshness floor beside a Coverage member naming a pin", K,
          {**CHECKPOINTS, "Coverage": {"expected_pin": PIN}}, "policy_declined", "NOT_CHECKED", **HELD),
+    case("policy_declined of a pin beside a Coverage member, which is not the coverage", K,
+         {**pinned(CHECKPOINTS), "Coverage": {"min_freshness": 1}}, "policy_declined", "MISMATCH", **HELD),
+    case("policy_declined of checkpoints beside a Derivation member naming another answer", K,
+         {**pinned(CHECKPOINTS), "Derivation": "standard_history/5"}, "policy_declined", "NOT_CHECKED",
+         authenticated=True, **HELD),
     case("policy_declined of a pinned history card a finite budget counts", LIMITED, pinned(CARD_V1),
          "policy_declined", "NOT_CHECKED", authenticated=True, **HELD),
 ]

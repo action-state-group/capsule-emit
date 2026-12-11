@@ -237,7 +237,7 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 	if len(pack.Judged) > 0 {
 		return notChecked("a judged row may have capped this request")
 	}
-	if in.Reason == ReasonPolicyDeclined && !onlyPolicyDeclines(*in.Retained, in.Request, in.Evidence) {
+	if in.Reason == ReasonPolicyDeclined && !onlyPolicyDeclines(*in.Retained, in.Request, req, in.Evidence) {
 		return notChecked("policy_declined does not say why, and the asker cannot show that only policy explains it")
 	}
 	return mismatch("the policy answers this to the asker's tier, and the refusal withholds it")
@@ -248,12 +248,15 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 // responder cannot meet, a subject it does not hold and what a derivation's
 // definition requires. None of those fits a request for checkpoints or a
 // history card pinned to a checkpoint the responder signed, of the log it
-// answers from. The request is read as the responder reads it: exact member
-// names, and exactly one coverage member.
-func onlyPolicyDeclines(kept RetainedPolicy, request json.RawMessage, e PolicyEvidence) bool {
+// answers from. The request is read as the responder reads it (exact member
+// names, exactly one coverage member), and must say what read, which chose
+// the tier's answer, took it to say: read also takes a name written in
+// another case.
+func onlyPolicyDeclines(kept RetainedPolicy, request json.RawMessage, read checkedRequest, e PolicyEvidence) bool {
 	check := evidencerequest.ParseRequest(evidencerequest.Message{MediaType: evidencerequest.MediaTypeJSON, Octets: request})
 	pin, subject := check.Request.Coverage.ExpectedPin, check.Request.Subject.Kind
-	if check.Reason != "" || check.Request.Profile != evidencerequest.ProfileIDv1 || pin == "" || kept.LogID == "" {
+	if check.Reason != "" || check.Request.Profile != evidencerequest.ProfileIDv1 || pin == "" || kept.LogID == "" ||
+		subject != read.subject || check.Request.Derivation != read.derivation {
 		return false
 	}
 	switch check.Request.Derivation {
