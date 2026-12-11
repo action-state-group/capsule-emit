@@ -279,6 +279,14 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 	if in.Reason == ReasonPolicyDeclined && !onlyPolicyDeclines(*in.Retained, in.Request, req, in.Evidence) {
 		return notChecked(whyDeclinedUnread)
 	}
+	// An exchange or correlation names whatever records the responder holds
+	// for it, and a counterparty is answered only when every one names it. The
+	// asker's own list cannot show that it is the whole set.
+	applies := req.derivation == "" || derivationApplies(req.derivation, req.subject)
+	if applies && (req.subject == SubjectExchange || req.subject == SubjectCorrelation) &&
+		(in.Reason == ReasonNoSuchSubject || !pack.answers(RelationshipIdentified, token)) {
+		return notChecked("only the asker's own list says which records the subject names, and the responder may hold one that names someone else")
+	}
 	return mismatch("the policy answers this to the asker's tier, and the refusal withholds it")
 }
 

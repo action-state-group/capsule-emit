@@ -893,6 +893,19 @@ fn check_pack(
     {
         return not_checked(WHY_DECLINED_UNREAD);
     }
+    // An exchange or correlation names whatever records the responder holds
+    // for it, and a counterparty is answered only when every one names it. The
+    // asker's own list cannot show that it is the whole set.
+    let applies = request.derivation.is_empty() || derivation_applies(&request.derivation, subject);
+    if applies
+        && matches!(subject, "exchange" | "correlation") // vocabulary-gate: request-draft wire token
+        && (input.reason == Reason::NoSuchSubject.token()
+            || !pack.answers(Tier::Identified, token))
+    {
+        return not_checked(
+            "only the asker's own list says which records the subject names, and the responder may hold one that names someone else",
+        );
+    }
     mismatch(
         input,
         retained,

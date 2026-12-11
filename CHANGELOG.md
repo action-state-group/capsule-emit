@@ -19,6 +19,7 @@ Set `ResponderPolicy.Pack` (on a shelf, `ShelfConfig.Responder`) to the member t
 ### Fixed (go/store, rust/capsule-emit-store): `policy_check` no longer reads these honest refusals as `policy_mismatch`; results change
 
 - A derivation over a subject it does not apply to, such as a history card over a `checkpoint_range` or a `record`, now reads `MATCH`: no policy promises that answer. History cards apply to `full_history` and `checkpoints`, `standard_history` and Service History to `full_history`, `exchange_corroboration/1` to `correlation`.
+- A refusal of an `exchange` or `correlation` subject that only the asker's own `subject_records` list would show it was entitled to now reads `NOT_CHECKED`: the responder may hold a record of that subject naming someone else ([#822](https://github.com/action-state-group/capsule-evidence/issues/822)). A `record` subject is held as before.
 - A signed asker's `policy_declined` of an answer only a counterparty gets, or when either signed tier has a finite budget, now reads `NOT_CHECKED`: a windowed responder may not recognize the asker as a counterparty, or may have counted it in the other signed tier, whatever the asker's evidence shows.
 
 ([#820](https://github.com/action-state-group/capsule-evidence/issues/820), [#789](https://github.com/action-state-group/capsule-evidence/issues/789))

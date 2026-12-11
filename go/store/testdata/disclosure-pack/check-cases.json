@@ -5589,7 +5589,7 @@
   {
    "name": "history_card/1 over checkpoints: withheld",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -5633,7 +5633,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -5648,7 +5649,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -5680,7 +5680,7 @@
    "reason": "derivation_unsupported",
    "expect": "MISMATCH",
    "finding": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3"
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb"
    },
    "evidence": {
     "authenticated": true,
@@ -5699,7 +5699,7 @@
   {
    "name": "history_card/1 over checkpoint_range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -5743,7 +5743,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -5758,7 +5759,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -5809,7 +5809,7 @@
   {
    "name": "history_card/1 over full_history: withheld",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -5853,7 +5853,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -5868,7 +5869,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -5900,7 +5900,7 @@
    "reason": "derivation_unsupported",
    "expect": "MISMATCH",
    "finding": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3"
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb"
    },
    "evidence": {
     "authenticated": true,
@@ -5919,7 +5919,7 @@
   {
    "name": "history_card/1 over record: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -5963,7 +5963,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -5978,7 +5979,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -6026,7 +6026,7 @@
   {
    "name": "history_card/1 over exchange: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -6070,7 +6070,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -6085,7 +6086,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -6133,7 +6133,7 @@
   {
    "name": "history_card/1 over correlation: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -6177,7 +6177,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -6192,7 +6193,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -6240,7 +6240,7 @@
   {
    "name": "history_card/1 over range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -6284,7 +6284,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -6299,7 +6300,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -6350,7 +6350,7 @@
   {
    "name": "history_card/2 over checkpoints: withheld",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -6394,7 +6394,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -6409,7 +6410,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -6441,7 +6441,7 @@
    "reason": "derivation_unsupported",
    "expect": "MISMATCH",
    "finding": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3"
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb"
    },
    "evidence": {
     "authenticated": true,
@@ -6460,7 +6460,7 @@
   {
    "name": "history_card/2 over checkpoint_range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -6504,7 +6504,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -6519,7 +6520,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -6570,7 +6570,7 @@
   {
    "name": "history_card/2 over full_history: withheld",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -6614,7 +6614,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -6629,7 +6630,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -6661,7 +6661,7 @@
    "reason": "derivation_unsupported",
    "expect": "MISMATCH",
    "finding": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3"
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb"
    },
    "evidence": {
     "authenticated": true,
@@ -6680,7 +6680,7 @@
   {
    "name": "history_card/2 over record: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -6724,7 +6724,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -6739,7 +6740,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -6787,7 +6787,7 @@
   {
    "name": "history_card/2 over exchange: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -6831,7 +6831,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -6846,7 +6847,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -6894,7 +6894,7 @@
   {
    "name": "history_card/2 over correlation: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -6938,7 +6938,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -6953,7 +6954,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -7001,7 +7001,7 @@
   {
    "name": "history_card/2 over range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -7045,7 +7045,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -7060,7 +7061,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -7111,7 +7111,7 @@
   {
    "name": "standard_history/5 over checkpoints: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -7155,7 +7155,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -7170,7 +7171,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -7218,7 +7218,7 @@
   {
    "name": "standard_history/5 over checkpoint_range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -7262,7 +7262,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -7277,7 +7278,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -7328,7 +7328,7 @@
   {
    "name": "standard_history/5 over full_history: withheld",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -7372,7 +7372,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -7387,7 +7388,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -7419,7 +7419,7 @@
    "reason": "derivation_unsupported",
    "expect": "MISMATCH",
    "finding": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3"
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb"
    },
    "evidence": {
     "authenticated": true,
@@ -7438,7 +7438,7 @@
   {
    "name": "standard_history/5 over record: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -7482,7 +7482,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -7497,7 +7498,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -7545,7 +7545,7 @@
   {
    "name": "standard_history/5 over exchange: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -7589,7 +7589,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -7604,7 +7605,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -7652,7 +7652,7 @@
   {
    "name": "standard_history/5 over correlation: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -7696,7 +7696,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -7711,7 +7712,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -7759,7 +7759,7 @@
   {
    "name": "standard_history/5 over range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -7803,7 +7803,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -7818,7 +7819,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -7869,7 +7869,7 @@
   {
    "name": "exchange_corroboration/1 over checkpoints: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -7913,7 +7913,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -7928,7 +7929,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -7976,7 +7976,7 @@
   {
    "name": "exchange_corroboration/1 over checkpoint_range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -8020,7 +8020,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -8035,7 +8036,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -8086,7 +8086,7 @@
   {
    "name": "exchange_corroboration/1 over full_history: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -8130,7 +8130,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -8145,7 +8146,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -8193,7 +8193,7 @@
   {
    "name": "exchange_corroboration/1 over record: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -8237,7 +8237,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -8252,7 +8253,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -8300,7 +8300,7 @@
   {
    "name": "exchange_corroboration/1 over exchange: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -8344,7 +8344,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -8359,7 +8360,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -8407,7 +8407,7 @@
   {
    "name": "exchange_corroboration/1 over correlation: withheld",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -8451,7 +8451,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -8466,7 +8467,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -8498,7 +8498,7 @@
    "reason": "derivation_unsupported",
    "expect": "MISMATCH",
    "finding": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3"
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb"
    },
    "evidence": {
     "authenticated": true,
@@ -8517,7 +8517,7 @@
   {
    "name": "exchange_corroboration/1 over range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -8561,7 +8561,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -8576,7 +8577,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -8627,7 +8627,7 @@
   {
    "name": "service_history/3 over checkpoints: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -8671,7 +8671,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -8686,7 +8687,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -8734,7 +8734,7 @@
   {
    "name": "service_history/3 over checkpoint_range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -8778,7 +8778,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -8793,7 +8794,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -8844,7 +8844,7 @@
   {
    "name": "service_history/3 over full_history: withheld",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -8888,7 +8888,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -8903,7 +8904,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -8935,7 +8935,7 @@
    "reason": "derivation_unsupported",
    "expect": "MISMATCH",
    "finding": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3"
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb"
    },
    "evidence": {
     "authenticated": true,
@@ -8954,7 +8954,7 @@
   {
    "name": "service_history/3 over record: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -8998,7 +8998,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -9013,7 +9014,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -9061,7 +9061,7 @@
   {
    "name": "service_history/3 over exchange: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -9105,7 +9105,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -9120,7 +9121,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -9168,7 +9168,7 @@
   {
    "name": "service_history/3 over correlation: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -9212,7 +9212,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -9227,7 +9228,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -9275,7 +9275,7 @@
   {
    "name": "service_history/3 over range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -9319,7 +9319,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -9334,7 +9335,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -9385,7 +9385,7 @@
   {
    "name": "service_history/4 over checkpoints: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -9429,7 +9429,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -9444,7 +9445,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -9492,7 +9492,7 @@
   {
    "name": "service_history/4 over checkpoint_range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -9536,7 +9536,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -9551,7 +9552,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -9602,7 +9602,7 @@
   {
    "name": "service_history/4 over full_history: withheld",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -9646,7 +9646,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -9661,7 +9662,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -9693,7 +9693,7 @@
    "reason": "derivation_unsupported",
    "expect": "MISMATCH",
    "finding": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3"
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb"
    },
    "evidence": {
     "authenticated": true,
@@ -9712,7 +9712,7 @@
   {
    "name": "service_history/4 over record: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -9756,7 +9756,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -9771,7 +9772,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -9819,7 +9819,7 @@
   {
    "name": "service_history/4 over exchange: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -9863,7 +9863,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -9878,7 +9879,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -9926,7 +9926,7 @@
   {
    "name": "service_history/4 over correlation: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -9970,7 +9970,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -9985,7 +9986,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -10033,7 +10033,7 @@
   {
    "name": "service_history/4 over range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -10077,7 +10077,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -10092,7 +10093,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -10143,7 +10143,7 @@
   {
    "name": "the subject form name record over checkpoints: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -10187,7 +10187,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -10202,7 +10203,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -10250,7 +10250,7 @@
   {
    "name": "the subject form name record over checkpoint_range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -10294,7 +10294,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -10309,7 +10310,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -10360,7 +10360,7 @@
   {
    "name": "the subject form name record over full_history: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -10404,7 +10404,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -10419,7 +10420,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -10467,7 +10467,7 @@
   {
    "name": "the subject form name record over record: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -10511,7 +10511,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -10526,7 +10527,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -10574,7 +10574,7 @@
   {
    "name": "the subject form name record over exchange: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -10618,7 +10618,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -10633,7 +10634,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -10681,7 +10681,7 @@
   {
    "name": "the subject form name record over correlation: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -10725,7 +10725,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -10740,7 +10741,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -10788,7 +10788,7 @@
   {
    "name": "the subject form name record over range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -10832,7 +10832,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -10847,7 +10848,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -10898,7 +10898,7 @@
   {
    "name": "the subject form name checkpoint_range over checkpoints: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -10942,7 +10942,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -10957,7 +10958,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -11005,7 +11005,7 @@
   {
    "name": "the subject form name checkpoint_range over checkpoint_range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -11049,7 +11049,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -11064,7 +11065,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -11115,7 +11115,7 @@
   {
    "name": "the subject form name checkpoint_range over full_history: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -11159,7 +11159,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -11174,7 +11175,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -11222,7 +11222,7 @@
   {
    "name": "the subject form name checkpoint_range over record: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -11266,7 +11266,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -11281,7 +11282,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -11329,7 +11329,7 @@
   {
    "name": "the subject form name checkpoint_range over exchange: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -11373,7 +11373,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -11388,7 +11389,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -11436,7 +11436,7 @@
   {
    "name": "the subject form name checkpoint_range over correlation: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -11480,7 +11480,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -11495,7 +11496,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -11543,7 +11543,7 @@
   {
    "name": "the subject form name checkpoint_range over range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -11587,7 +11587,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -11602,7 +11603,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -11653,7 +11653,7 @@
   {
    "name": "the answer name deal_half over checkpoints: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -11697,7 +11697,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -11712,7 +11713,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -11760,7 +11760,7 @@
   {
    "name": "the answer name deal_half over checkpoint_range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -11804,7 +11804,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -11819,7 +11820,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -11870,7 +11870,7 @@
   {
    "name": "the answer name deal_half over full_history: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -11914,7 +11914,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -11929,7 +11930,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -11977,7 +11977,7 @@
   {
    "name": "the answer name deal_half over record: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -12021,7 +12021,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -12036,7 +12037,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -12084,7 +12084,7 @@
   {
    "name": "the answer name deal_half over exchange: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -12128,7 +12128,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -12143,7 +12144,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -12191,7 +12191,7 @@
   {
    "name": "the answer name deal_half over correlation: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -12235,7 +12235,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -12250,7 +12251,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -12298,7 +12298,7 @@
   {
    "name": "the answer name deal_half over range: does not apply",
    "retained": {
-    "policy_digest": "e3aa2828951fc51e95993c442beb50fbef8c4f759f629794f7c8ee2403a1a2a3",
+    "policy_digest": "35fddc7a0d2ee78ae9d67c7c984fd37edfbe2075de8175ee0720394a79f109eb",
     "subjects": [
      "checkpoints",
      "checkpoint_range",
@@ -12342,7 +12342,8 @@
       },
       "identified": {
        "answers": [
-        "standard_history/5"
+        "standard_history/5",
+        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8"
        ],
        "budget": {
         "asks": null,
@@ -12357,7 +12358,6 @@
         "correlation",
         "deal_half",
         "adjudication",
-        "c545ac977a0bb17f297a5fb4857909d3d81aa63ea7127ab149caa00e470feeb8",
         "1021d0c12dbea1c1ff288edc30d4f05197c64e7615796f41d17ade7467ea5780",
         "33321827c0e8678cc16cd41f54e9e6bcb0f9d9dcd71e4d4019c39ecbdf6a3d3b"
        ],
@@ -13127,6 +13127,723 @@
    "expect": "MATCH",
    "evidence": {
     "authenticated": true
+   }
+  },
+  {
+   "name": "exchange: not_authorized, resting on the asker's own list of its records",
+   "retained": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints",
+        "checkpoint_range",
+        "history_card/1",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "exchange": "abababababababababababababababababababababababababababababababab"
+    },
+    "coverage": {
+     "min_freshness": 1
+    },
+    "profile": "evidence-interop/1"
+   },
+   "reason": "not_authorized",
+   "expect": "NOT_CHECKED",
+   "evidence": {
+    "authenticated": true,
+    "subject_records": [
+     "abababababababababababababababababababababababababababababababab"
+    ],
+    "records": [
+     {
+      "record": "abababababababababababababababababababababababababababababababab",
+      "signed_by": "responder",
+      "counterparty": "asker"
+     }
+    ]
+   }
+  },
+  {
+   "name": "exchange: no_such_subject, resting on the asker's own list of its records",
+   "retained": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints",
+        "checkpoint_range",
+        "history_card/1",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "exchange": "abababababababababababababababababababababababababababababababab"
+    },
+    "coverage": {
+     "min_freshness": 1
+    },
+    "profile": "evidence-interop/1"
+   },
+   "reason": "no_such_subject",
+   "expect": "NOT_CHECKED",
+   "evidence": {
+    "authenticated": true,
+    "subject_records": [
+     "abababababababababababababababababababababababababababababababab"
+    ],
+    "records": [
+     {
+      "record": "abababababababababababababababababababababababababababababababab",
+      "signed_by": "responder",
+      "counterparty": "asker"
+     }
+    ]
+   }
+  },
+  {
+   "name": "exchange: derivation_unsupported, resting on the asker's own list of its records",
+   "retained": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints",
+        "checkpoint_range",
+        "history_card/1",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "exchange": "abababababababababababababababababababababababababababababababab"
+    },
+    "coverage": {
+     "min_freshness": 1
+    },
+    "profile": "evidence-interop/1"
+   },
+   "reason": "derivation_unsupported",
+   "expect": "NOT_CHECKED",
+   "evidence": {
+    "authenticated": true,
+    "subject_records": [
+     "abababababababababababababababababababababababababababababababab"
+    ],
+    "records": [
+     {
+      "record": "abababababababababababababababababababababababababababababababab",
+      "signed_by": "responder",
+      "counterparty": "asker"
+     }
+    ]
+   }
+  },
+  {
+   "name": "correlation: not_authorized, resting on the asker's own list of its records",
+   "retained": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints",
+        "checkpoint_range",
+        "history_card/1",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "correlation": "abababababababababababababababababababababababababababababababab"
+    },
+    "coverage": {
+     "min_freshness": 1
+    },
+    "profile": "evidence-interop/1"
+   },
+   "reason": "not_authorized",
+   "expect": "NOT_CHECKED",
+   "evidence": {
+    "authenticated": true,
+    "subject_records": [
+     "abababababababababababababababababababababababababababababababab"
+    ],
+    "records": [
+     {
+      "record": "abababababababababababababababababababababababababababababababab",
+      "signed_by": "responder",
+      "counterparty": "asker"
+     }
+    ]
+   }
+  },
+  {
+   "name": "correlation: no_such_subject, resting on the asker's own list of its records",
+   "retained": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints",
+        "checkpoint_range",
+        "history_card/1",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "correlation": "abababababababababababababababababababababababababababababababab"
+    },
+    "coverage": {
+     "min_freshness": 1
+    },
+    "profile": "evidence-interop/1"
+   },
+   "reason": "no_such_subject",
+   "expect": "NOT_CHECKED",
+   "evidence": {
+    "authenticated": true,
+    "subject_records": [
+     "abababababababababababababababababababababababababababababababab"
+    ],
+    "records": [
+     {
+      "record": "abababababababababababababababababababababababababababababababab",
+      "signed_by": "responder",
+      "counterparty": "asker"
+     }
+    ]
+   }
+  },
+  {
+   "name": "correlation: derivation_unsupported, resting on the asker's own list of its records",
+   "retained": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints",
+        "checkpoint_range",
+        "history_card/1",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "correlation": "abababababababababababababababababababababababababababababababab"
+    },
+    "coverage": {
+     "min_freshness": 1
+    },
+    "profile": "evidence-interop/1"
+   },
+   "reason": "derivation_unsupported",
+   "expect": "NOT_CHECKED",
+   "evidence": {
+    "authenticated": true,
+    "subject_records": [
+     "abababababababababababababababababababababababababababababababab"
+    ],
+    "records": [
+     {
+      "record": "abababababababababababababababababababababababababababababababab",
+      "signed_by": "responder",
+      "counterparty": "asker"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a record subject names itself: not_authorized to its counterparty is a withholding",
+   "retained": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "profile": "disclosure-pack/0",
+     "baseline": "disclosure-baseline@1",
+     "private": [
+      "amounts",
+      "counterparty_identities",
+      "exact_timestamps",
+      "free_text",
+      "other_customers",
+      "payload_content",
+      "reasoning",
+      "name",
+      "contact",
+      "asked_of_you_log",
+      "shop_purchases",
+      "pre_book_history"
+     ],
+     "tiers": {
+      "stranger": {
+       "answers": [
+        "checkpoints",
+        "checkpoint_range",
+        "history_card/1",
+        "history_card/2"
+       ],
+       "budget": {
+        "asks": 3,
+        "per": "P7D",
+        "placeholder": true,
+        "shared": true
+       }
+      },
+      "identified": {
+       "answers": [
+        "standard_history/5"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "counterparty": {
+       "answers": [
+        "record",
+        "exchange",
+        "correlation",
+        "deal_half",
+        "adjudication"
+       ],
+       "budget": {
+        "asks": null,
+        "per": "P7D",
+        "placeholder": true
+       }
+      },
+      "under_contract": {
+       "answers": []
+      }
+     },
+     "judged": [],
+     "max_request_bytes": 65536
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "record": "abababababababababababababababababababababababababababababababab"
+    },
+    "coverage": {
+     "min_freshness": 1
+    },
+    "profile": "evidence-interop/1"
+   },
+   "reason": "not_authorized",
+   "expect": "MISMATCH",
+   "finding": {
+    "policy_digest": "0a5872f734e84fe9b0cb9aebde105ed5ff4774f70f612cad51803cd84144e857"
+   },
+   "evidence": {
+    "authenticated": true,
+    "subject_records": [
+     "abababababababababababababababababababababababababababababababab"
+    ],
+    "records": [
+     {
+      "record": "abababababababababababababababababababababababababababababababab",
+      "signed_by": "responder",
+      "counterparty": "asker"
+     }
+    ]
    }
   },
   {

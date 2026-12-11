@@ -521,8 +521,9 @@ def over(subject, derivation):
     return request(subject, SUBJECT_VALUES[subject], derivation, v1=True)
 
 
-LISTS_ALL = of_log(retained(edit(PERSON, lambda m: m["tiers"]["counterparty"]["answers"].extend(
-    [CORROBORATION, SERVICE_3, SERVICE_4])), list(SUBJECT_VALUES)))
+LISTS_ALL = of_log(retained(edit(edit(PERSON, lambda m: m["tiers"]["counterparty"]["answers"].extend(
+    [SERVICE_3, SERVICE_4])), lambda m: m["tiers"]["identified"]["answers"].append(CORROBORATION)),
+    list(SUBJECT_VALUES)))
 APPLIES = [
     ("history_card/1", "history_card/1", ["full_history", "checkpoints"]),
     ("history_card/2", "history_card/2", ["full_history", "checkpoints"]),
@@ -554,6 +555,17 @@ CHECKS += [
          request("full_history", derivation=CORROBORATION, v1=True), "derivation_unsupported", "MATCH",
          authenticated=True),
 ]
+# An exchange or correlation names every record the responder holds for it, and a counterparty is
+# answered only when all of them name it. The asker's list may leave one out, so a refusal that rests
+# on that list is not checked (capsule-evidence#822). A record subject names itself, so it is held.
+for subject in ["exchange", "correlation"]:
+    CHECKS += [
+        case(f"{subject}: {reason}, resting on the asker's own list of its records", K,
+             request(subject, H, v1=True), reason, "NOT_CHECKED", **COUNTERPARTY_OF)
+        for reason in ["not_authorized", "no_such_subject", "derivation_unsupported"]
+    ]
+CHECKS.append(case("a record subject names itself: not_authorized to its counterparty is a withholding", K, REC,
+                   "not_authorized", "MISMATCH", **COUNTERPARTY_OF))
 # A windowed responder knows an asker from one window's log, and counts it in that log's tier
 # (capsule-evidence#789).
 COUNTERPARTY_CARD = of_log(retained(edit(edit(PERSON, put("tiers", "stranger", "answers", ["checkpoints"])),
