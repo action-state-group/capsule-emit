@@ -43,6 +43,7 @@ func (s *Shelf) Respond(ctx context.Context, request Message, opts RespondOption
 		if answering == nil {
 			answering = current
 		}
+		opts.shelfRetries = attempt == 0
 		reply, record, err := answering.respondInto(ctx, request, opts, false, current)
 		// A roll may close the window that was current between choosing it
 		// and recording the answer in it: answer once more in the next one.

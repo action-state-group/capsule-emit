@@ -165,16 +165,20 @@ func (c *askBudgets) admit(p DisclosurePack, tier, requester string, now time.Ti
 	if c.asked == nil {
 		c.asked = map[string][]time.Time{}
 	}
-	kept := slices.DeleteFunc(c.asked[requester], func(t time.Time) bool { return now.Sub(t) >= keep })
+	// The times are in the order counted, so the expired ones lead.
+	kept := c.asked[requester]
+	for len(kept) > 0 && now.Sub(kept[0]) >= keep {
+		kept = kept[1:]
+	}
 	c.asked[requester] = kept
-	var within int64
-	for _, t := range kept {
-		if now.Sub(t) < per {
+	if per != 0 {
+		var within int64
+		for i := len(kept) - 1; i >= 0 && now.Sub(kept[i]) < per; i-- {
 			within++
 		}
-	}
-	if per != 0 && within >= *budget.Asks {
-		return func() {}, false
+		if within >= *budget.Asks {
+			return func() {}, false
+		}
 	}
 	c.asked[requester] = append(kept, now)
 	return func() {

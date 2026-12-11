@@ -225,24 +225,46 @@ func TestAsksCountWhateverTierMadeThem(t *testing.T) {
 	assert.True(t, ok, "the unlimited tier stays unlimited")
 }
 
-// A window that ended between being chosen and refusing for its budget hands
-// the ask back to the shelf.
+// movingLimiter moves the clock while the first ask is being admitted.
+type movingLimiter struct{ move func() }
+
+func (l *movingLimiter) Allow(string, time.Time) bool {
+	if l.move != nil {
+		l.move()
+		l.move = nil
+	}
+	return true
+}
+
+// A window that ended between being chosen and refusing for its budget does
+// not decide: the shelf asks again in the window open now. A book asked
+// directly has nowhere else to ask, and sends its signed refusal.
 func TestABudgetRefusalFromAnEndedWindowIsAskedAgain(t *testing.T) {
 	ctx := context.Background()
 	f := newWindowFixture(t)
-	f.cfg.Responder = ResponderPolicy{Pack: hostPack(t, func(p *DisclosurePack) { p.Tiers.Identified.Budget = budgeted(0) })}
+	limiter := &movingLimiter{}
+	f.cfg.Responder = ResponderPolicy{Limiter: limiter, Pack: hostPack(t, func(p *DisclosurePack) { p.Tiers.Identified.Budget = budgeted(1) })}
 	shelf := f.open(t)
+	setClock(f.clock, time.Date(2026, 10, 31, 23, 0, 0, 0, time.UTC))
 	october, _, err := shelf.Current(ctx)
 	require.NoError(t, err)
 	req := cardAsk
 	req.Coverage = fresh()
 	opts := RespondOptions{AuthenticatedRequester: "someone", Policy: DefaultSharePolicy()}
-	reply, _, err := october.Respond(ctx, jsonRequest(t, req), opts)
-	require.NoError(t, err)
-	mustRefusal(t, reply, ReasonPolicyDeclined)
-	setClock(f.clock, utc(2026, 11, 2))
-	_, _, err = october.Respond(ctx, jsonRequest(t, req), opts)
-	assert.ErrorIs(t, err, ErrWindowClosed)
+	ask := func(respond func(context.Context, Message, RespondOptions) (Reply, Record, error)) Reply {
+		reply, _, err := respond(ctx, jsonRequest(t, req), opts)
+		require.NoError(t, err)
+		return reply
+	}
+	assert.NotNil(t, ask(shelf.Respond).Envelope)
+	// Over the budget in October; by the time that is decided it is days
+	// later, in November, where the ask is within it.
+	limiter.move = func() { setClock(f.clock, utc(2026, 11, 3)) }
+	assert.NotNil(t, ask(shelf.Respond).Envelope)
+
+	// The old book, asked directly, still refuses rather than failing.
+	setClock(f.clock, utc(2026, 11, 3))
+	mustRefusal(t, ask(october.Respond), ReasonPolicyDeclined)
 }
 
 func TestBudgetPeriod(t *testing.T) {

@@ -247,6 +247,9 @@ type RespondOptions struct {
 	// readmitted marks a shelf's second try at an ask it already admitted,
 	// which the rate limiter does not count again.
 	readmitted bool
+	// shelfRetries marks a shelf's first try, which it can make again in
+	// another window.
+	shelfRetries bool
 	// stapleDeal is the deal a standard_history/1 staple is attached for
 	// (Book.StapleForDeal); the answered record carries it.
 	stapleDeal string
@@ -319,7 +322,7 @@ func (b *Book) respondInto(ctx context.Context, request Message, opts RespondOpt
 		a.policyFrom = into
 	}
 	reply, err := a.run()
-	if err == nil && a.overBudget && into.windowEnded() {
+	if err == nil && a.overBudget && opts.shelfRetries && into.windowEnded() {
 		// The tier that was over was read from a window that has since ended,
 		// and a refusal seals nothing that would show it: the shelf asks
 		// again in the window open now.
