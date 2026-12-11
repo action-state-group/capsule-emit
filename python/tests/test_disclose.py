@@ -16,6 +16,7 @@ import copy
 import http.server
 import json
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -32,7 +33,7 @@ from _stub_receipt import (
 )
 
 from capsule_emit import ledger as ledger_mod
-from capsule_emit import seal, witness
+from capsule_emit import push, seal, witness
 from capsule_emit.disclose import (
     DiscloseError,
     Disclosure,
@@ -1438,7 +1439,11 @@ def test_a_failed_ledger_append_leaves_the_file_and_names_it(three_record_ledger
     monkeypatch.setattr(ledger_mod, "append_to_ledger", full_disk)
     assert _disclose_to(ledger_path, caps[0]["capsule_id"], out) == 1
     err = capsys.readouterr().err
-    assert f"{out} is incomplete; delete it or choose another name. The disclosure was not recorded." in err
+    assert f"{out} is incomplete; delete it or choose another name. The disclosure may not have been recorded;" in err
+    # The command named runs as written for this ledger, and finds nothing here.
+    command = err.strip().split("check with: ", 1)[1]
+    assert command == f"grep disclosure_record {shlex.quote(str(ledger_path))}"
+    assert subprocess.run(command, shell=True, capture_output=True).returncode == 1
     assert out.read_bytes() == b""
     assert ledger_path.read_bytes() == before
 
@@ -1720,3 +1725,17 @@ def test_verify_disclosure_requires_each_envelope_and_its_capsule(two_record_dis
         envelopes[first] = {k: v for k, v in envelopes[first].items() if k != "capsule"}
     errors = _errors(replace(d, envelopes=envelopes))
     assert f"{first}: the envelope's capsule is not the capsule the proof verifies" in errors
+
+
+def test_the_named_command_finds_a_disclosure_in_a_ledger_directory(tmp_path, monkeypatch):
+    from capsule_emit.cli import _find_disclosures
+
+    monkeypatch.setenv("CAPSULE_WITNESS", "stub")
+    monkeypatch.setenv("CAPSULE_WITNESS_CADENCE_ENTRIES", "1")
+    ledger = tmp_path / "ledger"
+    cid = seal({"n": 1}, action="a", operator="acme", anchor=False, ledger=ledger).capsule_id
+    push(ledger)
+    disclose(ledger, cid, audience="x", payloads="selected")
+    command = _find_disclosures(str(ledger)).replace("capsule-emit", f"{shlex.quote(sys.executable)} -m capsule_emit.cli")
+    found = subprocess.run(command, shell=True, capture_output=True, text=True, check=True).stdout
+    assert '"audience":"x"' in found.replace(" ", "")

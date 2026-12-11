@@ -65,6 +65,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import stat
 import sys
 from collections.abc import Callable
@@ -1620,6 +1621,14 @@ def _open_out(out: str) -> tuple[int, bool]:
         return fd, False
 
 
+def _find_disclosures(ledger: str) -> str:
+    """The command that prints a ledger's disclosure records, which ``ledger
+    view`` does not list. ``ledger export`` does not read a flat file."""
+    if os.path.isfile(ledger):
+        return f"grep disclosure_record {shlex.quote(ledger)}"
+    return f"capsule-emit ledger export --jsonl {shlex.quote(ledger)} | grep disclosure_record"
+
+
 def _is_open_on(stream: Any, target: os.stat_result) -> bool:
     """Whether ``stream`` writes to the file ``target`` describes."""
     try:
@@ -1708,8 +1717,11 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
             print(f"disclose: cannot write {args.out}: {refused.strerror or refused}. Nothing was recorded.", file=sys.stderr)
         elif "fd" in opened:
             os.close(opened["fd"])
+            # The append can fail after its line has landed (the read back, a
+            # lost database connection), so this never says it did not.
             print(
-                f"disclose: could not record the disclosure: {exc}.{incomplete()} The disclosure was not recorded.",
+                f"disclose: could not record the disclosure: {exc}.{incomplete()} The disclosure may not "
+                f"have been recorded; check with: {_find_disclosures(args.path)}",
                 file=sys.stderr,
             )
         else:
