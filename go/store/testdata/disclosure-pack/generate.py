@@ -334,12 +334,20 @@ CHECKS += [
     case("plugin: past the size limit, checkpoints are no longer answered", PAST_CAP, request("checkpoints"),
          "no_such_subject", "MATCH"),
 ]
-for reason in ["policy_declined", "not_authorized"]:
+# policy_declined does not say why under any member shape (evidencebook#1559).
+for reason, under_v1 in [("policy_declined", "NOT_CHECKED"), ("not_authorized", "MISMATCH")]:
     CHECKS += [
         case(f"plugin: {reason} under evidence-interop/0", P, CARD, reason, "NOT_CHECKED"),
-        case(f"plugin: {reason} under evidence-interop/1", P, CARD_V1, reason, "MISMATCH"),
+        case(f"plugin: {reason} under evidence-interop/1", P, CARD_V1, reason, under_v1),
     ]
 CHECKS += [
+    case("plugin: policy_declined of a history card pinned to a checkpoint the responder signed", of_log(P),
+         pinned(CARD_V1), "policy_declined", "MISMATCH", checkpoints=[signed_checkpoint()]),
+    case("plugin: policy_declined, pinned, and the commitment shows no log", P, pinned(CARD_V1),
+         "policy_declined", "NOT_CHECKED", checkpoints=[signed_checkpoint()]),
+    case("plugin: policy_declined of a pinned checkpoint range", of_log(P),
+         pinned(request("checkpoint_range", [0, 1], v1=True)), "policy_declined", "NOT_CHECKED",
+         checkpoints=[signed_checkpoint()]),
     case("plugin: capacity_exceeded under /0", P, CARD, "capacity_exceeded", "NOT_CHECKED"),
     case("plugin: capacity_exceeded under /1", P, CARD_V1, "capacity_exceeded", "NOT_CHECKED"),
     case("plugin: request_unauthenticated blames the request", P, CARD_V1, "request_unauthenticated", "MATCH"),

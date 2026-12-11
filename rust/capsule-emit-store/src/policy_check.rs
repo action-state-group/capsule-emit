@@ -747,8 +747,14 @@ fn read_request(raw: &[u8]) -> Option<CheckedRequest> {
     })
 }
 
+/// The `NOT_CHECKED` of a `policy_declined` that something other than policy
+/// may explain.
+const WHY_DECLINED_UNREAD: &str =
+    "policy_declined does not say why, and the asker cannot show that only policy explains it";
+
 /// The Mesh plugin's check of a member without a profile: only what
-/// `stranger_safe` lists is held against the responder.
+/// `stranger_safe` lists is held against the responder, and a
+/// `policy_declined` of it only as [`only_policy_declines`] reads one.
 fn check_earlier(
     input: &PolicyCheckInput,
     retained: &RetainedPolicy,
@@ -765,6 +771,11 @@ fn check_earlier(
         _ => "",
     };
     if !asked.is_empty() && member.stranger_safe.iter().any(|s| s == asked) {
+        if input.reason == Reason::PolicyDeclined.token()
+            && !only_policy_declines(retained, &input.request, &input.evidence)
+        {
+            return not_checked(WHY_DECLINED_UNREAD);
+        }
         return mismatch(
             input,
             retained,
@@ -839,9 +850,7 @@ fn check_pack(
     if input.reason == Reason::PolicyDeclined.token()
         && !only_policy_declines(retained, &input.request, &input.evidence)
     {
-        return not_checked(
-            "policy_declined does not say why, and the asker cannot show that only policy explains it",
-        );
+        return not_checked(WHY_DECLINED_UNREAD);
     }
     mismatch(
         input,

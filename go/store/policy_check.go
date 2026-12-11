@@ -166,8 +166,13 @@ func PolicyCheck(in PolicyCheckInput) PolicyCheckResult {
 	return checkPack(*pack, in, req, match, notChecked, mismatch)
 }
 
+// whyDeclinedUnread is the NOT_CHECKED of a policy_declined that something
+// other than policy may explain.
+const whyDeclinedUnread = "policy_declined does not say why, and the asker cannot show that only policy explains it"
+
 // checkEarlierPolicy is the Mesh plugin's check of a member without a
-// profile: only what stranger_safe lists is held against the responder.
+// profile: only what stranger_safe lists is held against the responder, and a
+// policy_declined of it only as onlyPolicyDeclines reads one.
 func checkEarlierPolicy(in PolicyCheckInput, req checkedRequest, ambiguous bool,
 	match, notChecked, mismatch func(string) PolicyCheckResult) PolicyCheckResult {
 	var m struct {
@@ -184,6 +189,9 @@ func checkEarlierPolicy(in PolicyCheckInput, req checkedRequest, ambiguous bool,
 		asked = string(req.subject)
 	}
 	if asked != "" && slices.Contains(m.StrangerSafe, asked) {
+		if in.Reason == ReasonPolicyDeclined && !onlyPolicyDeclines(*in.Retained, in.Request, req, in.Evidence) {
+			return notChecked(whyDeclinedUnread)
+		}
 		return mismatch("the policy answers this to any asker, and the refusal withholds it by policy")
 	}
 	if ambiguous && req.derivation == "" && (req.subject == SubjectRange || req.subject == SubjectFullHistory || (recordSubject(req.subject) && m.Segments == "off")) {
@@ -238,7 +246,7 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 		return notChecked("a judged row may have capped this request")
 	}
 	if in.Reason == ReasonPolicyDeclined && !onlyPolicyDeclines(*in.Retained, in.Request, req, in.Evidence) {
-		return notChecked("policy_declined does not say why, and the asker cannot show that only policy explains it")
+		return notChecked(whyDeclinedUnread)
 	}
 	return mismatch("the policy answers this to the asker's tier, and the refusal withholds it")
 }

@@ -8,8 +8,8 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ### Fixed (go/store): `PolicyCheck` no longer reads an honest `policy_declined` as `policy_mismatch`; results change
 
-Under a `disclosure-pack/0` member, a `policy_declined` of a listed answer was a `MISMATCH`, although a responder also sends that reason for a pin or freshness floor it cannot meet, a subject it does not hold, and what a derivation's definition requires. It is now a `MISMATCH` only when the request pins a checkpoint the responder signed, that the asker held when it asked, of the log named by the commitment the asker fetched for this ask, and asks for `checkpoints` or a history card; every other one is `NOT_CHECKED`, including some that read `MISMATCH` before. An asker supplies the new `RetainedPolicy.LogID` and `PolicyEvidence.Checkpoints` (`PolicyCheckpointProof`); without them it gets `NOT_CHECKED`. Earlier member shapes read as before.
-([evidencebook#1529](https://github.com/action-state-group/evidencebook/issues/1529))
+A `policy_declined` of a listed answer was a `MISMATCH`, although a responder also sends that reason for a pin or freshness floor it cannot meet, a subject it does not hold, and what a derivation's definition requires. It is now a `MISMATCH` only when the request pins a checkpoint the responder signed, that the asker held when it asked, of the log named by the commitment the asker fetched for this ask, and asks for `checkpoints` or a history card; every other one is `NOT_CHECKED`, including some that read `MISMATCH` before. An asker supplies the new `RetainedPolicy.LogID` and `PolicyEvidence.Checkpoints` (`PolicyCheckpointProof`); without them it gets `NOT_CHECKED`. This applies to every member shape, so members without a profile now raise fewer findings: their `policy_declined` needs the same proof. Their other refusal reasons read as before.
+([evidencebook#1529](https://github.com/action-state-group/evidencebook/issues/1529), [evidencebook#1559](https://github.com/action-state-group/evidencebook/issues/1559))
 
 ### Changed (go/store, the Rust and Python stores): which records a correlation subject names (breaking)
 

@@ -461,10 +461,7 @@
     "profile": "evidence-interop/1"
    },
    "reason": "policy_declined",
-   "expect": "MISMATCH",
-   "finding": {
-    "policy_digest": "710f2488eea3c62d862aec99bb040e0dcc6ae01ded2cb33e64833cbe9e737215"
-   }
+   "expect": "NOT_CHECKED"
   },
   {
    "name": "plugin: not_authorized under evidence-interop/0",
@@ -546,6 +543,160 @@
    "expect": "MISMATCH",
    "finding": {
     "policy_digest": "710f2488eea3c62d862aec99bb040e0dcc6ae01ded2cb33e64833cbe9e737215"
+   }
+  },
+  {
+   "name": "plugin: policy_declined of a history card pinned to a checkpoint the responder signed",
+   "retained": {
+    "policy_digest": "710f2488eea3c62d862aec99bb040e0dcc6ae01ded2cb33e64833cbe9e737215",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "advertise_evidence_requests": "off",
+     "share_adjudications": "deliver_to_subjects",
+     "share_exchange_corroboration": "on",
+     "share_history_segments": "counterparties",
+     "share_record_at_completion": "counterparty",
+     "share_standard_history": "off",
+     "stranger_safe": [
+      "checkpoints",
+      "checkpoint_range",
+      "history_card/1",
+      "history_card/2"
+     ]
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "full_history": null
+    },
+    "coverage": {
+     "expected_pin": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+    },
+    "derivation": "history_card/1",
+    "profile": "evidence-interop/1"
+   },
+   "reason": "policy_declined",
+   "expect": "MISMATCH",
+   "finding": {
+    "policy_digest": "710f2488eea3c62d862aec99bb040e0dcc6ae01ded2cb33e64833cbe9e737215"
+   },
+   "evidence": {
+    "checkpoints": [
+     {
+      "checkpoint": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "signed_by": "responder",
+      "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+     }
+    ]
+   }
+  },
+  {
+   "name": "plugin: policy_declined, pinned, and the commitment shows no log",
+   "retained": {
+    "policy_digest": "710f2488eea3c62d862aec99bb040e0dcc6ae01ded2cb33e64833cbe9e737215",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "advertise_evidence_requests": "off",
+     "share_adjudications": "deliver_to_subjects",
+     "share_exchange_corroboration": "on",
+     "share_history_segments": "counterparties",
+     "share_record_at_completion": "counterparty",
+     "share_standard_history": "off",
+     "stranger_safe": [
+      "checkpoints",
+      "checkpoint_range",
+      "history_card/1",
+      "history_card/2"
+     ]
+    }
+   },
+   "request": {
+    "subject": {
+     "full_history": null
+    },
+    "coverage": {
+     "expected_pin": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+    },
+    "derivation": "history_card/1",
+    "profile": "evidence-interop/1"
+   },
+   "reason": "policy_declined",
+   "expect": "NOT_CHECKED",
+   "evidence": {
+    "checkpoints": [
+     {
+      "checkpoint": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "signed_by": "responder",
+      "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+     }
+    ]
+   }
+  },
+  {
+   "name": "plugin: policy_declined of a pinned checkpoint range",
+   "retained": {
+    "policy_digest": "710f2488eea3c62d862aec99bb040e0dcc6ae01ded2cb33e64833cbe9e737215",
+    "subjects": [
+     "checkpoints",
+     "checkpoint_range",
+     "full_history",
+     "record",
+     "exchange",
+     "correlation"
+    ],
+    "policy": {
+     "advertise_evidence_requests": "off",
+     "share_adjudications": "deliver_to_subjects",
+     "share_exchange_corroboration": "on",
+     "share_history_segments": "counterparties",
+     "share_record_at_completion": "counterparty",
+     "share_standard_history": "off",
+     "stranger_safe": [
+      "checkpoints",
+      "checkpoint_range",
+      "history_card/1",
+      "history_card/2"
+     ]
+    },
+    "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+   },
+   "request": {
+    "subject": {
+     "checkpoint_range": [
+      0,
+      1
+     ]
+    },
+    "coverage": {
+     "expected_pin": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+    },
+    "profile": "evidence-interop/1"
+   },
+   "reason": "policy_declined",
+   "expect": "NOT_CHECKED",
+   "evidence": {
+    "checkpoints": [
+     {
+      "checkpoint": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "signed_by": "responder",
+      "log_id": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+     }
+    ]
    }
   },
   {
