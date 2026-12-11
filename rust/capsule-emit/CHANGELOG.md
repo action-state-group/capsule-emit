@@ -13,6 +13,7 @@ this crate uses [Semantic Versioning](https://semver.org/) once it reaches 1.0.
   - a reference to the record's own `chain.parent_capsule_id` is now an error, `reference_duplicates_chain_parent` (under `"capsule"` the verifiers do not make that comparison). Remove that reference before upgrading.
   - a digest that is not 64 lowercase hexadecimal characters is now an error, `reference_malformed`.
   - bundle verifiers now follow the citation, up to the bundle's `closure_depth`: a cited record that the bundle neither carries nor lists in `completeness.missing` fails it (`citation_dangling`). Listing it there, with `records_mode` `declared_incomplete`, makes `graph_closure` withheld when nothing else fails.
+  - a bundle builder that follows citations and holds the cited record may now include it. A cited record that belongs to another party should stay out and be listed in `completeness.missing`; check this before upgrading, because including it changes what the bundle discloses.
 
   `capsule::REFERENCE_TYPE_CAPSULE` keeps the value `"capsule"` and now differs from what `capsule_reference` writes, on purpose: consumers seal the constant into members of their own that are not `references[]` entries. For a `references[]` entry use `capsule::REFERENCE_TYPE_AGENT_ACTION_CAPSULE` (also still exported as `settlement::REFERENCE_TYPE_AGENT_ACTION_CAPSULE`). Records already written with `"capsule"` verify and link as before.
 
