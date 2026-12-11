@@ -563,6 +563,22 @@ func packFor(r EarlierReading) DisclosurePack {
 	}
 }
 
+// Pack is the member a reading of an earlier `policy` member writes: the
+// strangers' list it names, or every stranger form, and each other tier what it
+// says. A reading with holder settings is refused, because the result would not
+// carry them; DisclosurePolicy.Pack writes those. The signer's extra refusals
+// are the caller's to apply (Adoptable).
+func (r EarlierReading) Pack() (DisclosurePack, error) {
+	if r.Settings != nil || r.KeptAsSettings != nil || r.PrivateAdds != nil || r.StrangerBudget != nil {
+		return DisclosurePack{}, fmt.Errorf("%w: policy member: its holder settings would not be carried into a disclosure pack", ErrInvalid)
+	}
+	m := packFor(r)
+	if err := m.Validate(); err != nil {
+		return DisclosurePack{}, err
+	}
+	return m, nil
+}
+
 // Pack is the member the sharing switches read as under the profile.
 func (p SharePolicy) Pack() (DisclosurePack, error) {
 	if err := p.Validate(); err != nil {
