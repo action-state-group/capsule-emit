@@ -60,6 +60,16 @@ type ResponderPolicy struct {
 	// newest checkpoints it lists in full, 1 to 64 (ER -03 §8.1.2). Zero is
 	// DefaultHistoryWindow.
 	HistoryWindow int
+	// Pack, when set, is the disclosure-pack/0 member the host's commitment
+	// pins, and the responder enforces it: its tiers decide what is answered,
+	// its budgets how often and its max_request_bytes how large a request may
+	// be (set MaxRequestBytes to zero or to the same number). The sharing
+	// switches and a held disclosure policy then decide no tier or budget;
+	// only their standard_history switch still turns standard_history/1 on or
+	// off. A derivation grant widens nothing. Open refuses a member listing
+	// what this responder cannot compute (a derivation digest or
+	// standard_history/5) or a private class it does not know.
+	Pack *DisclosurePack
 }
 
 // historyWindow is the window the responder's /2 cards state.
@@ -79,6 +89,14 @@ func (p ResponderPolicy) validate() error {
 	}
 	if p.HistoryWindow != 0 && (p.HistoryWindow < MinHistoryWindow || p.HistoryWindow > MaxHistoryWindow) {
 		return fmt.Errorf("%w: the history window is %d to %d, not %d", ErrInvalid, MinHistoryWindow, MaxHistoryWindow, p.HistoryWindow)
+	}
+	if p.Pack != nil {
+		if err := checkHostPack(*p.Pack); err != nil {
+			return err
+		}
+		if p.MaxRequestBytes != 0 && int64(p.MaxRequestBytes) != p.Pack.MaxRequestBytes {
+			return fmt.Errorf("%w: MaxRequestBytes %d differs from the disclosure pack's max_request_bytes %d", ErrInvalid, p.MaxRequestBytes, p.Pack.MaxRequestBytes)
+		}
 	}
 	return nil
 }
@@ -226,6 +244,12 @@ type RespondOptions struct {
 	// request that names it gets the uniform refusal an unknown id gets. The
 	// kind is local policy, written into no record.
 	ConductPacks []string
+	// readmitted marks a shelf's second try at an ask it already admitted,
+	// which the rate limiter does not count again.
+	readmitted bool
+	// shelfRetries marks a shelf's first try, which it can make again in
+	// another window.
+	shelfRetries bool
 	// stapleDeal is the deal a standard_history/1 staple is attached for
 	// (Book.StapleForDeal); the answered record carries it.
 	stapleDeal string
@@ -298,7 +322,16 @@ func (b *Book) respondInto(ctx context.Context, request Message, opts RespondOpt
 		a.policyFrom = into
 	}
 	reply, err := a.run()
+	if err == nil && a.overBudget && opts.shelfRetries && into.windowEnded() {
+		// The tier that was over was read from a window that has since ended,
+		// and a refusal seals nothing that would show it: the shelf asks
+		// again in the window open now.
+		return Reply{}, Record{}, fmt.Errorf("%w: the budget was read from a window that has ended", ErrWindowClosed)
+	}
 	if err != nil || !a.seal {
+		if err != nil {
+			a.refundBudget()
+		}
 		if err == nil {
 			a.notifyRefusal()
 		}
@@ -306,10 +339,13 @@ func (b *Book) respondInto(ctx context.Context, request Message, opts RespondOpt
 	}
 	body, err := json.Marshal(a.statement)
 	if err != nil {
+		a.refundBudget()
 		return Reply{}, Record{}, err
 	}
 	record, err := into.appendRecord(ctx, body)
 	if err != nil {
+		// An answer no book recorded was not given, so it is not counted.
+		a.refundBudget()
 		return Reply{}, Record{}, err
 	}
 	a.notifyRefusal()
@@ -357,6 +393,17 @@ type answer struct {
 	// it is not book: on a windowed shelf, the window open now, which holds
 	// the policy in force (evidencebook#689 §4).
 	policyFrom *Book
+	// refund takes back the budget count this answer made, if it made one.
+	refund func()
+	// overBudget: a host member's budget refused this ask.
+	overBudget bool
+}
+
+func (a *answer) refundBudget() {
+	if a.refund != nil {
+		a.refund()
+		a.refund = nil
+	}
 }
 
 // limitReason is the reason a request asking for profile is refused for a
@@ -406,6 +453,9 @@ type gate struct {
 	// pack is the member the answer is decided by (effectivePolicy).
 	pack        DisclosurePack
 	derivations map[string]derivationEntry
+	// hostPack: pack is the host's own member (ResponderPolicy.Pack), which
+	// nothing outside it widens.
+	hostPack bool
 	// standardHistory: the host serves standard_history/1.
 	standardHistory bool
 	refusalPolicy   string
@@ -471,6 +521,9 @@ func (g gate) authorized(req EvidenceRequest) bool {
 		// (SH §3): any authenticated requester, whatever the tier; never
 		// a stranger. It is in no tier's ceiling.
 		return g.requester != ""
+	case g.hostPack && req.Derivation != "":
+		// Only what the member lists: no grant and no subject permission.
+		return g.pack.answers(g.tier(req), req.Derivation)
 	case req.Derivation != "" && len(g.derivations[req.Derivation].grants) > 0:
 		// The holder's grant to the requesters it names.
 		return g.requester != "" && slices.Contains(g.derivations[req.Derivation].grants, g.requester)
@@ -536,10 +589,7 @@ func decide(view evidencerequest.View, check requestCheck, g gate, now time.Time
 
 func (a *answer) run() (Reply, error) {
 	b := a.book
-	limit := b.responder.MaxRequestBytes
-	if limit == 0 {
-		limit = DefaultMaxRequestBytes
-	}
+	limit := b.responder.maxRequestBytes()
 	// The lock is held only for what must be serialized with the book's
 	// writers: its clock, the limiter (which the book has always called
 	// under its lock) and the snapshot.
@@ -549,7 +599,7 @@ func (a *answer) run() (Reply, error) {
 	// before it is resolved (FR-37); it is read only to pick the reason
 	// (requestProfile).
 	oversized := !a.own && len(a.request.Octets) > limit
-	limited := !a.own && !oversized && b.responder.Limiter != nil && !b.responder.Limiter.Allow(a.opts.AuthenticatedRequester, a.now)
+	limited := !a.own && !a.opts.readmitted && !oversized && b.responder.Limiter != nil && !b.responder.Limiter.Allow(a.opts.AuthenticatedRequester, a.now)
 	log, derivations := b.logLocked(), maps.Clone(b.derivations)
 	// The book's own disclosure policy, when it holds one, decides the
 	// switches it governs, whatever the caller passed.
@@ -570,8 +620,11 @@ func (a *answer) run() (Reply, error) {
 		a.opts.Policy = held.overlay(a.opts.Policy)
 		heldPolicy = &held
 	}
-	pack, err := effectivePolicy(a.opts.Policy, heldPolicy)
-	if err != nil {
+	var pack DisclosurePack
+	hostPack := b.responder.Pack != nil
+	if hostPack {
+		pack = *b.responder.Pack
+	} else if pack, err = effectivePolicy(a.opts.Policy, heldPolicy); err != nil {
 		return Reply{}, err
 	}
 	if oversized || limited {
@@ -587,7 +640,25 @@ func (a *answer) run() (Reply, error) {
 	// A subject form or derivation the stranger tier lists is never counted;
 	// every other ask of an unauthenticated requester counts against the one
 	// bucket they share.
-	if budget := pack.Tiers.Stranger.Budget; budget.Asks != nil && !a.own && a.opts.AuthenticatedRequester == "" && !pack.answers(RelationshipStranger, string(req.Subject.Kind)) && !pack.answers(RelationshipStranger, req.Derivation) {
+	unlisted := !pack.answers(RelationshipStranger, string(req.Subject.Kind)) && !pack.answers(RelationshipStranger, req.Derivation)
+	if hostPack {
+		// What is asked for is the derivation when there is one: a listed
+		// subject form does not make an unlisted card free.
+		unlisted = !pack.answers(RelationshipStranger, askToken(req))
+	}
+	if hostPack && !a.own && (a.opts.AuthenticatedRequester != "" || unlisted) {
+		// The tier charged is the requester's alone, in the log that records
+		// the answer: never whether this subject exists or whose it is, so a
+		// budget tells an asker nothing of what the book holds.
+		tier := relationshipIn(policyLog, a.opts.AuthenticatedRequester)
+		refund, ok := b.budgets.admit(pack, tier, a.opts.AuthenticatedRequester, a.now)
+		if !ok {
+			a.overBudget = true
+			return a.refuse(ReasonPolicyDeclined, "")
+		}
+		a.refund = refund
+	}
+	if budget := pack.Tiers.Stranger.Budget; !hostPack && budget.Asks != nil && !a.own && a.opts.AuthenticatedRequester == "" && unlisted {
 		b.mu.Lock()
 		allowed := b.unsignedAllowLocked(int(*budget.Asks), a.now)
 		b.mu.Unlock()
@@ -610,7 +681,7 @@ func (a *answer) run() (Reply, error) {
 	a.seal = a.statement.Relationship != RelationshipStranger
 	a.statement.Deal = a.opts.stapleDeal
 	_, isCLL := b.commitments.(cllMaterialSource)
-	g := gate{requester: a.opts.AuthenticatedRequester, relationship: a.statement.Relationship, pack: pack, derivations: derivations, standardHistory: a.opts.Policy.servesStandardHistory(b.standardHistory), refusalPolicy: b.responder.RefusalPolicy, cll: isCLL, named: view.named}
+	g := gate{requester: a.opts.AuthenticatedRequester, relationship: a.statement.Relationship, pack: pack, hostPack: hostPack, derivations: derivations, standardHistory: a.opts.Policy.servesStandardHistory(b.standardHistory), refusalPolicy: b.responder.RefusalPolicy, cll: isCLL, named: view.named}
 	d := decide(view, check, g, a.now, a.seal)
 	if d.NeedAnchor {
 		b.mu.Lock()
@@ -710,10 +781,15 @@ func (b *Book) issueAnchorLocked(ctx context.Context, check requestCheck) error 
 // grants nothing. Records of answered requests name no requester, so asking
 // never makes a stranger a counterparty.
 func (v *bookView) relationship(authenticated string) string {
+	return relationshipIn(v.log, authenticated)
+}
+
+// relationshipIn is bookView.relationship over a log.
+func relationshipIn(log []Record, authenticated string) string {
 	if authenticated == "" {
 		return RelationshipStranger
 	}
-	for _, record := range v.log {
+	for _, record := range log {
 		if record.Header.CounterpartyRef == authenticated {
 			return RelationshipCounterparty
 		}

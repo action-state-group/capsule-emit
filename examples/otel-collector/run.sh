@@ -13,8 +13,9 @@
 #      posts test-vectors/otel/fixture.json over OTLP/HTTP (with a baggage
 #      header), scrapes the exporter's five metrics, and stops it;
 #   3. verifies every record with the Go verifier (capsule-verify-records);
-#   4. runs test-vectors/otel/check_python.py: the Python seal_otlp_file over
-#      the same fixture, both producers' blocks at the same path against the
+#   4. runs test-vectors/otel/check_python.py: both Python ports,
+#      seal_otlp_file and the live CapsuleOTelSpanExporter, over the same
+#      fixture, every producer's blocks at the same path against the
 #      reference, the exact set of sealed spans, provenance "collector", and
 #      the never-enters leak scan.
 #
@@ -25,7 +26,7 @@
 # The require in go/otelcollector/go.mod follows the release set that
 # release-set.pin names (scripts/check-release-set.sh checks it).
 #
-# Needs go, curl, an openssl with Ed25519 (OpenSSL 1.1.1 or later; the LibreSSL
+# Needs go, curl, shasum, an openssl with Ed25519 (OpenSSL 1.1.1 or later; the LibreSSL
 # that ships with macOS cannot make Ed25519 keys, and Homebrew's OpenSSL is
 # found, or set OPENSSL), and PYTHON (default python3) with capsule-emit
 # installed from this checkout.

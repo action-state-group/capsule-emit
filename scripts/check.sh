@@ -950,6 +950,11 @@ artifact_interlock() {
   export LANGUAGES="go ts python rust" CAPSULE_STORAGE_TEST_MYSQL="127.0.0.1:$interlock_port"
   export CAPSULE_STORAGE_TEST_POSTGRES="127.0.0.1:$shared_pg_port"
   cd "$repo"
+  # cargo keeps a binary that is newer than its sources, and this tree is a
+  # copy that keeps their old times: without this, a build another checkout left
+  # in the shared target would run in place of this one's. Touched here, under
+  # the target's lock. find does not follow the rust/target link.
+  find rust -type f -exec touch {} +
   pip install -q "PyMySQL==1.2.3" "psycopg[binary]==3.3.9" -e "./python"
   (cd ts && npm ci && npm run build)
   for format in jsonl sqlite mysql postgres; do

@@ -17,6 +17,8 @@ from __future__ import annotations
 import sys
 from typing import Any
 
+from agent_action_capsule.contracts import derive_effect_mode
+
 from ._record_class import Listed, apart_summary, mark_of
 
 __all__ = ["render_table"]
@@ -33,7 +35,8 @@ _EFFECT_MODE: dict[str, str] = {
 
 _STATUS: dict[str, str] = {
     "confirmed": "applied",
-    "dispatched": "applied",
+    # Sent, with no confirmation: the verifier's word for it, never "applied".
+    "dispatched": "dispatched_unconfirmed",
     "planned": "pending",
     "failed": "rejected",
 }
@@ -66,7 +69,10 @@ def _actor(
     if chain_relation == "acted_under_authority":
         return f"agent [↑ grant:{short}]"
     if chain_relation == "confirms":
-        return f"agent [↑ dispatched:{short}] (confirmed)"
+        # The link says which dispatch this follows; only the record's own
+        # effect says whether it confirms it.
+        confirmed = " (confirmed)" if effect_status == "confirmed" else ""
+        return f"agent [↑ dispatched:{short}]{confirmed}"
     if chain_relation == "memory_delta":
         return "agent (memory-delta)"
     return cap.get("developer", "agent")
@@ -84,6 +90,10 @@ def _row(cap: dict, verify_ok: bool | None = None) -> dict:
     chain_d: dict = cap.get("chain") or {}
 
     effect_status = effect_d.get("status")
+    # "confirmed" with no response digest is not confirmed, as the verifier reads
+    # it, and neither is a status that merely spells the label "applied".
+    if effect_status in ("confirmed", "applied") and derive_effect_mode(effect_d) != "confirmed":
+        effect_status = "dispatched"
     effect_type = effect_d.get("type", "")
     disp_decision = disp_d.get("decision", "")
     verdict = disp_d.get("verdict_class", "") or disp_d.get("decision", "")
@@ -205,11 +215,15 @@ def render_table(
         print(held, file=out)
     print(file=out)
 
+    effects = [":".join(part for part in (row["effect_type"], row["effect_status"]) if part) for row in rows]
+    # Wide enough for every effect: a cut status could hide "unconfirmed".
+    col_effect = max([_COL_EFFECT, *map(len, effects)])
+
     header = (
         f"  {'capsule_id':<{_COL_ID}}  "
         f"{'actor':<{_COL_ACTOR}}  "
         f"{'verdict':<{_COL_VERDICT}}  "
-        f"{'effect':<{_COL_EFFECT}}  "
+        f"{'effect':<{col_effect}}  "
         f"chain  "
         f"  verify"
     )
@@ -217,16 +231,10 @@ def render_table(
     print(header, file=out)
     print(sep, file=out)
 
-    for row, apart in zip(rows, classes):
+    for row, apart, effect_str in zip(rows, classes, effects):
         cid = row["capsule_id"][:_COL_ID]
         actor = row["actor"][:_COL_ACTOR]
         verdict = row["verdict"][:_COL_VERDICT]
-        effect_parts = []
-        if row["effect_type"]:
-            effect_parts.append(row["effect_type"])
-        if row["effect_status"]:
-            effect_parts.append(row["effect_status"])
-        effect_str = (":".join(effect_parts))[:_COL_EFFECT]
         chain = row["chain_label"]
         vok = row["verify_ok"]
         v_str = "✓" if vok is True else ("✗" if vok is False else "—")
@@ -237,7 +245,7 @@ def render_table(
             f"{marker} {cid:<{_COL_ID}}  "
             f"{actor:<{_COL_ACTOR}}  "
             f"{verdict:<{_COL_VERDICT}}  "
-            f"{effect_str:<{_COL_EFFECT}}  "
+            f"{effect_str:<{col_effect}}  "
             f"{chain:<10}  "
             f"{v_str}",
             file=out,

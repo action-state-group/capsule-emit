@@ -15,20 +15,20 @@ $ capsule-emit ledger view ./capsule-ledger
 
 capsule ledger: ./capsule-ledger  (2 record(s))
 
-  capsule_id      actor                                       verdict       effect                chain    verify
------------------------------------------------------------------------------------------------------------------
-  4910e7fd1826cf  po-agent@v1                                 executed      write_order:applied               ✓
-  68b063d202a18d  agent [↑ dispatched:4910e7fd] (confirmed)   confirmed     write_order:applied   confirms→4910e7fd…  ✓
+  capsule_id      actor                                       verdict       effect                              chain    verify
+-------------------------------------------------------------------------------------------------------------------------------
+  4910e7fd1826cf  po-agent@v1                                 executed      write_order:dispatched_unconfirmed              ✓
+  68b063d202a18d  agent [↑ dispatched:4910e7fd] (confirmed)   confirmed     write_order:applied                 confirms→4910e7fd…  ✓
 ```
 
 Read it left to right: a short id, who's accountable (and, for a confirm, which
 capsule it points back at), the verdict, the effect, the **chain** link, and whether
 it verifies. You can see the confirm capsule's `actor` column names the dispatch it
-confirms. That's your *attempted → confirmed* trail, at a glance. (`effect` here
-reads `applied` for both rows — the table collapses `dispatched`/`confirmed` to one
-"it went through" bucket; the raw `dispatched` vs. `confirmed` status is in the
-`--json` output below, or in full for one capsule via `capsule-emit ledger show
-./capsule-ledger <capsule_id>` — see below.)
+confirms. That's your *attempted → confirmed* trail, at a glance. The first row
+reads `dispatched_unconfirmed`, as the verifier does, even after the second
+confirms it: a record keeps what it said when it was sealed. Only a confirmed
+effect reads `applied`. This output is from `main`; the 0.21.0 release on PyPI prints `applied` for a
+dispatched effect too.
 
 ## Get the raw data
 

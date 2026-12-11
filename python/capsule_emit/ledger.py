@@ -692,8 +692,9 @@ def show(
     records = read_ledger(path)
     cap = None
     for rec in records:
-        rid = rec.get("capsule_id", "")
-        if rid == capsule_id or rid.startswith(capsule_id):
+        rid = rec.get("capsule_id")
+        # A line may hold anything there; one with no string id is no match.
+        if isinstance(rid, str) and rid.startswith(capsule_id):
             cap = rec
             break
 

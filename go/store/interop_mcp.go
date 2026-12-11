@@ -275,11 +275,7 @@ func mcpRequestArguments(arguments map[string]any) (Message, bool) {
 // largest size in base64url, with room for the JSON-RPC wrapping and _meta.
 // A larger request inside that bound still reaches Respond, which refuses it.
 func (s *MCPServer) maxMessage() int {
-	limit := s.book.responder.MaxRequestBytes
-	if limit == 0 {
-		limit = DefaultMaxRequestBytes
-	}
-	return 2*limit + 64<<10
+	return 2*s.book.responder.maxRequestBytes() + 64<<10
 }
 
 // mcpRequestID accepts a JSON-RPC id that MCP allows: a string or an

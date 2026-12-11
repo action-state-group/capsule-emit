@@ -34,7 +34,9 @@ type ManifestOptions struct {
 // of text strings. It says what can be asked, never what exists: it carries
 // no count, digest, anchor, time, principal, counterparty or history card
 // (profile §11.4.3), and it is the same for every caller. The book's
-// discovery index (Discover) is never part of it.
+// discovery index (Discover) is never part of it. With a host member
+// (ResponderPolicy.Pack), the derivations listed are those the member
+// answers.
 func (b *Book) Manifest(opts ManifestOptions) ([]byte, error) {
 	bindings := slices.Clone(opts.Bindings)
 	slices.Sort(bindings)
@@ -67,7 +69,29 @@ func (b *Book) Manifest(opts ManifestOptions) ([]byte, error) {
 	// A registered derivation is never listed: one names its recipient.
 	// standard_history/1 is a registered token, the same for everyone.
 	derivations := []any{DerivationHistoryCard, DerivationHistoryCard2}
-	if b.standardHistory != nil {
+	standard := b.standardHistory != nil
+	if pack := b.responder.Pack; pack != nil {
+		// Only the cards some tier of the host's member lists. This comes
+		// from the member and the holder's switch, never from what the log
+		// holds, so it is the same for every caller.
+		derivations = []any{}
+		for _, card := range []string{DerivationHistoryCard, DerivationHistoryCard2} {
+			if pack.answers(RelationshipCounterparty, card) {
+				derivations = append(derivations, card)
+			}
+		}
+		if standard {
+			b.mu.Lock()
+			log := b.logLocked()
+			b.mu.Unlock()
+			held, ok, err := policyInForce(log)
+			if err != nil {
+				return nil, err
+			}
+			standard = !ok || held.StandardHistory != "off"
+		}
+	}
+	if standard {
 		derivations = append(derivations, DerivationStandardHistory)
 	}
 	manifest := map[string]any{
