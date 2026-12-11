@@ -596,3 +596,8 @@ func TestEarlierReadingPackRefusesWhatItWouldDrop(t *testing.T) {
 		assert.ErrorIs(t, err, ErrInvalid, policy)
 	}
 }
+
+func TestEarlierReadingPackRefusesSomethingUnderContract(t *testing.T) {
+	_, err := EarlierReading{UnderContract: &[]string{"range"}}.Pack()
+	assert.ErrorIs(t, err, ErrInvalid)
+}
