@@ -88,7 +88,7 @@ capsule ledger: refund-support-agent/ledger.jsonl  (6 record(s))
 ---------------------------------------------------------------------------------------------------------------------------------------
   205b76763d568a  refund-agent@v3                             executed      look_up_order:dispatched_unconfirmed                    ✓
   5d0309e26231ef  refund-agent@v3                             executed      check_refund_policy:dispatched_unconfirmed              ✓
-  d63f86d98561db  agent [↑ dispatched:5d0309e2] (confirmed)   executed      issue_refund:dispatched_unconfirmed         confirms→5d0309e2…  ✓
+  d63f86d98561db  agent [↑ dispatched:5d0309e2]               executed      issue_refund:dispatched_unconfirmed         confirms→5d0309e2…  ✓
   4b928b1329dc7b  refund-agent@v3                             executed      look_up_order:dispatched_unconfirmed                    ✓
   a81ba6e19294c8  refund-agent@v3                             executed      check_refund_policy:dispatched_unconfirmed              ✓
 ⊛ 3a027af5b7870e  refund-agent@v3                             blocked                                                   sequence→a81ba6e1…  ✓

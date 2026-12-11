@@ -75,6 +75,19 @@ def test_actor_confirms():
     assert "confirmed" in result
 
 
+def test_actor_confirms_link_without_a_confirmed_effect():
+    result = _actor(_cap(), "dispatched", "approved", "confirms", "aabbccdd1234")
+    assert result == "agent [↑ dispatched:aabbccdd]"
+
+
+def test_a_confirmed_status_with_no_response_digest_is_not_applied():
+    row = viewer._row(
+        {"capsule_id": "ab" * 32, "effect": {"type": "write_order", "status": "confirmed"}, "chain": {"relation": "confirms", "parent_capsule_id": "cd" * 32}}
+    )
+    assert row["effect_status"] == "dispatched_unconfirmed"
+    assert "(confirmed)" not in row["actor"]
+
+
 def test_actor_memory_delta():
     cap = _cap()
     result = _actor(cap, "confirmed", "approved", "memory_delta", "aabbccdd1234")

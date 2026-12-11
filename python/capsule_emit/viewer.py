@@ -17,6 +17,8 @@ from __future__ import annotations
 import sys
 from typing import Any
 
+from agent_action_capsule.contracts import derive_effect_mode
+
 from ._record_class import Listed, apart_summary, mark_of
 
 __all__ = ["render_table"]
@@ -67,7 +69,10 @@ def _actor(
     if chain_relation == "acted_under_authority":
         return f"agent [↑ grant:{short}]"
     if chain_relation == "confirms":
-        return f"agent [↑ dispatched:{short}] (confirmed)"
+        # The link says which dispatch this follows; only the record's own
+        # effect says whether it confirms it.
+        confirmed = " (confirmed)" if effect_status == "confirmed" else ""
+        return f"agent [↑ dispatched:{short}]{confirmed}"
     if chain_relation == "memory_delta":
         return "agent (memory-delta)"
     return cap.get("developer", "agent")
@@ -85,6 +90,9 @@ def _row(cap: dict, verify_ok: bool | None = None) -> dict:
     chain_d: dict = cap.get("chain") or {}
 
     effect_status = effect_d.get("status")
+    # "confirmed" with no response digest is not confirmed, as the verifier reads it.
+    if effect_status == "confirmed" and derive_effect_mode(effect_d) != "confirmed":
+        effect_status = "dispatched"
     effect_type = effect_d.get("type", "")
     disp_decision = disp_d.get("decision", "")
     verdict = disp_d.get("verdict_class", "") or disp_d.get("decision", "")
