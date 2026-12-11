@@ -70,11 +70,17 @@ __all__ = [
 
 #: The finding on a ``checkpoint`` check refused only for the order of its signed claims.
 CHECKPOINT_CLAIMS_ORDER = "checkpoint_claims_not_deterministic"
-CHECKPOINT_CLAIMS_ORDER_LINE = (
+_ORDER_REASON = (
     "Not valid: the signature holds, but the checkpoint's claims are not in deterministic CBOR order, "
-    "as the format requires. checkpointed-local-log (Rust) 0.2.0 and earlier wrote this order. "
-    "Nothing here shows the content was changed after signing."
+    "as the format requires."
 )
+_ORDER_REASSURANCE = " Nothing here shows the content was changed after signing."
+#: The line for claims in the order checkpointed-local-log (Rust) 0.2.0 and
+#: earlier wrote. Any other order gets it without naming a writer.
+CHECKPOINT_CLAIMS_ORDER_LINE = (
+    _ORDER_REASON + " checkpointed-local-log (Rust) 0.2.0 and earlier wrote this order." + _ORDER_REASSURANCE
+)
+_RUST_0_2_0_ORDER = ["kind", "log_size", "commitment", "prev_size", "prev_commitment", "issued_at"]
 
 # The signed checkpoint fields a Bundle's unsigned copy may repeat.
 _SIGNED_COPIES = ("log_id", "mmr_size", "root", "key_id", "timestamp", "prev_size", "prev_root")
@@ -128,11 +134,13 @@ class Check:
     name: str
     status: str  # pass | withheld | fail
     findings: tuple[str, ...] = ()
+    #: A sentence that replaces the usual one for this status.
+    said: str = ""
 
     @property
     def plain(self) -> str:
-        if CHECKPOINT_CLAIMS_ORDER in self.findings:
-            return CHECKPOINT_CLAIMS_ORDER_LINE
+        if self.said:
+            return self.said
         if "selection_not_checkable" in self.findings:
             return (
                 "Producer-selected file; this verifier cannot check its selection. Each record's own "
@@ -258,9 +266,10 @@ def _named_by_records(candidates: list, records: Any) -> tuple[str, ...]:
     return tuple(sorted(named.intersection(found)))
 
 
-def _claims_only_out_of_order(bundle: Any) -> bool:
-    """Whether ``bundle``'s signed checkpoint is wrong in one way only: its
-    claims map's keys are not in deterministic order. Never raises.
+def _claims_order_line(bundle: Any) -> str | None:
+    """The line to show when ``bundle``'s signed checkpoint is wrong in one way
+    only, its claims map's keys not being in deterministic order; else
+    ``None``. Never raises.
 
     The signature must hold under the checkpoint's own Ed25519 key. Whether
     anything else is wrong with the claims is checkpointed-local-log's to say:
@@ -285,17 +294,17 @@ def _claims_only_out_of_order(bundle: Any) -> bool:
         encoded = stated["cose"]
         # Unpadded base64url only, as agent-action-capsule reads it.
         if not re.fullmatch(r"[A-Za-z0-9_-]+", encoded):
-            return False
+            return None
         statement = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
         check_structure(statement, 18)
         parts = loads(statement).value
         protected = loads(parts[0])
         kid = protected[4]
         if protected[1] != -8 or len(kid) != 32:
-            return False
+            return None
         # Refuses small-order keys, which some backends verify anything under.
         if not acceptable_signature(kid, parts[3]):
-            return False
+            return None
         payload = verify_sign1(
             statement, cose_key={1: 1, -1: 6, -2: kid}, understood_labels=frozenset(protected)
         ).payload
@@ -305,7 +314,7 @@ def _claims_only_out_of_order(bundle: Any) -> bool:
         # and no repeated key, so sorting is then the one thing left to differ.
         ordered = _encoded(claims, sort=True)
         if _encoded(claims, sort=False) != payload or ordered == payload:
-            return False
+            return None
 
         throwaway = Ed25519PrivateKey.generate()
         public = throwaway.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
@@ -318,24 +327,24 @@ def _claims_only_out_of_order(bundle: Any) -> bool:
         )
         read = verify_checkpoint_cose_offline(reordered)
         if not read.ok:
-            return False
+            return None
 
         values = {name: getattr(read.decoded, name) for name in _SIGNED_COPIES}
         values["key_id"] = kid.hex()
         if not all(name in stated for name in ("log_id", "mmr_size", "root")):
-            return False
+            return None
         # type() as well: 1, 1.0 and true are different JSON values.
         if any(
             name in stated and (type(stated[name]) is not type(value) or stated[name] != value)
             for name, value in values.items()
         ):
-            return False
+            return None
         certificate = bundle.get("completeness_certificate")
-        return not (
-            isinstance(certificate, dict) and "log_id" in certificate and certificate["log_id"] != values["log_id"]
-        )
+        if isinstance(certificate, dict) and "log_id" in certificate and certificate["log_id"] != values["log_id"]:
+            return None
+        return CHECKPOINT_CLAIMS_ORDER_LINE if list(claims) == _RUST_0_2_0_ORDER else _ORDER_REASON + _ORDER_REASSURANCE
     except Exception:  # noqa: BLE001 -- anything unreadable is left to the verifier
-        return False
+        return None
 
 
 def _encoded(value: Any, *, sort: bool) -> bytes:
@@ -387,9 +396,9 @@ def check_evidence_file(
             checks=[Check("records", "fail", ("not_an_evidence_bundle_v2",))],
         )
     candidates = cose_keys(keys)
-    out_of_order = _claims_only_out_of_order(bundle)
+    order_line = _claims_order_line(bundle)
     read = bundle
-    if out_of_order:
+    if order_line:
         # No library version is asked to verify the statement: nothing is
         # credited to it, and every other failure keeps its own check.
         read = {**bundle, "checkpoint": {k: v for k, v in bundle["checkpoint"].items() if k != "cose"}}
@@ -401,11 +410,11 @@ def check_evidence_file(
         **({"candidate_keys": candidates} if candidates else {}),
     )
     digest = result.bundle_digest
-    if out_of_order and digest is not None:
+    if order_line and digest is not None:
         digest = bundle_digest(bundle)  # the file's own, statement included
     checks = [Check(name, claim.status, tuple(claim.findings)) for name, claim in result.claims]
-    if out_of_order:
-        refused = Check("checkpoint", "fail", (CHECKPOINT_CLAIMS_ORDER,))
+    if order_line:
+        refused = Check("checkpoint", "fail", (CHECKPOINT_CLAIMS_ORDER,), order_line)
         checks = [refused if c.name == "checkpoint" else c for c in checks]
     if not result.kind_ok:
         return EvidenceFileCheck(kind_ok=False, bundle_digest=None, root=None, checks=checks)

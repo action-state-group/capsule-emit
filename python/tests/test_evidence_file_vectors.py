@@ -150,6 +150,18 @@ def test_the_reason_follows_the_claims_not_the_key():
     assert _refused_for_order(_newly_signed())
 
 
+def test_another_writers_order_is_refused_without_naming_a_writer():
+    def backwards(payload: bytes) -> bytes:
+        return cbor2.dumps(dict(reversed(list(cbor2.loads(payload).items()))))
+
+    checkpoint = _status(check_evidence_file(_newly_signed(backwards)))["checkpoint"]
+    assert checkpoint.findings == (CHECKPOINT_CLAIMS_ORDER,)
+    assert checkpoint.plain == (
+        "Not valid: the signature holds, but the checkpoint's claims are not in deterministic CBOR order, "
+        "as the format requires. Nothing here shows the content was changed after signing."
+    )
+
+
 def test_an_extension_claim_does_not_hide_the_order():
     assert _refused_for_order(_with_claims(lambda claims: claims.update(extension=None)))
 
