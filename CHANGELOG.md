@@ -13,7 +13,7 @@ A checkpoint whose signature holds but whose claims are not in deterministic CBO
 
 ### Changed (python, breaking): `verify_disclosure` returns only failures in `errors`
 
-`errors` from `verify_disclosure` holds only what made the check fail; it no longer carries notices, so a caller that logged or counted them calls the new `verify_disclosure_detailed(d)`, which returns `(ok, errors, notices)`. `verify_record_proof_detailed` does the same for one record proof; `verify_record_proof` is unchanged. `capsule-emit verify --bundle` on a disclosure file prints `FAIL` lines, then `NOTICE` lines, and its `--json` gains `notices`; exit codes are unchanged. Telling the two apart needs checkpointed-local-log 0.12; on an earlier one every line of a failed log check is an error, as before.
+`errors` from `verify_disclosure` holds only what made the check fail; it no longer carries notices, so a caller that logged or counted them calls the new `verify_disclosure_detailed(d)`, which returns `(ok, errors, notices)`. `verify_record_proof_detailed` does the same for one record proof; `verify_record_proof` is unchanged. `capsule-emit verify --bundle` on a disclosure file prints `FAIL` lines, then `NOTICE` lines, and its `--json` gains `notices`; exit codes are unchanged. Telling the two apart is checkpointed-local-log 0.12's, which capsule-emit now requires.
 ([#743](https://github.com/action-state-group/capsule-evidence/issues/743))
 
 ### Fixed (go/store, rust/capsule-emit-store): `policy_check` reads a broken promise to a counterparty as `MISMATCH` again where the asker can show it

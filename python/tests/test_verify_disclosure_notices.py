@@ -3,7 +3,6 @@
 a notice, and ``verify --bundle`` prints them apart (capsule-evidence#743)."""
 from __future__ import annotations
 
-import importlib
 import json
 from dataclasses import replace
 
@@ -21,12 +20,6 @@ from capsule_emit.disclose import verify_disclosure, verify_disclosure_detailed
 from capsule_emit.record_proof import verify_record_proof, verify_record_proof_detailed
 
 HISTORY = "no prior checkpoint"
-
-pytestmark = pytest.mark.skipif(
-    not hasattr(importlib.import_module("cll.checkpoint.bundle"), "verify_bundle_log_integrity_detailed"),
-    reason="telling a failure from a notice needs checkpointed-local-log 0.12",
-)
-
 
 def _bad_stamp(stamp, url=None):
     """A stamp that is no Receipt for the checkpoint."""

@@ -150,26 +150,12 @@ def verify_record_proof_detailed(
     return ok, errors, notices
 
 
-def _log_integrity(
-    b: RecordProof, trust_anchor: dict[str, bytes | str] | None
-) -> tuple[bool, list[str], list[str]]:
-    """CLL's log checks as ``(ok, errors, notices)``. checkpointed-local-log
-    before 0.12 returns one list and does not say which line is which, so a
-    failed check's lines all read as errors there."""
-    try:
-        from cll.checkpoint.bundle import verify_bundle_log_integrity_detailed
-    except ImportError:
-        from cll.checkpoint.bundle import verify_bundle_log_integrity
-
-        ok, messages = verify_bundle_log_integrity(b, trust_anchor=trust_anchor)
-        return (True, [], messages) if ok else (False, messages, [])
-    return verify_bundle_log_integrity_detailed(b, trust_anchor=trust_anchor)
-
-
 def _check_record_proof(
     b: RecordProof, *, trust_anchor: dict[str, bytes | str] | None, keys: Iterable[bytes]
 ) -> tuple[bool, list[str], list[str], list[str]]:
     """``(ok, errors, notices, both in the order verify_record_proof lists them)``."""
+    from cll.checkpoint.bundle import verify_bundle_log_integrity_detailed
+
     from .canonicalization import compute_capsule_id
     from .signing import AuthorshipVerdict, verify_capsule_signature_tristate
 
@@ -203,7 +189,7 @@ def _check_record_proof(
         errors = step1_errors + [f"unexpected error: {exc}"]
         return False, errors, step1_notices, step1_notices + errors
 
-    log_ok, log_errors, log_notices = _log_integrity(b, trust_anchor)
+    log_ok, log_errors, log_notices = verify_bundle_log_integrity_detailed(b, trust_anchor=trust_anchor)
     errors = step1_errors + log_errors
     # The unclaimed-authorship notice is step 1's last line, as it always was.
     merged = step1_errors + step1_notices + log_errors + log_notices
