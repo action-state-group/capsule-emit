@@ -534,3 +534,56 @@ def test_aac_tightening_refuses_an_impossible_time():
                   payment_ref={"type": "acp.order_id", "value": "o-1"}, status="settled",
                   observed_at="2026-02-30T00:00:00Z")
     assert "settlement_malformed" in err.value.codes
+
+
+# --- ML-DSA legs (capsule-evidence#801) ------------------------------------------
+
+
+def _mldsa_pair(tmp_path):
+    from capsule_emit.signing import LocalKeypairSigner
+
+    signer = LocalKeypairSigner(str(tmp_path / "payer-mldsa-key"), algorithm="ML-DSA-65")
+    payee = Party(tmp_path, "payee")
+    terms = _terms(payee)
+    (tmp_path / "payer").mkdir()
+    leg = Party(tmp_path, "payer").seal(_payer_leg(terms["capsule_id"]), signer=signer)
+    return terms, leg, signer, payee
+
+
+def _candidate(signer):
+    from agent_action_capsule import cosekey
+
+    return cosekey.Key(cosekey.KTY_AKP, -49, 0, signer.public_key)
+
+
+def test_an_mldsa_leg_reads_key_unresolved_without_the_key_and_verifies_with_it(tmp_path):
+    from agent_action_capsule import cosekey
+
+    terms, leg, signer, payee = _mldsa_pair(tmp_path)
+    without = verify_settlements([terms, leg], wrapped_objects=[EXACT_PAYLOAD])
+    assert without.failures == [{"records": [leg["capsule_id"]], "code": "envelope_key_unresolved"}]
+    assert _state([terms, leg])["payment_state"] == "terms_only"
+
+    key = _candidate(signer)
+    thumbprint = cosekey.thumbprint(key, "sha256").hex()
+    with_key = verify_settlements([terms, leg], wrapped_objects=[EXACT_PAYLOAD], keys=[key])
+    assert with_key.failures == []
+    assert thumbprint in with_key.keys.values()
+    assert with_key.settlements[0]["payment_state"] == "payer_stated"
+    # A key policy names the ML-DSA key by that thumbprint.
+    named = verify_settlements([terms, leg], key_policy={"payer": thumbprint, "payee": payee.key}, wrapped_objects=[EXACT_PAYLOAD], keys=[key])
+    assert named.key_policy_applied and named.failures == []
+    other = verify_settlements([terms, leg], key_policy={"payer": "00" * 32, "payee": payee.key}, wrapped_objects=[EXACT_PAYLOAD], keys=[key])
+    assert other.failures and other.failures[0]["records"] == [leg["capsule_id"]]
+
+
+def test_keys_on_a_library_without_them_is_a_clear_error(tmp_path, monkeypatch):
+    import capsule_emit.settlement as settlement
+
+    def old(capsules, *, key_policy=None, wrapped_objects=None):  # agent-action-capsule 0.20.0's signature
+        return "old"
+
+    monkeypatch.setattr(settlement, "_verify_settlements", old)
+    assert verify_settlements([]) == "old"
+    with pytest.raises(RuntimeError, match="0.21.0"):
+        verify_settlements([], keys=[object()])

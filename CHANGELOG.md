@@ -6,6 +6,11 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Added (python): `verify_settlements` takes `keys` for ML-DSA legs
+
+`capsule_emit.settlement.verify_settlements(..., keys=[cosekey.Key, ...])` passes candidate keys to agent-action-capsule's settlement check, so an ML-DSA leg verifies instead of reading `envelope_key_unresolved`; a key policy names such a key by `cosekey.thumbprint(key, "sha256").hex()`. It needs agent-action-capsule 0.21.0 or later, and raises `RuntimeError` naming that version with an earlier one; a call without `keys` is unchanged.
+([#801](https://github.com/action-state-group/capsule-evidence/issues/801))
+
 ### Breaking (python): `verify --bundle` refuses a checkpoint with claims out of order, and says why
 
 A checkpoint whose signature holds but whose claims are not in deterministic CBOR order is refused with its own finding, `checkpoint_claims_not_deterministic`, instead of reading as a bad signature: "Not valid: the signature holds, but the checkpoint's claims are not in deterministic CBOR order, as the format requires. checkpointed-local-log (Rust) 0.2.0 and earlier wrote this order. Nothing here shows the content was changed after signing." The sentence naming checkpointed-local-log appears only for the order that writer used; any other order gets the line without it. Such a file is INVALID with every `checkpointed-local-log` version, including those that accepted it before. capsule-emit decides this itself until `checkpointed-local-log` names the refusal ([checkpointed-local-log#299](https://github.com/action-state-group/checkpointed-local-log/issues/299)), when this local check goes away.
