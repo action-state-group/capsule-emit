@@ -396,8 +396,16 @@ pub fn payload_bytes(capsule: &Value) -> Vec<u8> {
 // References between records.
 // ---------------------------------------------------------------------------
 
-/// `references[].type` for "another Agent Action Capsule".
+/// The artifact-type token `capsule`. It is **not** the `references[].type`
+/// of a citation of another capsule: that is
+/// [`REFERENCE_TYPE_AGENT_ACTION_CAPSULE`], which [`capsule_reference`] writes.
+/// This constant keeps its value because consumers seal it into members of
+/// their own, so changing it would change their record ids. Do not merge the
+/// two.
 pub const REFERENCE_TYPE_CAPSULE: &str = "capsule";
+/// `references[].type` for "another Agent Action Capsule", the one artifact
+/// type the Agent Action Capsule verifiers resolve (§5.5.5).
+pub const REFERENCE_TYPE_AGENT_ACTION_CAPSULE: &str = "agent-action-capsule";
 /// The digest algorithm a `references[]` entry pins. A capsule's
 /// `capsule_id` is its SHA-256 JSON-DIGEST, so citing `digest = <capsule_id>`
 /// under SHA-256 is a self-consistent typed digest reference.
@@ -414,9 +422,13 @@ pub const CITATION_PURPOSE_COUNTERPARTY_HALF: &str = "counterparty_half";
 pub const CITATION_PURPOSE_COUNTERPARTY_INCLUSION: &str = "counterparty_inclusion";
 
 /// A typed digest reference to another capsule.
+///
+/// Never cite the record's own `chain.parent_capsule_id` with it: the chain
+/// already names that record, and a verifier rejects the duplicate
+/// (`reference_duplicates_chain_parent`).
 pub fn capsule_reference(capsule_id: &str, citation_purpose: &str) -> Value {
     json!({
-        "type": REFERENCE_TYPE_CAPSULE,
+        "type": REFERENCE_TYPE_AGENT_ACTION_CAPSULE,
         "digest_alg": REFERENCE_DIGEST_ALG,
         "digest": capsule_id,
         "citation_purpose": citation_purpose,
