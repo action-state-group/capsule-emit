@@ -340,8 +340,8 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_p.add_argument(
         "--require-signature",
         action="store_true",
-        help="treat a record with no producer signature (producer_signature_unclaimed)  — for ledgers whose producer always signs."
-        "as INVALID instead of a non-gating warning",
+        help="treat a record with no producer signature (producer_signature_unclaimed) as INVALID instead of "
+        "a non-gating warning, for ledgers whose producer always signs",
     )
     verify_p.add_argument(
         "--public-key-file",
