@@ -110,7 +110,7 @@ type MCPOptions struct {
 // authentication.
 type MCPServer struct {
 	book       *Book
-	manifest   json.RawMessage
+	manifest   ManifestOptions
 	policy     SharePolicy
 	conduct    []string
 	serverInfo map[string]any
@@ -127,15 +127,16 @@ func (b *Book) MCP(opts MCPOptions) (*MCPServer, error) {
 	if err := checkConductPacks(opts.ConductPacks); err != nil {
 		return nil, err
 	}
-	manifest, err := b.Manifest(opts.Manifest)
-	if err != nil {
+	opts.Manifest.Bindings = slices.Clone(opts.Manifest.Bindings)
+	// Built once here to refuse bad options; each call builds it again.
+	if _, err := b.carriageManifest(opts.Manifest, opts.Policy); err != nil {
 		return nil, err
 	}
 	version := opts.ServerVersion
 	if version == "" {
 		version = "unversioned"
 	}
-	return &MCPServer{book: b, manifest: manifest, policy: opts.Policy, conduct: opts.ConductPacks,
+	return &MCPServer{book: b, manifest: opts.Manifest, policy: opts.Policy, conduct: opts.ConductPacks,
 		serverInfo: map[string]any{"name": "evidencebook", "version": version}}, nil
 }
 
@@ -225,7 +226,11 @@ func (s *MCPServer) Handle(ctx context.Context, message []byte, authenticated st
 		if len(arguments) != 0 {
 			return mcpError(id, mcpInvalidParams, "evidence_manifest takes no arguments", nil)
 		}
-		return s.result(id, map[string]any{"content": []any{}, "isError": false, "structuredContent": s.manifest})
+		manifest, err := s.book.carriageManifest(s.manifest, s.policy)
+		if err != nil {
+			return mcpError(id, mcpInternalError, "internal error", nil)
+		}
+		return s.result(id, map[string]any{"content": []any{}, "isError": false, "structuredContent": json.RawMessage(manifest)})
 	case MCPToolRequest:
 		request, ok := mcpRequestArguments(arguments)
 		if !ok {
