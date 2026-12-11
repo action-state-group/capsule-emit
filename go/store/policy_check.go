@@ -29,6 +29,9 @@ type RetainedPolicy struct {
 	Subjects []string `json:"subjects"`
 	// Policy is the file's `policy` member.
 	Policy json.RawMessage `json:"policy"`
+	// LogID is the log of the checkpoint the commitment carries: the log
+	// the responder answered from when it was asked.
+	LogID string `json:"log_id,omitempty"`
 }
 
 // PolicyEvidence is what the asker holds itself. A tier is never taken from
@@ -42,6 +45,18 @@ type PolicyEvidence struct {
 	SubjectRecords []string `json:"subject_records,omitempty"`
 	// Records are the records the asker holds a counterparty half of.
 	Records []PolicyRecordProof `json:"records,omitempty"`
+	// Checkpoints are the checkpoints the asker held when it asked. A
+	// policy_declined is read as policy only with the one the request pins.
+	Checkpoints []PolicyCheckpointProof `json:"checkpoints,omitempty"`
+}
+
+// PolicyCheckpointProof is a checkpoint, named by the digest a request pins,
+// of the log LogID and signed by SignedBy. Only one signed by "responder"
+// proves anything.
+type PolicyCheckpointProof struct {
+	Checkpoint string `json:"checkpoint"`
+	SignedBy   string `json:"signed_by"`
+	LogID      string `json:"log_id"`
 }
 
 // PolicyRecordProof is a record signed by SignedBy that names Counterparty
@@ -93,8 +108,10 @@ type checkedRequest struct {
 	derivation string
 	// record is the digest a record subject names.
 	record string
-	v1     bool
-	size   int
+	// pin is the checkpoint the request's coverage expects.
+	pin  string
+	v1   bool
+	size int
 }
 
 // earlierMaxRequestBytes is the Mesh plugin's request cap, which an earlier
@@ -222,7 +239,34 @@ func checkPack(pack DisclosurePack, in PolicyCheckInput, req checkedRequest,
 	if len(pack.Judged) > 0 {
 		return notChecked("a judged row may have capped this request")
 	}
+	if in.Reason == ReasonPolicyDeclined && !onlyPolicyDeclines(*in.Retained, req, in.Evidence) {
+		return notChecked("policy_declined does not say why, and the asker cannot show that only policy explains it")
+	}
 	return mismatch("the policy answers this to the asker's tier, and the refusal withholds it")
+}
+
+// onlyPolicyDeclines reports that nothing but policy explains a
+// policy_declined (profile §6). The reason also stands for coverage the
+// responder cannot meet, a subject it does not hold and what a derivation's
+// definition requires. None of those fits a request for checkpoints or a
+// history card pinned to a checkpoint the responder signed, of the log it
+// answers from.
+func onlyPolicyDeclines(kept RetainedPolicy, req checkedRequest, e PolicyEvidence) bool {
+	switch req.derivation {
+	case "":
+		if req.subject != SubjectCheckpoints {
+			return false
+		}
+	case DerivationHistoryCard, DerivationHistoryCard2:
+		if req.subject != SubjectCheckpoints && req.subject != SubjectFullHistory {
+			return false
+		}
+	default:
+		return false
+	}
+	return req.pin != "" && kept.LogID != "" && slices.ContainsFunc(e.Checkpoints, func(c PolicyCheckpointProof) bool {
+		return c.Checkpoint == req.pin && c.SignedBy == "responder" && c.LogID == kept.LogID
+	})
 }
 
 // provenTier is the tier the asker's evidence shows for a subject of kind,
@@ -256,11 +300,18 @@ func readCheckedRequest(raw json.RawMessage) (checkedRequest, bool) {
 		Subject    map[string]json.RawMessage `json:"subject"`
 		Derivation string                     `json:"derivation"`
 		Profile    string                     `json:"profile"`
+		Coverage   json.RawMessage            `json:"coverage"`
 	}
 	if json.Unmarshal(raw, &r) != nil || len(r.Subject) != 1 {
 		return checkedRequest{}, false
 	}
 	req := checkedRequest{derivation: r.Derivation, v1: r.Profile == evidencerequest.ProfileIDv1}
+	// A coverage of another shape, or without a string expected_pin, pins
+	// nothing: both errors leave pin empty. The name is matched exactly.
+	var coverage map[string]json.RawMessage
+	if json.Unmarshal(r.Coverage, &coverage) == nil {
+		_ = json.Unmarshal(coverage["expected_pin"], &req.pin)
+	}
 	for k, v := range r.Subject {
 		req.subject = SubjectKind(k)
 		if req.subject == SubjectRecord && json.Unmarshal(v, &req.record) != nil {

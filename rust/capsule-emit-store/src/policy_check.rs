@@ -14,6 +14,7 @@
 //! [`PolicyStatus::NotChecked`], so it differs from Go's only by raising no
 //! finding.
 
+use crate::answer::{DERIVATION_HISTORY_CARD, DERIVATION_HISTORY_CARD_2};
 use crate::canonical::jcs;
 use crate::derivation::decode_strict_to;
 use crate::gojson::name_matches;
@@ -473,6 +474,9 @@ pub struct RetainedPolicy {
     pub subjects: Vec<String>,
     /// The file's `policy` member, as JSON text.
     pub policy: Vec<u8>,
+    /// The log of the checkpoint the commitment carries: the log the
+    /// responder answered from when it was asked. Empty when not kept.
+    pub log_id: String,
 }
 
 /// What the asker holds itself. A tier is never taken from a label.
@@ -487,6 +491,19 @@ pub struct PolicyEvidence {
     pub subject_records: Vec<String>,
     /// The records the asker holds a counterparty half of.
     pub records: Vec<PolicyRecordProof>,
+    /// The checkpoints the asker held when it asked. A `policy_declined` is
+    /// read as policy only with the one the request pins.
+    pub checkpoints: Vec<PolicyCheckpointProof>,
+}
+
+/// A checkpoint, named by the digest a request pins, of the log `log_id` and
+/// signed by `signed_by`. Only one signed by `responder` proves anything.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PolicyCheckpointProof {
+    pub checkpoint: String,
+    pub signed_by: String,
+    pub log_id: String,
 }
 
 /// A record signed by `signed_by` that names `counterparty` as its
@@ -579,6 +596,8 @@ struct CheckedRequest {
     derivation: String,
     /// The digest a record subject names.
     record: String,
+    /// The checkpoint the request's coverage expects.
+    pin: String,
     v1: bool,
     size: usize,
 }
@@ -702,7 +721,7 @@ impl Member {
 /// does not name one form, or `derivation`, `profile` or a record subject is
 /// neither a string nor `null`.
 fn read_request(raw: &[u8]) -> Option<CheckedRequest> {
-    let object = read_object(raw, &["subject", "derivation", "profile"])?;
+    let object = read_object(raw, &["subject", "derivation", "profile", "coverage"])?;
     let text = |value: Option<&Value>| match value {
         None | Some(Value::Null) => Some(String::new()),
         Some(v) => v.as_str().map(str::to_string),
@@ -718,11 +737,20 @@ fn read_request(raw: &[u8]) -> Option<CheckedRequest> {
         String::new()
     };
     let derivation = text(object.get("derivation"))?;
+    // A coverage of another shape, or without a string `expected_pin`, pins
+    // nothing.
+    let pin = object
+        .get("coverage")
+        .and_then(|coverage| coverage.get("expected_pin"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     let v1 = text(object.get("profile"))? == PROFILE_V1;
     Some(CheckedRequest {
         subject: kind.clone(),
         derivation,
         record,
+        pin,
         v1,
         size: canonical(&Value::Object(object.clone()))?.len(),
     })
@@ -817,11 +845,44 @@ fn check_pack(
     if !pack.judged.is_empty() {
         return not_checked("a judged row may have capped this request");
     }
+    if input.reason == Reason::PolicyDeclined.token()
+        && !only_policy_declines(retained, request, &input.evidence)
+    {
+        return not_checked(
+            "policy_declined does not say why, and the asker cannot show that only policy explains it",
+        );
+    }
     mismatch(
         input,
         retained,
         "the policy answers this to the asker's tier, and the refusal withholds it",
     )
+}
+
+/// Whether nothing but policy explains a `policy_declined` (profile §6). The
+/// reason also stands for coverage the responder cannot meet, a subject it
+/// does not hold and what a derivation's definition requires. None of those
+/// fits a request for checkpoints or a history card pinned to a checkpoint the
+/// responder signed, of the log it answers from.
+fn only_policy_declines(
+    retained: &RetainedPolicy,
+    request: &CheckedRequest,
+    evidence: &PolicyEvidence,
+) -> bool {
+    let answered_by_any_checkpoint = matches!(
+        (request.derivation.as_str(), request.subject.as_str()),
+        ("", "checkpoints")
+            | (
+                DERIVATION_HISTORY_CARD | DERIVATION_HISTORY_CARD_2,
+                "checkpoints" | "full_history"
+            )
+    );
+    answered_by_any_checkpoint
+        && !request.pin.is_empty()
+        && !retained.log_id.is_empty()
+        && evidence.checkpoints.iter().any(|c| {
+            c.checkpoint == request.pin && c.signed_by == "responder" && c.log_id == retained.log_id
+        })
 }
 
 /// The tier the asker's evidence shows for the request's subject, and whether

@@ -287,6 +287,22 @@ def held(counterparty="asker", signed_by="responder", record=H):
     return {"record": record, "signed_by": signed_by, "counterparty": counterparty}
 
 
+PIN = "ef" * 32
+LOG = "1a" * 32  # the log of the checkpoint the retained commitment carries
+
+
+def of_log(kept, log_id=LOG):
+    return {**kept, "log_id": log_id}
+
+
+def pinned(req, checkpoint=PIN):
+    return {**req, "coverage": {"expected_pin": checkpoint}}
+
+
+def signed_checkpoint(signed_by="responder", checkpoint=PIN, log_id=LOG):
+    return {"checkpoint": checkpoint, "signed_by": signed_by, "log_id": log_id}
+
+
 def case(name, kept, req, reason, expect, **evidence):
     c = {"name": name, "retained": kept, "request": req, "reason": reason, "expect": expect}
     if expect == "MISMATCH":  # the finding names the policy file in force at ask time
@@ -353,7 +369,7 @@ CHECKS += [
          "not_authorized", "MATCH"),
 ]
 
-K = retained(PERSON)
+K = of_log(retained(PERSON))
 REC = request("record", H, v1=True)
 CHECKS += [
     case("counterparty of the subject: record refused", K, REC, "derivation_unsupported", "MISMATCH",
@@ -379,12 +395,14 @@ CHECKS += [
          "MISMATCH", authenticated=True, subject_records=[H], records=[held()]),
 ]
 STD = request("full_history", derivation="standard_history/5", v1=True)
-LIMITED = retained(edit(PERSON, put("tiers", "identified", "budget", budget(10))))
+LIMITED = of_log(retained(edit(PERSON, put("tiers", "identified", "budget", budget(10)))))
 CHECKS += [
     case("policy_declined under a finite budget (lost, delayed or refused at the limit)", LIMITED, STD,
          "policy_declined", "NOT_CHECKED", authenticated=True),
-    case("policy_declined under asks: null", K, STD, "policy_declined", "MISMATCH", authenticated=True),
-    case("policy_declined of a stranger tier answer, never counted", K, CARD_V1, "policy_declined", "MISMATCH"),
+    case("policy_declined of standard_history/5, a derivation over records, under asks: null", K, pinned(STD), "policy_declined",
+         "NOT_CHECKED", authenticated=True, checkpoints=[signed_checkpoint()]),
+    case("policy_declined of a stranger tier answer, never counted", K, pinned(CARD_V1), "policy_declined",
+         "MISMATCH", checkpoints=[signed_checkpoint()]),
     case("identified tier needs an authenticated request", K, STD, "derivation_unsupported", "MATCH"),
     case("a counterparty asks standard_history/1, which no tier lists", retained(edit(PERSON, put("tiers", "identified",
                                                                                          "answers", []))),
@@ -392,13 +410,59 @@ CHECKS += [
          authenticated=True, subject_records=[H], records=[held()]),
 ]
 # A counterparty is answered Service History only where the member commits to it.
-SERVES = retained(edit(PERSON, lambda m: m["tiers"]["counterparty"]["answers"].append(SERVICE_4)))
+SERVES = of_log(retained(edit(PERSON, lambda m: m["tiers"]["counterparty"]["answers"].append(SERVICE_4))))
 HISTORY = request("full_history", derivation=SERVICE_4, v1=True)
 CHECKS += [
     case("a counterparty asks Service History the member lists", SERVES, HISTORY, "derivation_unsupported",
          "MISMATCH", authenticated=True, subject_records=[H], records=[held()]),
     case("a counterparty asks Service History the member does not list", K, HISTORY, "derivation_unsupported",
          "MATCH", authenticated=True, subject_records=[H], records=[held()]),
+]
+# policy_declined does not say why, so it is read as policy only when the asker's evidence leaves no
+# other cause: a pin to a checkpoint the responder signed, on an ask that checkpoint always answers.
+CHECKPOINTS = request("checkpoints", v1=True)
+RANGE = request("checkpoint_range", [0, 1], v1=True)
+HELD = {"checkpoints": [signed_checkpoint()]}
+CHECKS += [
+    case("policy_declined of checkpoints at a pin the responder signed", K, pinned(CHECKPOINTS), "policy_declined",
+         "MISMATCH", **HELD),
+    case("policy_declined of history_card/2 over checkpoints at a pin the responder signed", K,
+         pinned(request("checkpoints", derivation="history_card/2", v1=True)), "policy_declined", "MISMATCH", **HELD),
+    case("policy_declined of a pin the asker cannot show the responder signed", K, pinned(CHECKPOINTS, "cd" * 32),
+         "policy_declined", "NOT_CHECKED", **HELD),
+    case("policy_declined of a pin to a checkpoint another party signed", K, pinned(CHECKPOINTS), "policy_declined",
+         "NOT_CHECKED", checkpoints=[signed_checkpoint("asker")]),
+    case("policy_declined of a pin, with no checkpoint held", K, pinned(CHECKPOINTS), "policy_declined",
+         "NOT_CHECKED"),
+    case("policy_declined of a pin to an earlier log, after a window roll", of_log(K, "2b" * 32),
+         pinned(CHECKPOINTS), "policy_declined", "NOT_CHECKED", **HELD),
+    case("policy_declined of a pin, when the retained commitment shows no log", retained(PERSON), pinned(CHECKPOINTS),
+         "policy_declined", "NOT_CHECKED", **HELD),
+    case("policy_declined of a freshness floor the responder may be unable to meet", K, CHECKPOINTS,
+         "policy_declined", "NOT_CHECKED", **HELD),
+    case("policy_declined of a history card under a freshness floor", K, CARD_V1, "policy_declined", "NOT_CHECKED",
+         **HELD),
+    case("policy_declined of a checkpoint range, which may reach past the pin", K, pinned(RANGE), "policy_declined",
+         "NOT_CHECKED", **HELD),
+    case("policy_declined of a history card over a subject it does not answer", K,
+         pinned(request("checkpoint_range", [0, 1], "history_card/1", v1=True)), "policy_declined", "NOT_CHECKED",
+         **HELD),
+    case("policy_declined of a record body, which the responder may not hold", K, pinned(REC), "policy_declined",
+         "NOT_CHECKED", authenticated=True, subject_records=[H], records=[held()], **HELD),
+    case("policy_declined of a pinned history card a finite budget counts", LIMITED, pinned(CARD_V1),
+         "policy_declined", "NOT_CHECKED", authenticated=True, **HELD),
+]
+# A definition may require policy_declined for a request it does not serve (Service History: no pin,
+# a subject other than full_history, a pin off a period boundary), and the check reads no definition.
+COUNTERPARTY_OF = {"authenticated": True, "subject_records": [H], "records": [held()]}
+CHECKS += [
+    case("Service History declined: asked with a freshness floor, not a pin", SERVES, HISTORY, "policy_declined",
+         "NOT_CHECKED", **COUNTERPARTY_OF),
+    case("Service History declined: a subject other than full_history", SERVES,
+         pinned(request("checkpoints", derivation=SERVICE_4, v1=True)), "policy_declined", "NOT_CHECKED",
+         **COUNTERPARTY_OF, **HELD),
+    case("Service History declined: a pin off a period boundary", SERVES, pinned(HISTORY), "policy_declined",
+         "NOT_CHECKED", **COUNTERPARTY_OF, **HELD),
 ]
 BEFORE, AFTER = retained(PERSON), retained(edit(PERSON, put("tiers", "identified", "answers", [])))
 CHECKS += [

@@ -146,7 +146,7 @@ func TestPolicyCheckVectors(t *testing.T) {
 		} `json:"cases"`
 	}
 	readPackVector(t, "check-cases.json", &cases)
-	require.Len(t, cases.Cases, 54)
+	require.Len(t, cases.Cases, 70)
 	known := knownDefinitionDigests(t)
 	for _, c := range cases.Cases {
 		t.Run(c.Name, func(t *testing.T) {

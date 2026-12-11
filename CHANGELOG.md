@@ -6,6 +6,11 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
+### Fixed (go/store, breaking): `PolicyCheck` no longer reads an honest `policy_declined` as `policy_mismatch`
+
+Under a `disclosure-pack/0` member, a `policy_declined` of a listed answer was a `MISMATCH`, although a responder also sends that reason for a pin or freshness floor it cannot meet, a subject it does not hold, and what a derivation's definition requires. It is now a `MISMATCH` only when the request pins a checkpoint the responder signed, that the asker held when it asked, of the log the retained commitment names, and asks for `checkpoints` or a history card; every other one is `NOT_CHECKED`. An asker supplies the new `RetainedPolicy.LogID` and `PolicyEvidence.Checkpoints` (`PolicyCheckpointProof`); without them it gets `NOT_CHECKED`. Earlier member shapes read as before.
+([evidencebook#1529](https://github.com/action-state-group/evidencebook/issues/1529))
+
 ### Changed (go/store, the Rust and Python stores): which records a correlation subject names (breaking)
 
 A record now answers `{"correlation": X}` exactly when X is the whole value of its `subject_ref` or of its `correlation.exchange_id` (Evidence Request -01 section 3.1.1); in a Rust shelf the second member is the profile's designated one, the first of `ShelfConfig::correlation_members`. Before, each record was held under one identifier only:

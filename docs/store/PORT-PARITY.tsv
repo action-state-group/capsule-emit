@@ -245,6 +245,7 @@ package	kind	symbol	feature	rust	python
 .	type	PolicyChange	disclosure-policy	frozen #633	frozen #632
 .	type	PolicyCheckInput	disclosure-policy	ported	frozen #632
 .	type	PolicyCheckResult	disclosure-policy	ported	frozen #632
+.	type	PolicyCheckpointProof	disclosure-policy	ported	frozen #632
 .	type	PolicyEvidence	disclosure-policy	ported	frozen #632
 .	type	PolicyMismatchFinding	disclosure-policy	ported	frozen #632
 .	type	PolicyRecordProof	disclosure-policy	ported	frozen #632
