@@ -77,3 +77,4 @@ def test_push_says_why_it_sent_nothing_on_stderr(ledger, monkeypatch, capsys, en
     assert push(ledger[0]) is None
     captured = capsys.readouterr()
     assert said in captured.err and captured.out == ""
+    assert len(captured.err.strip().splitlines()) == 1, "said once"
