@@ -1401,17 +1401,20 @@ def test_out_naming_the_ledger_is_refused_before_anything_is_written(three_recor
         assert ledger_path.read_bytes() == before
 
 
-def test_out_hard_linked_to_a_file_of_a_ledger_directory_is_refused(tmp_path):
-    from capsule_emit.cli import _is_part_of
+def test_out_hard_linked_to_the_ledger_leaves_the_ledger_whole(three_record_ledger, tmp_path):
+    from capsule_emit.cli import main
 
-    ledger = tmp_path / "ledger"
-    (ledger / "segments").mkdir(parents=True)
-    (ledger / "segments" / "seg.jsonl").write_text("{}\n")
+    ledger_path, caps, _payloads = three_record_ledger
     link = tmp_path / "out.json"
-    os.link(ledger / "segments" / "seg.jsonl", link)
-    assert _is_part_of(str(link), str(ledger))
-    (tmp_path / "other.json").write_text("{}")
-    assert not _is_part_of(str(tmp_path / "other.json"), str(ledger))
+    os.link(ledger_path, link)
+    before = ledger_path.read_bytes()
+    cid = caps[0]["capsule_id"]
+    rc = main(["disclose", str(ledger_path), cid, "--audience", "a", "--payloads", "selected", "--out", str(link)])
+    assert rc == 0
+    # The ledger only grew by its disclosure record; the link is now its own file.
+    assert ledger_path.read_bytes().startswith(before)
+    assert json.loads(link.read_text())["record_ids"] == [cid]
+    assert not list(tmp_path.glob(".out.json.*"))
 
 
 @pytest.mark.parametrize("flag", ["--recipient", "--policy"])

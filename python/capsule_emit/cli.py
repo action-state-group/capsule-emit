@@ -66,6 +66,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1601,17 +1602,31 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
 
 
 def _is_part_of(out: str, ledger: str) -> bool:
-    """Whether writing ``out`` would write the ledger file, or a file inside the
-    ledger directory, by any name."""
+    """Whether ``out`` names the ledger, or a path inside the ledger directory."""
     target, root = Path(out).resolve(), Path(ledger).resolve()
-    if target == root or root in target.parents:
-        return True
-    # A hard link from outside is the same file under another name.
-    files = [root] if root.is_file() else [f for f in root.rglob("*") if f.is_file()]
+    return target == root or root in target.parents
+
+
+def _write_by_replacing(out: str, text: str) -> None:
+    """Write ``text`` to ``out`` by renaming a new file over it, so a file
+    ``out`` is another name of (a hard link into the ledger) is never written
+    into. A device or pipe cannot be replaced, and is written to."""
+    target = Path(out)
+    if target.exists() and not target.is_file() and not target.is_dir():
+        target.write_text(text)
+        return
+    handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
-        return target.exists() and any(os.path.samefile(target, f) for f in files)
-    except OSError:
-        return False
+        with os.fdopen(handle, "w") as file:
+            file.write(text)
+        # mkstemp makes the file private; give it the mode a plain write would.
+        umask = os.umask(0)
+        os.umask(umask)
+        os.chmod(temporary, 0o666 & ~umask)
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 def _cmd_disclose(args: argparse.Namespace) -> int:
@@ -1679,7 +1694,7 @@ def _cmd_disclose(args: argparse.Namespace) -> int:
         # The ledger record is written first, on purpose: it is the act, and
         # the file is a copy of it.
         try:
-            Path(args.out).write_text(json.dumps(d.to_dict(), indent=2, default=str))
+            _write_by_replacing(args.out, json.dumps(d.to_dict(), indent=2, default=str))
         except OSError as exc:
             print(
                 f"disclose: could not write {args.out}: {exc.strerror or exc}. The disclosure is "
