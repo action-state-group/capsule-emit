@@ -48,6 +48,8 @@ point in time. It does not establish:
 - **That nothing is missing.** Records that each verify can still come from a
   ledger with one deleted or two swapped
   ([which check catches that](why-anchoring.md#which-check-catches-a-deleted-or-reordered-record)).
+  A ledger's bookkeeping lines have parts no id covers
+  ([which parts](checkpoint.md#what-verify---store-checks-in-a-bookkeeping-line)).
 
 Three consequences run through the rest of this document:
 

@@ -951,6 +951,54 @@ def _checkpoint_line(path: str) -> tuple[Callable[[int], str], bool]:
     return passing, False
 
 
+#: What each bookkeeping id leaves out, as ``verify --store`` says it.
+_NOT_COVERED = {
+    "checkpoint_stamp": "a checkpoint stamp's kind, v and checkpoint_cose (the signed statement is compared "
+    "with the ledger on the ledger: line)",
+    "checkpoint_witness_backfill": "a witness backfill's members other than checkpoint_entry_digest and witness "
+    "(the witness receipt is not verified here)",
+    "disclosure_record": "a disclosure record's signature and key_id (its signature is not verified here)",
+}
+
+
+def _bookkeeping_lines(path: str, keys: list[bytes]) -> tuple[list[str], bool]:
+    """What ``verify --store`` says about the ledger's bookkeeping lines
+    (checkpoint stamps, witness backfills, disclosure records), and whether
+    one fails: its content is not what the id it is filed under was computed
+    from."""
+    from . import legacy_ledger, sql_ledger_read
+    from .artifact.record import ArtifactError
+    from .ledger_store import LedgerLayoutError
+
+    try:
+        if sql_ledger_read.is_sql_ledger(path):
+            found = sql_ledger_read.check_line_content(path, keys=keys)
+        else:
+            found = legacy_ledger.check_line_content(path)
+    except (ArtifactError, LedgerLayoutError, sql_ledger_read.CorruptLedgerError, ValueError, OSError) as exc:
+        return [f"bookkeeping: INVALID: the lines cannot be read: {exc}"], True
+    if not found:
+        return [], False
+    out = []
+    for line in found:
+        name = legacy_ledger.BOOKKEEPING_NAMES.get(line.kind, "line")
+        if line.problem:
+            out.append(f"  INVALID  {line.where}: {name}: {line.problem}")
+        elif line.unchecked:
+            out.append(f"  NOT CHECKED  {line.where}: {name}: {line.unchecked}")
+    bad = sum(1 for line in found if line.problem)
+    unchecked = sum(1 for line in found if line.unchecked)
+    matched = [line for line in found if not (line.problem or line.unchecked)]
+    counts = f"bookkeeping: {len(matched)}/{len(found)} line(s) match their ids"
+    counts += f"; {bad} INVALID" if bad else ""
+    counts += f"; {unchecked} not checked" if unchecked else ""
+    left_out = [text for kind, text in _NOT_COVERED.items() if any(line.kind == kind for line in matched)]
+    if left_out:
+        counts += ". An id does not cover " + "; or ".join(left_out)
+    out.append(counts)
+    return out, bool(bad)
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     if args.bundle_path:
         return _cmd_verify_bundle(args)
@@ -968,6 +1016,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     # Compared with its checkpoints before the records are read: the ledger
     # only grows, so every record a checkpoint covers is then checked below.
     line, failed = _checkpoint_line(path)
+    bookkeeping, bad_line = _bookkeeping_lines(path, keys)
     found = listed(path, require_signature=args.require_signature, keys=keys)
     checked = [position for position in found if position.record is not None]
     summary = apart_summary(found)
@@ -975,6 +1024,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         if summary:
             print(summary)
         print(f"verify: {_shown(path)} — empty or not found")
+        for text in bookkeeping:
+            print(text)
         # Every record gone with a checkpoint left behind still says so.
         if failed:
             print(line(0))
@@ -1043,9 +1094,11 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             f"{unclaimed_count} record(s) carry no producer signature "
             "(producer_signature_unclaimed)"
         )
+    for text in bookkeeping:
+        print(text)
     # Last, so a count of VALID records is never the last word on the ledger.
     print(line(len(checked)))
-    return 1 if failed or fail_count else 0
+    return 1 if failed or bad_line or fail_count else 0
 
 
 def _cmd_status(args: argparse.Namespace) -> int:

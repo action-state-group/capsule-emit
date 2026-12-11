@@ -155,6 +155,12 @@ def build_capsule(
             "build_capsule() creates only format_version '4'; format_version '2' (jcs-n) is withdrawn"
         )
 
+    # Verification refuses a record whose attestation is not a string.
+    if effect is not None and effect.effect_attestation is not None and not isinstance(effect.effect_attestation, str):
+        raise InvariantError(
+            f"effect.effect_attestation must be a string, not {type(effect.effect_attestation).__name__}"
+        )
+
     # Verification refuses an attestation on an effect that has not run.
     if effect is not None and effect.status == "planned" and effect.effect_attestation is not None:
         raise InvariantError("effect.status 'planned' takes no effect_attestation: nothing has been done to attest")

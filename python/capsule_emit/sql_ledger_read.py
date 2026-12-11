@@ -32,7 +32,13 @@ from .artifact.record import (
     valid_id,
 )
 from .keys import producer_key_id, verify_producer
-from .ledger import CHECKPOINT_STAMP_KIND, NON_CAPSULE_KINDS, UNREADABLE_ENTRY_KIND, WITNESS_BACKFILL_KIND
+from .ledger import (
+    CHECKPOINT_STAMP_KIND,
+    DISCLOSURE_RECORD_KIND,
+    NON_CAPSULE_KINDS,
+    UNREADABLE_ENTRY_KIND,
+    WITNESS_BACKFILL_KIND,
+)
 from .sql_ledger import DATABASE_FILE, CorruptLedgerError, RefusedError, SqlLedger, _is_bookkeeping
 
 if TYPE_CHECKING:
@@ -41,6 +47,7 @@ if TYPE_CHECKING:
 __all__ = [
     "ProofLog",
     "Row",
+    "check_line_content",
     "decode_row",
     "display",
     "is_sql_ledger",
@@ -139,6 +146,35 @@ def decode_row(row: Row) -> dict | None:
     if kind in (CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND) and not _is_bookkeeping(row.record):
         return None
     return value
+
+
+def check_line_content(locator: str | os.PathLike, *, keys: Iterable[bytes] = ()) -> list:
+    """Every bookkeeping position's content against its id
+    (``legacy_ledger.LineContent``). An opaque entry that only names a
+    bookkeeping kind, without that kind's body, is not bookkeeping."""
+    from .legacy_ledger import check_line, line_kinds
+
+    found = []
+    with open_for_read(locator, keys=keys) as ledger:
+        for row in read_rows(ledger):
+            kinds, line = line_kinds(row.raw)
+            if line is None or not any(_has_body(kind, line) for kind in kinds):
+                continue
+            result = check_line(f"position {row.seq}", row.raw, row.capsule_id)
+            if result is None:
+                continue
+            if result.problem is None and decode_row(row) is None:
+                result = replace(result, problem="it is malformed or its signature does not bind its content")
+            found.append(result)
+    return found
+
+
+def _has_body(kind: str, line: dict) -> bool:
+    if kind == CHECKPOINT_STAMP_KIND:
+        return isinstance(line.get("checkpoint"), dict)
+    if kind == WITNESS_BACKFILL_KIND:
+        return "checkpoint_entry_digest" in line and "witness" in line
+    return kind == DISCLOSURE_RECORD_KIND and "disclosed_capsule_ids" in line
 
 
 def read_entries(locator: str | os.PathLike) -> list[dict]:
