@@ -712,7 +712,7 @@ profile's `config.record_kids` names in `keys[]`. Such a record key is one of:
 A merchant that moves from Ed25519 to ML-DSA lists both keys. A named entry that
 is not a record key, or whose `use` or `key_ops` do not allow verifying, is
 passed over: `ucp.evidence_link.profile` still passes and its explanation (shown
-with `-explain`) says which entry and why. A name that no `keys[]` entry carries fails that check. When
+with `-explain`) says which entry and why. A name that is empty, or that no `keys[]` entry carries, fails that check. When
 every named entry is an Ed25519 key, an entry marked `use: "enc"`, or with
 `key_ops` without `verify`, fails it too.
 
@@ -723,9 +723,9 @@ under a listed key:
 |---|---|---|---|
 | a listed key signed it, and `key_id` names that key | `PASS` | `PASS` | `PASS` |
 | a listed key signed it, and `key_id` does not name that key | `PASS` | `FAIL` | `FAIL` |
-| a listed key matches, and the signature does not verify under it | `FAIL` | `NOT_CHECKED` | `NOT_CHECKED` |
-| no listed key matches the signature | `NOT_CHECKED` | `NOT_CHECKED` | `NOT_CHECKED` |
-| no listed key matches, and `key_id` cannot name the signing key (such as the thumbprint of a listed key that did not sign) | `FAIL` | `FAIL` | `NOT_CHECKED` |
+| the signature's `kid` names a listed key, and the signature does not verify under it | `FAIL` | `NOT_CHECKED` | `NOT_CHECKED` |
+| the signature's `kid` names no listed key | `NOT_CHECKED` | `NOT_CHECKED` | `NOT_CHECKED` |
+| the signature's `kid` names no listed key, and `key_id` cannot name the key it does name (such as the thumbprint of a listed key) | `FAIL` | `FAIL` | `NOT_CHECKED` |
 
 An Ed25519 record signed by a key that is not listed has a valid signature and
 an attribution of `FAIL`. This differs from the extension's design note, which

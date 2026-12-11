@@ -23,9 +23,8 @@ type recordKey struct {
 var mldsaAlgorithms = map[string]int64{"ML-DSA-65": cosekey.AlgMLDSA65, "ML-DSA-87": cosekey.AlgMLDSA87}
 
 // readRecordKeys resolves config.record_kids against keys[]. A member that is
-// not a string, or that no entry carries as its kid, is an error, and so is an
-// empty one beside entries of another kind: it would name an entry without a
-// kid.
+// not a string, that is empty (it would name an entry without a kid), or that
+// no entry carries as its kid is an error.
 //
 // An entry that may not sign a record is passed over and listed in passed with
 // the reason; a name may so yield no key, or several when entries share it. A
@@ -40,6 +39,9 @@ func readRecordKeys(ks keySet, kids []any) (keys []recordKey, passed []string, e
 		name, ok := k.(string)
 		if !ok {
 			return nil, nil, errors.New("config.record_kids has a member that is not a string")
+		}
+		if name == "" {
+			return nil, nil, errors.New("config.record_kids has an empty member")
 		}
 		var named keySet
 		for _, entry := range ks {
@@ -57,9 +59,6 @@ func readRecordKeys(ks keySet, kids []any) (keys []recordKey, passed []string, e
 				keys = append(keys, recordKey{name, key})
 			}
 			continue
-		}
-		if name == "" {
-			return nil, nil, errors.New("config.record_kids has an empty member")
 		}
 		if len(named) == 0 {
 			return nil, nil, notAmongKeys(name)

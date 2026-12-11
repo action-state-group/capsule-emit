@@ -197,17 +197,31 @@ func TestRecordKeyIDOfAnotherListedKey(t *testing.T) {
 	}
 }
 
-// An empty name does not reach an entry that has no kid.
+// An empty name does not reach an entry that has no kid, whatever the keys'
+// kinds.
 func TestRecordKeyEmptyName(t *testing.T) {
-	entry := akpJWK(t, "", "ML-DSA-65", 0)
-	delete(entry, "kid")
-	w := signedByMLDSA(t, mldsaIdentity(t, mldsa.MLDSA65()))
-	w.publish([]any{""}, entry)
-	rs := checkBody(t, w.returned, w.policy(t, true))
-	profile := rowOf(t, rs, PropELProfile, "")
-	assert.Equal(t, adapter.Fail, profile.Status)
-	assert.Equal(t, "config.record_kids has an empty member", profile.Detail)
-	recordRows(t, rs, adapter.NotChecked, adapter.NotChecked, adapter.NotChecked)
+	mldsaEntry := akpJWK(t, "", "ML-DSA-65", 0)
+	delete(mldsaEntry, "kid")
+	edEntry := map[string]any{"kty": "OKP", "crv": "Ed25519", "x": base64.RawURLEncoding.EncodeToString(make([]byte, 32))}
+	for name, tc := range map[string]struct {
+		world func() *elWorld
+		kids  []any
+		entry map[string]any
+	}{
+		"an ML-DSA entry":                  {func() *elWorld { return signedByMLDSA(t, mldsaIdentity(t, mldsa.MLDSA65())) }, []any{""}, mldsaEntry},
+		"an Ed25519 entry":                 {func() *elWorld { return newWorld(t) }, []any{""}, edEntry},
+		"an Ed25519 entry beside a listed": {func() *elWorld { return newWorld(t) }, []any{ed25519Kid, ""}, edEntry},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := tc.world()
+			w.publish(tc.kids, tc.entry)
+			rs := checkBody(t, w.returned, w.policy(t, true))
+			profile := rowOf(t, rs, PropELProfile, "")
+			assert.Equal(t, adapter.Fail, profile.Status)
+			assert.Equal(t, "config.record_kids has an empty member", profile.Detail)
+			assert.Equal(t, adapter.NotChecked, rowOf(t, rs, PropELAttribution, "deal").Status)
+		})
+	}
 }
 
 // After a rotation both keys stay listed, and records signed by either are
