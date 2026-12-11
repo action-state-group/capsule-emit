@@ -343,13 +343,16 @@ func TestExtensionNegatives(t *testing.T) {
 		assert.Contains(t, a.Detail, "signature valid but not attributable")
 	})
 
-	t.Run("a record_kids key that is not Ed25519 is refused", func(t *testing.T) {
+	t.Run("a record_kids key of another kind is passed over and attributes nothing", func(t *testing.T) {
 		w2 := w.clone(t)
 		cfg := w2.profile["ucp"].(map[string]any)["capabilities"].(map[string]any)[ExtensionMember].([]any)[0].(map[string]any)["config"].(map[string]any)
 		cfg["record_kids"] = []any{"rfc7515-appendix-a3"}
 		rs := order(w2)
-		assert.Equal(t, adapter.Fail, status(t, rs, PropELProfile, ""))
-		assert.Equal(t, adapter.NotChecked, status(t, rs, PropELAttribution, rec))
+		profile := rowOf(t, rs, PropELProfile, "")
+		assert.Equal(t, adapter.Pass, profile.Status)
+		assert.Contains(t, profile.Detail, `passed over: "rfc7515-appendix-a3" (kty "EC" crv "P-256" is not a record key type`)
+		assert.Equal(t, adapter.Pass, status(t, rs, PropELSignature, rec))
+		assert.Equal(t, adapter.Fail, status(t, rs, PropELAttribution, rec))
 	})
 
 	t.Run("a capsule whose recomputed id differs", func(t *testing.T) {

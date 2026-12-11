@@ -699,7 +699,29 @@ capsule, with its role in `detail`'s `target` (`terms`, `deal`, or
 `<kind>/<id>` of an order entry); `Evaluate` counts a repeated check as its
 weakest report. The mandate check compares the extension member inside the
 mandate's checkout with the session's; it does not verify the mandate's
-signature and is not a buyer authorization. The examples and vectors are in
+signature and is not a buyer authorization.
+
+A record is attributed to the merchant when it is signed by a key that the
+profile's `config.record_kids` names in `keys[]`. Such a record key is one of:
+
+- an Ed25519 key: `kty` `OKP`, `crv` `Ed25519`;
+- an ML-DSA public key in the JWK form of RFC 9964: `kty` `AKP`, `alg`
+  `ML-DSA-65` or `ML-DSA-87`, `pub` of 1952 or 2592 bytes in base64url, and no
+  `priv`.
+
+A merchant that moves from Ed25519 to ML-DSA lists both keys. A named entry that
+is not a record key, or whose `use` or `key_ops` do not allow verifying, is
+passed over: `ucp.evidence_link.profile` still passes and its detail says which
+entry and why. A name that no `keys[]` entry carries fails that check. When
+every named entry is an Ed25519 key, an entry marked `use: "enc"`, or with
+`key_ops` without `verify`, fails it too.
+
+An ML-DSA signature does not carry its public key, so it can be checked only
+under a listed key. When none matches, the record's signature, `key_id` and
+attribution are `NOT_CHECKED`. An Ed25519 record signed by a key that is not
+listed has a valid signature and an attribution of `FAIL`.
+
+The examples and vectors are in
 `adapter/ucp/testdata/ucp-extension`, and `adapter/ucp/evidence_link_test.go`
 builds the trust policy for each. From `go/`:
 

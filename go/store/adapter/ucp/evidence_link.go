@@ -5,7 +5,6 @@ package ucp
 import (
 	"bytes"
 	"crypto"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -87,16 +86,16 @@ const (
 
 const (
 	methodELMember      = "agent-action-capsule docs/interop/ucp-extension.md §4, §5: the member's form"
-	methodELProfile     = "docs/interop/ucp-extension.md §3: the retained profile's config.record_kids name OKP/Ed25519 keys[]; the profile is that of the transaction's origin"
+	methodELProfile     = "docs/interop/ucp-extension.md §3, §6: the retained profile's config.record_kids name keys[] entries; the record keys are the OKP/Ed25519 and ML-DSA (AKP) ones that may verify; the profile is that of the transaction's origin"
 	methodELMandate     = "docs/interop/ucp-extension.md §4: the extension member of the mandate's embedded checkout equals the session's (compared; not a buyer authorization)"
 	methodELMandateSig  = "AP2 checkout_mandate signature under the platform's key: not run (the platform key is not an input)"
 	methodELChain       = "docs/interop/ucp-extension.md §5 Joining an order to a held checkout"
 	methodELReference   = "AAC typed digest reference {type, digest_alg, digest} with a uri (draft-06 §Cross-record references)"
 	methodELResolved    = "the capsule the caller supplied for the reference's uri (the adapter fetches nothing)"
 	methodELCapsuleID   = "AAC capsule_id: SHA-256 of the JCS form without capsule_id, signature and key_id (go/canonical ComputeCapsuleID), equal to the reference's digest"
-	methodELSignature   = "AAC producer envelope over the recomputed capsule_id (go/envelope Verify)"
-	methodELKeyID       = "the record's key_id equals the public key the envelope verified under"
-	methodELAttribution = "docs/interop/ucp-extension.md §6 Attribution: that key is an OKP/Ed25519 key of config.record_kids in the retained profile's keys[]"
+	methodELSignature   = "AAC producer envelope over the recomputed capsule_id (go/envelope VerifyWithKeys); an ML-DSA envelope is verified under the profile's record keys"
+	methodELKeyID       = "the record's key_id names the key the envelope verified under: the Ed25519 public key, or the ML-DSA key's COSE Key Thumbprint (go/envelope RecordSigner)"
+	methodELAttribution = "docs/interop/ucp-extension.md §6 Attribution: that key is a record key that config.record_kids names in the retained profile's keys[]"
 	methodELTerms       = "docs/interop/ucp-extension.md §6 The terms file and the effect table"
 	methodELDeal        = "docs/interop/ucp-extension.md §6 effect table, row ucp.deal"
 	methodELEntry       = "docs/interop/ucp-extension.md §6 effect table, row ucp.order_entry: the JSON digest of the entry the snapshot shows"
@@ -159,8 +158,7 @@ func target(t string) map[string]string { return map[string]string{"target": t} 
 // --- the retained profile -------------------------------------------------
 
 type elProfile struct {
-	keys          keySet
-	recordKids    []string
+	recordKeys    []recordKey
 	sealedTerms   map[string]any
 	cardForms     []string
 	endpointOrigs []string
@@ -211,29 +209,17 @@ func (e *elCheck) loadProfile() {
 		e.add(PropELProfile, adapter.Fail, methodELProfile, "the profile's capabilities carry no "+ExtensionMember+" config", nil)
 		return
 	}
-	p := &elProfile{keys: ks}
 	kids, _ := cfg["record_kids"].([]any)
-	for _, k := range kids {
-		s, ok := k.(string)
-		if !ok {
-			e.add(PropELProfile, adapter.Fail, methodELProfile, "config.record_kids has a member that is not a string", nil)
-			return
-		}
-		jk, ok, _ := ks.lookup(s)
-		if !ok {
-			e.add(PropELProfile, adapter.Fail, methodELProfile, "record_kids names "+quote(s)+", which is not among keys[]", nil)
-			return
-		}
-		if jk.str("kty") != "OKP" || jk.str("crv") != "Ed25519" {
-			e.add(PropELProfile, adapter.Fail, methodELProfile, "record_kids names "+quote(s)+", which is not an OKP/Ed25519 key", nil)
-			return
-		}
-		p.recordKids = append(p.recordKids, s)
+	keys, passedOver, err := readRecordKeys(ks, kids)
+	if err != nil {
+		e.add(PropELProfile, adapter.Fail, methodELProfile, err.Error(), nil)
+		return
 	}
-	if len(p.recordKids) == 0 {
+	if len(kids) == 0 {
 		e.add(PropELProfile, adapter.Fail, methodELProfile, "config.record_kids is empty or absent", nil)
 		return
 	}
+	p := &elProfile{recordKeys: keys}
 	p.sealedTerms, _ = cfg["sealed_terms"].(map[string]any)
 	if _, why := readRef(p.sealedTerms, true); why != "" {
 		e.add(PropELProfile, adapter.Fail, methodELProfile, "config.sealed_terms: "+why, nil)
@@ -268,7 +254,11 @@ func (e *elCheck) loadProfile() {
 		}
 	}
 	e.profile = p
-	e.add(PropELProfile, adapter.Pass, methodELProfile, e.origin, nil)
+	detail := e.origin
+	if len(passedOver) > 0 {
+		detail += "; passed over: " + strings.Join(passedOver, ", ")
+	}
+	e.add(PropELProfile, adapter.Pass, methodELProfile, detail, nil)
 }
 
 // originOf returns scheme://host[:port] of an absolute URL, or "" when the
@@ -432,9 +422,10 @@ func (e *elCheck) signature(id string, m map[string]any, x map[string]string) {
 		e.add(PropELAttribution, adapter.NotChecked, methodELAttribution, "no valid signature", x)
 		return
 	}
-	res := envelope.Verify(id, data)
-	// An ML-DSA envelope names its key by thumbprint and the adapter takes no
-	// ML-DSA key, so its signature is unchecked, not invalid, unless key_id
+	candidates := e.profile.mldsaKeys()
+	res := envelope.VerifyWithKeys(id, data, candidates)
+	// An ML-DSA envelope names its key by thumbprint. With no record key of
+	// that thumbprint its signature is unchecked, not invalid, unless key_id
 	// cannot name the key the envelope does (bundle draft, Local members of a
 	// record).
 	if len(res.Findings) > 0 && res.Findings[0].Code == "envelope_key_unresolved" {
@@ -444,7 +435,7 @@ func (e *elCheck) signature(id string, m map[string]any, x map[string]string) {
 			e.add(PropELAttribution, adapter.NotChecked, methodELAttribution, "signature invalid", x)
 			return
 		}
-		e.add(PropELSignature, adapter.NotChecked, methodELSignature, "unresolved: no key for the envelope's kid (envelope_key_unresolved)", x)
+		e.add(PropELSignature, adapter.NotChecked, methodELSignature, "unresolved: no record key for the envelope's kid (envelope_key_unresolved)", x)
 		e.add(PropELKeyID, adapter.NotChecked, methodELKeyID, "no verified key", x)
 		e.add(PropELAttribution, adapter.NotChecked, methodELAttribution, "signature not checked", x)
 		return
@@ -459,6 +450,10 @@ func (e *elCheck) signature(id string, m map[string]any, x map[string]string) {
 		e.add(PropELAttribution, adapter.NotChecked, methodELAttribution, "signature invalid", x)
 		return
 	}
+	if res.Alg != envelope.COSEAlgorithmEdDSA {
+		e.mldsaSigner(m, keyHex, candidates, res, x)
+		return
+	}
 	verified := hex.EncodeToString(res.PublicKey)
 	e.add(PropELSignature, adapter.Pass, methodELSignature, "verified under "+verified, x)
 	if keyHex != verified {
@@ -471,18 +466,26 @@ func (e *elCheck) signature(id string, m map[string]any, x map[string]string) {
 		e.add(PropELAttribution, adapter.NotChecked, methodELAttribution, "no profile bound to the transaction's origin", x)
 		return
 	}
-	for _, kid := range e.profile.recordKids {
-		jk, _, _ := e.profile.keys.lookup(kid)
-		pub, err := jk.publicKey()
-		if err != nil {
-			continue
-		}
-		if ed, ok := pub.(ed25519.PublicKey); ok && bytes.Equal(ed, res.PublicKey) {
-			e.add(PropELAttribution, adapter.Pass, methodELAttribution, "record key "+quote(kid), x)
-			return
-		}
+	if kid, ok := e.profile.kidOf(cosekey.KtyOKP, res.PublicKey); ok {
+		e.add(PropELAttribution, adapter.Pass, methodELAttribution, "record key "+quote(kid), x)
+		return
 	}
 	e.add(PropELAttribution, adapter.Fail, methodELAttribution, "signature valid but not attributable: the key it verified under, "+verified+", is not a record_kids key of the profile", x)
+}
+
+// mldsaSigner reports the rows of an ML-DSA envelope that verified. Only the
+// profile's record keys were candidates, so the key it verified under is one;
+// key_id must name that key, in either thumbprint hash it may use.
+func (e *elCheck) mldsaSigner(m map[string]any, keyHex string, candidates []cosekey.Key, res envelope.VerificationResult, x map[string]string) {
+	kid, _ := e.profile.kidOf(cosekey.KtyAKP, res.PublicKey)
+	e.add(PropELSignature, adapter.Pass, methodELSignature, "verified under record key "+quote(kid), x)
+	if _, ok := envelope.RecordSigner(m, candidates); !ok {
+		e.add(PropELKeyID, adapter.Fail, methodELKeyID, fmt.Sprintf("key_id %s does not name the key the envelope verified under (record key %s)", keyHex, quote(kid)), x)
+		e.add(PropELAttribution, adapter.Fail, methodELAttribution, "signature valid but not attributable: key_id was rewritten", x)
+		return
+	}
+	e.add(PropELKeyID, adapter.Pass, methodELKeyID, "", x)
+	e.add(PropELAttribution, adapter.Pass, methodELAttribution, "record key "+quote(kid), x)
 }
 
 // keyIDMayName reports whether keyHex could be a thumbprint of the key an
@@ -1041,14 +1044,14 @@ func (e *elCheck) entry(kind, id string) (any, int) {
 func evidenceLinkProperties() []adapter.Property {
 	d := []struct{ name, method, supports string }{
 		{PropELMember, methodELMember, "the member has the form §4 and §5 give (FAIL otherwise)"},
-		{PropELProfile, methodELProfile, "the retained profile is the transaction origin's and its record_kids name Ed25519 keys (NOT_CHECKED without one)"},
+		{PropELProfile, methodELProfile, "the retained profile is the transaction origin's and its config is well formed; a record_kids entry that is not an Ed25519 or ML-DSA record key is passed over (NOT_CHECKED without a profile)"},
 		{PropELMandateMatch, methodELMandate, "the member equals the one in the mandate's embedded checkout (compared; never a buyer authorization)"},
 		{PropELMandateSig, methodELMandateSig, "NOT_CHECKED: the platform key is not an input"},
 		{PropELChain, methodELChain, "order.id, checkout_id and deal_id agree with a held completed checkout (NOT_CHECKED without one)"},
 		{PropELResolved, methodELResolved, "the caller supplied the capsule a reference names (NOT_CHECKED: unresolved)"},
 		{PropELCapsuleID, methodELCapsuleID, "the supplied capsule recomputes to the reference's digest"},
-		{PropELSignature, methodELSignature, "the producer envelope verifies over the recomputed capsule_id"},
-		{PropELKeyID, methodELKeyID, "key_id is the key the envelope verified under"},
+		{PropELSignature, methodELSignature, "the producer envelope verifies over the recomputed capsule_id (NOT_CHECKED: an ML-DSA envelope no record key matches)"},
+		{PropELKeyID, methodELKeyID, "key_id names the key the envelope verified under"},
 		{PropELAttribution, methodELAttribution, "that key is one of config.record_kids in the retained profile (FAIL: signature valid but not attributable)"},
 		{PropELTermsOrigin, methodELTerms, "a per-buyer reference is on the merchant's checkout origin (NOT_CHECKED: unresolved)"},
 		{PropELTermsRole, methodELTerms, "the terms capsule has the effect-table shape of ucp.terms"},
