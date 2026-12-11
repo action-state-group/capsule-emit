@@ -1606,8 +1606,10 @@ def _is_part_of(out: str, ledger: str) -> bool:
     target, root = Path(out).resolve(), Path(ledger).resolve()
     if target == root or root in target.parents:
         return True
+    # A hard link from outside is the same file under another name.
+    files = [root] if root.is_file() else [f for f in root.rglob("*") if f.is_file()]
     try:
-        return os.path.samefile(target, root)
+        return target.exists() and any(os.path.samefile(target, f) for f in files)
     except OSError:
         return False
 

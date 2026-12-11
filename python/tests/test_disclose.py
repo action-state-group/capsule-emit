@@ -15,6 +15,7 @@ from __future__ import annotations
 import copy
 import http.server
 import json
+import os
 import threading
 import time
 from dataclasses import replace
@@ -1398,6 +1399,19 @@ def test_out_naming_the_ledger_is_refused_before_anything_is_written(three_recor
         assert rc == 1
         assert "is the ledger itself" in capsys.readouterr().err
         assert ledger_path.read_bytes() == before
+
+
+def test_out_hard_linked_to_a_file_of_a_ledger_directory_is_refused(tmp_path):
+    from capsule_emit.cli import _is_part_of
+
+    ledger = tmp_path / "ledger"
+    (ledger / "segments").mkdir(parents=True)
+    (ledger / "segments" / "seg.jsonl").write_text("{}\n")
+    link = tmp_path / "out.json"
+    os.link(ledger / "segments" / "seg.jsonl", link)
+    assert _is_part_of(str(link), str(ledger))
+    (tmp_path / "other.json").write_text("{}")
+    assert not _is_part_of(str(tmp_path / "other.json"), str(ledger))
 
 
 @pytest.mark.parametrize("flag", ["--recipient", "--policy"])

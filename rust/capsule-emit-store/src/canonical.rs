@@ -40,28 +40,31 @@ pub fn jcs(v: &Value) -> Result<Vec<u8>, JcsError> {
         CanonicalError::Float(_) => JcsError::FloatInDigest,
         // An integer wider than 64 bits has no i128 to name here and reads as
         // a float, as it always has.
-        CanonicalError::UnsafeInt(_) => {
-            unsafe_integer(v).map_or(JcsError::FloatInDigest, JcsError::UnsafeInteger)
-        }
+        CanonicalError::UnsafeInt(_) => first_unsafe_integer(v)
+            .flatten()
+            .map_or(JcsError::FloatInDigest, JcsError::UnsafeInteger),
         _ => JcsError::NotSerializable,
     })
 }
 
-/// The first unsafe integer in `v` that fits 64 bits, for the error to name.
-/// Called only on a value [`aac::jcs`] walked, so its depth is bounded.
-fn unsafe_integer(v: &Value) -> Option<i128> {
+/// The first unsafe integer in `v`, in the serializer's order: the one it
+/// refused. `Some(None)` when it does not fit 64 bits. Called only on a value
+/// [`aac::jcs`] walked, so its depth is bounded.
+fn first_unsafe_integer(v: &Value) -> Option<Option<i128>> {
     match v {
-        Value::Number(n) if !aac::is_float(n) && aac::is_unsafe_int(n) => n
-            .as_i64()
-            .map(i128::from)
-            .or_else(|| n.as_u64().map(i128::from)),
-        Value::Array(items) => items.iter().find_map(unsafe_integer),
-        // In the serializer's member order (UTF-16), so it names the one
-        // that was refused.
+        Value::Number(n) if !aac::is_float(n) && aac::is_unsafe_int(n) => Some(
+            n.as_i64()
+                .map(i128::from)
+                .or_else(|| n.as_u64().map(i128::from)),
+        ),
+        Value::Array(items) => items.iter().find_map(first_unsafe_integer),
+        // Members in UTF-16 order, as JCS writes them.
         Value::Object(map) => {
             let mut members: Vec<(&String, &Value)> = map.iter().collect();
             members.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
-            members.into_iter().find_map(|(_, v)| unsafe_integer(v))
+            members
+                .into_iter()
+                .find_map(|(_, v)| first_unsafe_integer(v))
         }
         _ => None,
     }
@@ -131,6 +134,12 @@ mod tests {
             jcs(&v),
             Err(JcsError::UnsafeInteger(9_007_199_254_740_992))
         ));
+    }
+
+    #[test]
+    fn jcs_reads_a_wider_than_64_bit_integer_first_as_a_float() {
+        let v: Value = serde_json::from_str("[18446744073709551616, 9007199254740992]").unwrap();
+        assert!(matches!(jcs(&v), Err(JcsError::FloatInDigest)));
     }
 
     #[test]
