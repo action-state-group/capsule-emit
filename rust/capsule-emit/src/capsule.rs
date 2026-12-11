@@ -129,6 +129,9 @@ pub struct CapsuleInput {
     /// the effect's actual output); `dispatched`/`planned` REQUIRE it absent
     /// (AAC-05 §5.2). [`seal`] refuses any other combination.
     pub effect_response_digest: Option<String>,
+    /// `planned` REQUIRES it empty, and the member is then omitted (AAC-05
+    /// §5.2); [`seal`] refuses a `planned` effect with a value. Any other
+    /// status writes the string as given.
     pub effect_attestation: String,
     pub disposition_decision: String,
     pub disposition_approver: String,
@@ -155,8 +158,9 @@ fn is_hex64(v: &str) -> bool {
 pub enum SealError {
     #[error(transparent)]
     Jcs(#[from] crate::jcs::JcsError),
-    /// The effect's status and digests break AAC-05 §5.2's status/digest
-    /// table, e.g. `confirmed` with no digest of the actual output.
+    /// The effect breaks AAC-05 §5.2's rules for its status, e.g.
+    /// `confirmed` with no digest of the actual output, or `planned` with an
+    /// effect attestation.
     #[error("effect record violates AAC-05 §5.2: {0}")]
     EffectInvariant(&'static str),
     /// The store nonce is missing or malformed. A record without one is
@@ -174,7 +178,8 @@ pub enum SealError {
     Timestamp(String),
 }
 
-/// AAC-05 §5.2's confirmed-effect invariant and status/digest table.
+/// AAC-05 §5.2's confirmed-effect invariant, status/digest table and the
+/// `planned` effect's missing attestation.
 fn check_effect(input: &CapsuleInput) -> Result<(), SealError> {
     let req = input.effect_request_digest.as_deref();
     let resp = input.effect_response_digest.as_deref();
@@ -189,6 +194,9 @@ fn check_effect(input: &CapsuleInput) -> Result<(), SealError> {
         )),
         "planned" if req.is_some() || resp.is_some() => Err(SealError::EffectInvariant(
             "planned requires request_digest and response_digest absent",
+        )),
+        "planned" if !input.effect_attestation.is_empty() => Err(SealError::EffectInvariant(
+            "planned requires an empty effect_attestation",
         )),
         "dispatched" if resp.is_some() => Err(SealError::EffectInvariant(
             "dispatched requires response_digest absent",
@@ -287,8 +295,11 @@ pub fn seal_body(input: &CapsuleInput) -> Result<Map<String, Value>, SealError> 
     let mut effect = json!({
         "status": input.effect_status,
         "type": input.effect_type,
-        "effect_attestation": input.effect_attestation,
     });
+    // `check_effect` has refused a `planned` effect that carries a value.
+    if input.effect_status != "planned" {
+        effect["effect_attestation"] = json!(input.effect_attestation);
+    }
     for (key, digest) in [
         ("request_digest", &input.effect_request_digest),
         ("response_digest", &input.effect_response_digest),
