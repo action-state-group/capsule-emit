@@ -16,6 +16,14 @@ record's `effect` (absent), `provenance` (`collector`) and `agent_output_digest`
 members. Their `runtime` is `"otel"`, not `"otel-collector"`, which names this
 component ([#545](https://github.com/action-state-group/capsule-evidence/issues/545)).
 Records they sealed before that change keep their `effect` member.
+One block member can differ: the Python SDK keeps no raw `tracestate` header,
+so the live exporter digests the SDK's re-serialization of it, and its
+`tracestate_digest` equals the Collector's only when the header was already in
+that form.
+
+The allow-list table was transcribed against
+[draft-palanisamy-scitt-aac-otel-00](https://datatracker.ietf.org/doc/draft-palanisamy-scitt-aac-otel/00/),
+which the code and [otel-correlation.md](otel-correlation.md) cite.
 
 Released as the Go module `github.com/action-state-group/capsule-emit/go/otelcollector` v0.1.0, which requires the root module `github.com/action-state-group/capsule-emit/go` v0.6.0.
 
@@ -30,7 +38,7 @@ Released as the Go module `github.com/action-state-group/capsule-emit/go/otelcol
 - **Seals effects, not reads.** Each span is classified from its own
   attributes: a model inference span (`gen_ai.operation.name` `chat`,
   `text_completion`, `generate_content` or `embeddings`, with no
-  `gen_ai.tool.name`) is an observation; then `http.request.method`
+  `gen_ai.tool.name`, or a blank one) is an observation; then `http.request.method`
   (`GET`, `HEAD`, `OPTIONS` are reads); then `db.operation.name`,
   `messaging.operation.type` and `rpc.method`; a span none of these decides is
   an effect, the fail-safe default. Only effects are sealed. The
@@ -118,7 +126,8 @@ exporters:
 `operator`, `developer`, `clear_trace_context` and `admit_conditional` match
 the Python exporter's parameters of the same names; `signing_key_file` and
 `output_path` are the Collector's own. Any other key is refused when the
-Collector loads its configuration. `semconv.source` in each record always
+Collector loads its configuration. A record has a `semconv` member only when
+its span carries an allow-listed attribute, and that member's `source` always
 names the conventions commit the allow-list table was drawn from
 (`open-telemetry/semantic-conventions-genai@8c1b98a`) and cannot be set. `admit_conditional` accepts
 only the allow-list's conditional rows (`gen_ai.workflow.name`,
@@ -155,12 +164,15 @@ go install github.com/action-state-group/capsule-emit/go/otelcollector/cmd/otelc
 go install github.com/action-state-group/capsule-emit/go/otelcollector/cmd/capsule-verify-records@v0.1.0
 ```
 
-Run the installed Collector with
-[`config.yaml`](../../examples/otel-collector/config.yaml), which reads three
-environment variables, as the example's
-[README](../../examples/otel-collector/README.md) shows:
+Run the installed Collector with v0.1.0's
+[`config.yaml`](https://github.com/action-state-group/capsule-evidence/blob/go/otelcollector/v0.1.0/examples/otel-collector/config.yaml),
+which reads three environment variables. In an empty directory, fetch it and
+make a signing key (see [Configuration](#configuration) for which `openssl`):
 
 ```bash
+curl -sSfO https://raw.githubusercontent.com/action-state-group/capsule-evidence/refs/tags/go/otelcollector/v0.1.0/examples/otel-collector/config.yaml
+openssl genpkey -algorithm ed25519 -out key.pem
+openssl pkey -in key.pem -pubout -out pub.pem
 export OTLP_HTTP_ENDPOINT=127.0.0.1:4318
 export CAPSULE_SIGNING_KEY_FILE=$PWD/key.pem
 export CAPSULE_OUTPUT_PATH=$PWD/records.jsonl
@@ -171,7 +183,9 @@ To add the exporter to your own distribution, import
 `github.com/action-state-group/capsule-emit/go/otelcollector/capsuleexporter`,
 run `go get github.com/action-state-group/capsule-emit/go/otelcollector@v0.1.0`
 and then `go mod tidy` (the module requires
-`github.com/action-state-group/capsule-emit/go` v0.6.0), add `capsuleexporter.NewFactory()` to its exporters and put `capsule`
+`github.com/action-state-group/capsule-emit/go` v0.6.0, and is built against
+Collector v1.72.0 / v0.166.0, so `go mod tidy` raises an older distribution to
+those), add `capsuleexporter.NewFactory()` to its exporters and put `capsule`
 in a traces pipeline beside your other exporters.
 
 ## Metrics

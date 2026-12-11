@@ -7,7 +7,7 @@ A Collector that receives OTLP over HTTP and seals each effect span with the
 Run the whole example, with its checks, from the repository root:
 
 ```bash
-python -m pip install -e "./python[otel]"
+python3 -m pip install -e "./python[otel]"
 bash examples/otel-collector/run.sh
 ```
 
@@ -15,7 +15,7 @@ It builds `otelcol-capsule` from `go/otelcollector`, starts it with
 [`config.yaml`](config.yaml) on a free loopback port, posts
 `test-vectors/otel/fixture.json`, verifies every record with
 `capsule-verify-records`, and compares the blocks with both Python ports'
-(`seal_otlp_file` and `CapsuleOTelSpanExporter`) over the same fixture. It needs Go, curl, an openssl with
+(`seal_otlp_file` and `CapsuleOTelSpanExporter`) over the same fixture. It needs Go, curl, `shasum`, an openssl with
 Ed25519 (OpenSSL 1.1.1 or later) and a Python with capsule-emit installed (`PYTHON` picks it; default
 `python3`). The LibreSSL that ships with macOS cannot make Ed25519 keys: there, `brew install openssl`, and
 `run.sh` finds it (or set `OPENSSL` to another one).
