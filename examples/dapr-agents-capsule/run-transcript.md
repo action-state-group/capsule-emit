@@ -24,6 +24,12 @@ before re-running the demo.
 
 ## Live capsule IDs (leaf_index confirmed on live anchor, 2026-08-02)
 
+This is a recorded earlier run, kept as it was sealed: its third capsule is a separate
+`escalate_to_manager` action. A fresh run of `demo.py` now seals the escalation as a capsule
+about the same payment (`fyi`, `verdict_class=escalated`, no effect of its own,
+`chain.relation="supersedes"`, the blocked capsule's `action_id`): the payment is blocked,
+then escalated to the manager, and still open there.
+
 | # | Capsule | capsule_id | leaf_index | tree_size | verdict |
 |---|---------|-----------|-----------|-----------|---------|
 | 1 | fyi (check_invoice) | `b823aa8f5be968084235043d1b0d7dd3a66cb60d16f724ddcfc8d54a5ca5e978` | 242 | 243 | executed |
@@ -33,8 +39,8 @@ before re-running the demo.
 Capsule 2 (the denial): `verdict_class=blocked`, `effect.status=planned` (action gated, never
 dispatched), `human_disposed=true`, `approver=bob@acme.com` (via `dapr_agents.approver_id`
 extension field), reason: "amount exceeds vendor's approved contract ceiling". Chained to
-capsule 1 via `chain.parent_capsule_id`. Capsule 3 chains past the denial to capsule 2, proving
-the chain continues after a blocked action (escalation to a human manager instead of retrying).
+capsule 1 via `chain.parent_capsule_id`. Capsule 3 chains to capsule 2: the agent escalated to a
+human manager instead of retrying.
 
 All three registered synchronously via `POST /v1/digest`, confirmed via
 `GET /v1/inclusion/<capsule_id>` (HTTP 200, independently re-confirmed via curl — see below),
@@ -203,5 +209,5 @@ leaf_entry_hex=entry_hash, log_public_key_pem=pem)`. The Ed25519 log public key 
 the entry_hash is committed in the signed Merkle tree — no trust in the anchor server required.
 
 **Capsule 2 chains to capsule 1, capsule 3 chains to capsule 2** via `chain.parent_capsule_id` —
-a verifier can follow the full sequence: tool call → human denial → escalation past the denial,
-all three anchored, all three verified, the chain intact across the blocked action.
+a verifier can follow the full sequence: tool call → human denial → escalation,
+all three anchored.
