@@ -170,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # ── Verify ────────────────────────────────────────────────────────────────
     print("\n[6] Class-1 verify — both capsules")
+    from capsule_emit.keys import ledger_public_keys
     from capsule_emit.ledger import read_ledger
     from capsule_emit.signing import verify_store_signed
 
@@ -183,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
 
     records = read_ledger(ledger)
     all_ok = True
-    for r, vr in zip(records, verify_store_signed(records)):
+    for r, vr in zip(records, verify_store_signed(records, keys=ledger_public_keys(ledger))):
         org = r.get("operator", "?")
         role = (r.get("model_attestation") or {}).get("compute_attestation", {}).get("role", "—")
         status = _tristate(vr)

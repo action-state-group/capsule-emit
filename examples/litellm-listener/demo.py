@@ -55,6 +55,7 @@ os.environ.setdefault("CAPSULE_WITNESS", "off")  # zero egress for the demo; see
 
 os.environ.setdefault("LITELLM_LOG", "ERROR")
 
+from capsule_emit.keys import ledger_public_keys
 from capsule_emit.ledger import read_ledger_entries
 from capsule_emit.signing import verify_store_signed  # noqa: E402
 
@@ -246,7 +247,7 @@ def main() -> int:
         print(f"sealed {len(caps)} capsules:")
         ok = True
         digests = {}
-        for cap, v in zip(caps, verify_store_signed(caps)):
+        for cap, v in zip(caps, verify_store_signed(caps, keys=ledger_public_keys(ledger))):
             ok &= v.ok
             status = cap.get("effect", {}).get("status", "-")
             chained = "chained" if (cap.get("chain") or {}).get("parent_capsule_id") else "  --  "

@@ -87,12 +87,12 @@ def _chain(ledger: SqlLedger, locator: str) -> list:
     """The stamps of the ledger's current chain: its public ``log_id``, the
     committed checkpoint's key, and a root the log's own entries give. A stamp
     someone appended for anything else is never sent."""
-    from .checkpoint.cose_wire import verify_checkpoint_cose_offline
+    from .checkpoint_keys import verify_statement
 
     committed = ledger.checkpoint_state()
     if committed.checkpoint is None:
         return []
-    key_id = verify_checkpoint_cose_offline(committed.checkpoint.bytes).decoded.key_id
+    key_id = verify_statement(committed.checkpoint.bytes, ledger.keys).decoded.key_id
     nodes = MemoryNodeStore()
     nodes.append_nodes(list(committed.nodes))
     mmr = _Nodes(nodes)
@@ -146,6 +146,7 @@ def _deliver(
                     url,
                     state.checkpoint,
                     sign=sign,
+                    keys=ledger.keys,
                     timeout=timeout,
                     deadline=deadline,
                 )

@@ -148,7 +148,7 @@ from .canonicalization import (
     UnsupportedCanonicalizationError,
     compute_capsule_id,
 )
-from .keys import checked_keys, failure_detail, producer_key_id, verify_producer
+from .keys import checked_keys, failure_detail, ledger_public_keys, producer_key_id, verify_producer
 from .verification import verify_capsule
 
 __all__ = ["CAPABILITIES", "DEFAULT_NAMESPACE", "LegacyLedger", "shared"]
@@ -211,7 +211,7 @@ def _as_artifact_errors():
         raise CorruptError(str(exc)) from exc
 
 
-def _cll_state_at(values: list, cose: bytes) -> CllState:
+def _cll_state_at(values: list, cose: bytes, keys: tuple = ()) -> CllState:
     """The CLL state of the checkpoint ``cose`` (a COSE_Sign1 checkpoint
     statement, already verified by the caller) over a log whose leaf values,
     in order, are ``values``: MMR nodes folded from the first
@@ -226,10 +226,11 @@ def _cll_state_at(values: list, cose: bytes) -> CllState:
         leaf_hash,
         peaks,
         root_from_peaks,
-        verify_checkpoint_cose_offline,
     )
 
-    checked = verify_checkpoint_cose_offline(cose)
+    from .checkpoint_keys import verify_statement
+
+    checked = verify_statement(cose, keys)
     if not checked.ok or checked.decoded is None:
         raise ValueError("the checkpoint statement does not verify")
     signed = checked.decoded
@@ -296,12 +297,12 @@ def stamp_statement(stamp: dict) -> bytes | None:
         return b""
 
 
-def check_checkpoints(leaves: LedgerLeaves) -> CheckpointCheck:
+def check_checkpoints(leaves: LedgerLeaves, keys: tuple = ()) -> CheckpointCheck:
     """Every checkpoint the ledger holds against the ledger's own entries: a
     statement that verifies must cover no more entries than the ledger holds
     and have the root those entries rebuild. One that does not verify, and one
     whose signature cannot be checked here (no Ed25519 key in it), are counted
-    apart."""
+    apart. ``keys`` are public keys that resolve an ML-DSA checkpoint's signature."""
     from cll.checkpoint import (
         MemoryNodeStore,
         add_leaf,
@@ -309,15 +310,16 @@ def check_checkpoints(leaves: LedgerLeaves) -> CheckpointCheck:
         leaf_hash,
         peaks,
         root_from_peaks,
-        verify_checkpoint_cose_offline,
     )
+
+    from .checkpoint_keys import verify_statement
 
     signed, unchecked, invalid = [], 0, 0
     for cose in leaves.statements:
         if cose is None:
             unchecked += 1
             continue
-        checked = verify_checkpoint_cose_offline(cose)
+        checked = verify_statement(cose, keys)
         if checked.ok and checked.decoded is not None:
             signed.append((leaf_count(checked.decoded.mmr_size), cose, checked.decoded))
         elif any("cannot self-verify" in error for error in checked.errors):
@@ -613,6 +615,7 @@ class LegacyLedger:
             from .ledger_layout import resolve_ledger
 
             path = resolve_ledger(None).path
+        self._keys = tuple(dict.fromkeys((*self._keys, *ledger_public_keys(path))))
         if Path(path).is_dir() or _store.is_store_target(path):
             if Path(path).is_dir() and not _store.is_store_path(path):
                 raise _store.LedgerLayoutError(
@@ -822,12 +825,12 @@ class LegacyLedger:
         that verifies covers more entries than the ledger holds, or has a
         root the entries do not rebuild (:func:`check_checkpoints`)."""
         leaves = self.leaves()
-        check = check_checkpoints(leaves)
+        check = check_checkpoints(leaves, self._keys)
         if check.error:
             raise LogCorruptError(check.error)
         if check.newest is None:
             return CllState()
-        return _cll_state_at(leaves.values, check.newest)
+        return _cll_state_at(leaves.values, check.newest, self._keys)
 
     def leaves(self) -> LedgerLeaves:
         """Every entry and checkpoint stamp, from one read."""

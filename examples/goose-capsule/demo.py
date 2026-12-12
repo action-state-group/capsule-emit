@@ -77,6 +77,7 @@ from scitt_cose import verify_receipt
 
 from capsule_emit import read_ledger
 from capsule_emit.adapters.mcp import MCPCapsuleEmitter
+from capsule_emit.keys import ledger_public_keys
 from capsule_emit.signing import verify_store_signed
 
 # Parsed before any demo step runs, so --help prints and exits with no
@@ -108,7 +109,7 @@ def _verify_against_ledger(ledger, capsule_id: str):
     context (needed for cross-record checks like chain-parent lookup —
     verifying a single capsule in isolation would false-fail those)."""
     records = read_ledger(ledger)
-    for record, result in zip(records, verify_store_signed(records)):
+    for record, result in zip(records, verify_store_signed(records, keys=ledger_public_keys(ledger))):
         if record.get("capsule_id") == capsule_id:
             return result
     raise KeyError(capsule_id)
@@ -395,7 +396,7 @@ with tempfile.TemporaryDirectory() as _tmp:
 
     print("\n[step 6] Verify all capsules (offline — no network needed)")
     all_ok = True
-    for r, vr in zip(records, verify_store_signed(records)):
+    for r, vr in zip(records, verify_store_signed(records, keys=ledger_public_keys(ledger))):
         cid = r.get("capsule_id", "?")[:16]
         label = _tristate(vr)
         status = f"{label}  ✓" if vr.ok else f"{label} ✗ {[f.detail for f in vr.findings]}"
@@ -418,7 +419,7 @@ with tempfile.TemporaryDirectory() as _tmp:
         tampered["model_attestation"]["compute_attestation"]["agent_output_digest"] = flipped
         tampered_store = list(records)
         tampered_store[1] = tampered
-        vr_bad = verify_store_signed(tampered_store)[1]
+        vr_bad = verify_store_signed(tampered_store, keys=ledger_public_keys(ledger))[1]
         print(f"  original  digest:  …{output_digest[-8:]}")
         print(f"  tampered  digest:  …{flipped[-8:]}")
         print(f"  verify result:     {_tristate(vr_bad)}  findings: {[f.detail for f in vr_bad.findings]}")

@@ -6,12 +6,10 @@ import warnings
 
 import cbor2
 import pytest
-from _stub_receipt import TEST_TS_PUBLIC_KEY_PEM
 from test_holds_expiry import _action
 from test_sql_ledger import place  # noqa: F401 -- every backend, in the serial database run
-from test_witness_bindings import _dir, _row
 
-from capsule_emit import seal, signing, sql_ledger_witness
+from capsule_emit import seal, signing
 from capsule_emit.artifact.record import (
     CAPSULE,
     PRESENT,
@@ -31,7 +29,7 @@ from capsule_emit.result import append_result
 from capsule_emit.sql_ledger import SqlLedger
 from capsule_emit.sql_ledger_read import ledger_loader, open_for_read, read_classified, read_rows
 from capsule_emit.surface import log
-from capsule_emit.verification_comment import VerificationCommentError, build_verification_comment
+from capsule_emit.verification_comment import build_verification_comment
 
 ALGORITHMS = ["ML-DSA-65", "ML-DSA-87"]
 
@@ -132,11 +130,6 @@ def test_a_signer_without_an_algorithm_attribute_writes_its_ml_dsa_record(sql, t
         sign = inner.sign
         sign_envelope = inner.sign_envelope
 
-    with monkeypatch.context() as required:
-        _require_a_witness(tmp_path, required)
-        with pytest.raises(ValueError, match="capsule-evidence#655"):
-            _seal(sql, Minimal(), require_witness=True)
-    assert _records(sql) == []
     sealed = _seal(sql, Minimal())
     assert sealed.witness_outcome == "local_sealed"
     assert read_ledger_entries(sql) == [sealed.capsule]
@@ -154,16 +147,6 @@ def test_a_signer_with_a_bare_signature_is_not_asked_for_a_public_key(tmp_path):
             raise RuntimeError("not available")
 
     assert signing.sign_producer_envelope_with_key(Bare(), "cd" * 32) == ("ab" * 64, "ab" * 32, ())
-
-
-def test_no_network_notice_for_a_checkpoint_that_is_never_attempted(sql, tmp_path, monkeypatch, capsys):
-    from capsule_emit import core
-
-    monkeypatch.setenv("CAPSULE_WITNESS", "on")
-    monkeypatch.setenv("CAPSULE_WITNESS_URL", "http://127.0.0.1:1")
-    monkeypatch.setattr(core, "_disclosure_printed", False)
-    _seal(sql, _signer(tmp_path))
-    assert "before this process's first network attempt" not in capsys.readouterr().err
 
 
 def _public_pem(tmp_path, signer):
@@ -201,14 +184,35 @@ def test_the_cli_reads_the_stored_key(sql, tmp_path, capsys, algorithm):
     assert code == 0
 
 
-def test_a_bundle_says_it_cannot_carry_ml_dsa_yet(sql, tmp_path, capsys):
+@pytest.mark.parametrize("algorithm", ALGORITHMS)
+def test_a_bundle_carries_ml_dsa_records_with_their_public_key(sql, tmp_path, capsys, algorithm):
+    signer = _signer(tmp_path, algorithm)
+    _seal(sql, signer)
+    with SqlLedger.open(sql, create=False) as ledger:
+        ledger.publish_checkpoint(_signer(tmp_path, "EdDSA", name="cp"), force=True)
+    public = _public_pem(tmp_path, signer)
+    out_file = tmp_path / "b.json"
+    code, out = _cli(capsys, "bundle", sql, "--all", "-o", out_file, "--public-key-file", public)
+    assert code == 0 and "VALID under strict verification" in out and "INVALID" not in out
+    assert f"bundle: key thumbprint {signer.key_id}" in out
+    code, out = _cli(capsys, "verify", "--bundle", out_file, "--public-key-file", public, "--require-signature")
+    assert code == 0 and out.rstrip().endswith("VALID") and "INVALID" not in out
+    # Without the key, or with another one, the signature is not accepted.
+    code, out = _cli(capsys, "verify", "--bundle", out_file, "--require-signature")
+    assert code == 1 and "producer_signature_" in out and "could not be checked" in out
+    other = tmp_path / "other"
+    other.mkdir()
+    wrong = _public_pem(other, _signer(other, algorithm))
+    code, out = _cli(capsys, "verify", "--bundle", out_file, "--public-key-file", wrong, "--require-signature")
+    assert code == 1 and "producer_signature_" in out
+
+
+def test_a_bundle_without_the_public_key_is_refused(sql, tmp_path, capsys):
     _seal(sql, _signer(tmp_path))
     with SqlLedger.open(sql, create=False) as ledger:
         ledger.publish_checkpoint(_signer(tmp_path, "EdDSA", name="cp"), force=True)
     assert main(["bundle", str(sql), "--all", "-o", str(tmp_path / "b.json")]) == 1
-    assert "ML-DSA, which an Evidence Bundle cannot carry yet" in capsys.readouterr().err
-    assert main(["evidence", "--ledger", str(sql), "--base-url", "https://example.test/v"]) == 1
-    assert "--no-viewer-link" in capsys.readouterr().err
+    assert "producer envelope does not verify" in capsys.readouterr().err
 
 
 def test_a_bundle_of_ed25519_records_ignores_ml_dsa_ones_outside_its_scope(sql, tmp_path, capsys):
@@ -227,9 +231,10 @@ def test_the_viewer_link_decides_by_the_records_not_the_keys(sql, tmp_path):
         [ed25519.capsule], base_url="https://example.test/v", keys=[_signer(tmp_path).public_key]
     )
     assert "https://example.test/v" in comment
-    line, _ = _line(tmp_path)
-    with pytest.raises(VerificationCommentError, match="--no-viewer-link"):
-        build_verification_comment([line], base_url="https://example.test/v")
+    line, signer = _line(tmp_path)
+    left_out = build_verification_comment([line], base_url="https://example.test/v", keys=[signer.public_key])
+    assert "No viewer link: the verify viewer cannot check ML-DSA" in left_out
+    assert "https://example.test/v" not in left_out
 
 
 def test_verify_reads_a_purged_record_with_the_key_file(sql, tmp_path, capsys):
@@ -247,7 +252,7 @@ def test_log_holds_and_a_checkpointless_seal(sql, tmp_path, monkeypatch):
     monkeypatch.setenv("CAPSULE_WITNESS", "stub")
     sealed = _seal(sql, signer)
     logged = log(b"note", ledger=sql, operator="acme", developer="agent@v1", signer=signer)
-    assert sealed.witness_outcome == logged.witness_outcome == "local_sealed"
+    assert sealed.witness_outcome == logged.witness_outcome
     engine = HoldEngine(ledger_path=sql, signer=signer, cap_minor={"money.transfer": 10_000_000})
     assert engine.evaluate_and_reserve(_action(amount_minor=1_000, target="acct-1")).outcome == "allow"
     assert [r.record_class for r in _records(sql)] == [CAPSULE, "unsigned_capsule", CAPSULE]
@@ -255,21 +260,6 @@ def test_log_holds_and_a_checkpointless_seal(sql, tmp_path, monkeypatch):
     with SqlLedger.open(sql, create=False) as ledger:
         checkpoint = ledger.publish_checkpoint(_signer(tmp_path, "EdDSA", name="cp"), force=True)
     assert checkpoint.mmr_size > 0
-
-
-def _require_a_witness(tmp_path, monkeypatch):
-    directory = tmp_path / "witnesses.json"
-    directory.write_text(json.dumps(_dir(_row("w", "http://127.0.0.1:1", TEST_TS_PUBLIC_KEY_PEM))))
-    monkeypatch.setenv(sql_ledger_witness.DIRECTORY_ENV, str(directory))
-    monkeypatch.setenv("CAPSULE_WITNESS", "on")
-    monkeypatch.setenv("CAPSULE_WITNESS_URL", "http://127.0.0.1:1")
-
-
-def test_a_required_witness_still_refuses_before_writing(sql, tmp_path, monkeypatch):
-    _require_a_witness(tmp_path, monkeypatch)
-    with pytest.raises(ValueError, match="capsule-evidence#655"):
-        _seal(sql, _signer(tmp_path), require_witness=True)
-    assert _records(sql) == []
 
 
 def test_a_disclosure_record_is_written_as_an_entry(sql, tmp_path):

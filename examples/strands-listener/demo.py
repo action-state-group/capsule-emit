@@ -51,6 +51,7 @@ import sys
 import tempfile
 import threading
 
+from capsule_emit.keys import ledger_public_keys
 from capsule_emit.ledger import read_ledger_entries
 from capsule_emit.signing import verify_store_signed
 
@@ -288,7 +289,7 @@ def main() -> int:
         caps = read_ledger_entries(ledger)
         print(f"sealed {len(caps)} capsules:")
         ok = True
-        for cap, v in zip(caps, verify_store_signed(caps)):
+        for cap, v in zip(caps, verify_store_signed(caps, keys=ledger_public_keys(ledger))):
             ok &= v.ok
             status = cap.get("effect", {}).get("status", "-")
             verdict = cap.get("disposition", {}).get("verdict_class", "-")

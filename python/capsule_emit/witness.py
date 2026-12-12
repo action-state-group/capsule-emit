@@ -168,6 +168,8 @@ from pathlib import Path
 from typing import Any
 
 from . import signing as _signing
+from .checkpoint_keys import checkpoint_trust, is_ml_dsa_statement
+from .keys import ledger_public_keys
 
 __all__ = [
     "maybe_checkpoint",
@@ -1255,6 +1257,7 @@ def _register_with(
     checkpoint: Any,
     *,
     sign: Any = None,
+    keys: tuple[bytes, ...] = (),
     timeout: float | None = None,
     deadline: float | None = None,
 ) -> Any:
@@ -1263,7 +1266,9 @@ def _register_with(
     existing ``POST /checkpoints``; ``rekor`` and ``scrapi`` go through
     :mod:`capsule_emit.witness_bindings`. ``sign`` (``sign(bytes) ->
     (signature_hex, key_id)``) is needed only by ``rekor``; without it a
-    ``rekor`` witness raises and is retried later from the backlog."""
+    ``rekor`` witness raises and is retried later from the backlog. ``keys``
+    are the public keys an ML-DSA checkpoint may be signed with: the one that
+    signed it is sent to a ``cll`` witness in ``Checkpoint-Key``."""
     from . import witness_bindings as wb
     from .checkpoint import register_checkpoint
 
@@ -1272,9 +1277,14 @@ def _register_with(
     if deadline is not None and binding != wb.BINDING_CLL:
         limit["deadline"] = deadline  # their follow-up requests
     if binding == wb.BINDING_CLL:
-        return register_checkpoint(checkpoint_cose, url, **limit)
+        # Passed only for an ML-DSA key, which needs cll's Checkpoint-Key.
+        trusted = checkpoint_trust(checkpoint.log_id, keys)
+        extra = {"checkpoint_keys": trusted} if trusted else {}
+        return register_checkpoint(checkpoint_cose, url, **limit, **extra)
     entry_hash = hashlib.sha256(bytes.fromhex(checkpoint.digest())).hexdigest()
     if binding == wb.BINDING_REKOR:
+        if is_ml_dsa_statement(checkpoint_cose):
+            raise wb.WitnessBindingError("the rekor binding takes Ed25519 checkpoints only")
         if sign is None:
             raise wb.WitnessBindingError("rekor binding needs the checkpoint signer; none in scope")
         return wb.register_rekor(checkpoint_cose, url, entry_hash=entry_hash, sign=sign, **limit)
@@ -1347,7 +1357,8 @@ def retry_pending_witness_stamps(
                 continue
             try:
                 witness_record = _register_with(
-                    bytes.fromhex(state.checkpoint_cose_hex), url, state.checkpoint, sign=sign
+                    bytes.fromhex(state.checkpoint_cose_hex), url, state.checkpoint, sign=sign,
+                    keys=ledger_public_keys(ledger_path),
                 )
             except Exception as exc:  # noqa: BLE001 -- still down; stop this witness's drain for now
                 # A continuity refusal (409) names the witness's own
@@ -1497,7 +1508,9 @@ def _build_and_register(state: _WitnessState, ts_urls: list[str], *, stub: bool 
         checkpoint_cose = bytes.fromhex(checkpoint_cose_hex)
         for url in resolved_urls:
             try:
-                witness_record = _register_with(checkpoint_cose, url, cp, sign=sign)
+                witness_record = _register_with(
+                    checkpoint_cose, url, cp, sign=sign, keys=ledger_public_keys(state.ledger_path)
+                )
                 cp.witnesses.append(witness_record)
             except Exception as exc:  # noqa: BLE001 -- fire-and-forget, never raises into emit()
                 warnings.warn(

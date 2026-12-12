@@ -38,6 +38,8 @@ from cll.log import CorruptError as LogCorruptError
 from cll.log.engine import check_scan
 
 from .artifact.record import ArtifactError, InvalidError, NotFoundError, Record, valid_id
+from .checkpoint_keys import verify_record, verify_statement
+from .keys import ledger_public_keys
 from .legacy_ledger import _EPOCH, _cll_state_at, _line_time, checked_record
 
 __all__ = ["MeshLedgerError", "MeshLedgerLog", "build_store_bundle", "checkpoint_witnesses"]
@@ -95,8 +97,15 @@ class MeshLedgerLog:
     and records describe the same moment.
     """
 
-    def __init__(self, ledger_dir: str | os.PathLike, signing_key: str | os.PathLike | None = None) -> None:
+    def __init__(
+        self,
+        ledger_dir: str | os.PathLike,
+        signing_key: str | os.PathLike | None = None,
+        *,
+        keys: tuple[bytes, ...] = (),
+    ) -> None:
         self._dir = Path(ledger_dir)
+        self._keys = tuple(dict.fromkeys((*keys, *ledger_public_keys(ledger_dir))))
         self._signing_key = Path(signing_key) if signing_key is not None else None
         capsules = self._dir / "capsules.jsonl"
         if not capsules.is_file():
@@ -118,7 +127,7 @@ class MeshLedgerLog:
         self._checkpoints = self._read_checkpoints()
 
     def _read_checkpoints(self) -> list[tuple[Any, str | None]]:
-        from cll.checkpoint import CheckpointRecord, verify_checkpoint_signature_offline
+        from cll.checkpoint import CheckpointRecord
 
         path = self._dir / "checkpoints.jsonl"
         if not path.is_file():
@@ -132,7 +141,7 @@ class MeshLedgerLog:
                 cp = CheckpointRecord.from_dict(raw)
             except (KeyError, TypeError, ValueError) as exc:
                 raise LogCorruptError(f"{path}:{number}: not a checkpoint record ({exc})") from exc
-            if verify_checkpoint_signature_offline(cp):
+            if verify_record(cp, self._keys):
                 cose = raw.get("checkpoint_cose")
                 good.append((cp, cose if isinstance(cose, str) and cose else None))
         if found and not good:
@@ -160,16 +169,14 @@ class MeshLedgerLog:
                 f"capsules.jsonl has {len(values)}"
             )
         cose = self._stated_cose(cp, cose_hex) if cose_hex is not None else self._signed_cose(cp, values)
-        return _cll_state_at(values, cose)
+        return _cll_state_at(values, cose, self._keys)
 
     def _stated_cose(self, cp: Any, cose_hex: str) -> bytes:
-        from cll.checkpoint import verify_checkpoint_cose_offline
-
         try:
             cose = bytes.fromhex(cose_hex)
         except ValueError as exc:
             raise MeshLedgerError(f"checkpoint mmr_size={cp.mmr_size}: checkpoint_cose is not hex") from exc
-        checked = verify_checkpoint_cose_offline(cose)
+        checked = verify_statement(cose, self._keys)
         if not checked.ok or checked.decoded is None:
             raise MeshLedgerError(f"checkpoint mmr_size={cp.mmr_size}: its checkpoint_cose does not verify")
         signed = checked.decoded
@@ -245,7 +252,7 @@ class MeshLedgerLog:
         index = self._records.get(capsule_id)
         if index is None:
             raise NotFoundError("capsule not found")
-        return checked_record(capsule_id, self._lines[index])
+        return checked_record(capsule_id, self._lines[index], None, self._keys)
 
     def close(self) -> None:
         """Nothing to release: the files were read when the log was opened."""

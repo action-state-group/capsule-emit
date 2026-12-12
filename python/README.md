@@ -310,38 +310,43 @@ When the spec revises, the version bumps and older format-4 capsules keep verify
 
 Developed by **Action State Group, Inc.** and published as **open-source software (Apache-2.0)**, with a clean transfer path to a **neutral home** (foundation donation or community project) as the ecosystem matures. The content is product-free — the emission layer, adapters, ledger utilities, and a manifest parser; nothing tenant- or product-specific. No primacy is claimed; the value is an interoperable, independently-verifiable record format. Discussion venue: the IETF **SCITT** Working Group (`scitt@ietf.org`).
 
-## ML-DSA public keys
+## ML-DSA keys
 
-An ML-DSA record names its key by thumbprint, so whoever reads it supplies the
-public key, as raw bytes (`capsule_emit.keys.load_public_key(path)` reads a PEM
-file). Keep the public key of every key you have signed with, including rotated
-ones.
+A new signing key is ML-DSA-65. An existing key file keeps its algorithm, so a
+ledger signing Ed25519 goes on doing so (`LocalKeypairSigner(path,
+algorithm="EdDSA")` makes a new Ed25519 key).
 
-- `capsule-emit verify --store <ledger> --public-key-file key.pem` or
-  `capsule-emit verify --bundle <file> --public-key-file key.pem` (repeatable).
-- `keys=[...]` on `verify_envelope`, `verify_capsule_signature*`,
+An ML-DSA record names its key by thumbprint, so whoever reads it needs the
+public key. capsule-emit writes it beside the signing key
+(`<key>.pub.pem`, public keys only, one more on each `rotate()`), and its
+ledger readers pick it up. Give a counterparty that file with the records: a
+key that travels with records resolves a signature and does not say who signed.
+
+- `capsule-emit verify --store <ledger>` and `bundle` read the file beside the
+  ledger; `--public-key-file key.pem` (repeatable) names others, and
+  `verify --bundle <file> --public-key-file key.pem` checks a Bundle.
+- Library calls take `keys=[...]`: `verify_envelope`, `verify_capsule_signature*`,
   `verify_store_signed`, `verify_record_proof`, `verify_disclosure`,
   `append_result`, `Ledger.open_stores`, `import_flat` and the artifact stores.
-  A key in `keys` only resolves a signature and never marks the producer as
+  For a ledger, `capsule_emit.keys.ledger_public_keys(path)` reads the file. A
+  key in `keys` only resolves a signature and never marks the producer as
   trusted.
 - `trusted=[...]` on the artifact stores and `LegacyLedger` takes ML-DSA keys
   and authorizes them.
 
 Not covered:
 
-- A record proof or disclosure that rests on an ML-DSA-signed checkpoint does
-  not verify, whatever `keys` holds: the `checkpointed-local-log` release this
-  package pins (0.10) verifies Ed25519 checkpoint signatures only.
-- `capsule-emit bundle` does not build a Bundle of ML-DSA records yet
-  ([#766](https://github.com/action-state-group/capsule-evidence/issues/766)).
-  `verify --bundle` checks one, such as a Go store Book's, with
-  `--public-key-file`. Without the producer's key its signature is reported as
-  not verifying; that means no key for it was given, not a bad signature.
+- A Bundle cannot yet carry an ML-DSA-signed checkpoint
+  ([agent-action-capsule#883](https://github.com/action-state-group/agent-action-capsule/issues/883)),
+  so `bundle` on a ledger whose checkpoints are ML-DSA stops. Sign checkpoints
+  with an Ed25519 key to bundle it.
+- Without the producer's key an ML-DSA signature is reported as not verifying;
+  that means no key for it was given, not a bad signature.
+- The viewer link is left out for ML-DSA records.
+- Evidence Request replies and refusals are Ed25519 only, so a party that
+  signs them needs an Ed25519 key.
 - Everything a store `Book` signs except its records, which can be ML-DSA in Go
   (see [go/README.md](https://github.com/action-state-group/capsule-emit/blob/main/go/README.md)).
-- `seal(require_witness=True)` refuses an ML-DSA signer: its checkpoints are not
-  witnessed yet
-  ([#655](https://github.com/action-state-group/capsule-evidence/issues/655)).
 
 ## Contributing
 

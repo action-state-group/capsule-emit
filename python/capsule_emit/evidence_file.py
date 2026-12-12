@@ -151,6 +151,8 @@ class Check:
                 "Not claimed: the producer selected these records, so nothing is said about the "
                 "records between them. Each record's own place in the log is checked below."
             )
+        if self.status == "withheld" and any(f.startswith("producer_signature_unchecked") for f in self.findings):
+            return "Some signatures were not checked; the rest check."
         return _PLAIN.get(self.name, {}).get(self.status, self.status)
 
 

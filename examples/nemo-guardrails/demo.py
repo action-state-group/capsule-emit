@@ -59,6 +59,7 @@ from capsule_emit.adapters.nemo_guardrails import (
     NeMoGuardrailsCapsuleRecorder,
     register_capsule_log_adapter,
 )
+from capsule_emit.keys import ledger_public_keys
 from capsule_emit.ledger import read_ledger_entries
 from capsule_emit.signing import verify_store_signed
 
@@ -235,7 +236,7 @@ def main() -> int:
         caps = read_ledger_entries(ledger)
         print(f"[step 5] Ledger: {len(caps)} capsule(s) sealed")
         ok = True
-        for cap, v in zip(caps, verify_store_signed(caps)):
+        for cap, v in zip(caps, verify_store_signed(caps, keys=ledger_public_keys(ledger))):
             ok &= v.ok
             status = cap.get("effect", {}).get("status", "-")
             verdict = cap.get("disposition", {}).get("verdict_class", "-")

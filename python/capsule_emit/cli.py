@@ -520,6 +520,15 @@ def _build_parser() -> argparse.ArgumentParser:
         help="mesh directory only: the node's Ed25519 key (PKCS#8 PEM) that signed the checkpoint, "
         "needed only when its checkpoint line carries no checkpoint_cose; never created",
     )
+    bundle_p.add_argument(
+        "--public-key-file",
+        dest="public_key_files",
+        action="append",
+        default=[],
+        metavar="KEY.pem",
+        help="a producer public key (PEM), needed to bundle records signed with ML-DSA; repeat for "
+        "several. It only resolves the signature",
+    )
     bundle_p.add_argument("-o", "--out", metavar="PATH", required=True, help="the bundle file to write (JCS JSON)")
 
     # evidence
@@ -796,6 +805,38 @@ def _cmd_verify_disclosure(args: argparse.Namespace, data: bytes) -> int:
     return _VERDICT_EXIT[verdict]
 
 
+def _verifying_keys(check: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The keys that verified a record: those that travel with their record (an
+    Ed25519 ``key_id`` is the public key), and the thumbprints of the ones the
+    reader supplied."""
+    supplied = check.supplied_key_ids
+    carried = {
+        r.key_id.lower()
+        for r in check.records
+        if r.signature == "authored" and r.key_id and r.key_id.lower() not in supplied
+    }
+    return tuple(sorted(carried)), supplied
+
+
+def _print_verifying_keys(check: Any, status: str, carried: tuple[str, ...], supplied: tuple[str, ...]) -> None:
+    pad = "               "
+    for keys, label, whose in (
+        (carried, "key", "a key supplied with the record"),
+        (supplied, "key thumbprint", "the key you supplied"),
+    ):
+        if not keys:
+            continue
+        if status != "pass":
+            verified = sum(1 for r in check.records if r.signature == "authored" and r.key_id.lower() in keys)
+            print(f"{pad}{verified} record(s) did verify with {whose}:")
+        for key_id in keys:
+            print(f"{pad}{label} {key_id}")
+        print(
+            f"{pad}signature verifies against {whose} \u2014 this shows the bytes are unaltered since "
+            "signing, not who signed them"
+        )
+
+
 def _cmd_verify_bundle(args: argparse.Namespace) -> int:
     from .evidence_file import CHECKPOINT_CLAIMS_ORDER, check_evidence_file, load_evidence_file
     from .keys import load_public_key
@@ -806,7 +847,7 @@ def _cmd_verify_bundle(args: argparse.Namespace) -> int:
     try:
         bundle = load_evidence_file(args.bundle_path)
         directory = _witness_directory_arg(args)
-        keys = tuple(load_public_key(path) for path in args.public_key_files)
+        keys = _public_keys(args)
     except (ValueError, OSError) as err:
         print(f"verify: {err}")
         return 1
@@ -821,23 +862,14 @@ def _cmd_verify_bundle(args: argparse.Namespace) -> int:
         return 1
     marks = {"pass": "PASS     ", "withheld": "NOT SHOWN", "fail": "FAIL     "}
     for c in check.checks:
-        # A key the reader brought resolves a signature and says nothing about
-        # whose it is, so such a row is not shown as a plain pass.
-        # A failed or incomplete row keeps its mark and still says which key
-        # verified the other records.
-        by_supplied_key = c.name == "signatures" and bool(check.supplied_key_ids)
-        mark = "\u2013        " if by_supplied_key and c.status == "pass" else marks.get(c.status, c.status)
+        # A key resolves a signature and says nothing about whose it is, whether
+        # the reader brought it or it travels with the record, so such a row is
+        # not shown as a plain pass. A failed or incomplete row keeps its mark
+        # and still says which keys verified the other records.
+        carried, supplied = _verifying_keys(check) if c.name == "signatures" else ((), ())
+        mark = "\u2013        " if (carried or supplied) and c.status == "pass" else marks.get(c.status, c.status)
         print(f"  {mark}  {c.plain}")
-        if by_supplied_key:
-            if c.status != "pass":
-                verified = sum(1 for r in check.records if (r.key_id or "").lower() in check.supplied_key_ids)
-                print(f"               {verified} record(s) did verify with the key you supplied:")
-            for key_id in check.supplied_key_ids:
-                print(f"               key thumbprint {key_id}")
-            print(
-                "               signature verifies against the key you supplied \u2014 this shows "
-                "the bytes are unaltered since signing, not who signed them"
-            )
+        _print_verifying_keys(check, c.status, carried, supplied)
         for finding in c.findings:
             print(f"               {finding}")
         # agent-action-capsule grades a missing ML-DSA key as invalid
@@ -846,8 +878,8 @@ def _cmd_verify_bundle(args: argparse.Namespace) -> int:
             "envelope_key_unresolved" in message for r in check.records for message in r.messages
         ):
             print(
-                "               an ML-DSA record's signature is reported as not verifying because no key "
-                "for it was given, not because it is a bad signature: pass the producer's public key "
+                "               an ML-DSA record's signature could not be checked because no key for it "
+                "was given, not because it is a bad signature: pass the producer's public key "
                 "with --public-key-file"
             )
     if check.witness is not None:
@@ -925,6 +957,7 @@ def _checkpoint_line(path: str) -> tuple[Callable[[int], str], bool]:
     from . import sql_ledger_read
     from .artifact.record import ArtifactError
     from .ledger_store import LedgerArchivedError
+    from .keys import ledger_public_keys
     from .legacy_ledger import LEDGER_MISMATCH, LegacyLedger, check_checkpoints
 
     unchecked = "deletion and reordering were not checked"
@@ -939,7 +972,7 @@ def _checkpoint_line(path: str) -> tuple[Callable[[int], str], bool]:
             leaves = log.leaves()
         finally:
             log.close()
-        check = check_checkpoints(leaves)
+        check = check_checkpoints(leaves, ledger_public_keys(path))
     except LedgerArchivedError as exc:
         message = f"ledger: INCOMPLETE: {exc}; {unchecked}"
         return lambda _: message, False
@@ -1025,7 +1058,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     if args.bundle_path:
         return _cmd_verify_bundle(args)
     from ._record_class import apart_summary, listed, mark_of
-    from .keys import load_public_key
+    from .keys import ledger_public_keys, load_public_key
     from .otel.block import OTEL_BLOCK_KEY, block_problems
     from .otel_grouping import SpanGroups
     from .status import MODE_GROUPS, mode_group, provenance_label
@@ -1133,11 +1166,30 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             f"{unclaimed_count} record(s) carry no producer signature "
             "(producer_signature_unclaimed)"
         )
+    _print_record_keys([r for r, result in zip(records, results) if result.ok], keys, ledger_public_keys(path))
     for text in bookkeeping:
         print(text)
     # Last, so a count of VALID records is never the last word on the ledger.
     print(line(len(checked)))
     return 1 if failed or bad_line or fail_count else 0
+
+
+def _print_record_keys(verified: list[dict], given: list[bytes], beside: tuple[bytes, ...]) -> None:
+    """The thumbprint of each ML-DSA key that verified a record, and what that
+    signature shows: the key says nothing about whose it is."""
+    from .keys import thumbprints
+
+    named = {str(r.get("key_id", "")).lower() for r in verified}
+    shown: set[str] = set()
+    for keys, whose in ((given, "the key you supplied"), (beside, "a key supplied with the record")):
+        for key in keys:
+            for key_id in thumbprints(key):
+                if key_id in named and key_id not in shown:
+                    shown.add(key_id)
+                    print(
+                        f"key thumbprint {key_id}: signature verifies against {whose} \u2014 this shows the "
+                        "bytes are unaltered since signing, not who signed them"
+                    )
 
 
 def _cmd_status(args: argparse.Namespace) -> int:
@@ -1474,7 +1526,15 @@ def _records_in_scope(
                 selected.append(capsule)
 
 
-def _open_bundle_log(args: argparse.Namespace):
+def _public_keys(args: argparse.Namespace) -> tuple[bytes, ...]:
+    """The keys in ``--public-key-file``; ``ValueError`` or ``OSError`` for one
+    that cannot be read."""
+    from .keys import load_public_key
+
+    return tuple(load_public_key(path) for path in args.public_key_files)
+
+
+def _open_bundle_log(args: argparse.Namespace, keys: tuple[bytes, ...] = ()):
     from .evidence_bundle import MeshLedgerLog
     from .ledger import is_ledger_store
     from .legacy_ledger import LegacyLedger
@@ -1483,21 +1543,21 @@ def _open_bundle_log(args: argparse.Namespace):
     if is_sql_ledger(args.ledger):
         if args.signing_key is not None:
             raise ValueError("--signing-key applies to a mesh ledger directory; a SQL ledger carries its own COSE checkpoints")
-        return ProofLog(args.ledger)
+        return ProofLog(args.ledger, keys=keys)
     path = Path(args.ledger)
     if is_ledger_store(path):
         if args.signing_key is not None:
             raise ValueError("--signing-key applies to a mesh ledger directory; a ledger store carries its own COSE checkpoints")
-        return LegacyLedger(path)
+        return LegacyLedger(path, keys=keys)
     if path.is_dir():
         if not (path / "checkpoints.jsonl").is_file():
             raise ValueError(f"{path}: not a mesh ledger directory (no checkpoints.jsonl)")
-        return MeshLedgerLog(path, signing_key=args.signing_key)
+        return MeshLedgerLog(path, signing_key=args.signing_key, keys=keys)
     if not path.is_file():
         raise ValueError(f"{path}: no ledger there")
     if args.signing_key is not None:
         raise ValueError("--signing-key applies to a mesh ledger directory; a ledger.jsonl carries its own COSE checkpoints")
-    return LegacyLedger(path)
+    return LegacyLedger(path, keys=keys)
 
 
 class _PinnedLog:
@@ -1507,8 +1567,6 @@ class _PinnedLog:
     def __init__(self, log) -> None:
         self._log = log
         self._state = log.load_cll()
-        #: Set once scoping is done: from then on a record fetched goes in the bundle.
-        self.producing = False
 
     @property
     def inner(self):
@@ -1521,16 +1579,7 @@ class _PinnedLog:
         return self._log.scan_entries(after_seq, limit)
 
     def get(self, capsule_id: str):
-        record = self._log.get(capsule_id)
-        if self.producing:
-            from .artifact.record import InvalidError
-            from .signing import needs_public_key
-
-            if needs_public_key(capsule_id, record.producer_envelope.hex()):
-                raise InvalidError(
-                    f"record {capsule_id} is signed with ML-DSA, which an Evidence Bundle cannot carry yet"
-                )
-        return record
+        return self._log.get(capsule_id)
 
 
 def _cmd_bundle(args: argparse.Namespace) -> int:
@@ -1545,6 +1594,7 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
 
     from .artifact.record import ArtifactError
     from .evidence_bundle import checkpoint_witnesses
+    from .keys import cose_keys, ledger_public_keys, thumbprints
 
     scopes = [bool(args.exchange), bool(args.peer), bool(args.since or args.until), bool(args.record), args.all]
     if sum(scopes) != 1:
@@ -1562,7 +1612,12 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         )
         return 1
     try:
-        log = _PinnedLog(_open_bundle_log(args))
+        keys = tuple(dict.fromkeys((*_public_keys(args), *ledger_public_keys(args.ledger))))
+        candidates = cose_keys(keys)
+        # Passed only when there are keys: agent-action-capsule's bundle
+        # producer takes none without them.
+        with_keys = {"candidate_keys": candidates} if candidates else {}
+        log = _PinnedLog(_open_bundle_log(args, keys))
         # --all proves the log up to its checkpoint: records appended since
         # are left out (named below), not refused.
         checkpoint = log.load_cll().checkpoint if args.all else None
@@ -1580,13 +1635,13 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         interval_from = args.interval_from
         if args.all:
             interval_from = None if non_record else 1
-        log.producing = True
         bundle = build_evidence_bundle(
             proof_source_from_cll(log, log),
             root=ids[-1],
             include=ids[:-1],
             interval_from=interval_from,
             closure_depth=2 if args.all else (args.closure_depth if args.closure_depth is not None else 0),
+            **with_keys,
         )
         # The producer takes no witness receipts: carry the ones the ledger
         # holds for the checkpoint this bundle proves against.
@@ -1597,8 +1652,11 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         print(f"bundle: {exc}", file=sys.stderr)
         return 1
     Path(args.out).write_bytes(jcs(bundle))
-    verdict = verify_bundle(bundle, strict=True).verdict
+    verdict = verify_bundle(bundle, strict=True, **with_keys).verdict
     print(f"bundle: {len(bundle['records'])} record(s), {verdict} under strict verification -- wrote {args.out}")
+    named = {str(r.get("key_id", "")).lower() for r in bundle["records"]}
+    for key_id in sorted({found for key in keys for found in thumbprints(key)} & named):
+        print(f"bundle: key thumbprint {key_id}; give a counterparty that public key with the bundle")
     if args.all and non_record:
         seq, what, until = non_record
         print(f"bundle: no range: seq {seq} {what}; each record is proven alone ({until})")

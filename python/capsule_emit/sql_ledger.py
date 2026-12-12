@@ -34,11 +34,10 @@ from cll.checkpoint import (
     peaks,
     root_from_peaks,
 )
-from cll.checkpoint.cose_wire import checkpoint_to_cose, verify_checkpoint_cose_offline
+from cll.checkpoint.cose_wire import checkpoint_to_cose
 from cll.checkpoint.emit import (
     CheckpointRecord,
     emit_checkpoint,
-    verify_checkpoint_signature_offline,
 )
 from cll.log import (
     INSERTED,
@@ -66,7 +65,8 @@ from .artifact.record import (
     decode_strict_json,
     valid_id,
 )
-from .keys import verify_producer
+from .checkpoint_keys import verify_record, verify_statement
+from .keys import ledger_public_keys, verify_producer
 from .ledger import CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND
 
 __all__ = [
@@ -288,14 +288,19 @@ def _require_innodb(connection: Any) -> None:
                 raise RefusedError(f"table {table} has engine {engine or 'none'}, not InnoDB")
 
 
-def _stamp_agrees(checkpoint: CheckpointRecord, statement: bytes | None) -> bool:
+def _signer_keys(signer: Any) -> tuple:
+    public_key = getattr(signer, "public_key", None)
+    return (public_key,) if isinstance(public_key, bytes) else ()
+
+
+def _stamp_agrees(checkpoint: CheckpointRecord, statement: bytes | None, keys: tuple = ()) -> bool:
     """The checkpoint's signature verifies and its COSE statement, when there
     is one, verifies and states the same checkpoint."""
-    if not verify_checkpoint_signature_offline(checkpoint):
+    if not verify_record(checkpoint, keys):
         return False
     if statement is None:
         return True
-    checked = verify_checkpoint_cose_offline(statement)
+    checked = verify_statement(statement, keys)
     fields = ("mmr_size", "root", "log_id", "key_id", "timestamp", "prev_size", "prev_root")
     return checked.ok and all(getattr(checked.decoded, f) == getattr(checkpoint, f) for f in fields)
 
@@ -319,7 +324,7 @@ def _plain(value: Any) -> bool:
     return isinstance(value, (str, int))
 
 
-def _is_bookkeeping(record: Record) -> bool:
+def _is_bookkeeping(record: Record, keys: tuple = ()) -> bool:
     """A well-formed checkpoint stamp or witness backfill, bound to its id
     (docs/artifact-store.md). Anything else counts towards the cadence."""
     if record.record_class != ENTRY:
@@ -342,18 +347,18 @@ def _is_bookkeeping(record: Record) -> bool:
         # checkpoint must be exactly what it writes.
         if json.dumps(line["checkpoint"], sort_keys=True) != json.dumps(checkpoint.to_dict(), sort_keys=True):
             return False
-        return checkpoint.entry_digest() == record.capsule_id and _stamp_agrees(checkpoint, statement)
+        return checkpoint.entry_digest() == record.capsule_id and _stamp_agrees(checkpoint, statement, keys)
     except Exception:  # an entry is opaque bytes: whatever does not parse is not bookkeeping
         return False
 
 
-def _covered(state: CllState) -> int:
+def _covered(state: CllState, keys: tuple = ()) -> int:
     """The entries the stored checkpoint covers, after checking that its
     signed statement says so too."""
     stored = state.checkpoint
     if stored is None:
         return 0
-    checked = verify_checkpoint_cose_offline(stored.bytes)
+    checked = verify_statement(stored.bytes, keys)
     signed = checked.decoded
     if (
         not checked.ok
@@ -485,7 +490,7 @@ class SqlLedger:
             "trusted": None if trusted is None else list(trusted),
             "admit": OPT_IN_CLASSES,
             "any_signer": trusted is None,
-            "keys": tuple(keys),
+            "keys": tuple(dict.fromkeys((*keys, *ledger_public_keys(text)))),
             "max_record_bytes": MAX_RECORD_BYTES_CEILING,
         }
         if text.startswith(_POSTGRES_URLS):
@@ -797,7 +802,7 @@ class SqlLedger:
                 if deadline is not None and time.monotonic() >= deadline:
                     break
                 state = self._read_log(self._log.load_cll)
-                covered = _covered(state)
+                covered = _covered(state, self.keys)
                 if covering is not None and covered >= covering:
                     return None
                 values, pending = self._scan(state, covered)
@@ -846,7 +851,7 @@ class SqlLedger:
                         record = store.get(entry.value.hex())
                     except NotFoundError as exc:
                         raise CorruptLedgerError(f"position {entry.seq} has no record") from exc
-                    if not _is_bookkeeping(record):
+                    if not _is_bookkeeping(record, self.keys):
                         pending.append((entry.seq, entry.appended_at))
         return values, pending
 
@@ -860,7 +865,7 @@ class SqlLedger:
         mmr = _Nodes(nodes)
         previous = None
         if state.checkpoint is not None:
-            checked = verify_checkpoint_cose_offline(state.checkpoint.bytes)  # verified by _covered
+            checked = verify_statement(state.checkpoint.bytes, self.keys)  # verified by _covered
             # Another public log id (the directory moved) starts a new chain.
             if checked.decoded.log_id == self.checkpoint_log_id:
                 previous = checked.decoded
@@ -887,7 +892,7 @@ class SqlLedger:
             consistency_proof=None if previous is None else consistency_proof(nodes, previous.mmr_size, size),
         )
         # The key may have rotated between the two signatures.
-        if checkpoint.root != root_from_peaks(new_peaks).hex() or not _stamp_agrees(checkpoint, statement):
+        if checkpoint.root != root_from_peaks(new_peaks).hex() or not _stamp_agrees(checkpoint, statement, (*self.keys, *_signer_keys(signer))):
             raise CheckpointKeyError("the checkpoint and its statement were not signed by one key; not publishing")
         indexed = state.indexed_seq + len(values)
         next_state = CllState(

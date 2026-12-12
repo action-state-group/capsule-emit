@@ -174,11 +174,13 @@ the Rekor key in its directory row; the entry's payload hash is this checkpoint'
 by this checkpoint's own key, so someone else logging our bytes under their key does not count.
 
 **Signing.** The default path signs checkpoints with the SAME persisted
-Ed25519 identity (`capsule_emit.signing.LocalKeypairSigner`) that signs
+key (`capsule_emit.signing.LocalKeypairSigner`: ML-DSA-65 for a new key, or an
+existing Ed25519 key) that signs
 capsule content — resolved with the identical precedence `seal()` uses
 (`signer=`/`signing_key_path=`/`CAPSULE_SIGNING_KEY_PATH`/a key file next to
 the ledger). A checkpoint signed in one process therefore verifies in a
-later one, including by a stranger who holds only the checkpoint bytes (see
+later one: an Ed25519 one by a stranger who holds only the checkpoint bytes,
+an ML-DSA one by a stranger who also holds the public key (see
 "Bundle" below, and `checkpoint.verify_checkpoint_signature_offline`) — this
 replaced an earlier ephemeral, in-process-only HMAC key
 (`witness._AutoSigner`) specifically because that could never be verified
@@ -394,9 +396,9 @@ object giving the number of positions held in each other class
 (`unsigned_capsule`, such as a `log()` entry, and `entry`, such as a record
 whose signature does not verify), `{}` when there is none; the text view
 prints them on one line under "receipts sealed", the same line `verify` and
-`ledger view` print. `status` takes no producer public keys. On a
-[SQL ledger](ledger.md#ml-dsa-records) it reads the key kept beside an ML-DSA
-record, as `ledger view` and `verify` do; in any other ledger an ML-DSA record
+`ledger view` print. `status` takes no producer public keys. It reads the
+ones kept with a [SQL ledger](ledger.md#ml-dsa-records) record or beside the
+signing key, as `ledger view` and `verify` do; with neither, an ML-DSA record
 is held as `entry`. This is the producer signature only: a witness receipt is
 still checked under witness keys.
 
@@ -508,17 +510,10 @@ before this check runs (there is no rollback of an already-signed record),
 but the caller never gets back a normal, ok-looking `EmitResult` for a
 capsule that quietly stayed local-only.
 
-One case is refused earlier. An ML-DSA signer's checkpoints are not witnessed yet
-([#655](https://github.com/action-state-group/capsule-evidence/issues/655)), so
-`seal()`, `received()` and `log()` with such a signer and
-`require_witness=True` raise `ValueError`, not `WitnessRequiredError`, before
-anything is appended: there is no record.
-
-Without `require_witness`, an ML-DSA signer's records are kept and its
-checkpoints stay local, with no real witness receipt. The
-`checkpointed-local-log` release this package pins (0.10) verifies Ed25519
-checkpoint signatures only, so a record proof or disclosure that rests on an
-ML-DSA-signed checkpoint does not verify.
+An ML-DSA signer's checkpoints are witnessed like an Ed25519 one's: the public
+key goes with the submission in `Checkpoint-Key`, which a witness needs for a
+log it holds no registered key for. Checking such a checkpoint takes that key.
+The `rekor` binding takes Ed25519 checkpoints only.
 
 `EmitResult.witness_outcome` names which of four states applied — distinct
 from the legacy, non-default `anchored`/`anchor_status` fields (unchanged,

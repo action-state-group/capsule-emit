@@ -37,6 +37,7 @@ import grpc
 from capsule_emit import read_ledger
 from capsule_emit.adapters import ext_mcp_pb2
 from capsule_emit.adapters.agentgateway import CapsuleEmitServicer, _make_server
+from capsule_emit.keys import ledger_public_keys
 from capsule_emit.signing import verify_store_signed
 
 
@@ -180,7 +181,7 @@ def main():
         # ── Step 4: Verify all capsules ───────────────────────────────────────
         print("\n[step 5] Verify all capsules (offline — no network needed)")
         all_ok = True
-        for r, vr in zip(records, verify_store_signed(records)):
+        for r, vr in zip(records, verify_store_signed(records, keys=ledger_public_keys(ledger))):
             cid = r.get("capsule_id", "?")[:16]
             label = _tristate(vr)
             status = f"{label}  ✓" if vr.ok else f"{label} ✗ {[f.detail for f in vr.findings]}"
@@ -202,7 +203,7 @@ def main():
             tampered["model_attestation"]["compute_attestation"]["agent_output_digest"] = flipped
             tampered_store = list(records)
             tampered_store[1] = tampered
-            vr_bad = verify_store_signed(tampered_store)[1]
+            vr_bad = verify_store_signed(tampered_store, keys=ledger_public_keys(ledger))[1]
             print(f"  original digest: …{output_digest[-8:]}")
             print(f"  tampered digest: …{flipped[-8:]}")
             print(f"  verify result:   {_tristate(vr_bad)}  findings: {[f.detail for f in vr_bad.findings]}")

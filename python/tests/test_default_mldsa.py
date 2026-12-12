@@ -1,0 +1,167 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A fresh install, with nothing chosen: records and checkpoints are signed
+ML-DSA-65, and capsule-emit's own readers and a witness accept them."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+from _stub_receipt import build_stub_receipt_b64
+from cll.checkpoint import verify_checkpoint_cose_offline
+from cll.checkpoint.sigprofile import TrustedKey
+from test_disclose import _clean_witness_state, _stamp_count, _wait_for  # noqa: F401
+
+from capsule_emit import log, read_ledger, seal
+from capsule_emit.cli import main
+from capsule_emit.disclose import disclose, verify_disclosure
+from capsule_emit.keys import ledger_public_keys, load_public_keys, public_key_path
+from capsule_emit.record_proof import record_proof, verify_record_proof
+from capsule_emit.signing import LocalKeypairSigner, verify_store_signed
+from capsule_emit.witness import WitnessRequiredError
+
+pytestmark = pytest.mark.default_algorithm
+
+
+class _Witness(BaseHTTPRequestHandler):
+    """Accepts a checkpoint as a witness does for a log it has no key
+    registered for: an ML-DSA statement verifies only under the key sent in
+    ``Checkpoint-Key``."""
+
+    accepted: list = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        sent = self.headers.get("Checkpoint-Key")
+        checked = verify_checkpoint_cose_offline(body)
+        if not checked.ok and sent:
+            import cbor2
+
+            protected = cbor2.loads(cbor2.loads(body).value[0])
+            log_id = protected[15][1]
+            key = base64.urlsafe_b64decode(sent + "=" * (-len(sent) % 4))
+            checked = verify_checkpoint_cose_offline(body, trusted_keys=[TrustedKey(log_id, protected[1], key)])
+        if not checked.ok:
+            self.send_response(400)
+            self.end_headers()
+            return
+        type(self).accepted.append((body, sent))
+        entry_hash = hashlib.sha256(bytes.fromhex(checked.decoded.to_checkpoint_record().digest())).hexdigest()
+        reply = json.dumps({
+            "entry_hash": entry_hash, "leaf_index": 0, "tree_size": 1,
+            "receipt_b64": build_stub_receipt_b64(entry_hash),
+        }).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(reply)))
+        self.end_headers()
+        self.wfile.write(reply)
+
+
+@pytest.fixture()
+def witness_url():
+    _Witness.accepted = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Witness)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+
+
+@pytest.fixture(autouse=True)
+def _cwd(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+
+def _seal(amount, **kw):
+    kw.setdefault("witness", False)
+    return seal({"amount": amount}, action=f"a{amount}", operator="acme", ledger="ledger/", anchor=False, **kw)
+
+
+def _cli(capsys, *argv):
+    code = main([str(a) for a in argv])
+    return code, capsys.readouterr().out
+
+
+def test_a_default_record_is_ml_dsa_and_the_readers_accept_it(capsys):
+    sealed = _seal(1)
+    logged = log(b"note", ledger="ledger/", operator="acme", developer="agent@v1")
+    (public,) = ledger_public_keys("ledger/")
+    assert len(public) == 1952  # ML-DSA-65
+    records = [r for r in read_ledger("ledger/") if r["capsule_id"] == sealed.capsule_id]
+    assert verify_store_signed(records, keys=[public])[0].ok
+    assert not verify_store_signed(records)[0].ok  # a library caller passes the key
+    for argv in (("verify", "--store", "ledger/"), ("status", "ledger/", "--offline"),
+                 ("ledger", "view", "ledger/"), ("evidence", "--ledger", "ledger/", "--no-viewer-link")):
+        code, out = _cli(capsys, *argv)
+        # The log() entry is unsigned by design; nothing else is unverified.
+        assert code == 0 and "INVALID  [" not in out and "envelope_key_unresolved" not in out, (argv, out)
+    assert logged.capsule_id
+
+
+def test_verify_names_the_key_by_thumbprint(capsys):
+    sealed = _seal(1)
+    code, out = _cli(capsys, "verify", "--store", "ledger/")
+    assert code == 0
+    assert f"key thumbprint {sealed.capsule['key_id']}: signature verifies against a key supplied with the record" in out
+    assert "not who signed them" in out
+
+
+def test_records_before_and_after_a_rotation_both_verify(capsys):
+    _seal(1)
+    LocalKeypairSigner("ledger.signing_key.pem").rotate()
+    from capsule_emit import signing
+
+    signing._cache.clear()
+    _seal(2)
+    assert len(load_public_keys(public_key_path("ledger.signing_key.pem"))) == 2
+    code, out = _cli(capsys, "verify", "--store", "ledger/", "--require-signature")
+    assert code == 0 and "2/2" in out, out
+
+
+def test_the_public_key_file_holds_no_private_key():
+    _seal(1)
+    LocalKeypairSigner("ledger.signing_key.pem").rotate()
+    text = public_key_path("ledger.signing_key.pem").read_text()
+    assert "PRIVATE" not in text and text.count("BEGIN PUBLIC KEY") == 2
+
+
+def test_a_checkpoint_is_witnessed_and_proves_a_record(monkeypatch, witness_url):
+    monkeypatch.setenv("CAPSULE_WITNESS_CADENCE_ENTRIES", "2")
+    first = _seal(1, witness=True, witness_url=witness_url)
+    _seal(2, witness=True, witness_url=witness_url)
+    _seal(3, witness=True, witness_url=witness_url)
+    assert _wait_for(lambda: _Witness.accepted and _stamp_count("ledger/") >= 1)
+    statement, sent = _Witness.accepted[0]
+    assert sent and not verify_checkpoint_cose_offline(statement).ok  # ML-DSA, not self-carried
+
+    keys = ledger_public_keys("ledger/")
+    proof = record_proof("ledger/", first.capsule_id)
+    ok, errors = verify_record_proof(proof, keys=keys)
+    assert ok, errors
+    assert not verify_record_proof(proof)[0]
+    shown = disclose("ledger/", first.capsule_id, audience="auditor", payloads="selected")
+    ok, errors = verify_disclosure(shown, keys=keys)
+    assert ok, errors
+
+
+def test_a_required_witness_receipt_is_obtained(witness_url):
+    result = _seal(1, witness=True, witness_url=witness_url, require_witness=True)
+    assert result.witness_outcome == "witness_receipt_obtained"
+    assert _Witness.accepted[0][1]
+
+
+def test_the_rekor_binding_takes_no_ml_dsa_checkpoint(witness_url):
+    """Rekor entries are Ed25519 here. An ML-DSA checkpoint is refused for that
+    witness, and a requirement is met only by another witness's receipt."""
+    rekor = "rekor+http://127.0.0.1:1"
+    with pytest.raises(WitnessRequiredError):
+        _seal(1, witness=True, witness_url=rekor, require_witness=True)
+    result = _seal(2, witness=True, witness_url=[rekor, witness_url], require_witness=True)
+    assert result.witness_outcome == "witness_receipt_obtained"
+    assert _Witness.accepted

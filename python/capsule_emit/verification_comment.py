@@ -182,10 +182,11 @@ def build_verification_comment(
     elif len(classes) != len(capsules):
         raise VerificationCommentError("classes must name one class per capsule")
 
-    if viewer_link and bundle is None and any(_ml_dsa_signed(c) for c in capsules):
-        raise VerificationCommentError(
-            "a viewer link cannot carry an ML-DSA record yet -- pass viewer_link=False (--no-viewer-link)"
-        )
+    # The viewer cannot check ML-DSA yet (capsule-viewer#1066), so the link is
+    # left out and the comment says why, rather than failing a default run.
+    no_link_for_ml_dsa = viewer_link and bundle is None and any(_ml_dsa_signed(c) for c in capsules)
+    if no_link_for_ml_dsa:
+        viewer_link = False
     results = check_capsules(capsules, keys=keys) if capsules else []
     failures = [(c, r) for c, r in zip(capsules, results) if not r.ok]
     if failures:
@@ -241,6 +242,8 @@ def build_verification_comment(
         f"capsule-emit verify --store {ledger_name}",
         "```",
     ]
+    if no_link_for_ml_dsa:
+        lines += ["", "No viewer link: the verify viewer cannot check ML-DSA signatures yet."]
     if viewer_link:
         if not base_url:
             raise VerificationCommentError(

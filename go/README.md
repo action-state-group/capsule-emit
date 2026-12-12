@@ -140,9 +140,11 @@ AAC drafts -04 and -05 define only `fyi` and `decide` as conformant `action_type
 values. The package rejects other values so every `Build` result continues to
 pass the current AAC Class 1 verifier.
 
-### ML-DSA signing (opt-in)
+### ML-DSA signing
 
-Ed25519 is what the examples use. `NewMLDSA65SigningIdentity` and
+For a new identity use `GenerateSigningIdentity`, which makes an ML-DSA-65 key;
+`Sign` and `Seal` sign with whatever identity you pass, so an existing Ed25519
+identity keeps working (the example above uses one). `NewMLDSA65SigningIdentity` and
 `NewMLDSA87SigningIdentity` take a `*mldsa.PrivateKey` and sign with ML-DSA-65
 (-49) or ML-DSA-87 (-50) instead. `NewSigningIdentity` takes an external signer
 of any of the three algorithms. For the CNSA 2.0 profile, sign with the identity

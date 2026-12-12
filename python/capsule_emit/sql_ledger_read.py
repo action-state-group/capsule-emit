@@ -69,6 +69,7 @@ class Row:
     capsule_id: str
     record: Record
     raw: bytes
+    keys: tuple = ()
 
 
 def is_sql_ledger(locator: str | os.PathLike) -> bool:
@@ -124,7 +125,7 @@ def read_rows(ledger: SqlLedger, *, upto: int | None = None) -> Iterator[Row]:
             return
         for position in page:
             record = position.record
-            yield Row(position.seq, record.capsule_id, record, _line(ledger, record))
+            yield Row(position.seq, record.capsule_id, record, _line(ledger, record), ledger.keys)
         after = page[-1].seq
 
 
@@ -143,7 +144,7 @@ def decode_row(row: Row) -> dict | None:
     if row.record.record_class != ENTRY:
         # A record the store checked as a capsule is never bookkeeping.
         return None if kind in NON_CAPSULE_KINDS else value
-    if kind in (CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND) and not _is_bookkeeping(row.record):
+    if kind in (CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND) and not _is_bookkeeping(row.record, row.keys):
         return None
     return value
 
@@ -276,8 +277,8 @@ class ProofLog:
     checkpoint state, and each record checked as ``LegacyLedger.get`` checks
     a line."""
 
-    def __init__(self, locator: str | os.PathLike) -> None:
-        self._context = open_for_read(locator)
+    def __init__(self, locator: str | os.PathLike, *, keys: Iterable[bytes] = ()) -> None:
+        self._context = open_for_read(locator, keys=keys)
         self._ledger = self._context.__enter__()
 
     def close(self) -> None:
@@ -297,12 +298,12 @@ class ProofLog:
         # include everything it covers.
         state = self._ledger.checkpoint_state()
         leaves = self.leaves(state)
-        check = check_checkpoints(leaves)
+        check = check_checkpoints(leaves, self._ledger.keys)
         if check.error:
             raise LogCorruptError(check.error)
         if state.checkpoint is not None or check.newest is None:
             return state
-        return _cll_state_at(leaves.values, check.newest)
+        return _cll_state_at(leaves.values, check.newest, self._ledger.keys)
 
     def leaves(self, state: CllState | None = None) -> LedgerLeaves:
         """Every entry and checkpoint, from one read. A stamp is taken from

@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import Any
 
+from .keys import ledger_public_keys
 from .signing import AuthorshipVerdict, verify_capsule_signature_tristate, verify_store_signed
 
 __all__ = [
@@ -74,7 +75,8 @@ def read(
     from . import sql_ledger_read
     from .ledger import read_ledger_entries
 
-    keys = tuple(keys)  # classing and checking both walk them
+    # With the public keys capsule-emit wrote beside the ledger's signing key.
+    keys = tuple(dict.fromkeys((*keys, *ledger_public_keys(path))))  # classing and checking both walk them
     if sql_ledger_read.is_sql_ledger(path):
         classified, stored_keys = sql_ledger_read.read_classified(path, keys=keys)
         entries = [entry for entry, _ in classified]

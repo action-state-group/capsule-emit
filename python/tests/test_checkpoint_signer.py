@@ -248,7 +248,9 @@ def test_tampered_checkpoint_signature_is_rejected(tmp_path, stub_ts, monkeypatc
 _SUBPROCESS_SEAL_SCRIPT = """
 import sys
 sys.path.insert(0, {repo_root!r})
-from capsule_emit import seal
+from capsule_emit import seal, signing
+
+signing.DEFAULT_ALGORITHM = "EdDSA"  # as the suite's other Ed25519 tests
 
 ledger_path, ts_url = sys.argv[1], sys.argv[2]
 for i in range(2):

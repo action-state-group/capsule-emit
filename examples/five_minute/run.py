@@ -107,13 +107,14 @@ class Party:
 
     @cached_property
     def signer(self) -> LocalKeypairSigner:
-        # seal() creates this key beside the ledger on first use.
-        return LocalKeypairSigner(f"{self.ledger}.signing_key.pem")
+        # Ed25519: this key also signs the party's Evidence Request replies,
+        # and that profile is Ed25519 (a new key is otherwise ML-DSA-65).
+        return LocalKeypairSigner(f"{self.ledger}.signing_key.pem", algorithm="EdDSA")
 
     def seal(self, payload: dict, action: str, **kwargs):
         with quiet():
             capsule = seal(payload, action=action, operator=self.name, developer=f"{self.name}-agent@1",
-                           ledger=self.ledger, **kwargs)
+                           ledger=self.ledger, signer=self.signer, **kwargs)
         self.originals[capsule.capsule_id] = payload
         return capsule
 

@@ -40,6 +40,7 @@ from google.adk.tools import FunctionTool  # noqa: E402
 from google.genai import types  # noqa: E402
 
 from capsule_emit.adapters.adk import ADKCapsuleEmitter  # noqa: E402
+from capsule_emit.keys import ledger_public_keys
 from capsule_emit.ledger import read_ledger_entries
 from capsule_emit.signing import verify_store_signed  # noqa: E402
 
@@ -133,7 +134,7 @@ def main() -> int:
 
         caps = read_ledger_entries(ledger)
         print(f"\nsealed {len(caps)} capsules:")
-        results = verify_store_signed(caps)
+        results = verify_store_signed(caps, keys=ledger_public_keys(ledger))
         ok = True
         for cap, v in zip(caps, results):
             ok &= v.ok

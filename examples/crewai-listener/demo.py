@@ -42,6 +42,7 @@ import tempfile
 import threading
 from datetime import datetime, timezone
 
+from capsule_emit.keys import ledger_public_keys
 from capsule_emit.ledger import read_ledger_entries
 from capsule_emit.signing import verify_store_signed
 
@@ -200,7 +201,7 @@ def verify_ledger(ledger: pathlib.Path) -> bool:
     print(f"{'action':34} {'effect':10} {'verdict':9} {'chained':8} {'verify_store_signed()'}")
     print("-" * 75)
     all_ok = True
-    for cap, result in zip(caps, verify_store_signed(caps)):
+    for cap, result in zip(caps, verify_store_signed(caps, keys=ledger_public_keys(ledger))):
         all_ok &= result.ok
         effect = (cap.get("effect") or {}).get("status", "-")
         verdict = (cap.get("disposition") or {}).get("verdict_class", "-")
