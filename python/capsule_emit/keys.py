@@ -149,6 +149,26 @@ def load_all_public_keys(paths: Iterable[str | os.PathLike]) -> tuple[bytes, ...
 
 
 def record_public_key(key_path: str | os.PathLike, public_key: Any) -> None:
+    """Add ``public_key`` to the public key file beside ``key_path``
+    (:func:`_record_public_key`), under a lock shared by every process that
+    writes that file, so two signers adding their keys together keep both."""
+    path = public_key_path(key_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        import fcntl
+    except ImportError:  # no flock here: the write is still atomic, not merged under a lock
+        _record_public_key(key_path, public_key)
+        return
+    # The lock is on the directory, so no lock file is left beside the keys.
+    directory = os.open(path.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        _record_public_key(key_path, public_key)
+    finally:
+        os.close(directory)  # closing releases the lock
+
+
+def _record_public_key(key_path: str | os.PathLike, public_key: Any) -> None:
     """Add ``public_key`` (a ``cryptography`` public key object) to the file
     beside ``key_path``, keeping the keys already there, so records signed
     before a rotation still verify. Only public keys are read or written: the

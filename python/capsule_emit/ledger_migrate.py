@@ -260,6 +260,9 @@ def import_ledger(source: str | os.PathLike, dest: str | os.PathLike) -> ImportR
             report.key_copied = dest_key
         elif source_key.is_file() and dest_key.is_file():
             report.key_differs = source_key.read_bytes() != dest_key.read_bytes()
+        # The public keys kept beside the source's key file, whether or not its
+        # private key is there to copy (a key file elsewhere signed on it).
+        _carry_public_keys(source_key, dest_key)
         report.store_key = dest_key
         report.key_in_use, report.key_source = _key_in_use(dest_key)
         try:
@@ -267,6 +270,19 @@ def import_ledger(source: str | os.PathLike, dest: str | os.PathLike) -> ImportR
         except ValueError as exc:
             raise ImportRefused(f"{source}: a line cannot be stored ({exc}); nothing was imported", []) from exc
     return report
+
+
+def _carry_public_keys(source_key: Path, dest_key: Path) -> None:
+    """The public keys kept beside the source key (an ML-DSA key's, with its
+    rotation history) go with it, so the copy still resolves old records."""
+    from .keys import load_public_keys, public_key_from_raw, public_key_path, record_public_key
+
+    try:
+        held = load_public_keys(public_key_path(source_key))
+    except (OSError, ValueError):
+        return
+    for raw in held:
+        record_public_key(dest_key, public_key_from_raw(raw))
 
 
 def format_lines(numbers: list[int]) -> str:

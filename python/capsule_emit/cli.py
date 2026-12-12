@@ -416,6 +416,15 @@ def _build_parser() -> argparse.ArgumentParser:
         "no log proof (agent-action-capsule's build_unproven_bundle), the last file as its root.",
     )
     permalink_p.add_argument(
+        "--public-key-file",
+        dest="public_key_files",
+        action="append",
+        default=[],
+        metavar="KEY.pem",
+        help="a producer public key (PEM), needed by --check to verify an ML-DSA signature; repeat for "
+        "several. It only resolves the signature",
+    )
+    permalink_p.add_argument(
         "capsule_files",
         nargs="*",
         metavar="CAPSULE.json",
@@ -1362,7 +1371,19 @@ def _permalink_bundle_file(args: argparse.Namespace) -> tuple[dict, str] | None:
     if args.check:
         from agent_action_capsule.bundle import verify_bundle
 
-        verdict = verify_bundle(bundle, strict=True).verdict
+        from .checkpoint_keys import bundle_checkpoint_keys
+        from .keys import cose_keys
+
+        try:
+            keys = _public_keys(args)
+        except (OSError, ValueError) as exc:
+            print(f"permalink: --public-key-file: {exc}", file=sys.stderr)
+            return None
+        with_keys = {"candidate_keys": cose_keys(keys)} if cose_keys(keys) else {}
+        trusted = bundle_checkpoint_keys(bundle, keys)
+        if trusted:
+            with_keys["checkpoint_keys"] = trusted
+        verdict = verify_bundle(bundle, strict=True, **with_keys).verdict
         if verdict == "INVALID":
             print(
                 f"permalink --check: {args.bundle_file} is INVALID under strict verification -- "
@@ -1392,7 +1413,12 @@ def _permalink_capsule_files(args: argparse.Namespace) -> tuple[dict, str] | Non
         return None
 
     if args.check:
-        results = check_capsules(capsules)
+        try:
+            keys = _public_keys(args)
+        except (OSError, ValueError) as exc:
+            print(f"permalink: --public-key-file: {exc}", file=sys.stderr)
+            return None
+        results = check_capsules(capsules, keys=keys)
         failures = [(c, r) for c, r in zip(capsules, results) if not r.ok]
         if failures:
             print(

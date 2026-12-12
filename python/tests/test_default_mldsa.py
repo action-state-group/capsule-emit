@@ -321,3 +321,68 @@ def test_a_custom_key_is_found_by_every_reader_without_a_flag(witness_url, tmp_p
                  ("bundle", "ledger/", "--all", "-o", str(tmp_path / "b.json"))):
         code, out = _cli(capsys, *argv)
         assert code == 0 and "INVALID" not in out and "no checkpoint" not in out.lower(), (argv, out)
+
+
+def test_two_processes_adding_keys_to_one_public_key_file_keep_both(tmp_path):
+    import multiprocessing
+
+    from capsule_emit.keys import record_public_key
+
+    signers = [LocalKeypairSigner(str(tmp_path / f"k{i}.pem")) for i in range(6)]
+    target = tmp_path / "ledger.signing_key.pem"
+    ctx = multiprocessing.get_context("fork")
+    procs = [ctx.Process(target=record_public_key, args=(target, s._private_key.public_key())) for s in signers]
+    for p in procs:
+        p.start()
+    for p in procs:
+        p.join()
+    held = load_public_keys(public_key_path(target))
+    assert {s.public_key for s in signers} <= set(held)
+
+
+def test_a_rotation_between_resolving_and_signing_shares_the_key_that_signed(tmp_path):
+    from capsule_emit import signing
+
+    signer = LocalKeypairSigner(str(tmp_path / "custom.pem"))
+    result = seal({"a": 1}, action="a", operator="acme", ledger="ledger/", anchor=False, witness=False, signer=signer)
+    before = signer.public_key
+    signer.rotate()
+    result2 = seal({"a": 2}, action="b", operator="acme", ledger="ledger/", anchor=False, witness=False, signer=signer)
+    shared = ledger_public_keys("ledger/")
+    assert before in shared and signer.public_key in shared
+    assert result.capsule_id != result2.capsule_id
+    assert signing  # module imported for the cache
+
+
+def test_ledger_import_of_a_rotated_ml_dsa_ledger_carries_the_key_history(tmp_path, capsys):
+    key = tmp_path / "key.pem"
+    signer = LocalKeypairSigner(str(key))
+    seal({"a": 1}, action="a", operator="acme", ledger="flat.jsonl", anchor=False, witness=False, signer=signer)
+    signer.rotate()
+    seal({"a": 2}, action="b", operator="acme", ledger="flat.jsonl", anchor=False, witness=False, signer=signer)
+    code, out = _cli(capsys, "ledger", "import", "flat.jsonl", "imported")
+    assert code == 0, out
+    code, out = _cli(capsys, "verify", "--store", "imported", "--require-signature")
+    assert code == 0, out
+
+
+def test_open_ledger_keeps_a_default_signed_record_signed():
+    from capsule_emit.ledger_io import open_ledger
+
+    sealed = _seal(1)
+    with open_ledger("ledger/") as store:
+        (found,) = [r for r in store.scan() if r.capsule.get("capsule_id") == sealed.capsule_id]
+        assert found.authenticity == "signed"
+
+
+def test_permalink_check_takes_the_public_key_file(tmp_path, capsys):
+    sealed = _seal(1)
+    capsule = tmp_path / "c.json"
+    capsule.write_text(json.dumps(sealed.capsule if isinstance(sealed.capsule, dict) else json.loads(sealed.capsule)))
+    pub = str(public_key_path("ledger.signing_key.pem"))
+    code, _ = _cli(capsys, "permalink", "--check", str(capsule), "--base-url", "https://v.example")
+    refused = capsys.readouterr()
+    assert code != 0
+    code, out = _cli(capsys, "permalink", "--check", str(capsule), "--base-url", "https://v.example", "--public-key-file", pub)
+    assert code == 0 and "VALID" in out, out
+    assert refused is not None

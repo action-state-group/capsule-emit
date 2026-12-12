@@ -144,12 +144,16 @@ def open_ledger(path: str | os.PathLike) -> Iterator[LedgerStore]:
     empty directory is an empty ledger and is left empty. An unmanaged store
     directory (no ``manifest.json``) is opened as before, and a JSONL file is
     imported into an ephemeral store, as before."""
+    from .keys import cose_keys, ledger_public_keys
     from .ledger_store import MANIFEST_FILENAME
     from .sql_ledger_read import is_sql_ledger, read_entries
 
+    # The public keys kept beside the ledger's key resolve an ML-DSA record's
+    # signature in the copy; without them it would read as unsigned.
+    candidates = cose_keys(ledger_public_keys(path))
     if is_sql_ledger(path):
         with tempfile.TemporaryDirectory(prefix="capsule-ledger-cli-") as tmp:
-            store = LedgerStore(Path(tmp))
+            store = LedgerStore(Path(tmp), candidate_keys=candidates)
             try:
                 # No consequential flag is kept: every record reports true.
                 for position, entry in enumerate(read_entries(path), start=1):
@@ -166,7 +170,7 @@ def open_ledger(path: str | os.PathLike) -> Iterator[LedgerStore]:
 
     p = Path(path)
     if p.is_dir() and any(p.iterdir()) and not (p / MANIFEST_FILENAME).is_file():
-        store = LedgerStore(p)
+        store = LedgerStore(p, candidate_keys=candidates)
         try:
             yield store
         finally:
@@ -175,7 +179,9 @@ def open_ledger(path: str | os.PathLike) -> Iterator[LedgerStore]:
 
     tmp_root = Path(tempfile.mkdtemp(prefix="capsule-ledger-cli-"))
     managed = p.is_dir() and (p / MANIFEST_FILENAME).is_file()
-    store = LedgerStore(tmp_root, correlation_fields=_correlation_fields(p) if managed else ())
+    store = LedgerStore(
+        tmp_root, correlation_fields=_correlation_fields(p) if managed else (), candidate_keys=candidates
+    )
     try:
         if managed:
             _copy_store(p, store)

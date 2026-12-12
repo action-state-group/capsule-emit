@@ -536,28 +536,41 @@ def resolve_signer(
     return found
 
 
+def share_public_keys(ledger_path: str | os.PathLike, signer: Signer, keys: Iterable[bytes]) -> None:
+    """Keep the ML-DSA public ``keys`` that just signed (what
+    :func:`sign_producer_envelope_with_key` returned, so a rotation in between
+    is not missed) beside the ledger's own key file, unless that is the key
+    file ``signer`` signs with, whose public keys are already there."""
+    from ._locator import is_url
+    from .keys import _ML_DSA_ALGORITHMS, public_key_from_raw
+
+    if is_url(ledger_path):
+        return
+    default = _default_key_path(ledger_path)
+    own = getattr(signer, "_path", None)  # a bring-your-own signer has no key file here
+    if own is not None and public_key_path(default) == public_key_path(own):
+        return
+    for public_key in keys:
+        if len(public_key) not in _ML_DSA_ALGORITHMS:
+            continue
+        marker = (os.path.realpath(default), bytes(public_key))
+        if marker in _shared_keys and public_key_path(default).exists():
+            continue
+        try:
+            record_public_key(default, public_key_from_raw(bytes(public_key)))
+        except (OSError, ValueError) as exc:
+            warnings.warn(f"could not write the public key beside {default}: {exc}", stacklevel=3)
+            return
+        _shared_keys.add(marker)
+
+
 _shared_keys: set = set()
 
 
 def _share_public_key(signer: Signer, ledger_path: str | os.PathLike) -> None:
-    from ._locator import is_url
-    from .keys import _ML_DSA_ALGORITHMS, public_key_from_raw
-
     public_key = getattr(signer, "public_key", None)
-    if is_url(ledger_path) or not isinstance(public_key, bytes) or len(public_key) not in _ML_DSA_ALGORITHMS:
-        return
-    marker = (os.path.realpath(ledger_path), public_key)
-    if marker in _shared_keys:
-        return
-    default = _default_key_path(ledger_path)
-    own = getattr(signer, "_path", None)  # a bring-your-own signer has no key file here
-    if own is None or public_key_path(default) != public_key_path(own):
-        try:
-            record_public_key(default, public_key_from_raw(public_key))
-        except (OSError, ValueError) as exc:
-            warnings.warn(f"could not write the public key beside {default}: {exc}", stacklevel=3)
-            return
-    _shared_keys.add(marker)
+    if isinstance(public_key, bytes):
+        share_public_keys(ledger_path, signer, (public_key,))
 
 
 def _resolve_signer(

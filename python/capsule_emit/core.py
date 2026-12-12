@@ -1048,6 +1048,7 @@ def _emit_capsule_at(
         signer_obj, capsule["capsule_id"]
     )
 
+    _signing.share_public_keys(os.fspath(ledger), signer_obj, keys)
     seq = _append_capsule(capsule, ledger, _resolution, keys)
 
     # the witness kill switch (``witness=False`` / ``CAPSULE_WITNESS=off``)
