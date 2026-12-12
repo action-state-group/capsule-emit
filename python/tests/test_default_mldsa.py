@@ -247,3 +247,34 @@ def test_rotating_onto_a_public_key_file_by_another_case_is_refused(tmp_path):
     a = LocalKeypairSigner(str(tmp_path / "a.pem"))
     with pytest.raises(ValueError):
         a.rotate(tmp_path / "b.PUB.PEM")
+
+
+def test_a_symlinked_signing_key_keeps_its_public_keys_where_readers_look(tmp_path, monkeypatch):
+    (tmp_path / "keys").mkdir()
+    link = tmp_path / "current.pem"
+    LocalKeypairSigner(str(tmp_path / "keys" / "actual.pem"))
+    link.symlink_to(tmp_path / "keys" / "actual.pem")
+    monkeypatch.setenv("CAPSULE_SIGNING_KEY_PATH", str(link))
+    from capsule_emit import signing
+
+    signing._cache.clear()
+    _seal(1)
+    assert public_key_path(link) == public_key_path(tmp_path / "keys" / "actual.pem")
+    assert len(ledger_public_keys("ledger/")) == 1
+
+
+def test_a_custom_key_checkpoint_is_witnessed_and_retried_with_the_keys(witness_url, tmp_path, monkeypatch):
+    from capsule_emit.witness import retry_pending_witness_stamps
+
+    monkeypatch.setenv("CAPSULE_WITNESS_CADENCE_ENTRIES", "1")
+    key = tmp_path / "elsewhere.pem"
+    sealed = _seal(1, witness=True, witness_url=witness_url, signing_key_path=str(key))
+    assert _wait_for(lambda: _Witness.accepted and _stamp_count("ledger/") >= 1)
+    assert _Witness.accepted[0][1], "the public key travels with the checkpoint"
+    keys = load_public_keys(public_key_path(key))
+    # With no signer in hand, a retry takes the keys it was given.
+    assert retry_pending_witness_stamps("ledger/", ts_url=witness_url, keys=keys) is not None
+    from capsule_emit.witness import checkpoint_witness_states
+
+    assert checkpoint_witness_states("ledger/", keys=keys)
+    assert sealed.capsule_id

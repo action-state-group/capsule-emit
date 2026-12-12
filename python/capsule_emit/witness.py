@@ -163,6 +163,7 @@ import sys
 import threading
 import time
 import warnings
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -1077,8 +1078,19 @@ def _is_hex(value: Any) -> bool:
     return True
 
 
+def _entries_with_keys(ledger_path: str, keys: tuple) -> list[dict]:
+    """The ledger's entries; a SQL ledger is read with ``keys`` too, so a stamp
+    signed under a key file its default path does not name still reads."""
+    from .ledger import read_ledger_entries
+    from .sql_ledger_read import is_sql_ledger, read_classified
+
+    if keys and is_sql_ledger(ledger_path):
+        return [entry for entry, _ in read_classified(ledger_path, keys=keys)[0]]
+    return read_ledger_entries(ledger_path)
+
+
 def checkpoint_witness_states(
-    ledger_path: str, *, entries: list[dict] | None = None
+    ledger_path: str, *, entries: list[dict] | None = None, keys: Iterable[bytes] = ()
 ) -> list[CheckpointWitnessState]:
     """Every checkpoint stamp in ``ledger_path``, in ledger order, each with
     its EFFECTIVE witness set (original registration + any later backfill
@@ -1090,7 +1102,7 @@ def checkpoint_witness_states(
     already read them.
     """
     from .checkpoint import CheckpointRecord, WitnessRecord
-    from .ledger import CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND, read_ledger_entries
+    from .ledger import CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND
 
     checkpoints: dict[str, Any] = {}
     cose_hexes: dict[str, str | None] = {}
@@ -1100,7 +1112,9 @@ def checkpoint_witness_states(
     # with an equal-or-newer record rather than duplicating.
     backfills: dict[str, list] = {}
 
-    for entry in read_ledger_entries(ledger_path) if entries is None else entries:
+    if entries is None:
+        entries = _entries_with_keys(ledger_path, tuple(keys))
+    for entry in entries:
         kind = entry.get("kind")
         if kind == CHECKPOINT_STAMP_KIND:
             digest = entry["capsule_id"]
@@ -1302,6 +1316,7 @@ def retry_pending_witness_stamps(
     ts_url: str | list[str] | None = None,
     enabled: bool | None = None,
     sign: Any = None,
+    keys: Iterable[bytes] = (),
 ) -> dict[str, int]:
     """Drain each configured witness's durable backlog -- the per-witness
     cursor described in the module docstring. For every witness in
@@ -1331,6 +1346,10 @@ def retry_pending_witness_stamps(
     at the time) has nothing to (re)send and is skipped -- not counted as a
     failure, so it never blocks the rest of this witness's drain.
 
+    ``keys`` are the public keys of a signing key that is not the ledger's
+    default one (a ``signing_key_path=`` key): with no signer in hand they
+    resolve its ML-DSA checkpoints, as ``Checkpoint-Key`` to the witness.
+
     ``sign`` is the checkpoint signer's ``sign(bytes) -> (signature_hex,
     key_id)``, needed only to drain a ``rekor`` witness's backlog (see
     :func:`_register_with`). Without it a ``rekor`` backlog is left for a
@@ -1349,7 +1368,7 @@ def retry_pending_witness_stamps(
 
         if witness_mode(enabled) != "on":
             return {}  # a stub sends nothing
-        return sql_ledger_witness.retry(ledger_path, urls, sign)
+        return sql_ledger_witness.retry(ledger_path, urls, sign, keys=tuple(keys))
     states = checkpoint_witness_states(ledger_path)
     backfilled = {url: 0 for url in urls}
     for url in urls:
@@ -1363,7 +1382,7 @@ def retry_pending_witness_stamps(
             try:
                 witness_record = _register_with(
                     bytes.fromhex(state.checkpoint_cose_hex), url, state.checkpoint, sign=sign,
-                    keys=(*ledger_public_keys(ledger_path), *signer_public_keys(sign)),
+                    keys=(*ledger_public_keys(ledger_path), *signer_public_keys(sign), *keys),
                 )
             except Exception as exc:  # noqa: BLE001 -- still down; stop this witness's drain for now
                 # A continuity refusal (409) names the witness's own

@@ -277,7 +277,9 @@ def _merge_witnesses(groups: Iterable[Iterable[Any]]) -> list[dict]:
     return list(merged.values())
 
 
-def checkpoint_witnesses(ledger: str | Path, log: Any, signed: Mapping[str, Any]) -> list[dict]:
+def checkpoint_witnesses(
+    ledger: str | Path, log: Any, signed: Mapping[str, Any], keys: Sequence[bytes] = ()
+) -> list[dict]:
     """The witness receipts a ledger holds for the checkpoint ``signed`` (a
     bundle's ``checkpoint`` member), as ``checkpoint.witnesses`` lists them.
 
@@ -285,7 +287,8 @@ def checkpoint_witnesses(ledger: str | Path, log: Any, signed: Mapping[str, Any]
     the producer adds them from the ledger: a mesh ledger directory's
     ``checkpoints.jsonl`` line, or a ledger store's stamp for that checkpoint
     with the receipts a later backfill added. Receipts of other checkpoints are
-    never carried. Empty when the checkpoint was never witnessed.
+    never carried. Empty when the checkpoint was never witnessed. ``keys`` resolve
+ML-DSA stamps signed under a key file the ledger's default path does not name.
     """
     if isinstance(log, MeshLedgerLog):
         return log.checkpoint_witnesses(signed)
@@ -293,7 +296,7 @@ def checkpoint_witnesses(ledger: str | Path, log: Any, signed: Mapping[str, Any]
 
     return _merge_witnesses(
         verified_witnesses(state).values()
-        for state in checkpoint_witness_states(str(ledger))
+        for state in checkpoint_witness_states(str(ledger), keys=keys)
         if _is_checkpoint(state.checkpoint, signed)
     )
 

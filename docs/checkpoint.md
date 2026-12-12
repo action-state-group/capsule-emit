@@ -475,6 +475,12 @@ backlog = witness.checkpoint_witness_backlog(ledger_path, ["https://witness.exam
 witness.retry_pending_witness_stamps(ledger_path, ts_url="https://witness.example")
 ```
 
+A checkpoint signed with an ML-DSA key reaches the witness with that key. A key
+at the ledger's default path (or `CAPSULE_SIGNING_KEY_PATH`) is found; for a key
+set with `signing_key_path=`, pass its public keys to a retry made without a
+signer: `retry_pending_witness_stamps(ledger_path, ts_url=..., keys=keys)`
+(`capsule_emit.keys.load_public_keys` reads the `.pub.pem` beside the key file).
+
 ## Fail-closed: `require_witness=True`
 
 Everything above — the default cadence, the outage backlog, the retry drain —

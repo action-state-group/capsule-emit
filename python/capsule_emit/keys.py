@@ -135,7 +135,9 @@ def _load_block(data: bytes, refused: str) -> bytes:
 def public_key_path(key_path: str | os.PathLike) -> Path:
     """Where the public keys of the private key file ``key_path`` are kept:
     ``x.pem`` has ``x.pub.pem``."""
-    path = Path(key_path)
+    # Where the key file really is: a symlinked key is signed with, and its
+    # public keys are kept, beside its target, for writers and readers alike.
+    path = Path(os.path.realpath(key_path))
     stem = path.name[: -len(".pem")] if path.name.endswith(".pem") else path.name
     return path.with_name(stem + ".pub.pem")
 

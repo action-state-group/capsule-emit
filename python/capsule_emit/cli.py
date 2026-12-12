@@ -1650,7 +1650,7 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         )
         # The producer takes no witness receipts: carry the ones the ledger
         # holds for the checkpoint this bundle proves against.
-        witnesses = checkpoint_witnesses(args.ledger, log.inner, bundle["checkpoint"])
+        witnesses = checkpoint_witnesses(args.ledger, log.inner, bundle["checkpoint"], keys)
         if witnesses:
             bundle["checkpoint"]["witnesses"] = witnesses
     except (BundleBuildError, CllError, ArtifactError, ValueError, OSError) as exc:

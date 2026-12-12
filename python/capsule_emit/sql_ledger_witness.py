@@ -244,7 +244,7 @@ def publish(
         return checkpoint
 
 
-def retry(locator: str, urls: list[str], sign: Any) -> dict[str, int]:
+def retry(locator: str, urls: list[str], sign: Any, keys: tuple = ()) -> dict[str, int]:
     """``retry_pending_witness_stamps`` on a SQL ledger: the backfills
     appended per URL."""
     from .sql_ledger_read import open_for_read
@@ -254,7 +254,7 @@ def retry(locator: str, urls: list[str], sign: Any) -> dict[str, int]:
         trusted = [u for u in trusted if _bindings.binding_of(u) != _bindings.BINDING_REKOR]
 
     appended = dict.fromkeys(urls, 0)
-    with open_for_read(locator, keys=signer_public_keys(sign)) as ledger:
+    with open_for_read(locator, keys=(*signer_public_keys(sign), *keys)) as ledger:
         _deliver(ledger, locator, trusted, directory, sign, inserted=appended)
     return appended
 
