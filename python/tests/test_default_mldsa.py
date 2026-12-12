@@ -415,3 +415,29 @@ def test_import_carries_keys_found_through_the_signing_key_path_variable(tmp_pat
     monkeypatch.delenv("CAPSULE_SIGNING_KEY_PATH")
     code, out = _cli(capsys, "verify", "--store", "imported", "--require-signature")
     assert code == 0, out
+
+
+def test_append_takes_an_iterator_of_keys_for_a_sql_ledger(tmp_path):
+    from capsule_emit.ledger import append_to_ledger
+
+    signer = LocalKeypairSigner(str(tmp_path / "c.pem"))
+    seal({"a": 1}, action="a", operator="acme", ledger="sql/", anchor=False, witness=False, signer=signer)
+    first = read_ledger("sql/")[0]
+    # an identical line appended again, its keys as a one-shot iterator
+    append_to_ledger(dict(first), "sql/", keys=iter([signer.public_key]))
+
+
+def test_a_key_file_that_cannot_be_written_does_not_stop_an_append(tmp_path, monkeypatch):
+    import warnings
+
+    from capsule_emit import keys as _keys
+    from capsule_emit.ledger import append_to_ledger
+
+    def refuse(*args, **kwargs):
+        raise OSError("read-only")
+
+    monkeypatch.setattr(_keys, "record_public_key", refuse)
+    signer = LocalKeypairSigner(str(tmp_path / "c.pem"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        append_to_ledger({"kind": "note", "capsule_id": "cd" * 32}, "ledger/", keys=(signer.public_key,))

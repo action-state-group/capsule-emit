@@ -1209,6 +1209,7 @@ def _append_capsule(
     from .sql_ledger_read import is_sql_ledger
 
     # The key that signed is kept where every reader of this ledger looks.
+    keys = tuple(keys)
     share_public_keys(os.fspath(ledger), None, keys)
     if is_sql_ledger(ledger):
         from .sql_ledger_write import write

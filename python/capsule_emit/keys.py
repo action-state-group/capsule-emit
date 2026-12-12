@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -160,9 +161,19 @@ def record_public_key(key_path: str | os.PathLike, public_key: Any) -> None:
         _record_public_key(key_path, public_key)
         return
     # The lock is on the directory, so no lock file is left beside the keys.
+    # Another writer holds it only for a read and a rename; waiting is bounded,
+    # so a publish can never stall an append (OSError, which the caller reports).
     directory = os.open(path.parent, os.O_RDONLY)
     try:
-        fcntl.flock(directory, fcntl.LOCK_EX)
+        deadline = time.monotonic() + 2.0
+        while True:
+            try:
+                fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise OSError(f"{path}: another process is writing its public keys") from None
+                time.sleep(0.01)
         _record_public_key(key_path, public_key)
     finally:
         os.close(directory)  # closing releases the lock

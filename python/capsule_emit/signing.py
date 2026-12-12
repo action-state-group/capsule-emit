@@ -84,6 +84,7 @@ the record; it does not seal one.
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import tempfile
 import threading
@@ -559,7 +560,9 @@ def share_public_keys(ledger_path: str | os.PathLike, signer: Signer | None, key
         try:
             record_public_key(default, public_key_from_raw(bytes(public_key)))
         except (OSError, ValueError) as exc:
-            warnings.warn(f"could not write the public key beside {default}: {exc}", stacklevel=3)
+            # Logged, not warned: the append does not depend on this file, and a
+            # warnings filter that raises must not abort it.
+            logging.getLogger(__name__).warning("could not write the public key beside %s: %s", default, exc)
             return
         _shared_keys.add(marker)
 

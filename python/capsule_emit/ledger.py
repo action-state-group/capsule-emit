@@ -314,6 +314,7 @@ def append_to_ledger(
     # The key that signed is kept where every reader of this ledger looks.
     from .signing import share_public_keys
 
+    keys = tuple(keys)  # walked by the key file and by the SQL write
     if path is not None:
         share_public_keys(os.fspath(path), None, keys)
     try:
