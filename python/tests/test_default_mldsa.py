@@ -386,3 +386,32 @@ def test_permalink_check_takes_the_public_key_file(tmp_path, capsys):
     code, out = _cli(capsys, "permalink", "--check", str(capsule), "--base-url", "https://v.example", "--public-key-file", pub)
     assert code == 0 and "VALID" in out, out
     assert refused is not None
+
+
+def test_every_appended_line_shares_the_key_that_signed_it(tmp_path):
+    """A hold, a disclosure and a Result go through append_to_ledger with the key
+    that signed: after a rotation between resolving and signing, the ledger's
+    public key file still gets the new one."""
+    from capsule_emit.ledger import append_to_ledger
+
+    signer = LocalKeypairSigner(str(tmp_path / "custom.pem"))
+    signer.rotate()
+    append_to_ledger({"kind": "note", "capsule_id": "ab" * 32}, "ledger/", keys=(signer.public_key,))
+    assert signer.public_key in ledger_public_keys("ledger/")
+
+
+def test_import_carries_keys_found_through_the_signing_key_path_variable(tmp_path, monkeypatch, capsys):
+    key = tmp_path / "env.pem"
+    monkeypatch.setenv("CAPSULE_SIGNING_KEY_PATH", str(key))
+    signer = LocalKeypairSigner(str(key))
+    seal({"a": 1}, action="a", operator="acme", ledger="flat.jsonl", anchor=False, witness=False, signer=signer)
+    signer.rotate()
+    from capsule_emit import signing
+
+    signing._cache.clear()
+    seal({"a": 2}, action="b", operator="acme", ledger="flat.jsonl", anchor=False, witness=False)
+    code, out = _cli(capsys, "ledger", "import", "flat.jsonl", "imported")
+    assert code == 0, out
+    monkeypatch.delenv("CAPSULE_SIGNING_KEY_PATH")
+    code, out = _cli(capsys, "verify", "--store", "imported", "--require-signature")
+    assert code == 0, out

@@ -146,17 +146,20 @@ def open_ledger(path: str | os.PathLike) -> Iterator[LedgerStore]:
     imported into an ephemeral store, as before."""
     from .keys import cose_keys, ledger_public_keys
     from .ledger_store import MANIFEST_FILENAME
-    from .sql_ledger_read import is_sql_ledger, read_entries
+    from .sql_ledger_read import is_sql_ledger, read_classified
 
     # The public keys kept beside the ledger's key resolve an ML-DSA record's
     # signature in the copy; without them it would read as unsigned.
     candidates = cose_keys(ledger_public_keys(path))
     if is_sql_ledger(path):
+        # The keys the records were stored with resolve their signatures too.
+        classified, stored_keys = read_classified(path, keys=ledger_public_keys(path))
+        candidates = cose_keys((*ledger_public_keys(path), *stored_keys))
         with tempfile.TemporaryDirectory(prefix="capsule-ledger-cli-") as tmp:
             store = LedgerStore(Path(tmp), candidate_keys=candidates)
             try:
                 # No consequential flag is kept: every record reports true.
-                for position, entry in enumerate(read_entries(path), start=1):
+                for position, entry in enumerate((entry for entry, _ in classified), start=1):
                     try:
                         _admit([entry], {}, store)
                     except (ValueError, TypeError, KeyError, AttributeError) as exc:  # this record; I/O errors raise

@@ -536,7 +536,7 @@ def resolve_signer(
     return found
 
 
-def share_public_keys(ledger_path: str | os.PathLike, signer: Signer, keys: Iterable[bytes]) -> None:
+def share_public_keys(ledger_path: str | os.PathLike, signer: Signer | None, keys: Iterable[bytes]) -> None:
     """Keep the ML-DSA public ``keys`` that just signed (what
     :func:`sign_producer_envelope_with_key` returned, so a rotation in between
     is not missed) beside the ledger's own key file, unless that is the key

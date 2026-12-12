@@ -1048,7 +1048,6 @@ def _emit_capsule_at(
         signer_obj, capsule["capsule_id"]
     )
 
-    _signing.share_public_keys(os.fspath(ledger), signer_obj, keys)
     seq = _append_capsule(capsule, ledger, _resolution, keys)
 
     # the witness kill switch (``witness=False`` / ``CAPSULE_WITNESS=off``)
@@ -1206,8 +1205,11 @@ def _append_capsule(
     (``ledger_layout.DefaultMoved`` if it moved)."""
     from . import ledger_layout as _layout
     from .legacy_ledger import shared
+    from .signing import share_public_keys
     from .sql_ledger_read import is_sql_ledger
 
+    # The key that signed is kept where every reader of this ledger looks.
+    share_public_keys(os.fspath(ledger), None, keys)
     if is_sql_ledger(ledger):
         from .sql_ledger_write import write
 
