@@ -121,17 +121,18 @@ def write(locator: str | os.PathLike, line: dict, *, keys: Iterable[bytes] = ())
     ``ConflictError``. ``keys`` as :func:`record_for` takes them."""
     from .sql_ledger_read import open_for_read
 
-    record = _readable(record_for(line, keys=keys))
+    keys = tuple(keys)
+    record = _readable(record_for(line, keys=keys), keys)
     with open_for_read(locator, keys=keys) as ledger:  # provisions nothing
         return ledger.append(record)
 
 
-def _readable(record: Record) -> Record:
+def _readable(record: Record, keys: tuple = ()) -> Record:
     """``record``, unless a reader would report its position as unreadable
     (a malformed checkpoint stamp or witness backfill, a ``NaN``)."""
     from .sql_ledger_read import Row, decode_row, line_of
 
     raw = line_of(record.record_class, record.capsule, record.producer_envelope, producer_keys(record))
-    if decode_row(Row(1, record.capsule_id, record, raw)) is None:
+    if decode_row(Row(1, record.capsule_id, record, raw, keys)) is None:
         raise ArtifactError("this line would not read back from a SQL ledger")
     return record

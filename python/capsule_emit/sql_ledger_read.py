@@ -69,6 +69,7 @@ class Row:
     capsule_id: str
     record: Record
     raw: bytes
+    keys: tuple = ()
 
 
 def is_sql_ledger(locator: str | os.PathLike) -> bool:
@@ -124,7 +125,7 @@ def read_rows(ledger: SqlLedger, *, upto: int | None = None) -> Iterator[Row]:
             return
         for position in page:
             record = position.record
-            yield Row(position.seq, record.capsule_id, record, _line(ledger, record))
+            yield Row(position.seq, record.capsule_id, record, _line(ledger, record), ledger.keys)
         after = page[-1].seq
 
 
@@ -143,7 +144,7 @@ def decode_row(row: Row) -> dict | None:
     if row.record.record_class != ENTRY:
         # A record the store checked as a capsule is never bookkeeping.
         return None if kind in NON_CAPSULE_KINDS else value
-    if kind in (CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND) and not _is_bookkeeping(row.record):
+    if kind in (CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND) and not _is_bookkeeping(row.record, row.keys):
         return None
     return value
 
@@ -170,7 +171,7 @@ def check_line_content(locator: str | os.PathLike, *, keys: Iterable[bytes] = ()
                 result = check_line(f"position {position.seq}", record.capsule, record.capsule_id)
                 if result is None:
                     continue
-                row = Row(position.seq, record.capsule_id, record, record.capsule)
+                row = Row(position.seq, record.capsule_id, record, record.capsule, ledger.keys)
                 if result.problem is None and decode_row(row) is None:
                     result = replace(result, problem="it is malformed or its signature does not bind its content")
                 found.append(result)
@@ -236,7 +237,7 @@ def _loaded(ledger: SqlLedger, seq: int, capsule_id: str) -> dict:
     found = {"position": seq, "id": capsule_id}
     try:
         record = ledger.get(capsule_id)
-        row = Row(seq, capsule_id, record, _line(ledger, record))
+        row = Row(seq, capsule_id, record, _line(ledger, record), ledger.keys)
     except (ArtifactError, CorruptLedgerError, ValueError, KeyError, TypeError) as exc:  # this position only
         found["refusal"] = f"the stored record does not read: {type(exc).__name__}"
         return found
@@ -251,7 +252,7 @@ def _loaded(ledger: SqlLedger, seq: int, capsule_id: str) -> dict:
     return found
 
 
-def _is_stamp(record: Record, line: dict) -> bool:
+def _is_stamp(record: Record, line: dict, keys: tuple = ()) -> bool:
     """Whether the entry is a well-formed checkpoint stamp bound to its id,
     whatever its ``checkpoint_cose``, which is checked apart. An entry is
     opaque bytes: anything else is not a stamp."""
@@ -260,7 +261,7 @@ def _is_stamp(record: Record, line: dict) -> bool:
     if line.get("capsule_id") != record.capsule_id:
         return False
     stamp = {name: value for name, value in line.items() if name != "checkpoint_cose"}
-    return _is_bookkeeping(replace(record, capsule=json.dumps(stamp, separators=(",", ":")).encode()))
+    return _is_bookkeeping(replace(record, capsule=json.dumps(stamp, separators=(",", ":")).encode()), keys)
 
 
 def _is_listed(record: Record | None, capsule_id: str, line: dict) -> bool:
@@ -276,8 +277,8 @@ class ProofLog:
     checkpoint state, and each record checked as ``LegacyLedger.get`` checks
     a line."""
 
-    def __init__(self, locator: str | os.PathLike) -> None:
-        self._context = open_for_read(locator)
+    def __init__(self, locator: str | os.PathLike, *, keys: Iterable[bytes] = ()) -> None:
+        self._context = open_for_read(locator, keys=keys)
         self._ledger = self._context.__enter__()
 
     def close(self) -> None:
@@ -297,12 +298,12 @@ class ProofLog:
         # include everything it covers.
         state = self._ledger.checkpoint_state()
         leaves = self.leaves(state)
-        check = check_checkpoints(leaves)
+        check = check_checkpoints(leaves, self._ledger.keys)
         if check.error:
             raise LogCorruptError(check.error)
         if state.checkpoint is not None or check.newest is None:
             return state
-        return _cll_state_at(leaves.values, check.newest)
+        return _cll_state_at(leaves.values, check.newest, self._ledger.keys)
 
     def leaves(self, state: CllState | None = None) -> LedgerLeaves:
         """Every entry and checkpoint, from one read. A stamp is taken from
@@ -322,7 +323,7 @@ class ProofLog:
                     raise LogCorruptError(f"positions are not dense after {len(values)}")
                 values.append(entry.value)
                 record, line = self._stored(entry.value.hex())
-                if record is not None and _is_stamp(record, line):
+                if record is not None and _is_stamp(record, line, self._ledger.keys):
                     statements.append(stamp_statement(line))
                 records.append(_is_listed(record, entry.value.hex(), line))
             after = page[-1].seq

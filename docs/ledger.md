@@ -141,19 +141,19 @@ and the line is refused. `SqlLedger.open(..., keys=[...])` also resolves a
 record whose stored key was purged through the artifact store; without a key
 such a record does not read.
 
-An ML-DSA key signs no checkpoint statement, so the write cuts none and reports
-`local_sealed`, and `require_witness=True` refuses an ML-DSA signer before
-anything is written. **A ledger whose only signer is ML-DSA gets no checkpoint,
-and is not witnessed until capsule-emit can cut ML-DSA checkpoints**
-([#655](https://github.com/action-state-group/capsule-evidence/issues/655)); a checkpoint
-published with an Ed25519 signer covers its records.
+An ML-DSA signer cuts ML-DSA checkpoints, sent to a witness with the key in
+`Checkpoint-Key`. Anyone checking them needs the public key, which capsule-emit
+writes beside the signing key (`<key>.pub.pem`).
 
 A disclosure record is bookkeeping, held as an `entry` with no stored key. Its
 signature is checked when it is written, and whoever receives the disclosure
 verifies it with the producer's key.
 
-`capsule-emit bundle` and a viewer link's unproven bundle cannot carry an ML-DSA
-record yet and say so; `capsule-emit evidence --no-viewer-link` works.
+`capsule-emit bundle` takes ML-DSA records and an ML-DSA checkpoint, with the
+public key of each (it reads the file beside the ledger; `--public-key-file`
+names others). A viewer link's
+unproven bundle cannot carry an ML-DSA record, so `evidence` leaves the link
+out and says so.
 
 Reading a ledger that holds an ML-DSA `capsule` needs a capsule-emit newer than
 0.20.0.

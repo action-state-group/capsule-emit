@@ -46,8 +46,8 @@ def test_one_changed_byte_is_invalid_and_exits_non_zero(tmp_path):
 
 
 def test_a_refusal_holds_only_under_the_pinned_key(tmp_path):
-    seller = LocalKeypairSigner(tmp_path / "seller.pem")
-    stranger = LocalKeypairSigner(tmp_path / "stranger.pem")
+    seller = LocalKeypairSigner(tmp_path / "seller.pem", algorithm="EdDSA")
+    stranger = LocalKeypairSigner(tmp_path / "stranger.pem", algorithm="EdDSA")
     request = jcs({"subject": {"correlation": "order-1001"}, "coverage": {"min_freshness": 1}})
     reply = jcs(sign_refusal(request_digest(request), "not_authorized", signer=stranger,
                              issued_at="2026-12-08T00:00:00Z").to_dict())

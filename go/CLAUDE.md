@@ -78,7 +78,9 @@ SealInput → DigestJSON + Build/BuildComposition + Sign → Capsule + Envelope
   `alg`, encoded in that order; unprotected map is empty. `alg` is EdDSA, with
   the raw 32-byte Ed25519 public key as `kid`, or ML-DSA-65/-87, with the key's
   COSE Key Thumbprint as `kid` (SHA-384 only for ML-DSA-87 under CNSA 2.0).
-  Ed25519 is the default. Signer authorization remains caller policy.
+  A new identity (`GenerateSigningIdentity`) is ML-DSA-65; `Sign` and `Seal`
+  take whatever identity the caller passes. Signer authorization remains
+  caller policy.
 - **Assurance is derived.** Callers cannot inject effect, attestation, or ledger
   assurance. Preserve the effect-status matrix in `validateEffect`.
 - **Foreign bytes stay bytes.** `Carry` and `Received` digest exact transmitted

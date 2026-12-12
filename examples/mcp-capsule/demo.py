@@ -59,12 +59,13 @@ from pathlib import Path
 
 from capsule_emit import ledger_view, read_ledger
 from capsule_emit.adapters.mcp import MCPCapsuleEmitter
+from capsule_emit.keys import ledger_public_keys
 from capsule_emit.signing import verify_store_signed
 
 
 def verify(capsule: dict):
     """Composed digest+signature verify for a single capsule."""
-    return verify_store_signed([capsule])[0]
+    return verify_store_signed([capsule], keys=ledger_public_keys(LEDGER_PATH))[0]
 
 
 def _tristate(result) -> str:
@@ -270,7 +271,7 @@ def run_demo(anchor: bool) -> int:
 
     records = read_ledger(LEDGER_PATH)
     assert len(records) == 4, f"expected 4 ledger rows, got {len(records)}"
-    assert all(v.ok for v in verify_store_signed(records)), "one or more ledger rows failed verify"
+    assert all(v.ok for v in verify_store_signed(records, keys=ledger_public_keys(LEDGER_PATH))), "one or more ledger rows failed verify"
     assert compute.get("runtime") == "mcp", "runtime='mcp' not set in compute_attestation"
 
     chain_digests = [

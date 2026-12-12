@@ -18,6 +18,7 @@ from cll.checkpoint import MemoryNodeStore, root_from_peaks
 
 from . import witness as _witness
 from . import witness_bindings as _bindings
+from .keys import signer_public_keys
 from .sql_ledger import ContendedError, SqlLedger, _Nodes
 
 __all__ = ["DIRECTORY_ENV", "REQUIRE_DEADLINE_SECONDS", "precheck", "publish", "require_receipt"]
@@ -83,16 +84,26 @@ def _verified(state: Any, record: Any, directory: Any) -> bool:
     return _verified_for(state.checkpoint, state.checkpoint_cose_hex, record, directory)
 
 
+def _states(locator: str, ledger: SqlLedger) -> list:
+    """The checkpoint stamps of the ledger, read with the keys the open ledger
+    holds (the signer's included), so a stamp under a key file the ledger's
+    default path does not name is not skipped."""
+    from .sql_ledger_read import read_classified
+
+    entries = [entry for entry, _ in read_classified(locator, keys=ledger.keys)[0]]
+    return _witness.checkpoint_witness_states(locator, entries=entries)
+
+
 def _chain(ledger: SqlLedger, locator: str) -> list:
     """The stamps of the ledger's current chain: its public ``log_id``, the
     committed checkpoint's key, and a root the log's own entries give. A stamp
     someone appended for anything else is never sent."""
-    from .checkpoint.cose_wire import verify_checkpoint_cose_offline
+    from .checkpoint_keys import verify_statement
 
     committed = ledger.checkpoint_state()
     if committed.checkpoint is None:
         return []
-    key_id = verify_checkpoint_cose_offline(committed.checkpoint.bytes).decoded.key_id
+    key_id = verify_statement(committed.checkpoint.bytes, ledger.keys).decoded.key_id
     nodes = MemoryNodeStore()
     nodes.append_nodes(list(committed.nodes))
     mmr = _Nodes(nodes)
@@ -105,7 +116,7 @@ def _chain(ledger: SqlLedger, locator: str) -> list:
         except Exception:  # not a size this log has had
             return False
 
-    return [s for s in _witness.checkpoint_witness_states(locator) if ours(s.checkpoint)]
+    return [s for s in _states(locator, ledger) if ours(s.checkpoint)]
 
 
 def _deliver(
@@ -146,6 +157,7 @@ def _deliver(
                     url,
                     state.checkpoint,
                     sign=sign,
+                    keys=ledger.keys,
                     timeout=timeout,
                     deadline=deadline,
                 )
@@ -216,7 +228,7 @@ def publish(
                 RuntimeWarning,
                 stacklevel=1,
             )
-    with open_for_read(locator) as ledger:
+    with open_for_read(locator, keys=signer_public_keys(signer)) as ledger:
         checkpoint = ledger.publish_checkpoint(
             signer, force=force, cadence_entries=cadence_entries, cadence_seconds=cadence_seconds
         )
@@ -224,7 +236,7 @@ def publish(
             _deliver(ledger, locator, trusted, directory, signer.sign)
             if checkpoint is not None:
                 digest = checkpoint.entry_digest()
-                for state in _witness.checkpoint_witness_states(locator):
+                for state in _states(locator, ledger):
                     if state.entry_digest == digest:
                         checkpoint.witnesses.extend(
                             r for r in state.receipts if r.ts_url in trusted and _verified(state, r, directory)
@@ -232,7 +244,7 @@ def publish(
         return checkpoint
 
 
-def retry(locator: str, urls: list[str], sign: Any) -> dict[str, int]:
+def retry(locator: str, urls: list[str], sign: Any, keys: tuple = ()) -> dict[str, int]:
     """``retry_pending_witness_stamps`` on a SQL ledger: the backfills
     appended per URL."""
     from .sql_ledger_read import open_for_read
@@ -242,7 +254,7 @@ def retry(locator: str, urls: list[str], sign: Any) -> dict[str, int]:
         trusted = [u for u in trusted if _bindings.binding_of(u) != _bindings.BINDING_REKOR]
 
     appended = dict.fromkeys(urls, 0)
-    with open_for_read(locator) as ledger:
+    with open_for_read(locator, keys=(*signer_public_keys(sign), *keys)) as ledger:
         _deliver(ledger, locator, trusted, directory, sign, inserted=appended)
     return appended
 
@@ -259,7 +271,7 @@ def require_receipt(locator: str, signer: Any, ts_url: str | list[str] | None, s
     directory, urls = _trusted(_witness.resolved_witness_urls(ts_url))
     failure = "no configured witness returned a receipt that verifies"
     stopped: set = set()
-    with open_for_read(locator) as ledger:
+    with open_for_read(locator, keys=signer_public_keys(signer)) as ledger:
         seq = ledger.count() if seq is None else seq
         while True:
             ahead = False

@@ -175,9 +175,19 @@ def test_artifact_stores_authorize_with_trusted_and_resolve_with_keys(tmp_path):
         verify(record, [other.public_key], keys=[signer.public_key])
 
 
+def _forget_keys(ledger):
+    """A reader never given the signer's public key: sealing keeps it beside the
+    ledger, so the file is taken away."""
+    from capsule_emit import signing
+    from capsule_emit.keys import public_key_path
+
+    public_key_path(signing._default_key_path(ledger)).unlink(missing_ok=True)
+
+
 def test_legacy_ledger_get_and_put(tmp_path):
     signer = _remember(_signer(tmp_path))
     capsule = _sealed(signer, ledger="flat.jsonl")
+    _forget_keys("flat.jsonl")
     with pytest.raises(InvalidError):
         LegacyLedger("flat.jsonl").get(capsule["capsule_id"])
     record = LegacyLedger("flat.jsonl", keys=(signer.public_key,)).get(capsule["capsule_id"])
@@ -265,6 +275,7 @@ def test_record_proof_and_disclosure(tmp_path, stub_ts, monkeypatch):  # noqa: F
 def test_cli_verify_takes_public_key_files(tmp_path, capsys):
     signer = _signer(tmp_path)
     _sealed(signer, ledger="ledger")
+    _forget_keys("ledger")
     (tmp_path / "pub.pem").write_bytes(
         signer._private_key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
     )

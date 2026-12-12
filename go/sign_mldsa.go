@@ -17,6 +17,23 @@ const (
 	AlgorithmMLDSA87 = cose.Algorithm(-50)
 )
 
+// GenerateSigningIdentity makes a new signing identity with the default
+// algorithm, ML-DSA-65, and returns its private key for the caller to keep (its
+// Bytes are the 32-byte seed that mldsa.NewPrivateKey reads back). Verifiers
+// need the identity's PublicKey. For an existing key use the matching
+// constructor, such as NewEd25519SigningIdentity.
+func GenerateSigningIdentity() (SigningIdentity, *mldsa.PrivateKey, error) {
+	privateKey, err := mldsa.GenerateKey(mldsaParameters(AlgorithmMLDSA65))
+	if err != nil {
+		return SigningIdentity{}, nil, fmt.Errorf("generate ML-DSA-65 key: %w", err)
+	}
+	identity, err := NewMLDSA65SigningIdentity(privateKey)
+	if err != nil {
+		return SigningIdentity{}, nil, err
+	}
+	return identity, privateKey, nil
+}
+
 // NewMLDSA65SigningIdentity constructs a local ML-DSA-65 signing identity.
 //
 // Its envelopes name the key by thumbprint: verify them with

@@ -58,11 +58,13 @@ names this module gives them.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Any
 
 from cll.checkpoint.bundle import Bundle as RecordProof
 from cll.checkpoint.bundle import BundleError as RecordProofError
 
 from ._locator import display as _shown
+from .checkpoint_keys import checkpoint_trust
 
 __all__ = [
     "RecordProof",
@@ -95,6 +97,29 @@ def record_proof(path, capsule_id: str) -> RecordProof:
     if not entries:
         raise RecordProofError(f"{_shown(path)}: empty or not found")
     return _cll_bundle(entries, capsule_id, non_leaf_kinds=frozenset(NON_CAPSULE_KINDS))
+
+
+def _checkpoint_trust_for(b: Any, keys: tuple) -> dict:
+    """``checkpoint_keys=`` for a proof under an ML-DSA checkpoint. An Ed25519
+    one carries its key, and passing keys would replace that check."""
+    from cll.checkpoint import verify_checkpoint_signature_offline
+    from cll.checkpoint.sigprofile import TrustedKey
+
+    # The covering checkpoint and its predecessor are verified under one list,
+    # and a list replaces each one's own key: an Ed25519 checkpoint next to an
+    # ML-DSA one is listed under its own key.
+    trusted: list = []
+    ml_dsa = False
+    for checkpoint in (getattr(b, "checkpoint", None), getattr(b, "prior_checkpoint", None)):
+        if checkpoint is None:
+            continue
+        if verify_checkpoint_signature_offline(checkpoint):
+            trusted.append(TrustedKey(checkpoint.log_id, -8, bytes.fromhex(checkpoint.key_id)))
+            continue
+        found = checkpoint_trust(checkpoint.log_id, keys)
+        ml_dsa = ml_dsa or bool(found)
+        trusted.extend(found)
+    return {"checkpoint_keys": trusted} if ml_dsa else {}
 
 
 def verify_record_proof(
@@ -156,6 +181,8 @@ def _check_record_proof(
     """``(ok, errors, notices, both in the order verify_record_proof lists them)``."""
     from cll.checkpoint.bundle import verify_bundle_log_integrity_detailed
 
+    keys = tuple(keys)
+
     from .canonicalization import compute_capsule_id
     from .signing import AuthorshipVerdict, verify_capsule_signature_tristate
 
@@ -189,7 +216,11 @@ def _check_record_proof(
         errors = step1_errors + [f"unexpected error: {exc}"]
         return False, errors, step1_notices, step1_notices + errors
 
-    log_ok, log_errors, log_notices = verify_bundle_log_integrity_detailed(b, trust_anchor=trust_anchor)
+    try:
+        trust = _checkpoint_trust_for(b, keys)
+    except Exception:  # noqa: BLE001 -- a malformed checkpoint is the verifier's finding
+        trust = {}
+    log_ok, log_errors, log_notices = verify_bundle_log_integrity_detailed(b, trust_anchor=trust_anchor, **trust)
     errors = step1_errors + log_errors
     # The unclaimed-authorship notice is step 1's last line, as it always was.
     merged = step1_errors + step1_notices + log_errors + log_notices

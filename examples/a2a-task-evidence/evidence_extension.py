@@ -22,7 +22,11 @@ from typing import Any
 
 from capsule_emit import seal
 from capsule_emit.record_proof import record_proof
-from capsule_emit.signing import AuthorshipVerdict, verify_capsule_signature_tristate
+from capsule_emit.signing import (
+    AuthorshipVerdict,
+    LocalKeypairSigner,
+    verify_capsule_signature_tristate,
+)
 from capsule_emit.witness import WitnessRequiredError
 
 #: Provisional extension URI (§0). Independent publication under our own
@@ -196,6 +200,9 @@ def seal_task_evidence(
             verdict="executed",
             effect={"type": "a2a.task_completed", "status": "confirmed"},
             ledger=ledger_path,
+            # Ed25519: this profile's verifier reads the signer's key from
+            # key_id, which an ML-DSA envelope does not carry.
+            signer=LocalKeypairSigner(f"{ledger_path}.signing_key.pem", algorithm="EdDSA"),
             anchor=False,
             require_witness=True,
             witness_url=ts_url,

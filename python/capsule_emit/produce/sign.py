@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from scitt_cose.cose_sign1 import sign_sign1
 
+from .. import signing
 from ..signing import _COSE_ALGORITHMS, _key_algorithm, _key_id, _private_key_class, _self_check_mldsa
 from .build import _is_hex64, build
 from .constants import CONTENT_TYPE
@@ -145,8 +146,10 @@ def _mldsa_private_key(name: str, private_key: Any) -> Any:
 
 
 def generate_signing_identity() -> SigningIdentity:
-    """Generate a fresh random Ed25519 signing identity."""
-    return SigningIdentity(Ed25519PrivateKey.generate())
+    """Generate a fresh random ML-DSA-65 signing identity. Its envelopes name
+    the key by thumbprint, so keep ``public_key`` for verifiers; for Ed25519
+    use :func:`new_ed25519_signing_identity`."""
+    return SigningIdentity(_private_key_class(signing.DEFAULT_ALGORITHM).generate())
 
 
 def sign(built: BuiltPayload, identity: SigningIdentity) -> bytes:

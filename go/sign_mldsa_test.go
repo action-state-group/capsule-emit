@@ -297,3 +297,19 @@ func TestMLDSACrossRuntime(t *testing.T) {
 		})
 	}
 }
+
+func TestGenerateSigningIdentityIsMLDSA65AndRestorable(t *testing.T) {
+	identity, privateKey, err := GenerateSigningIdentity()
+	require.NoError(t, err)
+	assert.Equal(t, AlgorithmMLDSA65, identity.Algorithm())
+
+	restored, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), privateKey.Bytes())
+	require.NoError(t, err)
+	again, err := NewMLDSA65SigningIdentity(restored)
+	require.NoError(t, err)
+	assert.Equal(t, identity.KeyID(), again.KeyID())
+
+	other, _, err := GenerateSigningIdentity()
+	require.NoError(t, err)
+	assert.NotEqual(t, identity.KeyID(), other.KeyID())
+}

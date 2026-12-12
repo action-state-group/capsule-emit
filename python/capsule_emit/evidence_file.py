@@ -56,6 +56,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .checkpoint_keys import bundle_checkpoint_keys
 from .keys import cose_keys
 
 __all__ = [
@@ -151,6 +152,8 @@ class Check:
                 "Not claimed: the producer selected these records, so nothing is said about the "
                 "records between them. Each record's own place in the log is checked below."
             )
+        if self.status == "withheld" and any(f.startswith("producer_signature_unchecked") for f in self.findings):
+            return "Some signatures were not checked; the rest check."
         return _PLAIN.get(self.name, {}).get(self.status, self.status)
 
 
@@ -402,12 +405,14 @@ def check_evidence_file(
         # No library version is asked to verify the statement: nothing is
         # credited to it, and every other failure keeps its own check.
         read = {**bundle, "checkpoint": {k: v for k, v in bundle["checkpoint"].items() if k != "cose"}}
+    trusted = bundle_checkpoint_keys(read, keys)
     result = verify_bundle(
         read,
         strict=True,
         require_signature=require_signature,
         witness_directory=witness_directory,
         **({"candidate_keys": candidates} if candidates else {}),
+        **({"checkpoint_keys": trusted} if trusted else {}),
     )
     digest = result.bundle_digest
     if order_line and digest is not None:

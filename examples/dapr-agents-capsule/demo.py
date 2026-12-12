@@ -54,6 +54,7 @@ from cryptography.hazmat.primitives.serialization import (
 from scitt_cose import verify_receipt
 
 from capsule_emit.adapters.dapr_agents import DaprAgentsCapsuleEmitter
+from capsule_emit.keys import ledger_public_keys
 from capsule_emit.ledger import read_ledger
 from capsule_emit.signing import verify_store_signed
 
@@ -63,7 +64,7 @@ def _verify_against_ledger(ledger: pathlib.Path, capsule_id: str):
     context (needed for cross-record checks like chain-parent lookup —
     verifying a single capsule in isolation would false-fail those)."""
     records = read_ledger(ledger)
-    for record, result in zip(records, verify_store_signed(records)):
+    for record, result in zip(records, verify_store_signed(records, keys=ledger_public_keys(ledger))):
         if record.get("capsule_id") == capsule_id:
             return result
     raise KeyError(capsule_id)

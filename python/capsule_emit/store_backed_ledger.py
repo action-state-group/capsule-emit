@@ -964,7 +964,11 @@ def import_flat(
 
     if not os.path.exists(source):
         raise FileNotFoundError(f"no flat ledger at {os.fspath(source)}")
-    keys = checked_keys(keys)  # read more than once below; may be an iterator
+    from .keys import ledger_public_keys
+
+    # Read more than once below, and may be an iterator; with the public keys
+    # the flat ledger keeps beside its own key, as its own reader finds them.
+    keys = checked_keys((*keys, *ledger_public_keys(source)))
     legacy = LegacyLedger(source, keys=keys)
     copy, skipped, refused = [], {}, []
     seen: dict[str, dict] = {}

@@ -163,11 +163,14 @@ import sys
 import threading
 import time
 import warnings
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from . import signing as _signing
+from .checkpoint_keys import checkpoint_trust, is_ml_dsa_statement
+from .keys import ledger_public_keys, signer_public_keys
 
 __all__ = [
     "maybe_checkpoint",
@@ -477,7 +480,12 @@ class _PersistedCheckpointSigner:
 
     def __init__(self, signing_signer: _signing.Signer) -> None:
         self._signing_signer = signing_signer
-        self.key_id = signing_signer.key_id
+
+    @property
+    def key_id(self) -> str:
+        """The wrapped signer's current key: after ``rotate()`` the checkpoint
+        names the new key it is signed with, in both its forms."""
+        return self._signing_signer.key_id
 
     def sign(self, digest_hex: str) -> str:
         signature_hex, _key_id = self._signing_signer.sign(digest_hex.encode("ascii"))
@@ -1070,8 +1078,19 @@ def _is_hex(value: Any) -> bool:
     return True
 
 
+def _entries_with_keys(ledger_path: str, keys: tuple) -> list[dict]:
+    """The ledger's entries; a SQL ledger is read with ``keys`` too, so a stamp
+    signed under a key file its default path does not name still reads."""
+    from .ledger import read_ledger_entries
+    from .sql_ledger_read import is_sql_ledger, read_classified
+
+    if keys and is_sql_ledger(ledger_path):
+        return [entry for entry, _ in read_classified(ledger_path, keys=keys)[0]]
+    return read_ledger_entries(ledger_path)
+
+
 def checkpoint_witness_states(
-    ledger_path: str, *, entries: list[dict] | None = None
+    ledger_path: str, *, entries: list[dict] | None = None, keys: Iterable[bytes] = ()
 ) -> list[CheckpointWitnessState]:
     """Every checkpoint stamp in ``ledger_path``, in ledger order, each with
     its EFFECTIVE witness set (original registration + any later backfill
@@ -1083,7 +1102,7 @@ def checkpoint_witness_states(
     already read them.
     """
     from .checkpoint import CheckpointRecord, WitnessRecord
-    from .ledger import CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND, read_ledger_entries
+    from .ledger import CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND
 
     checkpoints: dict[str, Any] = {}
     cose_hexes: dict[str, str | None] = {}
@@ -1093,7 +1112,9 @@ def checkpoint_witness_states(
     # with an equal-or-newer record rather than duplicating.
     backfills: dict[str, list] = {}
 
-    for entry in read_ledger_entries(ledger_path) if entries is None else entries:
+    if entries is None:
+        entries = _entries_with_keys(ledger_path, tuple(keys))
+    for entry in entries:
         kind = entry.get("kind")
         if kind == CHECKPOINT_STAMP_KIND:
             digest = entry["capsule_id"]
@@ -1255,6 +1276,7 @@ def _register_with(
     checkpoint: Any,
     *,
     sign: Any = None,
+    keys: tuple[bytes, ...] = (),
     timeout: float | None = None,
     deadline: float | None = None,
 ) -> Any:
@@ -1263,7 +1285,9 @@ def _register_with(
     existing ``POST /checkpoints``; ``rekor`` and ``scrapi`` go through
     :mod:`capsule_emit.witness_bindings`. ``sign`` (``sign(bytes) ->
     (signature_hex, key_id)``) is needed only by ``rekor``; without it a
-    ``rekor`` witness raises and is retried later from the backlog."""
+    ``rekor`` witness raises and is retried later from the backlog. ``keys``
+    are the public keys an ML-DSA checkpoint may be signed with: the one that
+    signed it is sent to a ``cll`` witness in ``Checkpoint-Key``."""
     from . import witness_bindings as wb
     from .checkpoint import register_checkpoint
 
@@ -1272,9 +1296,14 @@ def _register_with(
     if deadline is not None and binding != wb.BINDING_CLL:
         limit["deadline"] = deadline  # their follow-up requests
     if binding == wb.BINDING_CLL:
-        return register_checkpoint(checkpoint_cose, url, **limit)
+        # Passed only for an ML-DSA key, which needs cll's Checkpoint-Key.
+        trusted = checkpoint_trust(checkpoint.log_id, keys)
+        extra = {"checkpoint_keys": trusted} if trusted else {}
+        return register_checkpoint(checkpoint_cose, url, **limit, **extra)
     entry_hash = hashlib.sha256(bytes.fromhex(checkpoint.digest())).hexdigest()
     if binding == wb.BINDING_REKOR:
+        if is_ml_dsa_statement(checkpoint_cose):
+            raise wb.WitnessBindingError("the rekor binding takes Ed25519 checkpoints only")
         if sign is None:
             raise wb.WitnessBindingError("rekor binding needs the checkpoint signer; none in scope")
         return wb.register_rekor(checkpoint_cose, url, entry_hash=entry_hash, sign=sign, **limit)
@@ -1287,6 +1316,7 @@ def retry_pending_witness_stamps(
     ts_url: str | list[str] | None = None,
     enabled: bool | None = None,
     sign: Any = None,
+    keys: Iterable[bytes] = (),
 ) -> dict[str, int]:
     """Drain each configured witness's durable backlog -- the per-witness
     cursor described in the module docstring. For every witness in
@@ -1316,6 +1346,10 @@ def retry_pending_witness_stamps(
     at the time) has nothing to (re)send and is skipped -- not counted as a
     failure, so it never blocks the rest of this witness's drain.
 
+    ``keys`` are the public keys of a signing key that is not the ledger's
+    default one (a ``signing_key_path=`` key): with no signer in hand they
+    resolve its ML-DSA checkpoints, as ``Checkpoint-Key`` to the witness.
+
     ``sign`` is the checkpoint signer's ``sign(bytes) -> (signature_hex,
     key_id)``, needed only to drain a ``rekor`` witness's backlog (see
     :func:`_register_with`). Without it a ``rekor`` backlog is left for a
@@ -1326,6 +1360,7 @@ def retry_pending_witness_stamps(
     if not witness_enabled(enabled):
         return {}
 
+    keys = tuple(keys)  # walked once per witness below
     urls = resolved_witness_urls(ts_url)
     from .sql_ledger_read import is_sql_ledger
 
@@ -1334,7 +1369,7 @@ def retry_pending_witness_stamps(
 
         if witness_mode(enabled) != "on":
             return {}  # a stub sends nothing
-        return sql_ledger_witness.retry(ledger_path, urls, sign)
+        return sql_ledger_witness.retry(ledger_path, urls, sign, keys=tuple(keys))
     states = checkpoint_witness_states(ledger_path)
     backfilled = {url: 0 for url in urls}
     for url in urls:
@@ -1347,7 +1382,8 @@ def retry_pending_witness_stamps(
                 continue
             try:
                 witness_record = _register_with(
-                    bytes.fromhex(state.checkpoint_cose_hex), url, state.checkpoint, sign=sign
+                    bytes.fromhex(state.checkpoint_cose_hex), url, state.checkpoint, sign=sign,
+                    keys=(*ledger_public_keys(ledger_path), *signer_public_keys(sign), *keys),
                 )
             except Exception as exc:  # noqa: BLE001 -- still down; stop this witness's drain for now
                 # A continuity refusal (409) names the witness's own
@@ -1398,7 +1434,9 @@ def _checkpoint_timestamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _build_and_register(state: _WitnessState, ts_urls: list[str], *, stub: bool = False) -> None:
+def _build_and_register(state: _WitnessState, ts_urls: list[str], *, stub: bool = False) -> bool | None:
+    """Builds and sends the next checkpoint; ``False`` when it was dropped
+    because the signing key rotated while it was built."""
     from .checkpoint import (
         STUB_TS_URL,
         CheckpointError,
@@ -1454,6 +1492,18 @@ def _build_and_register(state: _WitnessState, ts_urls: list[str], *, stub: bool 
         checkpoint_cose_hex = _build_checkpoint_cose_hex(
             cp, state.signer, state.mmr, prev_before, consistency_proof
         )
+        if state.signer.key_id != cp.key_id:
+            # A rotation landed between the two signatures: the JSON form names
+            # one key and the COSE statement was signed by another. Neither is
+            # sent; the next emit cuts a checkpoint under the new key.
+            state.prev = prev_before
+            warnings.warn(
+                "capsule-emit: the signing key rotated while a checkpoint was built; "
+                "the checkpoint is dropped and the next one is signed under the new key",
+                RuntimeWarning,
+                stacklevel=1,
+            )
+            return False  # push() then returns no checkpoint
 
     # Fan the same checkpoint out to every endpoint independently -- one
     # endpoint failing must never block registration with the others. In
@@ -1497,7 +1547,10 @@ def _build_and_register(state: _WitnessState, ts_urls: list[str], *, stub: bool 
         checkpoint_cose = bytes.fromhex(checkpoint_cose_hex)
         for url in resolved_urls:
             try:
-                witness_record = _register_with(checkpoint_cose, url, cp, sign=sign)
+                witness_record = _register_with(
+                    checkpoint_cose, url, cp, sign=sign,
+                    keys=(*ledger_public_keys(state.ledger_path), *signer_public_keys(state.signer))
+                )
                 cp.witnesses.append(witness_record)
             except Exception as exc:  # noqa: BLE001 -- fire-and-forget, never raises into emit()
                 warnings.warn(
@@ -1596,8 +1649,8 @@ def push(
             _counts[key] = 0
             _armed_at[key] = time.monotonic()
 
-        _build_and_register(state, urls, stub=is_stub)
-        return state.prev
+        built = _build_and_register(state, urls, stub=is_stub)
+        return None if built is False else state.prev
 
 
 def require_witness_receipt(

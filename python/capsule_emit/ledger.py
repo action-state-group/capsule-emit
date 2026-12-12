@@ -311,6 +311,12 @@ def append_to_ledger(
         default = _layout.resolve_ledger(None)
         if default.layout == "sql":
             path = default.path
+    # The key that signed is kept where every reader of this ledger looks.
+    from .signing import share_public_keys
+
+    keys = tuple(keys)  # walked by the key file and by the SQL write
+    if path is not None:
+        share_public_keys(os.fspath(path), None, keys)
     try:
         if path is not None:
             if is_sql_ledger(path):
@@ -324,6 +330,7 @@ def append_to_ledger(
         for attempt in (1, 2):
             resolution = _layout.resolve_ledger(None)
             path = resolution.path
+            share_public_keys(os.fspath(path), None, keys)
 
             def precheck(resolution=resolution):
                 if _layout.default_moved(resolution):

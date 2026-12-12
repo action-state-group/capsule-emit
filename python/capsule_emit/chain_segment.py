@@ -46,8 +46,10 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from cll.checkpoint import core as mmr_core
-from cll.checkpoint.emit import CheckpointRecord, verify_checkpoint_signature_offline
+from cll.checkpoint.emit import CheckpointRecord
 from cll.checkpoint.store import MemoryNodeStore
+
+from .checkpoint_keys import verify_record
 
 __all__ = [
     "ChainSegmentError",
@@ -350,7 +352,7 @@ class ChainSegmentVerifyResult:
 
 
 def verify_chain_segment(
-    segment: ChainSegment, *, trust_anchor: dict[str, bytes | str] | None = None
+    segment: ChainSegment, *, trust_anchor: dict[str, bytes | str] | None = None, keys: tuple[bytes, ...] = ()
 ) -> ChainSegmentVerifyResult:
     """Pure, offline, total verification of a standalone :class:`ChainSegment`
     — no reader, no network, never raises. Walks the segment's own links,
@@ -358,7 +360,8 @@ def verify_chain_segment(
     from the artifact alone (no live MMR needed — the whole point of
     carrying ``consistency_proof`` on each link). Stops at the FIRST broken
     link — a break never "silently re-links" past the gap — and labels
-    ``continuity`` with exactly where and why.
+    ``continuity`` with exactly where and why. ``keys`` are the public keys of
+    ML-DSA checkpoints; they resolve signatures only.
     """
     from cll.checkpoint.emit import StampVerdict
 
@@ -377,7 +380,7 @@ def verify_chain_segment(
 
     for link in segment.links:
         cp = link.checkpoint
-        if not verify_checkpoint_signature_offline(cp):
+        if not verify_record(cp, keys):
             msg = f"broken at mmr_size={cp.mmr_size}: checkpoint signature does not verify"
             errors.append(msg)
             continuity = msg

@@ -1044,13 +1044,9 @@ def _emit_capsule_at(
     signer_obj = _signing.resolve_signer(
         os.fspath(ledger), signer=signer, key_path=signing_key_path
     )
-    if require_witness:
-        _refuse_unwitnessable_signer(signer_obj)
     capsule["signature"], capsule["key_id"], keys = _signing.sign_producer_envelope_with_key(
         signer_obj, capsule["capsule_id"]
     )
-    if require_witness and keys:  # ML-DSA from a signer that names no algorithm
-        _refuse_unwitnessable_signer(signer_obj, keys)
 
     seq = _append_capsule(capsule, ledger, _resolution, keys)
 
@@ -1083,8 +1079,7 @@ def _emit_capsule_at(
         # stub mode never makes -- see maybe_checkpoint()'s own stub-specific
         # scream instead.
         witness_active=_witness.witness_mode(witness) == "on"
-        and bool(_witness.resolved_witness_urls(witness_endpoint))
-        and not _cannot_checkpoint(signer_obj, ledger, keys),
+        and bool(_witness.resolved_witness_urls(witness_endpoint)),
         anchor_endpoint=anchor_endpoint,
         witness_endpoint=witness_endpoint,
     )
@@ -1100,8 +1095,6 @@ def _emit_capsule_at(
             os.fspath(ledger), ts_url=witness_endpoint, witness=witness, signer=signer_obj, seq=seq
         )
         witness_outcome: WitnessOutcome = "witness_receipt_obtained"
-    elif _cannot_checkpoint(signer_obj, ledger, keys):
-        witness_outcome = "local_sealed"
     else:
         _witness.maybe_checkpoint(
             os.fspath(ledger), ts_url=witness_endpoint, enabled=witness, signer=signer_obj
@@ -1200,27 +1193,6 @@ def _cite_foreign(
     return (*references, cite)
 
 
-def _cannot_checkpoint(signer: Signer, ledger: str | os.PathLike, keys: tuple[bytes, ...] = ()) -> bool:
-    """On a SQL ledger an ML-DSA signer cuts no checkpoint: it cannot sign the
-    checkpoint statement yet (capsule-evidence#655), so none is attempted. ``keys``
-    holds a public key only for an ML-DSA envelope."""
-    from .sql_ledger_read import is_sql_ledger
-
-    ml_dsa = bool(keys) or getattr(signer, "algorithm", None) in ("ML-DSA-65", "ML-DSA-87")
-    return ml_dsa and is_sql_ledger(ledger)
-
-
-def _refuse_unwitnessable_signer(signer: Signer, keys: tuple[bytes, ...] = ()) -> None:
-    """Refuse, before anything is appended, a required witness that cannot
-    happen: an ML-DSA key signs no checkpoint statement yet (capsule-evidence#655)."""
-    algorithm = getattr(signer, "algorithm", None)
-    if keys or algorithm in ("ML-DSA-65", "ML-DSA-87"):
-        raise ValueError(
-            f"require_witness=True cannot be met by an {algorithm or 'ML-DSA'} signer: its checkpoints are not "
-            "registered with a witness yet (capsule-evidence#655). Nothing was appended."
-        )
-
-
 def _append_capsule(
     capsule: dict[str, Any], ledger: str | os.PathLike, resolution: Any = None, keys: tuple[bytes, ...] = ()
 ) -> int:
@@ -1233,8 +1205,12 @@ def _append_capsule(
     (``ledger_layout.DefaultMoved`` if it moved)."""
     from . import ledger_layout as _layout
     from .legacy_ledger import shared
+    from .signing import share_public_keys
     from .sql_ledger_read import is_sql_ledger
 
+    # The key that signed is kept where every reader of this ledger looks.
+    keys = tuple(keys)
+    share_public_keys(os.fspath(ledger), None, keys)
     if is_sql_ledger(ledger):
         from .sql_ledger_write import write
 
@@ -1349,8 +1325,6 @@ def _emit_log_entry_at(
     signer_obj = None
     if require_witness or (sql and checkpoints):
         signer_obj = resolve()
-        if require_witness:
-            _refuse_unwitnessable_signer(signer_obj)
     seq = _append_capsule(entry, ledger, _resolution)
     if sql and not checkpoints:
         return LogEntry(capsule_id=entry["capsule_id"], capsule=entry, seq=seq, witness_outcome="local_sealed")
@@ -1362,8 +1336,6 @@ def _emit_log_entry_at(
             os.fspath(ledger), ts_url=witness_endpoint, witness=witness, signer=signer_obj, seq=seq
         )
         witness_outcome: WitnessOutcome = "witness_receipt_obtained"
-    elif _cannot_checkpoint(signer_obj, ledger):
-        witness_outcome = "local_sealed"
     else:
         _witness.maybe_checkpoint(
             os.fspath(ledger), ts_url=witness_endpoint, enabled=witness, signer=signer_obj

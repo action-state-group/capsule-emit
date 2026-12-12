@@ -8,6 +8,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric import mldsa
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from test_evidence_file import build_bundle
 
 from capsule_emit.cli import main
 from capsule_emit.evidence_file import Check, RecordCheck, _named_by_records, check_evidence_file
@@ -96,3 +97,37 @@ def test_a_failing_row_still_names_the_key_that_verified_a_record(monkeypatch, c
     code, out = _verify(capsys, "--public-key-file", KEY)
     row = next(line for line in out.splitlines() if "signature does not check" in line)
     assert code == 1 and row.strip().startswith("FAIL") and f"key thumbprint {_key_id()}" in out
+
+
+CARRIED = "signature verifies against a key supplied with the record"
+
+
+def test_an_ed25519_row_says_its_key_travels_with_the_record(tmp_path, capsys):
+    """The envelope carries its own key, so the row says what that shows and no
+    more; the verdict is unchanged."""
+    bundle = build_bundle(tmp_path)
+    path = tmp_path / "b.json"
+    path.write_text(json.dumps(bundle))
+    code = main(["verify", "--bundle", str(path), "--require-signature"])
+    out = capsys.readouterr().out
+    assert code == 0 and out.rstrip().endswith("VALID")
+    row = next(line for line in out.splitlines() if "every signature checks" in line)
+    assert row.strip().startswith("\u2013") and CARRIED in out and SUPPLIED not in out
+    assert f"key {bundle['records'][0]['key_id']}" in out
+
+
+def test_a_mixed_bundle_names_both_kinds_of_key(monkeypatch, capsys):
+    carried = "ab" * 32
+
+    def mixed(bundle, **kwargs):
+        done = check_evidence_file(bundle, **kwargs)
+        done.records = [*done.records, RecordCheck("b" * 64, True, "authored", carried, 2)]
+        return done
+
+    monkeypatch.setattr("capsule_emit.evidence_file.check_evidence_file", mixed)
+    code, out = _verify(capsys, "--public-key-file", KEY)
+    assert code == 0
+    row = next(line for line in out.splitlines() if "every signature checks" in line)
+    assert row.strip().startswith("\u2013")
+    assert CARRIED in out and SUPPLIED in out
+    assert f"key {carried}" in out and f"key thumbprint {_key_id()}" in out

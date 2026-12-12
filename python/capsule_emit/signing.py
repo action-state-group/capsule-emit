@@ -13,10 +13,11 @@ signs MMR checkpoint digests, not capsule content, and is not this module.
 
 **draft-04 reversal (2026-08-24).** The producer proof
 is a **COSE_Sign1 envelope** over the raw 32-byte ``capsule_id`` digest (the
-frozen AAC producer-envelope profile: ``alg=EdDSA`` by default,
-``content_type`` ``application/agent-action-capsule-id``, ``kid`` = the raw
-32-byte Ed25519 public key, empty unprotected map; ML-DSA-65 and ML-DSA-87 are
-opt-in, with the key's COSE Key Thumbprint as ``kid``) -- reusing ``scitt_cose.cose_sign1`` for
+frozen AAC producer-envelope profile: ``alg`` ML-DSA-65 for a new key, with
+the key's COSE Key Thumbprint as ``kid``; an existing Ed25519 key signs EdDSA
+with the raw 32-byte public key as ``kid``; ML-DSA-87 is opt-in;
+``content_type`` ``application/agent-action-capsule-id``, empty unprotected
+map) -- reusing ``scitt_cose.cose_sign1`` for
 the COSE/CBOR machinery (boundary rule: no hand-rolled COSE). ``capsule_id``
 itself is signer-independent again: computed over the signature-free payload
 (see ``capsule_emit.canonicalization``), the same for any signer over
@@ -49,13 +50,14 @@ simply will not verify as a conformant COSE_Sign1 envelope, which
 :func:`verify_capsule_signature` reports honestly (``False``), same as any
 other malformed/foreign signature.
 
-**Default implementation.** :class:`LocalKeypairSigner` -- an Ed25519
-keypair (ML-DSA is opt-in, see the class), auto-generated on first use and persisted to disk (PKCS8 PEM,
-mode 0600) so the SAME key signs every capsule across process restarts, not
-just within one process lifetime. ``key_id`` is the raw 32-byte public key,
-hex-encoded -- a verifier needs nothing but the capsule itself to check the
-signature (see :func:`verify_capsule_signature`); no key registry lookup.
-It implements ``sign()`` (a bare Ed25519 signature -- still used as-is by
+**Default implementation.** :class:`LocalKeypairSigner` -- a persisted
+keypair (ML-DSA-65 unless the key file or the caller says otherwise),
+auto-generated on first use and written to disk (PKCS8 PEM, mode 0600) so the
+SAME key signs every capsule across process restarts. For Ed25519 ``key_id``
+is the raw public key, so a verifier needs nothing but the capsule (see
+:func:`verify_capsule_signature`); for ML-DSA it is the key's thumbprint, and
+the public key is written beside the key file (``<key>.pub.pem``).
+It implements ``sign()`` (a bare signature -- used by
 the unrelated checkpoint-signing path, see ``capsule_emit.witness``'s
 ``_PersistedCheckpointSigner``, and by ``rotate()``'s key-binding receipt),
 ``sign_envelope()`` (a real COSE_Sign1 producer envelope, used for producer
@@ -82,16 +84,18 @@ the record; it does not seal one.
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import tempfile
 import threading
+import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Protocol
 
-from .keys import checked_keys, cose_keys, verify_producer
+from .keys import checked_keys, cose_keys, public_key_path, record_public_key, verify_producer
 
 __all__ = [
     "Signer",
@@ -158,6 +162,10 @@ def _public_bytes(key) -> bytes:
     return key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
 
 
+#: The algorithm of a key generated for a missing key file. An existing key
+#: file keeps its own.
+DEFAULT_ALGORITHM = "ML-DSA-65"
+
 # The Producer Envelope algorithms, by the names scitt_cose signs them under.
 _COSE_ALGORITHMS = {"EdDSA": -8, "ML-DSA-65": -49, "ML-DSA-87": -50}
 
@@ -203,6 +211,21 @@ def _key_id(algorithm: str, public_key: bytes, *, cnsa2: bool = False) -> bytes:
     return cosekey.thumbprint(_mldsa_cose_key(algorithm, public_key), "sha384" if cnsa2 else "sha256")
 
 
+def _sign_ml_dsa_statement(
+    payload: bytes, algorithm: str, private_key_pem: bytes, *, kid: bytes, content_type: str, claims: dict
+) -> bytes:
+    """``build_signed_statement``'s statement with a deterministically encoded
+    protected header, which the ML-DSA checkpoint profile (CLL -03) requires
+    and scitt-cose's builder does not give: it keeps the order the members
+    were set in, so they are set here in the encoded order."""
+    import cbor2
+    from scitt_cose.cose_sign1 import sign_sign1
+
+    ordered = dict(sorted(claims.items(), key=lambda item: cbor2.dumps(item[0], canonical=True)))
+    protected = {1: _COSE_ALGORITHMS[algorithm], 3: content_type, 4: kid, 15: ordered}
+    return sign_sign1(payload, alg=algorithm, private_key_pem=private_key_pem, protected=protected, unprotected={})
+
+
 def _self_check_mldsa(capsule_id: str, envelope: bytes, algorithm: str, public_key: bytes) -> None:
     """Verify an ML-DSA envelope with agent-action-capsule, with the signer's
     own key as the one candidate. Raises when it does not verify, including
@@ -217,15 +240,15 @@ def _self_check_mldsa(capsule_id: str, envelope: bytes, algorithm: str, public_k
 
 
 class LocalKeypairSigner:
-    """Zero-config default producer signer: a persisted keypair, Ed25519
-    unless ML-DSA is asked for.
+    """Zero-config default producer signer: a persisted keypair, ML-DSA-65
+    unless the key file or the caller says otherwise.
 
     Auto-generates a fresh keypair the first time ``key_path`` does not
     exist, and persists it immediately so a second signer pointed at the
     same path -- in this process or a later one -- loads the identical key.
 
-    ``algorithm`` (``"EdDSA"``, ``"ML-DSA-65"`` or ``"ML-DSA-87"``) chooses
-    the key to generate; omitted, a new key is Ed25519. An existing key file
+    ``algorithm`` (``"ML-DSA-65"``, ``"ML-DSA-87"`` or ``"EdDSA"``) chooses
+    the key to generate; omitted, a new key is ML-DSA-65. An existing key file
     decides the algorithm, and asking for a different one raises.
     ``cnsa2=True`` selects the CNSA 2.0 profile (ML-DSA-87 only), whose
     ``kid`` is the SHA-384 thumbprint. It is not stored in the key file, so
@@ -235,17 +258,11 @@ class LocalKeypairSigner:
     ML-DSA-87 key can appear under two ``key_id`` values.
 
     ``key_id`` is the envelope ``kid``, hex-encoded: for Ed25519 the raw
-    public key, which a verifier reconstructs directly from a capsule's
-    ``key_id`` field -- see :func:`verify_capsule_signature`. For ML-DSA it
-    is the key's thumbprint, and a verifier also needs ``public_key``:
-    :func:`verify_capsule_signature` and the store-backed ledger pass no such
-    key and do not accept ML-DSA records. Verify them with
-    agent-action-capsule's ``verify_record_signature``. Keep each
-    ``public_key`` for as long as its records must verify: nothing else holds
-    it after :meth:`rotate`. Checkpoint statements
-    (:meth:`sign_cose_statement`) are Ed25519 only, so an ML-DSA signer's
-    checkpoints are not registered with a witness, and
-    ``require_witness=True`` refuses it before anything is appended.
+    public key, which a verifier reconstructs from the record; for ML-DSA the
+    key's thumbprint, and a verifier also needs the public key. It is written
+    to ``<key>.pub.pem`` beside the key file, with one block per key across
+    :meth:`rotate`; ledger readers pick it up, and library calls take it as
+    ``keys=``. Evidence Request replies and refusals are Ed25519 only.
 
     One signer object owns a key path: a second one rotating the same file is
     not detected.
@@ -256,13 +273,14 @@ class LocalKeypairSigner:
     ) -> None:
         if algorithm is not None and algorithm not in _COSE_ALGORITHMS:
             raise ValueError(f"algorithm must be one of {sorted(_COSE_ALGORITHMS)}, not {algorithm!r}")
-        self._path = Path(key_path)
+        # A symlinked key is signed with, and replaced on rotation, at its target.
+        self._path = Path(os.path.realpath(key_path))
         self._lock = threading.Lock()
         self._cnsa2 = cnsa2
         if self._path.exists():
             key = _load_pem_private_key(self._path.read_bytes())
         else:
-            wanted = algorithm or "EdDSA"
+            wanted = algorithm or DEFAULT_ALGORITHM
             new_key = _private_key_class(wanted).generate()
             # Everything that can refuse the choice runs before a key is written.
             _key_id(wanted, _public_bytes(new_key), cnsa2=cnsa2)
@@ -273,6 +291,34 @@ class LocalKeypairSigner:
         if algorithm is not None and found != algorithm:
             raise ValueError(f"{self._path} holds an {found} key, not {algorithm}")
         self._use(key, found)
+        self._publish_public_key()
+
+    def _publish_public_key(self) -> None:
+        """An ML-DSA envelope names its key only by thumbprint, so verifiers
+        need the public key: keep it beside the key file. An Ed25519 envelope
+        carries its own. A key file in a read-only place keeps signing."""
+        if self.algorithm == "EdDSA":
+            return
+        try:
+            record_public_key(self._path, self._private_key.public_key())
+        except (OSError, ValueError) as exc:
+            warnings.warn(f"could not write the public key beside {self._path}: {exc}", stacklevel=3)
+
+    def _carry_public_keys(self, old_path: Path) -> None:
+        """A key moved to a new file brings the public keys of the old one, so
+        records signed before the rotation still resolve beside the new key."""
+        from .keys import load_public_keys, public_key_from_raw
+
+        try:
+            held = load_public_keys(public_key_path(old_path))
+        except (OSError, ValueError):
+            return
+        for raw in held:
+            try:
+                record_public_key(self._path, public_key_from_raw(raw))
+            except (OSError, ValueError) as exc:
+                warnings.warn(f"could not carry the public keys beside {old_path}: {exc}", stacklevel=3)
+                return
 
     def _use(self, key, algorithm: str) -> None:
         public_key = _public_bytes(key)
@@ -402,6 +448,19 @@ class LocalKeypairSigner:
         with self._lock:
             key = self._private_key
             key_id = self.key_id
+            algorithm = self.algorithm
+        if self._cnsa2:
+            # checkpointed-local-log 0.12 verifies no SHA-384 thumbprint.
+            raise ValueError("a CNSA 2.0 key (SHA-384 thumbprint) cannot sign a checkpoint statement")
+        if algorithm != "EdDSA":
+            return _sign_ml_dsa_statement(
+                payload,
+                algorithm,
+                _pem_private_bytes(key),
+                kid=bytes.fromhex(key_id),
+                content_type=content_type,
+                claims={**(extra_cwt_claims or {}), 1: issuer, 2: subject},
+            )
         return build_signed_statement(
             payload,
             alg="EdDSA",
@@ -429,9 +488,14 @@ class LocalKeypairSigner:
             new_key_id = _key_id(self.algorithm, _public_bytes(new_private_key), cnsa2=self._cnsa2).hex()
             binding_signature = self._private_key.sign(new_key_id.encode("ascii")).hex()
             new_path = Path(key_path) if key_path is not None else self._path
+            if new_path.name.casefold().endswith(".pub.pem") or new_path.resolve() == public_key_path(self._path).resolve():
+                raise ValueError(f"{new_path} is where the public keys of {self._path} are kept")
             self._persist(new_private_key, new_path)
             self._use(new_private_key, self.algorithm)
-            self._path = new_path
+            old_path, self._path = self._path, new_path
+            if new_path != old_path:
+                self._carry_public_keys(old_path)
+            self._publish_public_key()
 
         return RotationRecord(
             old_key_id=old_key_id,
@@ -458,6 +522,61 @@ _cache: dict[str, LocalKeypairSigner] = {}
 
 
 def resolve_signer(
+    ledger_path: str | os.PathLike,
+    *,
+    signer: Signer | None = None,
+    key_path: str | os.PathLike | None = None,
+) -> Signer:
+    """The :class:`Signer` a ``seal()`` call actually signs with
+    (:func:`_resolve_signer`), whose ML-DSA public key is also kept beside the
+    ledger's own key file when it signs with another one, so that every reader
+    that finds the ledger's public keys (``capsule_emit.keys.ledger_public_keys``)
+    finds this one too. Only a public key is written."""
+    found = _resolve_signer(ledger_path, signer=signer, key_path=key_path)
+    _share_public_key(found, ledger_path)
+    return found
+
+
+def share_public_keys(ledger_path: str | os.PathLike, signer: Signer | None, keys: Iterable[bytes]) -> None:
+    """Keep the ML-DSA public ``keys`` that just signed (what
+    :func:`sign_producer_envelope_with_key` returned, so a rotation in between
+    is not missed) beside the ledger's own key file, unless that is the key
+    file ``signer`` signs with, whose public keys are already there."""
+    from ._locator import is_url
+    from .keys import _ML_DSA_ALGORITHMS, public_key_from_raw
+
+    if is_url(ledger_path):
+        return
+    default = _default_key_path(ledger_path)
+    own = getattr(signer, "_path", None)  # a bring-your-own signer has no key file here
+    if own is not None and public_key_path(default) == public_key_path(own):
+        return
+    for public_key in keys:
+        if len(public_key) not in _ML_DSA_ALGORITHMS:
+            continue
+        marker = (os.path.realpath(default), bytes(public_key))
+        if marker in _shared_keys and public_key_path(default).exists():
+            continue
+        try:
+            record_public_key(default, public_key_from_raw(bytes(public_key)))
+        except (OSError, ValueError) as exc:
+            # Logged, not warned: the append does not depend on this file, and a
+            # warnings filter that raises must not abort it.
+            logging.getLogger(__name__).warning("could not write the public key beside %s: %s", default, exc)
+            return
+        _shared_keys.add(marker)
+
+
+_shared_keys: set = set()
+
+
+def _share_public_key(signer: Signer, ledger_path: str | os.PathLike) -> None:
+    public_key = getattr(signer, "public_key", None)
+    if isinstance(public_key, bytes):
+        share_public_keys(ledger_path, signer, (public_key,))
+
+
+def _resolve_signer(
     ledger_path: str | os.PathLike,
     *,
     signer: Signer | None = None,

@@ -23,7 +23,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, mldsa
 
 from capsule_emit import log as ledger_log
 from capsule_emit import seal as ledger_seal
-from capsule_emit import witness as witness_module
+from capsule_emit.keys import public_key_path
 from capsule_emit.ledger import read_ledger
 from capsule_emit.produce import (
     BuiltPayload,
@@ -230,7 +230,7 @@ def test_failed_rotation_leaves_the_signer_on_the_persisted_key(tmp_path, monkey
         signer.rotate()
     assert (signer.key_id, path.read_bytes()) == (key_id, stored)
     assert signer.sign(b"x")[1] == key_id
-    assert list(tmp_path.iterdir()) == [path]
+    assert sorted(tmp_path.iterdir()) == sorted([path, public_key_path(path)])
 
 
 def test_concurrent_rotations_form_one_chain(tmp_path):
@@ -259,56 +259,6 @@ def test_mldsa_records_need_the_key_to_verify(tmp_path, monkeypatch):
     verdict, _ = verify_capsule_signature_tristate(capsule)
     assert verdict is AuthorshipVerdict.INVALID
     assert aac.verify_record_signature(capsule, [_cose_key(-49, signer.public_key)]) == (aac.AUTHORED, [])
-
-
-@pytest.mark.parametrize("mode", [True, "stub"])
-@pytest.mark.parametrize("verb", ["seal", "log"])
-def test_required_witness_refuses_mldsa_before_appending(verb, mode, tmp_path, monkeypatch):
-    """No ML-DSA checkpoint is witnessed yet (capsule-evidence#655), so a caller
-    that requires a witness gets no record at all."""
-    monkeypatch.chdir(tmp_path)
-    if mode == "stub":
-        monkeypatch.setenv("CAPSULE_WITNESS", "stub")
-    signer = LocalKeypairSigner(tmp_path / "key.pem", algorithm="ML-DSA-65")
-    call = (lambda **kw: ledger_seal({"amount": 1}, anchor=False, **kw)) if verb == "seal" else (
-        lambda **kw: ledger_log(b"line", **kw)
-    )
-    with pytest.raises(ValueError, match="Nothing was appended"):
-        call(
-            signer=signer,
-            ledger="ledger/",
-            witness=None if mode == "stub" else True,
-            witness_url="http://127.0.0.1:1",
-            require_witness=True,
-        )
-    assert not Path("ledger").exists() or list(read_ledger("ledger/")) == []
-
-
-def test_mldsa_checkpoint_is_not_witnessed(tmp_path, monkeypatch):
-    """Without require_witness the record is kept; its due checkpoint has no
-    COSE form (the key is not Ed25519), so nothing is sent to the witness."""
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("CAPSULE_WITNESS_CADENCE_ENTRIES", "1")
-    sent = []
-    url = "http://127.0.0.1:1/mldsa-checkpoint"  # this test's own, so other tests' workers do not count
-    monkeypatch.setattr(witness_module, "_register_with", lambda cose, to, *args, **kwargs: sent.append(to))
-    signer = LocalKeypairSigner(tmp_path / "key.pem", algorithm="ML-DSA-65")
-    before = set(threading.enumerate())
-    with pytest.warns(RuntimeWarning, match="COSE-wire checkpoint serialization.*Ed25519"):
-        ledger_seal(
-            {"amount": 1}, signer=signer, ledger="ledger/", anchor=False, witness=True, witness_url=url
-        )
-        for thread in set(threading.enumerate()) - before:
-            thread.join(timeout=30)
-    assert url not in sent
-    assert len(list(read_ledger("ledger/"))) == 1
-
-
-def test_required_witness_refusal_comes_before_signing(tmp_path, monkeypatch):
-    signer = LocalKeypairSigner(tmp_path / "key.pem", algorithm="ML-DSA-65")
-    monkeypatch.setattr(signer, "sign_envelope", lambda payload: pytest.fail("signed a refused record"))
-    with pytest.raises(ValueError, match="Nothing was appended"):
-        ledger_seal({"amount": 1}, signer=signer, ledger=str(tmp_path / "ledger") + "/", require_witness=True)
 
 
 def test_best_effort_log_keeps_its_entry_when_the_key_is_unreadable(tmp_path):

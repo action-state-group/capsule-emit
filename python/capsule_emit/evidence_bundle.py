@@ -38,6 +38,8 @@ from cll.log import CorruptError as LogCorruptError
 from cll.log.engine import check_scan
 
 from .artifact.record import ArtifactError, InvalidError, NotFoundError, Record, valid_id
+from .checkpoint_keys import verify_record, verify_statement
+from .keys import ledger_public_keys
 from .legacy_ledger import _EPOCH, _cll_state_at, _line_time, checked_record
 
 __all__ = ["MeshLedgerError", "MeshLedgerLog", "build_store_bundle", "checkpoint_witnesses"]
@@ -95,8 +97,15 @@ class MeshLedgerLog:
     and records describe the same moment.
     """
 
-    def __init__(self, ledger_dir: str | os.PathLike, signing_key: str | os.PathLike | None = None) -> None:
+    def __init__(
+        self,
+        ledger_dir: str | os.PathLike,
+        signing_key: str | os.PathLike | None = None,
+        *,
+        keys: tuple[bytes, ...] = (),
+    ) -> None:
         self._dir = Path(ledger_dir)
+        self._keys = tuple(dict.fromkeys((*keys, *ledger_public_keys(ledger_dir))))
         self._signing_key = Path(signing_key) if signing_key is not None else None
         capsules = self._dir / "capsules.jsonl"
         if not capsules.is_file():
@@ -118,7 +127,7 @@ class MeshLedgerLog:
         self._checkpoints = self._read_checkpoints()
 
     def _read_checkpoints(self) -> list[tuple[Any, str | None]]:
-        from cll.checkpoint import CheckpointRecord, verify_checkpoint_signature_offline
+        from cll.checkpoint import CheckpointRecord
 
         path = self._dir / "checkpoints.jsonl"
         if not path.is_file():
@@ -132,7 +141,7 @@ class MeshLedgerLog:
                 cp = CheckpointRecord.from_dict(raw)
             except (KeyError, TypeError, ValueError) as exc:
                 raise LogCorruptError(f"{path}:{number}: not a checkpoint record ({exc})") from exc
-            if verify_checkpoint_signature_offline(cp):
+            if verify_record(cp, self._keys):
                 cose = raw.get("checkpoint_cose")
                 good.append((cp, cose if isinstance(cose, str) and cose else None))
         if found and not good:
@@ -160,16 +169,14 @@ class MeshLedgerLog:
                 f"capsules.jsonl has {len(values)}"
             )
         cose = self._stated_cose(cp, cose_hex) if cose_hex is not None else self._signed_cose(cp, values)
-        return _cll_state_at(values, cose)
+        return _cll_state_at(values, cose, self._keys)
 
     def _stated_cose(self, cp: Any, cose_hex: str) -> bytes:
-        from cll.checkpoint import verify_checkpoint_cose_offline
-
         try:
             cose = bytes.fromhex(cose_hex)
         except ValueError as exc:
             raise MeshLedgerError(f"checkpoint mmr_size={cp.mmr_size}: checkpoint_cose is not hex") from exc
-        checked = verify_checkpoint_cose_offline(cose)
+        checked = verify_statement(cose, self._keys)
         if not checked.ok or checked.decoded is None:
             raise MeshLedgerError(f"checkpoint mmr_size={cp.mmr_size}: its checkpoint_cose does not verify")
         signed = checked.decoded
@@ -245,7 +252,7 @@ class MeshLedgerLog:
         index = self._records.get(capsule_id)
         if index is None:
             raise NotFoundError("capsule not found")
-        return checked_record(capsule_id, self._lines[index])
+        return checked_record(capsule_id, self._lines[index], None, self._keys)
 
     def close(self) -> None:
         """Nothing to release: the files were read when the log was opened."""
@@ -270,7 +277,9 @@ def _merge_witnesses(groups: Iterable[Iterable[Any]]) -> list[dict]:
     return list(merged.values())
 
 
-def checkpoint_witnesses(ledger: str | Path, log: Any, signed: Mapping[str, Any]) -> list[dict]:
+def checkpoint_witnesses(
+    ledger: str | Path, log: Any, signed: Mapping[str, Any], keys: Sequence[bytes] = ()
+) -> list[dict]:
     """The witness receipts a ledger holds for the checkpoint ``signed`` (a
     bundle's ``checkpoint`` member), as ``checkpoint.witnesses`` lists them.
 
@@ -278,7 +287,8 @@ def checkpoint_witnesses(ledger: str | Path, log: Any, signed: Mapping[str, Any]
     the producer adds them from the ledger: a mesh ledger directory's
     ``checkpoints.jsonl`` line, or a ledger store's stamp for that checkpoint
     with the receipts a later backfill added. Receipts of other checkpoints are
-    never carried. Empty when the checkpoint was never witnessed.
+    never carried. Empty when the checkpoint was never witnessed. ``keys`` resolve
+ML-DSA stamps signed under a key file the ledger's default path does not name.
     """
     if isinstance(log, MeshLedgerLog):
         return log.checkpoint_witnesses(signed)
@@ -286,7 +296,7 @@ def checkpoint_witnesses(ledger: str | Path, log: Any, signed: Mapping[str, Any]
 
     return _merge_witnesses(
         verified_witnesses(state).values()
-        for state in checkpoint_witness_states(str(ledger))
+        for state in checkpoint_witness_states(str(ledger), keys=keys)
         if _is_checkpoint(state.checkpoint, signed)
     )
 
@@ -300,6 +310,8 @@ def build_store_bundle(
     closure_depth: int = 1,
     include: Sequence[str] = (),
     reveal: Sequence[str] = (),
+    candidate_keys: Sequence[Any] | None = None,
+    checkpoint_keys: Sequence[Any] | None = None,
 ) -> dict:
     """An Evidence Bundle over a store-backed ledger: ``log`` is its CLL backend
     (``scan_entries`` and ``load_cll``, with a signed checkpoint) and
@@ -315,6 +327,11 @@ def build_store_bundle(
     retain a ``payload`` original that its capsule binds by
     ``agent_input_digest``, else :class:`MeshLedgerError` (nothing is built);
     the bundle verifier checks the digest again.
+
+    ``candidate_keys`` (COSE keys, ``capsule_emit.keys.cose_keys``) and
+    ``checkpoint_keys`` (``capsule_emit.checkpoint_keys.statement_checkpoint_keys``)
+    resolve ML-DSA record and checkpoint signatures, as
+    ``build_evidence_bundle`` takes them.
     """
     from agent_action_capsule.bundle import build_evidence_bundle, proof_source_from_cll
 
@@ -342,4 +359,6 @@ def build_store_bundle(
         interval_from=interval_from,
         closure_depth=closure_depth,
         disclosures=disclosures or None,
+        **({"candidate_keys": candidate_keys} if candidate_keys is not None else {}),
+        **({"checkpoint_keys": checkpoint_keys} if checkpoint_keys is not None else {}),
     )

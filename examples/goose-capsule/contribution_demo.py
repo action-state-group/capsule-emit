@@ -51,6 +51,7 @@ from pathlib import Path
 
 from capsule_emit import read_ledger
 from capsule_emit.adapters.mcp import MCPCapsuleEmitter
+from capsule_emit.keys import ledger_public_keys
 from capsule_emit.verification import verify_capsule as verify
 from capsule_emit.verification_comment import build_verification_comment
 
@@ -132,6 +133,8 @@ def main() -> int:
         )
 
         capsules = read_ledger(ledger)
+        # The public key capsule-emit wrote beside the ledger's signing key.
+        keys = ledger_public_keys(ledger)
         for cap in capsules:
             vr = verify(cap)
             assert vr.ok, f"capsule failed verify: {cap['capsule_id']}"
@@ -148,6 +151,7 @@ def main() -> int:
             issue_url=ISSUE_URL,
             base_url=BASE_URL,
             ledger_name=ledger.name,
+            keys=keys,
         )
         print(markdown)
 
@@ -156,7 +160,7 @@ def main() -> int:
         tampered = [json.loads(json.dumps(c)) for c in capsules]
         tampered[1]["model_attestation"]["compute_attestation"]["agent_output_digest"] = "0" * 64
         try:
-            build_verification_comment(tampered, issue_url=ISSUE_URL, base_url=BASE_URL)
+            build_verification_comment(tampered, issue_url=ISSUE_URL, base_url=BASE_URL, keys=keys)
             print("  ERROR: tampered ledger produced a comment")
             return 1
         except Exception as exc:

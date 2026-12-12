@@ -35,7 +35,7 @@ classifiers = [
 # cll.ledger.segments directly -- segment rotation/archival (list_segments,
 # mount_segment/unmount_segment, SegmentManifest) shipped in 0.2.0.
 dependencies = [
-    "agent-action-capsule[anchor,envelope]>=0.20.0",  # 0.20.0: ML-DSA-65 and ML-DSA-87 Producer Envelopes verified against caller-supplied candidate keys (capsule-emit#609); 0.16.0: settlement wrapped_resigned under the cofactored equation (agent-action-capsule#553); 0.13.0: a checked registration_time per witness receipt (agent-action-capsule#392); 0.11.0: the Evidence Bundle producer (build_evidence_bundle, proof_source_from_cll); 0.12.0: verify --store reads a ledger directory (agent-action-capsule#372)
+    "agent-action-capsule[anchor,envelope]>=0.21.0",  # 0.21.0: build_evidence_bundle and verify_bundle take checkpoint_keys, so an ML-DSA checkpoint is carried and checked (agent-action-capsule#883; a hand edit by Ethan's exception, https://github.com/action-state-group/company-internal-all/issues/245#issuecomment-7645695681, because Dependabot does not raise a floor the latest release already satisfies); 0.20.0: ML-DSA-65 and ML-DSA-87 Producer Envelopes verified against caller-supplied candidate keys (capsule-emit#609); 0.16.0: settlement wrapped_resigned under the cofactored equation (agent-action-capsule#553); 0.13.0: a checked registration_time per witness receipt (agent-action-capsule#392); 0.11.0: the Evidence Bundle producer (build_evidence_bundle, proof_source_from_cll); 0.12.0: verify --store reads a ledger directory (agent-action-capsule#372)
     "cryptography>=42.0",
     # 0.6.0: the signing seam ML-DSA Producer Envelopes are signed through (capsule-emit#609).
     "scitt-cose>=0.6.0",
