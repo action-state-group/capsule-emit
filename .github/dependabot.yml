@@ -44,7 +44,7 @@ updates:
       - dependency-name: "github.com/action-state-group/capsule-emit/go"
   # The Python packages' ranges on agent-action-capsule and
   # checkpointed-local-log (python/pyproject.toml, python-store/pyproject.toml):
-  # the weekly run moves them to include the latest release. One entry for both
+  # the daily run (every weekday) moves them to include the latest release. One entry for both
   # directories, with a group per library so one pull request moves both
   # manifests: CI installs the two packages together, so a
   # checkpointed-local-log bump in one alone cannot resolve. It is outside
@@ -53,8 +53,11 @@ updates:
     directories:
       - "/python"
       - "/python-store"
+    # Daily, not weekly: our own libraries release several times a week, and a
+    # weekly run computed just before agent-action-capsule 0.21.0 left its bump
+    # one version behind for days.
     schedule:
-      interval: "weekly"
+      interval: "daily"
     commit-message:
       prefix: "chore(deps)"
     # The manifests hold floors and bounded ranges, so move them to include the
