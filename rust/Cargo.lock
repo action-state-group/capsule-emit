@@ -275,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "capsule-emit-artifact"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "agent-action-capsule 0.11.0",
  "base64 0.22.1",
