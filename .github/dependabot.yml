@@ -53,8 +53,11 @@ updates:
     directories:
       - "/python"
       - "/python-store"
+    # Daily, not weekly: our own libraries release several times a week, and a
+    # weekly run computed just before agent-action-capsule 0.21.0 left its bump
+    # one version behind for days.
     schedule:
-      interval: "weekly"
+      interval: "daily"
     commit-message:
       prefix: "chore(deps)"
     # The manifests hold floors and bounded ranges, so move them to include the
