@@ -1414,7 +1414,9 @@ def _checkpoint_timestamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _build_and_register(state: _WitnessState, ts_urls: list[str], *, stub: bool = False) -> None:
+def _build_and_register(state: _WitnessState, ts_urls: list[str], *, stub: bool = False) -> bool | None:
+    """Builds and sends the next checkpoint; ``False`` when it was dropped
+    because the signing key rotated while it was built."""
     from .checkpoint import (
         STUB_TS_URL,
         CheckpointError,
@@ -1481,7 +1483,7 @@ def _build_and_register(state: _WitnessState, ts_urls: list[str], *, stub: bool 
                 RuntimeWarning,
                 stacklevel=1,
             )
-            return
+            return False  # push() then returns no checkpoint
 
     # Fan the same checkpoint out to every endpoint independently -- one
     # endpoint failing must never block registration with the others. In
@@ -1627,8 +1629,8 @@ def push(
             _counts[key] = 0
             _armed_at[key] = time.monotonic()
 
-        _build_and_register(state, urls, stub=is_stub)
-        return state.prev
+        built = _build_and_register(state, urls, stub=is_stub)
+        return None if built is False else state.prev
 
 
 def require_witness_receipt(

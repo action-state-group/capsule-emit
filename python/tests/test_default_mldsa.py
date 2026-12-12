@@ -231,3 +231,13 @@ def test_a_malformed_prior_checkpoint_is_a_finding_not_an_exception():
     # verify_record_proof wraps it: the call never raises.
     ok, errors = verify_record_proof(_Proof())
     assert ok is False and errors
+
+
+def test_rotating_onto_any_public_key_file_is_refused(tmp_path):
+    a = LocalKeypairSigner(str(tmp_path / "a.pem"))
+    LocalKeypairSigner(str(tmp_path / "b.pem"))
+    target = public_key_path(tmp_path / "b.pem")
+    before = target.read_bytes()
+    with pytest.raises(ValueError):
+        a.rotate(target)
+    assert target.read_bytes() == before

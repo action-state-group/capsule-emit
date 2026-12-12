@@ -84,6 +84,16 @@ def _verified(state: Any, record: Any, directory: Any) -> bool:
     return _verified_for(state.checkpoint, state.checkpoint_cose_hex, record, directory)
 
 
+def _states(locator: str, ledger: SqlLedger) -> list:
+    """The checkpoint stamps of the ledger, read with the keys the open ledger
+    holds (the signer's included), so a stamp under a key file the ledger's
+    default path does not name is not skipped."""
+    from .sql_ledger_read import read_classified
+
+    entries = [entry for entry, _ in read_classified(locator, keys=ledger.keys)[0]]
+    return _witness.checkpoint_witness_states(locator, entries=entries)
+
+
 def _chain(ledger: SqlLedger, locator: str) -> list:
     """The stamps of the ledger's current chain: its public ``log_id``, the
     committed checkpoint's key, and a root the log's own entries give. A stamp
@@ -106,7 +116,7 @@ def _chain(ledger: SqlLedger, locator: str) -> list:
         except Exception:  # not a size this log has had
             return False
 
-    return [s for s in _witness.checkpoint_witness_states(locator) if ours(s.checkpoint)]
+    return [s for s in _states(locator, ledger) if ours(s.checkpoint)]
 
 
 def _deliver(
@@ -226,7 +236,7 @@ def publish(
             _deliver(ledger, locator, trusted, directory, signer.sign)
             if checkpoint is not None:
                 digest = checkpoint.entry_digest()
-                for state in _witness.checkpoint_witness_states(locator):
+                for state in _states(locator, ledger):
                     if state.entry_digest == digest:
                         checkpoint.witnesses.extend(
                             r for r in state.receipts if r.ts_url in trusted and _verified(state, r, directory)

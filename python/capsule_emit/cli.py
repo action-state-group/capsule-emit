@@ -964,7 +964,7 @@ def _checkpoint_line(path: str, keys: Iterable[bytes] = ()) -> tuple[Callable[[i
         return lambda _: f"ledger: INCOMPLETE: no signed checkpoint; {unchecked}", False
     try:
         if sql_ledger_read.is_sql_ledger(path):
-            log = sql_ledger_read.ProofLog(path)
+            log = sql_ledger_read.ProofLog(path, keys=keys)
         else:
             log = LegacyLedger(path)
         try:

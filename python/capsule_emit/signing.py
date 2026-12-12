@@ -486,7 +486,7 @@ class LocalKeypairSigner:
             new_key_id = _key_id(self.algorithm, _public_bytes(new_private_key), cnsa2=self._cnsa2).hex()
             binding_signature = self._private_key.sign(new_key_id.encode("ascii")).hex()
             new_path = Path(key_path) if key_path is not None else self._path
-            if new_path.resolve() == public_key_path(self._path).resolve():
+            if new_path.name.endswith(".pub.pem") or new_path.resolve() == public_key_path(self._path).resolve():
                 raise ValueError(f"{new_path} is where the public keys of {self._path} are kept")
             self._persist(new_private_key, new_path)
             self._use(new_private_key, self.algorithm)
