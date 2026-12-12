@@ -1663,7 +1663,8 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
     for key_id in sorted({found for key in keys for found in thumbprints(key)} & named):
         print(f"bundle: key thumbprint {key_id}; give a counterparty that public key with the bundle")
     for trusted_key in with_keys.get("checkpoint_keys", ()):
-        for key_id in thumbprints(trusted_key.public_key):
+        named = str(bundle["checkpoint"].get("key_id", "")).lower()
+        for key_id in sorted(set(thumbprints(trusted_key.public_key)) & {named}):
             print(f"bundle: checkpoint key thumbprint {key_id}; give a counterparty that public key with the bundle (it checks the checkpoint signature only)")
     if args.all and non_record:
         seq, what, until = non_record

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 __all__ = [
+    "signer_public_keys",
     "load_all_public_keys",
     "public_key_from_raw",
     "load_public_key",
@@ -192,6 +193,28 @@ def public_key_from_raw(raw: bytes) -> Any:
 
     kinds = {1952: mldsa.MLDSA65PublicKey, 2592: mldsa.MLDSA87PublicKey}
     return kinds[len(raw)].from_public_bytes(raw)
+
+
+def signer_public_keys(signer: Any) -> tuple[bytes, ...]:
+    """The public keys of a signer's key file (it keeps those of earlier keys)
+    and its current key. ``signer`` may be the signer, its checkpoint adapter,
+    or the bound ``sign`` method of either; anything else gives ``()``."""
+    for _ in range(3):
+        inner = getattr(signer, "__self__", None) or getattr(signer, "_signing_signer", None)
+        if inner is None:
+            break
+        signer = inner
+    found: list[bytes] = []
+    path = getattr(signer, "_path", None)
+    if path is not None:
+        try:
+            found.extend(load_public_keys(public_key_path(path)))
+        except (OSError, ValueError):
+            pass
+    public_key = getattr(signer, "public_key", None)
+    if isinstance(public_key, bytes):
+        found.append(public_key)
+    return tuple(dict.fromkeys(found))
 
 
 def ledger_public_keys(ledger_path: str | os.PathLike) -> tuple[bytes, ...]:

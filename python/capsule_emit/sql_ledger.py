@@ -66,7 +66,7 @@ from .artifact.record import (
     valid_id,
 )
 from .checkpoint_keys import verify_record, verify_statement
-from .keys import ledger_public_keys, verify_producer
+from .keys import ledger_public_keys, signer_public_keys, verify_producer
 from .ledger import CHECKPOINT_STAMP_KIND, WITNESS_BACKFILL_KIND
 
 __all__ = [
@@ -286,25 +286,6 @@ def _require_innodb(connection: Any) -> None:
         for table, engine in cursor.fetchall():
             if engine != "InnoDB":
                 raise RefusedError(f"table {table} has engine {engine or 'none'}, not InnoDB")
-
-
-def _signer_keys(signer: Any) -> tuple:
-    """The public keys of the signer's key file (it keeps those of earlier
-    keys) and its current key: a checkpoint signed in an earlier process, or
-    under a key file the ledger's default path does not name, still verifies."""
-    from .keys import load_public_keys, public_key_path
-
-    found = []
-    path = getattr(signer, "_path", None)
-    if path is not None:
-        try:
-            found.extend(load_public_keys(public_key_path(path)))
-        except (OSError, ValueError):
-            pass
-    public_key = getattr(signer, "public_key", None)
-    if isinstance(public_key, bytes):
-        found.append(public_key)
-    return tuple(dict.fromkeys(found))
 
 
 def _stamp_agrees(checkpoint: CheckpointRecord, statement: bytes | None, keys: tuple = ()) -> bool:
@@ -813,7 +794,7 @@ class SqlLedger:
         cadence_seconds = witness._resolved_age_cadence(cadence_seconds)
         covering: int | None = None  # the entry that made it due, fixed on the first round
         with self._lock:
-            self._signed_with = _signer_keys(signer)
+            self._signed_with = signer_public_keys(signer)
             for attempt in range(MAX_RETRIES + 1):
                 if deadline is not None and time.monotonic() >= deadline:
                     break

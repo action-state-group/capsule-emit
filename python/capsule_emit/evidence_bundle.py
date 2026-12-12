@@ -356,6 +356,6 @@ def build_store_bundle(
         interval_from=interval_from,
         closure_depth=closure_depth,
         disclosures=disclosures or None,
-        **({"candidate_keys": candidate_keys} if candidate_keys else {}),
-        **({"checkpoint_keys": checkpoint_keys} if checkpoint_keys else {}),
+        **({"candidate_keys": candidate_keys} if candidate_keys is not None else {}),
+        **({"checkpoint_keys": checkpoint_keys} if checkpoint_keys is not None else {}),
     )

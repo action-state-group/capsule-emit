@@ -131,6 +131,27 @@ def _ml_dsa_signed(capsule: dict) -> bool:
     return isinstance(capsule_id, str) and isinstance(envelope, str) and needs_public_key(capsule_id, envelope)
 
 
+def _ml_dsa_bundle(bundle: Any) -> bool:
+    """Whether a bundle's checkpoint is signed with ML-DSA, or any record it
+    carries is: the viewer cannot check either."""
+    import base64
+
+    from .checkpoint_keys import is_ml_dsa_statement
+
+    if not isinstance(bundle, dict):
+        return False
+    try:
+        encoded = bundle["checkpoint"]["cose"]
+        if is_ml_dsa_statement(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))):
+            return True
+    except Exception:  # noqa: BLE001 -- no readable checkpoint says nothing here
+        pass
+    records = bundle.get("records")
+    return isinstance(records, list) and any(
+        isinstance(r, dict) and isinstance(r.get("capsule"), dict) and _ml_dsa_signed(r["capsule"]) for r in records
+    )
+
+
 def build_verification_comment(
     capsules: list[dict[str, Any]],
     *,
@@ -184,7 +205,7 @@ def build_verification_comment(
 
     # The viewer cannot check ML-DSA yet (capsule-viewer#1066), so the link is
     # left out and the comment says why, rather than failing a default run.
-    no_link_for_ml_dsa = viewer_link and any(_ml_dsa_signed(c) for c in capsules)
+    no_link_for_ml_dsa = viewer_link and (any(_ml_dsa_signed(c) for c in capsules) or _ml_dsa_bundle(bundle))
     if no_link_for_ml_dsa:
         viewer_link = False
     results = check_capsules(capsules, keys=keys) if capsules else []

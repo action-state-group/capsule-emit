@@ -208,3 +208,26 @@ def test_a_checkpoint_after_an_in_process_rotation_names_the_new_key(tmp_path):
     before = adapted.key_id
     signer.rotate()
     assert adapted.key_id == signer.key_id != before
+
+
+def test_rotating_onto_the_public_key_file_is_refused(tmp_path):
+    signer = LocalKeypairSigner(str(tmp_path / "a.pem"))
+    target = public_key_path(tmp_path / "a.pem")
+    before = target.read_bytes()
+    with pytest.raises(ValueError, match="public keys"):
+        signer.rotate(target)
+    assert target.read_bytes() == before
+
+
+def test_a_malformed_prior_checkpoint_is_a_finding_not_an_exception():
+    class _Proof:
+        checkpoint = None
+        prior_checkpoint = {}
+
+    from capsule_emit.record_proof import _checkpoint_trust_for
+
+    with pytest.raises(AttributeError):
+        _checkpoint_trust_for(_Proof(), ())
+    # verify_record_proof wraps it: the call never raises.
+    ok, errors = verify_record_proof(_Proof())
+    assert ok is False and errors

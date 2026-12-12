@@ -18,6 +18,7 @@ from cll.checkpoint import MemoryNodeStore, root_from_peaks
 
 from . import witness as _witness
 from . import witness_bindings as _bindings
+from .keys import signer_public_keys
 from .sql_ledger import ContendedError, SqlLedger, _Nodes
 
 __all__ = ["DIRECTORY_ENV", "REQUIRE_DEADLINE_SECONDS", "precheck", "publish", "require_receipt"]
@@ -217,7 +218,7 @@ def publish(
                 RuntimeWarning,
                 stacklevel=1,
             )
-    with open_for_read(locator) as ledger:
+    with open_for_read(locator, keys=signer_public_keys(signer)) as ledger:
         checkpoint = ledger.publish_checkpoint(
             signer, force=force, cadence_entries=cadence_entries, cadence_seconds=cadence_seconds
         )
@@ -243,7 +244,7 @@ def retry(locator: str, urls: list[str], sign: Any) -> dict[str, int]:
         trusted = [u for u in trusted if _bindings.binding_of(u) != _bindings.BINDING_REKOR]
 
     appended = dict.fromkeys(urls, 0)
-    with open_for_read(locator) as ledger:
+    with open_for_read(locator, keys=signer_public_keys(sign)) as ledger:
         _deliver(ledger, locator, trusted, directory, sign, inserted=appended)
     return appended
 
@@ -260,7 +261,7 @@ def require_receipt(locator: str, signer: Any, ts_url: str | list[str] | None, s
     directory, urls = _trusted(_witness.resolved_witness_urls(ts_url))
     failure = "no configured witness returned a receipt that verifies"
     stopped: set = set()
-    with open_for_read(locator) as ledger:
+    with open_for_read(locator, keys=signer_public_keys(signer)) as ledger:
         seq = ledger.count() if seq is None else seq
         while True:
             ahead = False

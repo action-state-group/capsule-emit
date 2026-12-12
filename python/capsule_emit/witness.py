@@ -169,7 +169,7 @@ from typing import Any
 
 from . import signing as _signing
 from .checkpoint_keys import checkpoint_trust, is_ml_dsa_statement
-from .keys import ledger_public_keys
+from .keys import ledger_public_keys, signer_public_keys
 
 __all__ = [
     "maybe_checkpoint",
@@ -1363,7 +1363,7 @@ def retry_pending_witness_stamps(
             try:
                 witness_record = _register_with(
                     bytes.fromhex(state.checkpoint_cose_hex), url, state.checkpoint, sign=sign,
-                    keys=ledger_public_keys(ledger_path),
+                    keys=(*ledger_public_keys(ledger_path), *signer_public_keys(sign)),
                 )
             except Exception as exc:  # noqa: BLE001 -- still down; stop this witness's drain for now
                 # A continuity refusal (409) names the witness's own
@@ -1470,6 +1470,18 @@ def _build_and_register(state: _WitnessState, ts_urls: list[str], *, stub: bool 
         checkpoint_cose_hex = _build_checkpoint_cose_hex(
             cp, state.signer, state.mmr, prev_before, consistency_proof
         )
+        if state.signer.key_id != cp.key_id:
+            # A rotation landed between the two signatures: the JSON form names
+            # one key and the COSE statement was signed by another. Neither is
+            # sent; the next emit cuts a checkpoint under the new key.
+            state.prev = prev_before
+            warnings.warn(
+                "capsule-emit: the signing key rotated while a checkpoint was built; "
+                "the checkpoint is dropped and the next one is signed under the new key",
+                RuntimeWarning,
+                stacklevel=1,
+            )
+            return
 
     # Fan the same checkpoint out to every endpoint independently -- one
     # endpoint failing must never block registration with the others. In
@@ -1514,7 +1526,8 @@ def _build_and_register(state: _WitnessState, ts_urls: list[str], *, stub: bool 
         for url in resolved_urls:
             try:
                 witness_record = _register_with(
-                    checkpoint_cose, url, cp, sign=sign, keys=ledger_public_keys(state.ledger_path)
+                    checkpoint_cose, url, cp, sign=sign,
+                    keys=(*ledger_public_keys(state.ledger_path), *signer_public_keys(state.signer))
                 )
                 cp.witnesses.append(witness_record)
             except Exception as exc:  # noqa: BLE001 -- fire-and-forget, never raises into emit()

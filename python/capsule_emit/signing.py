@@ -94,7 +94,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Protocol
 
-from .keys import checked_keys, cose_keys, record_public_key, verify_producer
+from .keys import checked_keys, cose_keys, public_key_path, record_public_key, verify_producer
 
 __all__ = [
     "Signer",
@@ -305,7 +305,7 @@ class LocalKeypairSigner:
     def _carry_public_keys(self, old_path: Path) -> None:
         """A key moved to a new file brings the public keys of the old one, so
         records signed before the rotation still resolve beside the new key."""
-        from .keys import load_public_keys, public_key_from_raw, public_key_path
+        from .keys import load_public_keys, public_key_from_raw
 
         try:
             held = load_public_keys(public_key_path(old_path))
@@ -486,6 +486,8 @@ class LocalKeypairSigner:
             new_key_id = _key_id(self.algorithm, _public_bytes(new_private_key), cnsa2=self._cnsa2).hex()
             binding_signature = self._private_key.sign(new_key_id.encode("ascii")).hex()
             new_path = Path(key_path) if key_path is not None else self._path
+            if new_path.resolve() == public_key_path(self._path).resolve():
+                raise ValueError(f"{new_path} is where the public keys of {self._path} are kept")
             self._persist(new_private_key, new_path)
             self._use(new_private_key, self.algorithm)
             old_path, self._path = self._path, new_path

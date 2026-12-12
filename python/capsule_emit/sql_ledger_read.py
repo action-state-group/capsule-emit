@@ -252,7 +252,7 @@ def _loaded(ledger: SqlLedger, seq: int, capsule_id: str) -> dict:
     return found
 
 
-def _is_stamp(record: Record, line: dict) -> bool:
+def _is_stamp(record: Record, line: dict, keys: tuple = ()) -> bool:
     """Whether the entry is a well-formed checkpoint stamp bound to its id,
     whatever its ``checkpoint_cose``, which is checked apart. An entry is
     opaque bytes: anything else is not a stamp."""
@@ -261,7 +261,7 @@ def _is_stamp(record: Record, line: dict) -> bool:
     if line.get("capsule_id") != record.capsule_id:
         return False
     stamp = {name: value for name, value in line.items() if name != "checkpoint_cose"}
-    return _is_bookkeeping(replace(record, capsule=json.dumps(stamp, separators=(",", ":")).encode()))
+    return _is_bookkeeping(replace(record, capsule=json.dumps(stamp, separators=(",", ":")).encode()), keys)
 
 
 def _is_listed(record: Record | None, capsule_id: str, line: dict) -> bool:
@@ -323,7 +323,7 @@ class ProofLog:
                     raise LogCorruptError(f"positions are not dense after {len(values)}")
                 values.append(entry.value)
                 record, line = self._stored(entry.value.hex())
-                if record is not None and _is_stamp(record, line):
+                if record is not None and _is_stamp(record, line, self._ledger.keys):
                     statements.append(stamp_statement(line))
                 records.append(_is_listed(record, entry.value.hex(), line))
             after = page[-1].seq
