@@ -79,13 +79,15 @@ def load_positions(
     capsule_files: list[str] | None = None,
     ledger_path: str | None = None,
     from_run: str | None = None,
+    keys: Iterable[bytes] = (),
 ) -> tuple[list[Any], tuple[bytes, ...]]:
     """:func:`load_capsules_and_keys` as ``_record_class.Listed`` positions:
     each record with its class (``apart``), and the positions a SQL ledger
     holds that no reader can take as a record."""
     from . import _record_class
 
-    keys: tuple[bytes, ...] = ()
+    given_keys = tuple(keys)
+    keys = given_keys
     given = [bool(capsule_files), bool(ledger_path), bool(from_run)]
     if sum(given) > 1:
         raise PermalinkError(
@@ -100,11 +102,11 @@ def load_positions(
                 raise PermalinkError(f"{p}: not a capsule JSON object")
             records.append(record)
         return [
-            _record_class.Listed(r.get("capsule_id"), r, _record_class.held_apart(r), None) for r in records
+            _record_class.Listed(r.get("capsule_id"), r, _record_class.held_apart(r, given_keys), None) for r in records
         ]
 
     def from_ledger(path: str | os.PathLike) -> tuple[list[Any], tuple[bytes, ...]]:
-        entries, stored, ledger_keys = _record_class.read(path)
+        entries, stored, ledger_keys = _record_class.read(path, keys=given_keys)
         return _record_class.classify(entries, stored, keys=ledger_keys), ledger_keys
 
     if capsule_files:

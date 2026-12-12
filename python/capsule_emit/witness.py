@@ -1360,6 +1360,7 @@ def retry_pending_witness_stamps(
     if not witness_enabled(enabled):
         return {}
 
+    keys = tuple(keys)  # walked once per witness below
     urls = resolved_witness_urls(ts_url)
     from .sql_ledger_read import is_sql_ledger
 

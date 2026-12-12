@@ -47,6 +47,7 @@ one witness being down never hides that the others have already advanced.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from typing import Any
 
 from ._locator import display as _shown
@@ -167,6 +168,7 @@ def compute_status(
     ts_url: str | list[str] | None = None,
     trust_anchor: dict[str, bytes | str] | None = None,
     witness_directory: Any = None,
+    keys: Iterable[bytes] = (),
 ) -> dict:
     """Read ``path`` (a JSONL ledger) and report its ladder position.
 
@@ -189,7 +191,7 @@ def compute_status(
 
     # One read: the classes, the checkpoints and the leaf positions below all
     # describe the same prefix of the ledger.
-    entries, stored, keys = _record_class.read(path, read_positioned_entries)
+    entries, stored, keys = _record_class.read(path, read_positioned_entries, keys=keys)
     found = _record_class.classify(entries, stored, keys=keys)
     held_apart = Counter(p.apart for p in found if p.apart)
     # Only a record held as capsule is counted below: padding leaves and

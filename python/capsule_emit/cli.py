@@ -366,6 +366,15 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     status_p.add_argument("path", help="path to a JSONL ledger file")
     status_p.add_argument(
+        "--public-key-file",
+        dest="public_key_files",
+        action="append",
+        default=[],
+        metavar="KEY.pem",
+        help="a producer public key (PEM), needed to check an ML-DSA signature of a record signed under "
+        "a key file the ledger does not name; repeat for several. It only resolves the signature",
+    )
+    status_p.add_argument(
         "--offline",
         action="store_true",
         help="skip the read-only witness re-check; report only what the ledger already holds",
@@ -538,6 +547,15 @@ def _build_parser() -> argparse.ArgumentParser:
         "fail-closed — every capsule is re-verified first",
     )
     evidence_p.add_argument(
+        "--public-key-file",
+        dest="public_key_files",
+        action="append",
+        default=[],
+        metavar="KEY.pem",
+        help="a producer public key (PEM), needed to check an ML-DSA signature of a record signed under "
+        "a key file the ledger does not name; repeat for several. It only resolves the signature",
+    )
+    evidence_p.add_argument(
         "capsule_files",
         nargs="*",
         metavar="CAPSULE.json",
@@ -677,8 +695,9 @@ def _cmd_evidence(args: argparse.Namespace) -> int:
             capsule_files=args.capsule_files or None,
             ledger_path=args.ledger,
             from_run=args.from_run,
+            keys=_public_keys(args),
         )
-    except PermalinkError as exc:
+    except (PermalinkError, ValueError, OSError) as exc:
         print(f"evidence: {exc}", file=sys.stderr)
         return 1
 
@@ -1196,11 +1215,12 @@ def _cmd_status(args: argparse.Namespace) -> int:
 
     try:
         directory = _witness_directory_arg(args)
+        keys = _public_keys(args)
     except (ValueError, OSError) as err:
         print(f"status: {err}", file=sys.stderr)
         return 1
     result = compute_status(
-        args.path, offline=args.offline, ts_url=args.witness_url, witness_directory=directory
+        args.path, offline=args.offline, ts_url=args.witness_url, witness_directory=directory, keys=keys
     )
 
     if args.as_json:

@@ -272,7 +272,8 @@ class LocalKeypairSigner:
     ) -> None:
         if algorithm is not None and algorithm not in _COSE_ALGORITHMS:
             raise ValueError(f"algorithm must be one of {sorted(_COSE_ALGORITHMS)}, not {algorithm!r}")
-        self._path = Path(key_path)
+        # A symlinked key is signed with, and replaced on rotation, at its target.
+        self._path = Path(os.path.realpath(key_path))
         self._lock = threading.Lock()
         self._cnsa2 = cnsa2
         if self._path.exists():

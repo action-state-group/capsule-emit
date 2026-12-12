@@ -278,3 +278,32 @@ def test_a_custom_key_checkpoint_is_witnessed_and_retried_with_the_keys(witness_
 
     assert checkpoint_witness_states("ledger/", keys=keys)
     assert sealed.capsule_id
+
+
+def test_rotating_a_key_opened_through_a_symlink_keeps_the_history(tmp_path):
+    (tmp_path / "keys").mkdir()
+    LocalKeypairSigner(str(tmp_path / "keys" / "actual.pem"))
+    link = tmp_path / "current.pem"
+    link.symlink_to(tmp_path / "keys" / "actual.pem")
+    signer = LocalKeypairSigner(str(link))
+    signer.rotate()
+    assert link.is_symlink()
+    assert len(load_public_keys(public_key_path(link))) == 2
+
+
+def test_a_retry_given_an_iterator_of_keys_uses_them_for_every_witness(tmp_path):
+    from capsule_emit.witness import retry_pending_witness_stamps
+
+    assert retry_pending_witness_stamps("ledger/", ts_url=[], keys=iter(())) is not None
+
+
+def test_status_and_evidence_take_the_public_key_file_of_a_custom_key(witness_url, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CAPSULE_WITNESS_CADENCE_ENTRIES", "1")
+    key = tmp_path / "elsewhere.pem"
+    _seal(1, witness=True, witness_url=witness_url, signing_key_path=str(key))
+    assert _wait_for(lambda: _Witness.accepted and _stamp_count("ledger/") >= 1)
+    pub = str(public_key_path(key))
+    code, out = _cli(capsys, "status", "ledger/", "--offline", "--public-key-file", pub)
+    assert code == 0 and "no checkpoint" not in out.lower(), out
+    code, out = _cli(capsys, "evidence", "--ledger", "ledger/", "--no-viewer-link", "--public-key-file", pub)
+    assert code == 0 and "INVALID" not in out, out
