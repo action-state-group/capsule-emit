@@ -445,3 +445,24 @@ def test_every_backend_stores_the_key_and_reopens_without_it(place, tmp_path, mo
         assert ledger.append(_bare(line)).inserted
     reopened = place.open()
     assert _names(reopened.get(line["capsule_id"])) == [PRODUCER_KEY]
+
+
+def test_a_second_checkpoint_under_a_key_file_the_ledger_does_not_name(sql, tmp_path):
+    signer = _signer(tmp_path, name="elsewhere")
+    _seal(sql, signer, 1)
+    with SqlLedger.open(sql, create=False) as ledger:
+        assert ledger.publish_checkpoint(signer, force=True) is not None
+    _seal(sql, signer, 2)
+    # A fresh open, as after a restart, continues the chain from the first.
+    with SqlLedger.open(sql, create=False) as ledger:
+        assert ledger.publish_checkpoint(signer, force=True) is not None
+
+
+def test_a_stamp_of_a_published_checkpoint_is_not_reported_corrupt(sql, tmp_path, capsys):
+    signer = _signer(tmp_path)
+    _seal(sql, signer)
+    with SqlLedger.open(sql, create=False) as ledger:
+        ledger.publish_checkpoint(signer, force=True)
+    # The key file is not the ledger's default one: its public key is given.
+    code, out = _cli(capsys, "verify", "--store", sql, "--public-key-file", _public_pem(tmp_path, signer))
+    assert code == 0 and "INVALID" not in out and "malformed" not in out, out

@@ -289,8 +289,22 @@ def _require_innodb(connection: Any) -> None:
 
 
 def _signer_keys(signer: Any) -> tuple:
+    """The public keys of the signer's key file (it keeps those of earlier
+    keys) and its current key: a checkpoint signed in an earlier process, or
+    under a key file the ledger's default path does not name, still verifies."""
+    from .keys import load_public_keys, public_key_path
+
+    found = []
+    path = getattr(signer, "_path", None)
+    if path is not None:
+        try:
+            found.extend(load_public_keys(public_key_path(path)))
+        except (OSError, ValueError):
+            pass
     public_key = getattr(signer, "public_key", None)
-    return (public_key,) if isinstance(public_key, bytes) else ()
+    if isinstance(public_key, bytes):
+        found.append(public_key)
+    return tuple(dict.fromkeys(found))
 
 
 def _stamp_agrees(checkpoint: CheckpointRecord, statement: bytes | None, keys: tuple = ()) -> bool:
@@ -426,6 +440,7 @@ class SqlLedger:
         self._one_session = one_session
         self._closed = False
         self._lock = threading.RLock()
+        self._signed_with: tuple = ()  # of the signer that last published here
         try:
             self._identity = identity(records_connection)
             self._check_pair(self._log_connection())
@@ -442,7 +457,7 @@ class SqlLedger:
         """The keys the ledger was opened with that resolve a signature:
         ``keys`` and ``trusted``."""
         config = self._records.config
-        return (*config.keys, *config.trusted)
+        return (*config.keys, *config.trusted, *self._signed_with)
 
     def _log_connection(self) -> Any:
         # CLL gives the connection only inside transaction(), which takes the
@@ -798,6 +813,7 @@ class SqlLedger:
         cadence_seconds = witness._resolved_age_cadence(cadence_seconds)
         covering: int | None = None  # the entry that made it due, fixed on the first round
         with self._lock:
+            self._signed_with = _signer_keys(signer)
             for attempt in range(MAX_RETRIES + 1):
                 if deadline is not None and time.monotonic() >= deadline:
                     break
@@ -892,7 +908,7 @@ class SqlLedger:
             consistency_proof=None if previous is None else consistency_proof(nodes, previous.mmr_size, size),
         )
         # The key may have rotated between the two signatures.
-        if checkpoint.root != root_from_peaks(new_peaks).hex() or not _stamp_agrees(checkpoint, statement, (*self.keys, *_signer_keys(signer))):
+        if checkpoint.root != root_from_peaks(new_peaks).hex() or not _stamp_agrees(checkpoint, statement, self.keys):
             raise CheckpointKeyError("the checkpoint and its statement were not signed by one key; not publishing")
         indexed = state.indexed_seq + len(values)
         next_state = CllState(

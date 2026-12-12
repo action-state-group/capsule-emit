@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 
 __all__ = [
+    "load_all_public_keys",
+    "public_key_from_raw",
     "load_public_key",
     "load_public_keys",
     "producer_key_id",
@@ -137,35 +139,59 @@ def public_key_path(key_path: str | os.PathLike) -> Path:
     return path.with_name(stem + ".pub.pem")
 
 
+def load_all_public_keys(paths: Iterable[str | os.PathLike]) -> tuple[bytes, ...]:
+    """Every public key in each of ``paths``: a file may hold several, as a
+    ``.pub.pem`` does after a rotation."""
+    return tuple(key for path in paths for key in load_public_keys(path))
+
+
 def record_public_key(key_path: str | os.PathLike, public_key: Any) -> None:
     """Add ``public_key`` (a ``cryptography`` public key object) to the file
     beside ``key_path``, keeping the keys already there, so records signed
-    before a rotation still verify. Only a public key can be written: the
-    object is serialized as SubjectPublicKeyInfo, which a private key has no
-    form of."""
+    before a rotation still verify. Only public keys are read or written: the
+    file is parsed strictly and rewritten from its parsed keys, and a file that
+    holds anything else (a private key, say) is left alone with ``ValueError``.
+    A key already there is not added twice."""
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
     if not hasattr(public_key, "public_bytes") or hasattr(public_key, "private_bytes"):
         raise TypeError("record_public_key takes a public key")
-    block = public_key.public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
+    new_raw = public_key.public_bytes(Encoding.Raw, PublicFormat.Raw)
     path = public_key_path(key_path)
     try:
-        held = path.read_bytes()
+        held = list(load_public_keys(path))
     except FileNotFoundError:
-        held = b""
-    if block.strip() in held:
+        held = []
+    if new_raw in held:
         return
+    blocks = []
+    for raw in [*held, new_raw]:
+        key = public_key_from_raw(raw)
+        blocks.append(key.public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as fh:
-            fh.write(held + block)
+            fh.write(b"".join(blocks))
             fh.flush()
             os.fsync(fh.fileno())
         os.chmod(tmp, 0o644)
         os.replace(tmp, path)
     finally:
         Path(tmp).unlink(missing_ok=True)
+
+
+def public_key_from_raw(raw: bytes) -> Any:
+    """A ``cryptography`` public key object for ``raw``, of the kind its length
+    names (Ed25519, ML-DSA-65 or ML-DSA-87)."""
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+
+    if len(raw) == ED25519_KEY_SIZE:
+        return ed25519.Ed25519PublicKey.from_public_bytes(raw)
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+
+    kinds = {1952: mldsa.MLDSA65PublicKey, 2592: mldsa.MLDSA87PublicKey}
+    return kinds[len(raw)].from_public_bytes(raw)
 
 
 def ledger_public_keys(ledger_path: str | os.PathLike) -> tuple[bytes, ...]:

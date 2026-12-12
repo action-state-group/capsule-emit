@@ -307,6 +307,8 @@ def build_store_bundle(
     closure_depth: int = 1,
     include: Sequence[str] = (),
     reveal: Sequence[str] = (),
+    candidate_keys: Sequence[Any] | None = None,
+    checkpoint_keys: Sequence[Any] | None = None,
 ) -> dict:
     """An Evidence Bundle over a store-backed ledger: ``log`` is its CLL backend
     (``scan_entries`` and ``load_cll``, with a signed checkpoint) and
@@ -322,6 +324,11 @@ def build_store_bundle(
     retain a ``payload`` original that its capsule binds by
     ``agent_input_digest``, else :class:`MeshLedgerError` (nothing is built);
     the bundle verifier checks the digest again.
+
+    ``candidate_keys`` (COSE keys, ``capsule_emit.keys.cose_keys``) and
+    ``checkpoint_keys`` (``capsule_emit.checkpoint_keys.statement_checkpoint_keys``)
+    resolve ML-DSA record and checkpoint signatures, as
+    ``build_evidence_bundle`` takes them.
     """
     from agent_action_capsule.bundle import build_evidence_bundle, proof_source_from_cll
 
@@ -349,4 +356,6 @@ def build_store_bundle(
         interval_from=interval_from,
         closure_depth=closure_depth,
         disclosures=disclosures or None,
+        **({"candidate_keys": candidate_keys} if candidate_keys else {}),
+        **({"checkpoint_keys": checkpoint_keys} if checkpoint_keys else {}),
     )

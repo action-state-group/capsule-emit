@@ -479,7 +479,12 @@ class _PersistedCheckpointSigner:
 
     def __init__(self, signing_signer: _signing.Signer) -> None:
         self._signing_signer = signing_signer
-        self.key_id = signing_signer.key_id
+
+    @property
+    def key_id(self) -> str:
+        """The wrapped signer's current key: after ``rotate()`` the checkpoint
+        names the new key it is signed with, in both its forms."""
+        return self._signing_signer.key_id
 
     def sign(self, digest_hex: str) -> str:
         signature_hex, _key_id = self._signing_signer.sign(digest_hex.encode("ascii"))

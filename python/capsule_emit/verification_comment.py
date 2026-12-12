@@ -184,7 +184,7 @@ def build_verification_comment(
 
     # The viewer cannot check ML-DSA yet (capsule-viewer#1066), so the link is
     # left out and the comment says why, rather than failing a default run.
-    no_link_for_ml_dsa = viewer_link and bundle is None and any(_ml_dsa_signed(c) for c in capsules)
+    no_link_for_ml_dsa = viewer_link and any(_ml_dsa_signed(c) for c in capsules)
     if no_link_for_ml_dsa:
         viewer_link = False
     results = check_capsules(capsules, keys=keys) if capsules else []

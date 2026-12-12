@@ -171,7 +171,7 @@ def check_line_content(locator: str | os.PathLike, *, keys: Iterable[bytes] = ()
                 result = check_line(f"position {position.seq}", record.capsule, record.capsule_id)
                 if result is None:
                     continue
-                row = Row(position.seq, record.capsule_id, record, record.capsule)
+                row = Row(position.seq, record.capsule_id, record, record.capsule, ledger.keys)
                 if result.problem is None and decode_row(row) is None:
                     result = replace(result, problem="it is malformed or its signature does not bind its content")
                 found.append(result)
@@ -237,7 +237,7 @@ def _loaded(ledger: SqlLedger, seq: int, capsule_id: str) -> dict:
     found = {"position": seq, "id": capsule_id}
     try:
         record = ledger.get(capsule_id)
-        row = Row(seq, capsule_id, record, _line(ledger, record))
+        row = Row(seq, capsule_id, record, _line(ledger, record), ledger.keys)
     except (ArtifactError, CorruptLedgerError, ValueError, KeyError, TypeError) as exc:  # this position only
         found["refusal"] = f"the stored record does not read: {type(exc).__name__}"
         return found

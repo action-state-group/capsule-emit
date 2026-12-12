@@ -322,7 +322,7 @@ def check_checkpoints(leaves: LedgerLeaves, keys: tuple = ()) -> CheckpointCheck
         checked = verify_statement(cose, keys)
         if checked.ok and checked.decoded is not None:
             signed.append((leaf_count(checked.decoded.mmr_size), cose, checked.decoded))
-        elif any("cannot self-verify" in error for error in checked.errors):
+        elif checked.unverifiable or any("cannot self-verify" in error for error in checked.errors):
             unchecked += 1
         else:
             invalid += 1

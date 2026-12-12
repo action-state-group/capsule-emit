@@ -198,3 +198,13 @@ def test_a_bundle_of_an_ml_dsa_ledger_checks_record_and_checkpoint(tmp_path, cap
     assert main(["verify", "--bundle", str(out), "--require-signature", "--public-key-file", pub]) == 2
     assert "FAIL" not in capsys.readouterr().out
     assert main(["verify", "--bundle", str(out), "--require-signature"]) == 1
+
+
+def test_a_checkpoint_after_an_in_process_rotation_names_the_new_key(tmp_path):
+    from capsule_emit.witness import _PersistedCheckpointSigner
+
+    signer = LocalKeypairSigner(str(tmp_path / "r.pem"))
+    adapted = _PersistedCheckpointSigner(signer)
+    before = adapted.key_id
+    signer.rotate()
+    assert adapted.key_id == signer.key_id != before

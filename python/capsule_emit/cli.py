@@ -68,7 +68,7 @@ import re
 import shlex
 import stat
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -134,11 +134,11 @@ def _cmd_task_request(args: argparse.Namespace) -> int:
 
 
 def _cmd_ledger_append_result(args: argparse.Namespace) -> int:
-    from .keys import load_public_key
+    from .keys import load_all_public_keys
     from .result import ResultRefused, append_result_file
 
     try:
-        keys = [load_public_key(path) for path in args.public_key_files]
+        keys = list(load_all_public_keys(args.public_key_files))
         done = append_result_file(args.record, args.ledger, keys=keys)
     except (ResultRefused, OSError, ValueError) as exc:
         print(f"ledger append-result: {exc}", file=sys.stderr)
@@ -762,7 +762,7 @@ def _printable(text: str) -> str:
 def _cmd_verify_disclosure(args: argparse.Namespace, data: bytes) -> int:
     from .artifact.record import decode_strict_json
     from .disclose import Disclosure, verify_disclosure_detailed
-    from .keys import load_public_key
+    from .keys import load_all_public_keys
     from .ledger import DISCLOSURE_RECORD_KIND
 
     for given, option in ((args.require_signature, "--require-signature"), (args.witness_directory, "--witness-directory")):
@@ -770,7 +770,7 @@ def _cmd_verify_disclosure(args: argparse.Namespace, data: bytes) -> int:
             print(f"verify: {option} does not apply to a disclosure file")
             return 1
     try:
-        keys = tuple(load_public_key(path) for path in args.public_key_files)
+        keys = tuple(load_all_public_keys(args.public_key_files))
     except (ValueError, OSError) as err:
         print(f"verify: {err}")
         return 1
@@ -944,7 +944,7 @@ def _record_name(record: dict, index: int) -> str:
     return cid if isinstance(cid, str) and _CAPSULE_ID_RE.fullmatch(cid) else f"record {index}"
 
 
-def _checkpoint_line(path: str) -> tuple[Callable[[int], str], bool]:
+def _checkpoint_line(path: str, keys: Iterable[bytes] = ()) -> tuple[Callable[[int], str], bool]:
     """What the ledger's own checkpoints say about the ledger as a whole, and
     whether that fails ``verify --store``: records changed, removed or
     reordered under a signed checkpoint. A ledger with no checkpoint does not
@@ -971,7 +971,7 @@ def _checkpoint_line(path: str) -> tuple[Callable[[int], str], bool]:
             leaves = log.leaves()
         finally:
             log.close()
-        check = check_checkpoints(leaves, ledger_public_keys(path))
+        check = check_checkpoints(leaves, tuple(dict.fromkeys((*keys, *ledger_public_keys(path)))))
     except LedgerArchivedError as exc:
         message = f"ledger: INCOMPLETE: {exc}; {unchecked}"
         return lambda _: message, False
@@ -1057,20 +1057,20 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     if args.bundle_path:
         return _cmd_verify_bundle(args)
     from ._record_class import apart_summary, listed, mark_of
-    from .keys import ledger_public_keys, load_public_key
+    from .keys import ledger_public_keys, load_all_public_keys
     from .otel.block import OTEL_BLOCK_KEY, block_problems
     from .otel_grouping import SpanGroups
     from .status import MODE_GROUPS, mode_group, provenance_label
 
     path = args.store_path
     try:
-        keys = [load_public_key(key_path) for key_path in args.public_key_files]
+        keys = list(load_all_public_keys(args.public_key_files))
     except (OSError, ValueError) as exc:
         print(f"verify: --public-key-file: {exc}", file=sys.stderr)
         return 1
     # Compared with its checkpoints before the records are read: the ledger
     # only grows, so every record a checkpoint covers is then checked below.
-    line, failed = _checkpoint_line(path)
+    line, failed = _checkpoint_line(path, keys)
     found = listed(path, require_signature=args.require_signature, keys=keys)
     # Read after the records, so every line before a record counted below is
     # checked, however the ledger grows between the two reads.
@@ -1528,9 +1528,9 @@ def _records_in_scope(
 def _public_keys(args: argparse.Namespace) -> tuple[bytes, ...]:
     """The keys in ``--public-key-file``; ``ValueError`` or ``OSError`` for one
     that cannot be read."""
-    from .keys import load_public_key
+    from .keys import load_all_public_keys
 
-    return tuple(load_public_key(path) for path in args.public_key_files)
+    return tuple(load_all_public_keys(args.public_key_files))
 
 
 def _open_bundle_log(args: argparse.Namespace, keys: tuple[bytes, ...] = ()):
@@ -1662,6 +1662,9 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
     named = {str(r.get("key_id", "")).lower() for r in bundle["records"]}
     for key_id in sorted({found for key in keys for found in thumbprints(key)} & named):
         print(f"bundle: key thumbprint {key_id}; give a counterparty that public key with the bundle")
+    for trusted_key in with_keys.get("checkpoint_keys", ()):
+        for key_id in thumbprints(trusted_key.public_key):
+            print(f"bundle: checkpoint key thumbprint {key_id}; give a counterparty that public key with the bundle (it checks the checkpoint signature only)")
     if args.all and non_record:
         seq, what, until = non_record
         print(f"bundle: no range: seq {seq} {what}; each record is proven alone ({until})")

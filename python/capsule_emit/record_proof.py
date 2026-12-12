@@ -103,12 +103,23 @@ def _checkpoint_trust_for(b: Any, keys: tuple) -> dict:
     """``checkpoint_keys=`` for a proof under an ML-DSA checkpoint. An Ed25519
     one carries its key, and passing keys would replace that check."""
     from cll.checkpoint import verify_checkpoint_signature_offline
+    from cll.checkpoint.sigprofile import TrustedKey
 
-    checkpoint = getattr(b, "checkpoint", None)
-    if checkpoint is None or verify_checkpoint_signature_offline(checkpoint):
-        return {}
-    trusted = checkpoint_trust(checkpoint.log_id, keys)
-    return {"checkpoint_keys": trusted} if trusted else {}
+    # The covering checkpoint and its predecessor are verified under one list,
+    # and a list replaces each one's own key: an Ed25519 checkpoint next to an
+    # ML-DSA one is listed under its own key.
+    trusted: list = []
+    ml_dsa = False
+    for checkpoint in (getattr(b, "checkpoint", None), getattr(b, "prior_checkpoint", None)):
+        if checkpoint is None:
+            continue
+        if verify_checkpoint_signature_offline(checkpoint):
+            trusted.append(TrustedKey(checkpoint.log_id, -8, bytes.fromhex(checkpoint.key_id)))
+            continue
+        found = checkpoint_trust(checkpoint.log_id, keys)
+        ml_dsa = ml_dsa or bool(found)
+        trusted.extend(found)
+    return {"checkpoint_keys": trusted} if ml_dsa else {}
 
 
 def verify_record_proof(

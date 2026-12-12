@@ -299,8 +299,24 @@ class LocalKeypairSigner:
             return
         try:
             record_public_key(self._path, self._private_key.public_key())
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             warnings.warn(f"could not write the public key beside {self._path}: {exc}", stacklevel=3)
+
+    def _carry_public_keys(self, old_path: Path) -> None:
+        """A key moved to a new file brings the public keys of the old one, so
+        records signed before the rotation still resolve beside the new key."""
+        from .keys import load_public_keys, public_key_from_raw, public_key_path
+
+        try:
+            held = load_public_keys(public_key_path(old_path))
+        except (OSError, ValueError):
+            return
+        for raw in held:
+            try:
+                record_public_key(self._path, public_key_from_raw(raw))
+            except (OSError, ValueError) as exc:
+                warnings.warn(f"could not carry the public keys beside {old_path}: {exc}", stacklevel=3)
+                return
 
     def _use(self, key, algorithm: str) -> None:
         public_key = _public_bytes(key)
@@ -431,6 +447,9 @@ class LocalKeypairSigner:
             key = self._private_key
             key_id = self.key_id
             algorithm = self.algorithm
+        if self._cnsa2:
+            # checkpointed-local-log 0.12 verifies no SHA-384 thumbprint.
+            raise ValueError("a CNSA 2.0 key (SHA-384 thumbprint) cannot sign a checkpoint statement")
         if algorithm != "EdDSA":
             return _sign_ml_dsa_statement(
                 payload,
@@ -469,7 +488,9 @@ class LocalKeypairSigner:
             new_path = Path(key_path) if key_path is not None else self._path
             self._persist(new_private_key, new_path)
             self._use(new_private_key, self.algorithm)
-            self._path = new_path
+            old_path, self._path = self._path, new_path
+            if new_path != old_path:
+                self._carry_public_keys(old_path)
             self._publish_public_key()
 
         return RotationRecord(
