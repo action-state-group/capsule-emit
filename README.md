@@ -336,10 +336,6 @@ key that travels with records resolves a signature and does not say who signed.
 
 Not covered:
 
-- A Bundle cannot yet carry an ML-DSA-signed checkpoint
-  ([agent-action-capsule#883](https://github.com/action-state-group/agent-action-capsule/issues/883)),
-  so `bundle` on a ledger whose checkpoints are ML-DSA stops. Sign checkpoints
-  with an Ed25519 key to bundle it.
 - Without the producer's key an ML-DSA signature is reported as not verifying;
   that means no key for it was given, not a bad signature.
 - The viewer link is left out for ML-DSA records.

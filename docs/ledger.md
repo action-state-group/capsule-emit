@@ -149,8 +149,9 @@ A disclosure record is bookkeeping, held as an `entry` with no stored key. Its
 signature is checked when it is written, and whoever receives the disclosure
 verifies it with the producer's key.
 
-`capsule-emit bundle` takes ML-DSA records, with their public key, under an
-Ed25519 checkpoint; it cannot yet carry an ML-DSA checkpoint. A viewer link's
+`capsule-emit bundle` takes ML-DSA records and an ML-DSA checkpoint, with the
+public key of each (it reads the file beside the ledger; `--public-key-file`
+names others). A viewer link's
 unproven bundle cannot carry an ML-DSA record, so `evidence` leaves the link
 out and says so.
 

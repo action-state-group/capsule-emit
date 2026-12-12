@@ -142,7 +142,7 @@ pass the current AAC Class 1 verifier.
 
 ### ML-DSA signing
 
-For a new identity use `GenerateSigningIdentity`, which makes an ML-DSA-65 key;
+For a new identity use `GenerateSigningIdentity`, which makes an ML-DSA-65 key (for Ed25519 use `NewEd25519SigningIdentity`);
 `Sign` and `Seal` sign with whatever identity you pass, so an existing Ed25519
 identity keeps working (the example above uses one). `NewMLDSA65SigningIdentity` and
 `NewMLDSA87SigningIdentity` take a `*mldsa.PrivateKey` and sign with ML-DSA-65
