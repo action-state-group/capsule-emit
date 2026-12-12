@@ -18,6 +18,7 @@ from test_disclose import _clean_witness_state, _stamp_count, _wait_for  # noqa:
 from capsule_emit import log, read_ledger, seal
 from capsule_emit.cli import main
 from capsule_emit.disclose import disclose, verify_disclosure
+from capsule_emit.evidence_file import check_evidence_file
 from capsule_emit.keys import ledger_public_keys, load_public_keys, public_key_path
 from capsule_emit.record_proof import record_proof, verify_record_proof
 from capsule_emit.signing import LocalKeypairSigner, verify_store_signed
@@ -165,3 +166,35 @@ def test_the_rekor_binding_takes_no_ml_dsa_checkpoint(witness_url):
     result = _seal(2, witness=True, witness_url=[rekor, witness_url], require_witness=True)
     assert result.witness_outcome == "witness_receipt_obtained"
     assert _Witness.accepted
+
+
+def _bundle_of_a_default_ledger(tmp_path, capsys, monkeypatch, witness_url):
+    """A default (ML-DSA-65) ledger whose checkpoint is ML-DSA too, bundled."""
+    monkeypatch.setenv("CAPSULE_WITNESS_CADENCE_ENTRIES", "1")
+    sealed = _seal(1, witness=True, witness_url=witness_url)
+    assert _wait_for(lambda: _stamp_count("ledger/") >= 1)
+    out = tmp_path / "b.json"
+    code = main(["bundle", "ledger/", "--record", sealed.capsule_id, "-o", str(out)])
+    return code, out, capsys.readouterr()
+
+
+def test_a_bundle_of_an_ml_dsa_ledger_checks_record_and_checkpoint(tmp_path, capsys, monkeypatch, witness_url):
+    code, out, got = _bundle_of_a_default_ledger(tmp_path, capsys, monkeypatch, witness_url)
+    assert code == 0, got.err + got.out
+    check = check_evidence_file(json.loads(out.read_text()), keys=ledger_public_keys("ledger/"))
+    status = {c.name: c.status for c in check.checks}
+    assert status["signatures"] == "pass" and status["checkpoint"] == "pass", status
+    assert check.checkpoint_authenticated
+    # Without the key neither signature is accepted; a stranger's key neither.
+    bare = {c.name: c.status for c in check_evidence_file(json.loads(out.read_text())).checks}
+    assert bare["signatures"] != "pass" and bare["checkpoint"] != "pass", bare
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+
+    stranger = mldsa.MLDSA65PrivateKey.generate().public_key().public_bytes_raw()
+    wrong = {c.name: c.status for c in check_evidence_file(json.loads(out.read_text()), keys=(stranger,)).checks}
+    assert wrong["signatures"] != "pass" and wrong["checkpoint"] != "pass", wrong
+    pub = str(public_key_path("ledger.signing_key.pem"))
+    # INCOMPLETE, not VALID: no witness directory is given, so no receipt is checked.
+    assert main(["verify", "--bundle", str(out), "--require-signature", "--public-key-file", pub]) == 2
+    assert "FAIL" not in capsys.readouterr().out
+    assert main(["verify", "--bundle", str(out), "--require-signature"]) == 1

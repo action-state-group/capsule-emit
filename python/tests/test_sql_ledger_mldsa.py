@@ -207,6 +207,30 @@ def test_a_bundle_carries_ml_dsa_records_with_their_public_key(sql, tmp_path, ca
     assert code == 1 and "producer_signature_" in out
 
 
+@pytest.mark.parametrize("algorithm", ALGORITHMS)
+def test_a_bundle_under_an_ml_dsa_checkpoint_checks_both_signatures(sql, tmp_path, capsys, algorithm):
+    signer = _signer(tmp_path, algorithm)
+    _seal(sql, signer)
+    with SqlLedger.open(sql, create=False) as ledger:
+        ledger.publish_checkpoint(signer, force=True)
+    public = _public_pem(tmp_path, signer)
+    out_file = tmp_path / "b.json"
+    code, out = _cli(capsys, "bundle", sql, "--all", "-o", out_file, "--public-key-file", public)
+    assert code == 0 and "VALID under strict verification" in out and "INVALID" not in out
+    code, out = _cli(capsys, "verify", "--bundle", out_file, "--public-key-file", public, "--require-signature")
+    assert code == 0 and out.rstrip().endswith("VALID")
+    # No key, or another, leaves both the record and the checkpoint unaccepted.
+    other = tmp_path / "other"
+    other.mkdir()
+    wrong = _public_pem(other, _signer(other, algorithm))
+    for extra in ((), ("--public-key-file", wrong)):
+        code, out = _cli(capsys, "verify", "--bundle", out_file, "--require-signature", *extra)
+        assert code == 1 and "producer_signature_" in out, out
+        assert "PASS       The log's checkpoint is signed" not in out, out
+    code, out = _cli(capsys, "bundle", sql, "--all", "-o", tmp_path / "c.json")
+    assert code == 1
+
+
 def test_a_bundle_without_the_public_key_is_refused(sql, tmp_path, capsys):
     _seal(sql, _signer(tmp_path))
     with SqlLedger.open(sql, create=False) as ledger:

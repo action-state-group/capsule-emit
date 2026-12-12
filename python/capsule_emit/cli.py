@@ -839,7 +839,6 @@ def _print_verifying_keys(check: Any, status: str, carried: tuple[str, ...], sup
 
 def _cmd_verify_bundle(args: argparse.Namespace) -> int:
     from .evidence_file import CHECKPOINT_CLAIMS_ORDER, check_evidence_file, load_evidence_file
-    from .keys import load_public_key
 
     disclosure = _disclosure_file(args.bundle_path)
     if disclosure is not None:
@@ -956,8 +955,8 @@ def _checkpoint_line(path: str) -> tuple[Callable[[int], str], bool]:
 
     from . import sql_ledger_read
     from .artifact.record import ArtifactError
-    from .ledger_store import LedgerArchivedError
     from .keys import ledger_public_keys
+    from .ledger_store import LedgerArchivedError
     from .legacy_ledger import LEDGER_MISMATCH, LegacyLedger, check_checkpoints
 
     unchecked = "deletion and reordering were not checked"
@@ -1593,6 +1592,7 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
     from cll.log import CllError
 
     from .artifact.record import ArtifactError
+    from .checkpoint_keys import statement_checkpoint_keys
     from .evidence_bundle import checkpoint_witnesses
     from .keys import cose_keys, ledger_public_keys, thumbprints
 
@@ -1618,6 +1618,11 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         # producer takes none without them.
         with_keys = {"candidate_keys": candidates} if candidates else {}
         log = _PinnedLog(_open_bundle_log(args, keys))
+        # An ML-DSA checkpoint verifies only under the public key of its log.
+        state = log.load_cll()
+        trusted = statement_checkpoint_keys(state.checkpoint.bytes, keys) if state.checkpoint else None
+        if trusted:
+            with_keys["checkpoint_keys"] = trusted
         # --all proves the log up to its checkpoint: records appended since
         # are left out (named below), not refused.
         checkpoint = log.load_cll().checkpoint if args.all else None

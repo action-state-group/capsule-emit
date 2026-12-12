@@ -13,7 +13,14 @@ from typing import Any
 
 from .keys import _ML_DSA_ALGORITHMS
 
-__all__ = ["checkpoint_trust", "is_ml_dsa_statement", "verify_record", "verify_statement"]
+__all__ = [
+    "bundle_checkpoint_keys",
+    "checkpoint_trust",
+    "is_ml_dsa_statement",
+    "statement_checkpoint_keys",
+    "verify_record",
+    "verify_statement",
+]
 
 
 def checkpoint_trust(log_id: str, keys: Iterable[bytes]) -> list:
@@ -24,6 +31,28 @@ def checkpoint_trust(log_id: str, keys: Iterable[bytes]) -> list:
     from cll.checkpoint.sigprofile import TrustedKey
 
     return [TrustedKey(log_id, _ML_DSA_ALGORITHMS[len(k)], k) for k in found]
+
+
+def statement_checkpoint_keys(statement: bytes, keys: Iterable[bytes]) -> list | None:
+    """``checkpoint_keys=`` for agent-action-capsule's bundle calls over the
+    checkpoint ``statement``: the ML-DSA keys in ``keys`` bound to its log, when
+    it is signed with ML-DSA and some key fits; else ``None``. An Ed25519
+    checkpoint carries its key, and giving trusted keys would replace that."""
+    log_id = _ml_dsa_log_id(statement)
+    trusted = checkpoint_trust(log_id, keys) if log_id else []
+    return trusted or None
+
+
+def bundle_checkpoint_keys(bundle: Any, keys: Iterable[bytes]) -> list | None:
+    """:func:`statement_checkpoint_keys` for an Evidence Bundle's own
+    ``checkpoint.cose``; ``None`` for anything unreadable."""
+    import base64
+
+    try:
+        encoded = bundle["checkpoint"]["cose"]
+        return statement_checkpoint_keys(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)), keys)
+    except Exception:  # noqa: BLE001 -- unreadable means no key to offer
+        return None
 
 
 def verify_statement(statement: bytes, keys: Iterable[bytes] = ()) -> Any:
