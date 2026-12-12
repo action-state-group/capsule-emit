@@ -23,8 +23,8 @@ path = "src/bin/verify_capsule.rs"
 # `agent-action-capsule`; it turns on serde_json's `arbitrary_precision` (see
 # `src/jcs.rs`). `cll` is the
 # checkpoint substrate.
-agent-action-capsule = "0.11.0"
-checkpointed-local-log = "0.6.3"
+agent-action-capsule = "0.15.0"
+checkpointed-local-log = "0.8.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 coset = "0.4"
@@ -50,11 +50,11 @@ tempfile = "3"
 # client's trust tests; both stay on the aws-lc-rs provider.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs"] }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std"] }
-checkpointed-local-log = { version = "0.6.3", features = ["sqlite"] }
+checkpointed-local-log = { version = "0.8.0", features = ["sqlite"] }
 capsule-emit-artifact = { version = "0.0.4", path = "../capsule-emit-artifact", features = ["sqlite"] }
 # The Evidence Bundle producer, to check that a store-backed log is a CLL
 # backend it reads.
-agent-action-capsule = { version = "0.11.0", features = ["strict"] }
+agent-action-capsule = { version = "0.15.0", features = ["strict"] }
 rusqlite = { version = "0.40", features = ["bundled"] }
 
 [target.'cfg(unix)'.dev-dependencies]
