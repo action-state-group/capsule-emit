@@ -241,3 +241,9 @@ def test_rotating_onto_any_public_key_file_is_refused(tmp_path):
     with pytest.raises(ValueError):
         a.rotate(target)
     assert target.read_bytes() == before
+
+
+def test_rotating_onto_a_public_key_file_by_another_case_is_refused(tmp_path):
+    a = LocalKeypairSigner(str(tmp_path / "a.pem"))
+    with pytest.raises(ValueError):
+        a.rotate(tmp_path / "b.PUB.PEM")
