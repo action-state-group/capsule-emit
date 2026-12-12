@@ -24,7 +24,7 @@ classifiers = [
 # the SQLite log and the checkpoint runner are checkpointed-local-log's; a
 # shelf's artifact store is capsule-emit's. Nothing here reimplements them.
 dependencies = [
-    "agent-action-capsule>=0.17.0,<0.21",
+    "agent-action-capsule>=0.21.0,<0.22",
     "checkpointed-local-log>=0.12.0,<0.13",
     "capsule-emit>=0.21.0,<0.22",
     # The checkpoint reader decodes with cbor2's strict mode and keeps every
