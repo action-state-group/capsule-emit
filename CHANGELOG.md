@@ -6,11 +6,13 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 ## Unreleased
 
-### Changed (python, breaking): ML-DSA-65 is the default signing algorithm
+### Changed (python, go, breaking): ML-DSA-65 is the default signing algorithm for new keys
 
 A new signing key (`LocalKeypairSigner` for a missing key file, `produce.generate_signing_identity`) is ML-DSA-65. An existing key file keeps its algorithm, so an Ed25519 key keeps signing Ed25519. ML-DSA checkpoints are now cut and sent to a witness with `Checkpoint-Key`.
 
 capsule-emit writes the public key beside the signing key (`<key>.pub.pem`, public keys only, one per key across `rotate()`), and its ledger readers pick it up. A key found there resolves a signature; it does not say who signed.
+
+**Go:** `GenerateSigningIdentity` makes a new ML-DSA-65 signing identity and returns its private key; `Sign` and `Seal` still sign with whatever identity the caller passes, so an Ed25519 identity keeps working.
 
 **Output changes:** `verify` and `bundle` print the key thumbprint and what the signature shows, and a signatures row checked by a key that travels with its record, an Ed25519 key included, shows "–" with the line "signature verifies against a key supplied with the record" instead of a plain pass; the verdict and exit code are unchanged ([#776](https://github.com/action-state-group/capsule-evidence/issues/776)). `evidence` leaves the viewer link out for ML-DSA records and says why; Evidence Request replies and refusals stay Ed25519 only.
 
