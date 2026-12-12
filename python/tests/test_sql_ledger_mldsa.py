@@ -48,6 +48,14 @@ def _signer(tmp_path, algorithm="ML-DSA-65", name="key", **options):
     return signing.LocalKeypairSigner(str(tmp_path / name), algorithm=algorithm, **options)
 
 
+def _forget_keys(path):
+    """A reader who was never given the signer's public key: sealing keeps it
+    beside the ledger, so the file is taken away."""
+    from capsule_emit.keys import public_key_path
+
+    public_key_path(signing._default_key_path(path)).unlink(missing_ok=True)
+
+
 def _seal(path, signer, n=0, **options):
     return seal(
         {"n": n}, action="a", operator="acme", developer="agent@v1", anchor=False, ledger=path, signer=signer, **options
@@ -220,6 +228,7 @@ def test_a_bundle_under_an_ml_dsa_checkpoint_checks_both_signatures(sql, tmp_pat
     code, out = _cli(capsys, "verify", "--bundle", out_file, "--public-key-file", public, "--require-signature")
     assert code == 0 and out.rstrip().endswith("VALID")
     # No key, or another, leaves both the record and the checkpoint unaccepted.
+    _forget_keys(sql)
     other = tmp_path / "other"
     other.mkdir()
     wrong = _public_pem(other, _signer(other, algorithm))
@@ -235,6 +244,7 @@ def test_a_bundle_without_the_public_key_is_refused(sql, tmp_path, capsys):
     _seal(sql, _signer(tmp_path))
     with SqlLedger.open(sql, create=False) as ledger:
         ledger.publish_checkpoint(_signer(tmp_path, "EdDSA", name="cp"), force=True)
+    _forget_keys(sql)
     assert main(["bundle", str(sql), "--all", "-o", str(tmp_path / "b.json")]) == 1
     assert "producer envelope does not verify" in capsys.readouterr().err
 
@@ -415,6 +425,7 @@ def test_after_a_purge_the_record_reads_with_the_key_supplied(sql, tmp_path):
     sealed = _seal(sql, signer)
     with SqlLedger.open(sql, create=False) as ledger:
         ledger._records.purge(sealed.capsule_id)
+    _forget_keys(sql)
     with SqlLedger.open(sql, create=False) as ledger, pytest.raises(ArtifactError, match="envelope_key_unresolved"):
         ledger.get(sealed.capsule_id)
     with open_for_read(sql, keys=[signer.public_key]) as ledger:

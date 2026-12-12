@@ -526,6 +526,46 @@ def resolve_signer(
     signer: Signer | None = None,
     key_path: str | os.PathLike | None = None,
 ) -> Signer:
+    """The :class:`Signer` a ``seal()`` call actually signs with
+    (:func:`_resolve_signer`), whose ML-DSA public key is also kept beside the
+    ledger's own key file when it signs with another one, so that every reader
+    that finds the ledger's public keys (``capsule_emit.keys.ledger_public_keys``)
+    finds this one too. Only a public key is written."""
+    found = _resolve_signer(ledger_path, signer=signer, key_path=key_path)
+    _share_public_key(found, ledger_path)
+    return found
+
+
+_shared_keys: set = set()
+
+
+def _share_public_key(signer: Signer, ledger_path: str | os.PathLike) -> None:
+    from ._locator import is_url
+    from .keys import _ML_DSA_ALGORITHMS, public_key_from_raw
+
+    public_key = getattr(signer, "public_key", None)
+    if is_url(ledger_path) or not isinstance(public_key, bytes) or len(public_key) not in _ML_DSA_ALGORITHMS:
+        return
+    marker = (os.path.realpath(ledger_path), public_key)
+    if marker in _shared_keys:
+        return
+    default = _default_key_path(ledger_path)
+    own = getattr(signer, "_path", None)  # a bring-your-own signer has no key file here
+    if own is None or public_key_path(default) != public_key_path(own):
+        try:
+            record_public_key(default, public_key_from_raw(public_key))
+        except (OSError, ValueError) as exc:
+            warnings.warn(f"could not write the public key beside {default}: {exc}", stacklevel=3)
+            return
+    _shared_keys.add(marker)
+
+
+def _resolve_signer(
+    ledger_path: str | os.PathLike,
+    *,
+    signer: Signer | None = None,
+    key_path: str | os.PathLike | None = None,
+) -> Signer:
     """Resolve the :class:`Signer` a ``seal()`` call actually signs with.
 
     Precedence: an explicit ``signer=`` object wins outright (bring your own

@@ -307,3 +307,17 @@ def test_status_and_evidence_take_the_public_key_file_of_a_custom_key(witness_ur
     assert code == 0 and "no checkpoint" not in out.lower(), out
     code, out = _cli(capsys, "evidence", "--ledger", "ledger/", "--no-viewer-link", "--public-key-file", pub)
     assert code == 0 and "INVALID" not in out, out
+
+
+def test_a_custom_key_is_found_by_every_reader_without_a_flag(witness_url, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CAPSULE_WITNESS_CADENCE_ENTRIES", "1")
+    key = tmp_path / "elsewhere.pem"
+    _seal(1, witness=True, witness_url=witness_url, signing_key_path=str(key))
+    assert _wait_for(lambda: _Witness.accepted and _stamp_count("ledger/") >= 1)
+    # The ledger's own public key file now holds the key that signed on it.
+    assert load_public_keys(public_key_path(key))[0] in ledger_public_keys("ledger/")
+    for argv in (("verify", "--store", "ledger/"), ("status", "ledger/", "--offline"),
+                 ("evidence", "--ledger", "ledger/", "--no-viewer-link"),
+                 ("bundle", "ledger/", "--all", "-o", str(tmp_path / "b.json"))):
+        code, out = _cli(capsys, *argv)
+        assert code == 0 and "INVALID" not in out and "no checkpoint" not in out.lower(), (argv, out)

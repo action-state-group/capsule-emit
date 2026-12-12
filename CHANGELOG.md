@@ -10,7 +10,7 @@ All notable changes to `capsule-emit` are documented here. The format follows
 
 A new signing key (`LocalKeypairSigner` for a missing key file, `produce.generate_signing_identity`) is ML-DSA-65. An existing key file keeps its algorithm, so an Ed25519 key keeps signing Ed25519. ML-DSA checkpoints are now cut and sent to a witness with `Checkpoint-Key`.
 
-capsule-emit writes the public key beside the signing key (`<key>.pub.pem`, public keys only, one per key across `rotate()`), and its ledger readers pick it up. A key found there resolves a signature; it does not say who signed.
+capsule-emit writes the public key beside the signing key (`<key>.pub.pem`, public keys only, one per key across `rotate()`), and, for a key file that is not the ledger's own, also beside the ledger's key file, so its ledger readers pick it up either way. A key found there resolves a signature; it does not say who signed.
 
 **Go:** `GenerateSigningIdentity` makes a new ML-DSA-65 signing identity and returns its private key; `Sign` and `Seal` still sign with whatever identity the caller passes, so an Ed25519 identity keeps working.
 

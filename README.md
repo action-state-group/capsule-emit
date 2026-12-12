@@ -318,8 +318,9 @@ algorithm="EdDSA")` makes a new Ed25519 key).
 
 An ML-DSA record names its key by thumbprint, so whoever reads it needs the
 public key. capsule-emit writes it beside the signing key
-(`<key>.pub.pem`, public keys only, one more on each `rotate()`), and its
-ledger readers pick it up. Give a counterparty that file with the records: a
+(`<key>.pub.pem`, public keys only, one more on each `rotate()`); when a key
+file elsewhere (`signing_key_path=`, `signer=`) signs on a ledger, its public key
+is also kept beside the ledger's own key file. Its ledger readers pick them up. Give a counterparty that file with the records: a
 key that travels with records resolves a signature and does not say who signed.
 
 - `capsule-emit verify --store <ledger>` and `bundle` read the file beside the
