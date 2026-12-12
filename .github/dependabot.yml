@@ -10,8 +10,10 @@
 version: 2
 multi-ecosystem-groups:
   asg-libraries:
+    # Daily, as for the pip entry below: our own libraries release several
+    # times a week, and a weekly run leaves a Go or Rust consumer a version behind.
     schedule:
-      interval: "weekly"
+      interval: "daily"
     commit-message:
       prefix: "chore(deps)"
 updates:
